@@ -162,10 +162,16 @@ function profile(raw) {
     locale: raw.locale ?? null, created: Boolean(raw.created) };
 }
 
+/** Web Crypto: global from Node 19, Bun, Deno and edge runtimes; from `node:crypto` on Node 18. */
+async function webCrypto() {
+  return globalThis.crypto?.subtle ? globalThis.crypto : (await import("node:crypto")).webcrypto;
+}
+
 async function hmacHex(secret, text) {
   const encoder = new TextEncoder();
-  const key = await globalThis.crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, encoder.encode(text)));
+  const { subtle } = await webCrypto();
+  const key = await subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await subtle.sign("HMAC", key, encoder.encode(text)));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -248,7 +254,7 @@ export function createBeautygo(options = {}) {
           if (notes !== undefined) body.notes = String(notes);
           if (promoCode !== undefined) body.promo_code = String(promoCode);
           // One key per attempt: sending the same call again never books twice.
-          const key = idempotencyKey === undefined ? globalThis.crypto.randomUUID() : id(idempotencyKey, "idempotencyKey");
+          const key = idempotencyKey === undefined ? (await webCrypto()).randomUUID() : id(idempotencyKey, "idempotencyKey");
           return booking(await mine("POST", "/bookings", { body, idempotencyKey: key }));
         },
         async list({ status, limit, cursor } = {}) {
