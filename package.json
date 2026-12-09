@@ -1,6 +1,6 @@
 {
   "name": "technas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Technas: payments and user accounts behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
   "license": "MIT",
   "type": "module",
@@ -9,13 +9,15 @@
   "exports": {
     ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
     "./pay": { "types": "./src/pay.d.ts", "default": "./src/pay.js" },
-    "./accounts": { "types": "./src/accounts.d.ts", "default": "./src/accounts.js" }
+    "./accounts": { "types": "./src/accounts.d.ts", "default": "./src/accounts.js" },
+    "./beautygo": { "types": "./src/beautygo.d.ts", "default": "./src/beautygo.js" }
   },
   "files": ["src", "README.md", "README.fr.md", "LICENSE"],
   "sideEffects": false,
   "engines": { "node": ">=18.17" },
   "scripts": { "test": "node --test test/*.test.mjs" },
   "dependencies": {
+    "@beautygo/site": "github:Technas-Organization/beautygo-js#v0.7.0",
     "@technas/accounts": "github:Technas-Organization/technas-accounts-node#v0.1.0",
     "@technas/pay": "github:Technas-Organization/technas-pay-node#v0.14.0"
   },

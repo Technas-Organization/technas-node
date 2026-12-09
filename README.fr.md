@@ -61,6 +61,42 @@ Chaque produit garde sa documentation : [paiements](https://github.com/Technas-O
 [comptes](https://github.com/Technas-Organization/technas-accounts-node/blob/main/README.fr.md). La référence complète de l'API est dans
 la console (**Développeurs › Référence**).
 
+## BeautyGo dans vos propres écrans (`t.beautygo`)
+
+Vos clientes trouvent une prestataire beauté, réservent, paient l'acompte, annulent, laissent un avis et
+lui écrivent **dans votre site ou votre app**, à votre marque. Les règles (prix, quotas, pauses, acomptes)
+restent décidées par les serveurs de BeautyGo : le module envoie l'appel et rend la réponse.
+
+| | État | |
+|---|---|---|
+| `t.beautygo.site({ key })` | **en service** | La page d'UNE prestataire ou d'UN salon, avec la clé publique qu'elle vous donne (`bgo_pk_…`) : fiche, prestations, horaires, créneaux, portfolio, avis, offres, articles. C'est le client [`@beautygo/site`](https://github.com/Technas-Organization/beautygo-js). |
+| `t.beautygo.siteServer({ secretKey })` | **en service** | Son portfolio et ses données de profil, avec sa clé secrète (`bgs_…`). Serveur seulement. |
+| `t.beautygo.providers`, `.categories` | aperçu | `search`, `get`, `hours`, `slots`, `reviews` |
+| `t.beautygo.as(jeton).me` | aperçu | `get`, `update`, `delete` : le compte BeautyGo de la cliente connectée avec `t.accounts` |
+| `t.beautygo.as(jeton).bookings` | aperçu | `create`, `list`, `get`, `cancel`, `reschedule`, `payDeposit`, `review` |
+| `t.beautygo.as(jeton).conversations` / `.notifications` | aperçu | `list`, `open`, `messages`, `send` / `list`, `markRead`, `markAllRead` |
+| `t.beautygo.webhooks.verify` | aperçu | Les événements signés (`booking.created`, `payment.succeeded`…) |
+
+**Aperçu** : la route est spécifiée, pas encore ouverte ; l'appel répond `not_found`. `STATUS` (dans
+`technas/beautygo`) dit, parcours par parcours, ce qui est en service.
+
+```js
+const t = createTechnas();
+
+// En service : la page d'une prestataire, avec sa clé.
+const site = await t.beautygo.site({ key: process.env.BEAUTYGO_KEY }).site();
+
+// Aperçu : la cliente est connectée chez vous avec Technas Comptes (t.accounts.config()).
+const cliente = t.beautygo.as(jetonDAcces);
+const rdv = await cliente.bookings.create({ providerId, serviceId, startAt: "2027-01-12T10:00:00+01:00" });
+if (rdv.deposit.required) {
+  const { checkoutUrl } = await cliente.bookings.payDeposit(rdv.id, { returnUrl: "https://votre-site.exemple/merci" });
+  // Envoyez-la sur checkoutUrl. L'acompte est payé quand BeautyGo le dit (payment.succeeded), jamais au seul retour.
+}
+```
+
+Le secret Technas et le jeton de la cliente restent sur votre serveur : jamais dans une page.
+
 ## Tests
 
 ```bash

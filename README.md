@@ -59,6 +59,42 @@ Each product keeps its own documentation: [payments](https://github.com/Technas-
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
 (**Developers › Reference**).
 
+## BeautyGo behind your own screens (`t.beautygo`)
+
+Your clients find a beauty professional, book, pay the deposit, cancel, leave a review and write to her
+**inside your site or app**, under your brand. The rules (prices, quotas, pauses, deposits) stay decided by
+BeautyGo's servers: the module sends the call and gives the answer back.
+
+| | Status | |
+|---|---|---|
+| `t.beautygo.site({ key })` | **live** | The page of ONE professional or ONE salon, with the public key she gives you (`bgo_pk_…`): profile, services, hours, slots, portfolio, reviews, offers, products. It is the [`@beautygo/site`](https://github.com/Technas-Organization/beautygo-js) client. |
+| `t.beautygo.siteServer({ secretKey })` | **live** | Her portfolio and profile data, with her secret key (`bgs_…`). Server only. |
+| `t.beautygo.providers`, `.categories` | preview | `search`, `get`, `hours`, `slots`, `reviews` |
+| `t.beautygo.as(token).me` | preview | `get`, `update`, `delete`: the BeautyGo account of the client signed in with `t.accounts` |
+| `t.beautygo.as(token).bookings` | preview | `create`, `list`, `get`, `cancel`, `reschedule`, `payDeposit`, `review` |
+| `t.beautygo.as(token).conversations` / `.notifications` | preview | `list`, `open`, `messages`, `send` / `list`, `markRead`, `markAllRead` |
+| `t.beautygo.webhooks.verify` | preview | Signed events (`booking.created`, `payment.succeeded`…) |
+
+**Preview**: the route is specified, not open yet; the call answers `not_found`. `STATUS` (in
+`technas/beautygo`) says, journey by journey, what is live.
+
+```js
+const t = createTechnas();
+
+// Live: one professional's page, with her key.
+const site = await t.beautygo.site({ key: process.env.BEAUTYGO_KEY }).site();
+
+// Preview: the client is signed in on your side with Technas Accounts (t.accounts.config()).
+const client = t.beautygo.as(accessToken);
+const booking = await client.bookings.create({ providerId, serviceId, startAt: "2027-01-12T10:00:00+01:00" });
+if (booking.deposit.required) {
+  const { checkoutUrl } = await client.bookings.payDeposit(booking.id, { returnUrl: "https://your-site.example/thanks" });
+  // Send her to checkoutUrl. The deposit is paid when BeautyGo says so (payment.succeeded), never on the return alone.
+}
+```
+
+The Technas secret and the client's token stay on your server: never in a page.
+
 ## Tests
 
 ```bash

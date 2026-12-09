@@ -1,0 +1,393 @@
+// `technas/beautygo`: BeautyGo behind your own screens (white label), from your server.
+//
+//   import { createBeautygo } from "technas/beautygo";
+//   const beautygo = createBeautygo();                       // reads TECHNAS_SECRET
+//
+//   // Served today: one professional's page, with the key SHE gave you (bgo_pk_…).
+//   const site = await beautygo.site({ key: process.env.BEAUTYGO_KEY }).site();
+//
+//   // PREVIEW (see STATUS): discovery, account, booking, deposit, reviews, messages, notifications.
+//   const { providers } = await beautygo.providers.search({ q: "braids", near: { lat: 48.85, lng: 2.35 } });
+//   const client = beautygo.as(userAccessToken);             // a Technas Accounts token of YOUR app
+//   const booking = await client.bookings.create({ providerId, serviceId, startAt: "2027-01-12T10:00:00+01:00" });
+//
+// Nothing here holds business rules: prices, quotas, pauses and deposits are decided by BeautyGo's
+// servers. This file only sends the call and gives the answer back.
+import { TechnasError } from "@technas/accounts";
+import { createBeautyGo } from "@beautygo/site";
+import { createBeautyGoServer } from "@beautygo/site/server";
+
+import { resolveSecret } from "./secret.js";
+
+export { TechnasError };
+
+export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
+export const SIGNATURE_HEADER = "x-technas-beautygo-signature";
+const VERSION = "0.2.0";
+const USER_TOKEN_HEADER = "X-Technas-User-Token";
+const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// A user token is a JWT: three base64url parts. Checked before any call so that a typo never leaves.
+const TOKEN_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const TOLERANCE_S = 300;
+
+/**
+ * What BeautyGo serves to a partner TODAY, journey by journey. "live": call it in production.
+ * "preview": the route is specified but not open yet: the call answers `not_found`.
+ */
+export const STATUS = Object.freeze({
+  site: "live",
+  siteServer: "live",
+  categories: "preview",
+  providers: "preview",
+  me: "preview",
+  bookings: "preview",
+  reviews: "preview",
+  conversations: "preview",
+  notifications: "preview",
+  webhooks: "preview",
+});
+
+/** The events BeautyGo will send to your server. */
+export const EVENTS = Object.freeze([
+  "booking.created", "booking.confirmed", "booking.rescheduled", "booking.cancelled", "booking.completed",
+  "payment.succeeded", "message.received", "review.published",
+]);
+
+const PARTS = ["services", "portfolio", "reviews", "products", "offers"];
+const VENUES = ["home", "salon", "provider_home"];
+const RAILS = ["card", "mobile_money"];
+
+function invalid(message) {
+  return new TechnasError("invalid_request", message);
+}
+
+function parseSecret(secret) {
+  const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
+  // Never quote the value received: it would end up in logs.
+  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+  return { mode: match[1], apiKey: match[2], webhookSecret: match[3] };
+}
+
+function id(value, name = "id") {
+  if (typeof value !== "string" || !ID_RE.test(value)) throw invalid(`${name}: invalid identifier`);
+  return value;
+}
+
+function instant(value, name) {
+  const text = value instanceof Date ? value.toISOString() : value;
+  if (typeof text !== "string" || Number.isNaN(Date.parse(text)) || !/T\d{2}:\d{2}/.test(text)) {
+    throw invalid(`${name}: a date and a time, ISO 8601 ("2027-01-12T10:00:00+01:00")`);
+  }
+  return text;
+}
+
+function httpsUrl(value, name) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalid(`${name}: an absolute URL`);
+  }
+  if (url.protocol !== "https:") throw invalid(`${name}: an https URL`);
+  return url.toString();
+}
+
+function limitOf(value, max = 50) {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value < 1 || value > max) throw invalid(`limit: between 1 and ${max}`);
+  return String(value);
+}
+
+function coordinates(near) {
+  if (near === undefined) return {};
+  const { lat, lng, radiusKm } = near ?? {};
+  if (typeof lat !== "number" || typeof lng !== "number" || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw invalid("near: { lat, lng } in degrees");
+  }
+  if (radiusKm !== undefined && !(typeof radiusKm === "number" && radiusKm > 0 && radiusKm <= 200)) {
+    throw invalid("near.radiusKm: between 0 and 200");
+  }
+  return { lat: String(lat), lng: String(lng), radius_km: radiusKm === undefined ? undefined : String(radiusKm) };
+}
+
+function page(raw, key, map) {
+  return { [key]: (raw?.[key] ?? []).map(map), nextCursor: raw?.next_cursor ?? null };
+}
+
+function provider(raw) {
+  return {
+    id: raw.id, type: raw.type ?? "pro", name: raw.name ?? null, username: raw.username ?? null,
+    photoUrl: raw.photo_url ?? null, city: raw.city ?? null, rating: raw.rating ?? null,
+    reviewCount: raw.review_count ?? 0, categories: raw.categories ?? [], priceFrom: raw.price_from ?? null,
+    currency: raw.currency ?? null, distanceKm: raw.distance_km ?? null, nextSlotAt: raw.next_slot_at ?? null,
+  };
+}
+
+function booking(raw) {
+  const d = raw.deposit ?? {};
+  return {
+    id: raw.id, status: raw.status, providerId: raw.provider_id, serviceId: raw.service_id ?? null,
+    serviceName: raw.service_name ?? null, startAt: raw.start_at, durationMinutes: raw.duration_minutes ?? null,
+    venue: raw.venue ?? null, price: raw.price ?? null, currency: raw.currency ?? null, notes: raw.notes ?? null,
+    createdAt: raw.created_at ?? null, cancellable: raw.cancellable !== false, reviewable: Boolean(raw.reviewable),
+    deposit: { required: Boolean(d.required), paid: Boolean(d.paid), amount: d.amount ?? null,
+      dueAt: d.due_at ?? null, checkoutUrl: d.checkout_url ?? null },
+  };
+}
+
+function review(raw) {
+  return { id: raw.id, bookingId: raw.booking_id ?? null, rating: raw.rating, comment: raw.comment ?? null,
+    author: raw.author ?? null, createdAt: raw.created_at ?? null, response: raw.response ?? null };
+}
+
+function message(raw) {
+  return { id: raw.id, conversationId: raw.conversation_id, from: raw.from, text: raw.text ?? null,
+    media: raw.media ?? [], sentAt: raw.sent_at };
+}
+
+function conversation(raw) {
+  return { id: raw.id, providerId: raw.provider_id, providerName: raw.provider_name ?? null,
+    unread: raw.unread ?? 0, lastMessage: raw.last_message ? message(raw.last_message) : null };
+}
+
+function notification(raw) {
+  return { id: raw.id, type: raw.type, title: raw.title ?? null, body: raw.body ?? null, read: Boolean(raw.read),
+    bookingId: raw.booking_id ?? null, conversationId: raw.conversation_id ?? null, createdAt: raw.created_at ?? null };
+}
+
+function profile(raw) {
+  return { id: raw.id, name: raw.name ?? null, email: raw.email ?? null, phone: raw.phone ?? null,
+    locale: raw.locale ?? null, created: Boolean(raw.created) };
+}
+
+async function hmacHex(secret, text) {
+  const encoder = new TextEncoder();
+  const key = await globalThis.crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, encoder.encode(text)));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Compares every character, whatever the first difference. */
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, now?: () => number }} [options] */
+export function createBeautygo(options = {}) {
+  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  let parsed;
+  // The secret is read at the first call: importing without environment variables breaks nothing.
+  const secret = () => (parsed ??= parseSecret(options.secret));
+
+  async function call(method, path, { body, query, userToken, idempotencyKey } = {}) {
+    const { apiKey } = secret();
+    const doFetch = options.fetch ?? fetch;
+    const url = new URL(`${baseUrl}/v1/beautygo${path}`);
+    for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, v);
+    const headers = { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION} beautygo` };
+    if (userToken) headers[USER_TOKEN_HEADER] = userToken;
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let response;
+    try {
+      response = await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch {
+      throw new TechnasError("unavailable", "Technas could not be reached");
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
+        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+    }
+    return data;
+  }
+
+  /** Everything one signed-in client does. `userToken`: her Technas Accounts access token for YOUR app. */
+  function as(userToken) {
+    if (typeof userToken !== "string" || !TOKEN_RE.test(userToken)) {
+      throw invalid("as(userToken): the access token your app received from Technas Accounts");
+    }
+    const mine = (method, path, extra = {}) => call(method, path, { ...extra, userToken });
+    return {
+      me: {
+        /** Her BeautyGo client account: found, or created from her VERIFIED e-mail or phone. */
+        async get() {
+          return profile(await mine("GET", "/me"));
+        },
+        async update({ name, locale } = {}) {
+          const body = {};
+          if (name !== undefined) body.name = String(name);
+          if (locale !== undefined) body.locale = String(locale);
+          if (Object.keys(body).length === 0) throw invalid("update: give name or locale");
+          return profile(await mine("PATCH", "/me", { body }));
+        },
+        /** Asks for the deletion of her BeautyGo account. Not undone by this SDK. */
+        async delete({ reason } = {}) {
+          await mine("DELETE", "/me", { body: reason ? { reason: String(reason) } : {} });
+          return true;
+        },
+      },
+
+      bookings: {
+        /**
+         * Books `serviceId` with `providerId` at `startAt`. The server decides everything: a paused
+         * professional, a full month, a taken slot come back as a `TechnasError` with a stable `code`.
+         * When `booking.deposit.required`, send her to `payDeposit`.
+         */
+        async create({ providerId, serviceId, startAt, venue, addressId, notes, promoCode, idempotencyKey } = {}) {
+          if (venue !== undefined && !VENUES.includes(venue)) throw invalid(`venue: one of ${VENUES.join(", ")}`);
+          if (notes !== undefined && String(notes).length > 1000) throw invalid("notes: 1000 characters at most");
+          const body = { provider_id: id(providerId, "providerId"), service_id: id(serviceId, "serviceId"), start_at: instant(startAt, "startAt") };
+          if (venue !== undefined) body.venue = venue;
+          if (addressId !== undefined) body.address_id = id(addressId, "addressId");
+          if (notes !== undefined) body.notes = String(notes);
+          if (promoCode !== undefined) body.promo_code = String(promoCode);
+          // One key per attempt: sending the same call again never books twice.
+          const key = idempotencyKey === undefined ? globalThis.crypto.randomUUID() : id(idempotencyKey, "idempotencyKey");
+          return booking(await mine("POST", "/bookings", { body, idempotencyKey: key }));
+        },
+        async list({ status, limit, cursor } = {}) {
+          if (status !== undefined && !["upcoming", "past", "cancelled"].includes(status)) throw invalid("status: upcoming, past or cancelled");
+          return page(await mine("GET", "/bookings", { query: { status, limit: limitOf(limit), cursor } }), "bookings", booking);
+        },
+        async get(bookingId) {
+          return booking(await mine("GET", `/bookings/${id(bookingId, "bookingId")}`));
+        },
+        async cancel(bookingId, { reason } = {}) {
+          return booking(await mine("POST", `/bookings/${id(bookingId, "bookingId")}/cancel`, { body: reason ? { reason: String(reason) } : {} }));
+        },
+        async reschedule(bookingId, { startAt } = {}) {
+          return booking(await mine("POST", `/bookings/${id(bookingId, "bookingId")}/reschedule`, { body: { start_at: instant(startAt, "startAt") } }));
+        },
+        /**
+         * The page where she pays the deposit (card or mobile money), then comes back to YOUR site.
+         * The deposit is paid once BeautyGo says so (`payment.succeeded`, or `get`): never on the return alone.
+         */
+        async payDeposit(bookingId, { returnUrl, cancelUrl, rail } = {}) {
+          if (rail !== undefined && !RAILS.includes(rail)) throw invalid(`rail: one of ${RAILS.join(", ")}`);
+          const body = { return_url: httpsUrl(returnUrl, "returnUrl") };
+          if (cancelUrl !== undefined) body.cancel_url = httpsUrl(cancelUrl, "cancelUrl");
+          if (rail !== undefined) body.rail = rail;
+          const d = await mine("POST", `/bookings/${id(bookingId, "bookingId")}/deposit`, { body });
+          return { checkoutUrl: d.checkout_url, amount: d.amount ?? null, currency: d.currency ?? null, dueAt: d.due_at ?? null };
+        },
+        /** Her review, once the appointment is completed. One review per booking. */
+        async review(bookingId, { rating, comment } = {}) {
+          if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw invalid("rating: an integer from 1 to 5");
+          if (comment !== undefined && String(comment).length > 2000) throw invalid("comment: 2000 characters at most");
+          const body = { rating };
+          if (comment !== undefined) body.comment = String(comment);
+          return review(await mine("POST", `/bookings/${id(bookingId, "bookingId")}/review`, { body }));
+        },
+      },
+
+      conversations: {
+        async list({ limit, cursor } = {}) {
+          return page(await mine("GET", "/conversations", { query: { limit: limitOf(limit), cursor } }), "conversations", conversation);
+        },
+        /** Her conversation with this professional: found, or opened. */
+        async open(providerId) {
+          return conversation(await mine("POST", "/conversations", { body: { provider_id: id(providerId, "providerId") } }));
+        },
+        async messages(conversationId, { limit, cursor } = {}) {
+          return page(await mine("GET", `/conversations/${id(conversationId, "conversationId")}/messages`,
+            { query: { limit: limitOf(limit, 100), cursor } }), "messages", message);
+        },
+        async send(conversationId, { text } = {}) {
+          if (typeof text !== "string" || text.trim() === "" || text.length > 4000) throw invalid("text: 1 to 4000 characters");
+          return message(await mine("POST", `/conversations/${id(conversationId, "conversationId")}/messages`, { body: { text } }));
+        },
+      },
+
+      notifications: {
+        async list({ unreadOnly, limit, cursor } = {}) {
+          const raw = await mine("GET", "/notifications", { query: { unread_only: unreadOnly ? "true" : undefined, limit: limitOf(limit), cursor } });
+          return { ...page(raw, "notifications", notification), unread: raw?.unread ?? 0 };
+        },
+        async markRead(notificationId) {
+          await mine("POST", `/notifications/${id(notificationId, "notificationId")}/read`);
+          return true;
+        },
+        async markAllRead() {
+          await mine("POST", "/notifications/read-all");
+          return true;
+        },
+      },
+    };
+  }
+
+  return {
+    /** True with a tps_test_ secret: demonstration professionals only, nothing real is booked. */
+    get testMode() {
+      return secret().mode === "test";
+    },
+
+    /** LIVE. One professional's (or salon's) page, with the public key she gave you (`bgo_pk_…`). The whole `@beautygo/site` client. */
+    site: (siteOptions) => createBeautyGo({ fetch: options.fetch, ...siteOptions }),
+    /** LIVE. Her portfolio and profile data, with her secret key (`bgs_…`). Server only. */
+    siteServer: (serverOptions) => createBeautyGoServer({ fetch: options.fetch, ...serverOptions }),
+
+    categories: {
+      async list({ locale } = {}) {
+        return (await call("GET", "/categories", { query: { locale } }))?.categories ?? [];
+      },
+    },
+
+    providers: {
+      /** Professionals and salons your app may show. `near` sorts by distance. */
+      async search({ q, category, near, limit, cursor, locale } = {}) {
+        if (q !== undefined && (typeof q !== "string" || q.length > 120)) throw invalid("q: 120 characters at most");
+        return page(await call("GET", "/providers", { query: { q, category, ...coordinates(near), limit: limitOf(limit), cursor, locale } }), "providers", provider);
+      },
+      /** One page, in the shape `@beautygo/site` gives: `{ provider, services, portfolio, reviews, products, offers, booking }`. */
+      async get(providerId, { only, locale } = {}) {
+        if (only !== undefined && !(Array.isArray(only) && only.every((p) => PARTS.includes(p)))) throw invalid(`only: among ${PARTS.join(", ")}`);
+        return call("GET", `/providers/${id(providerId, "providerId")}`, { query: { only: only?.join(","), locale } });
+      },
+      async hours(providerId) {
+        return call("GET", `/providers/${id(providerId, "providerId")}/hours`);
+      },
+      /** Free slots from `date` (the venue's day, `YYYY-MM-DD`) over `days` days (1 to 31). A salon needs `serviceId`. */
+      async slots(providerId, { date, days, serviceId } = {}) {
+        if (typeof date !== "string" || !DAY_RE.test(date)) throw invalid("date: YYYY-MM-DD");
+        if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 31)) throw invalid("days: between 1 and 31");
+        return call("GET", `/providers/${id(providerId, "providerId")}/slots`,
+          { query: { date, days: days === undefined ? undefined : String(days), service_id: serviceId === undefined ? undefined : id(serviceId, "serviceId") } });
+      },
+      async reviews(providerId, { limit, cursor } = {}) {
+        return page(await call("GET", `/providers/${id(providerId, "providerId")}/reviews`, { query: { limit: limitOf(limit), cursor } }), "reviews", review);
+      },
+    },
+
+    as,
+
+    webhooks: {
+      /**
+       * Checks the signature on the RAW body and gives the event back: `{ id, type, createdAt, data }`.
+       * Throws `TechnasError` (`invalid_signature`) otherwise. Never trust a body you did not verify.
+       */
+      async verify(rawBody, signatureHeader) {
+        const refused = (message) => new TechnasError("invalid_signature", message);
+        if (typeof rawBody !== "string") throw refused("Pass the raw body, as text: a parsed body cannot be verified");
+        const match = /^t=(\d+),s=([0-9a-f]+)$/i.exec(signatureHeader ?? "");
+        if (!match) throw refused("Signature missing or malformed");
+        const now = (options.now ?? Date.now)() / 1000;
+        if (Math.abs(now - Number(match[1])) > TOLERANCE_S) throw refused("Signature too old");
+        const expected = await hmacHex(secret().webhookSecret, `${match[1]}.${rawBody}`);
+        if (!sameText(expected, match[2].toLowerCase())) throw refused("Signature does not match");
+        let event;
+        try {
+          event = JSON.parse(rawBody);
+        } catch {
+          throw refused("Body is not JSON");
+        }
+        return { id: event.id, type: event.type, createdAt: event.created_at ?? null, data: event.data ?? {} };
+      },
+    },
+  };
+}
