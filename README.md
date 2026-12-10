@@ -114,6 +114,27 @@ const clients = await pro.api.get("/bookings/stylist/me/clients");
 Bodies and answers of `api` and `provider` are BeautyGo's own. Money (payouts, plan, gift cards) is read-only
 for now. Every call goes through Technas with your key and her token: nothing reaches BeautyGo directly.
 
+### Times and refusals
+
+- **Every time carries its offset.** `startAt` is sent as `"2027-01-12T10:00:00+01:00"`, `"…Z"` or a `Date`;
+  a time without an offset (`"2027-01-12T10:00"`) is refused before it leaves, because it does not say which
+  instant (10:00 in Paris or in Lomé). A booking comes back with `startAt` (and `proposedStartAt`, a new time
+  waiting for an answer) written at the **venue's** local time with its offset, and `timezone`, the venue's IANA
+  zone (`"Europe/Paris"`). Show the venue's time to the client ("10:00, Paris time"): converting it to her phone's
+  zone makes someone travelling arrive at the wrong hour.
+- **A refusal has a stable `code`**, and sometimes `reason` / `reasons` (keywords, on the thrown `TechnasError`) saying why. Show your own
+  sentence for the code; `message` is a fallback.
+
+| `code` | When |
+|---|---|
+| `slot_unavailable` | The time is not open with this provider. `reason`: `break`, `outside_hours`, `closed_day`, `day_off`, `time_off`, `public_holiday`, `salon_closed`, `unavailable` |
+| `too_many_open_bookings` | She already has a request waiting for this provider for this service, maybe made in another app or in the BeautyGo app: wait for the answer or cancel that request where it was made |
+| `provider_not_found` | No such provider for this key (a test key books only demonstration providers) |
+| `service_not_found` | No such service for this provider |
+| `deposit_not_supported`, `salon_not_supported` | Not bookable through this API yet |
+| `idempotency_key_reused` | The same `idempotencyKey` was already used for a different booking |
+| `booking_not_found` | No such booking for this client in your app (other apps' bookings are never visible) |
+
 The Technas secret and the person's token stay on your server: never in a page.
 
 ## Tests

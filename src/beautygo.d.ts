@@ -4,6 +4,12 @@ import type { createBeautyGoServer } from "@beautygo/site/server";
 
 export { TechnasError };
 
+/**
+ * A refused BeautyGo call throws a `TechnasError` with a stable `code`. Some refusals also say why, as keywords:
+ * `reason` (the first) and `reasons` (all of them), e.g. `slot_unavailable` with reason `"pause"`.
+ */
+export interface BeautyGoRefusal { code: string; message: string; status: number; reason?: string; reasons?: string[] }
+
 export declare const DEFAULT_BASE_URL: string;
 export declare const SIGNATURE_HEADER: "x-technas-beautygo-signature";
 
@@ -32,7 +38,13 @@ export interface ProviderSummary {
 
 export interface Booking {
   id: string; status: string; providerId: string; serviceId: string | null; serviceName: string | null;
-  startAt: string; durationMinutes: number | null; venue: Venue | null; price: number | null;
+  /** The instant WITH its offset, written at the venue's local time: "2027-01-12T10:00:00+01:00". */
+  startAt: string;
+  /** A new time asked on a confirmed booking, waiting for the other side's answer (same format). */
+  proposedStartAt: string | null;
+  /** The venue's IANA time zone ("Europe/Paris"): show "10:00, Paris time" with it. */
+  timezone: string | null;
+  durationMinutes: number | null; venue: Venue | null; price: number | null;
   currency: string | null; notes: string | null; createdAt: string | null; cancellable: boolean; reviewable: boolean;
   deposit: { required: boolean; paid: boolean; amount: number | null; dueAt: string | null; checkoutUrl: string | null };
 }
@@ -137,6 +149,7 @@ export interface BeautygoClientSession {
   };
   bookings: {
     create(input: {
+      /** A date, a time and an offset ("2027-01-12T10:00:00+01:00", "…Z"), or a Date. Without an offset: refused. */
       providerId: string; serviceId: string; startAt: string | Date; venue?: Venue; addressId?: string;
       notes?: string; promoCode?: string; idempotencyKey?: string;
     }): Promise<Booking>;

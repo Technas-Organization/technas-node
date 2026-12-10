@@ -98,6 +98,27 @@ if (rdv.deposit.required) {
 }
 ```
 
+### Heures et refus
+
+- **Toute heure porte son décalage.** `startAt` s'envoie sous la forme `"2027-01-12T10:00:00+01:00"`, `"…Z"` ou une
+  `Date` ; une heure sans décalage (`"2027-01-12T10:00"`) est refusée avant de partir : elle ne dit pas quel instant
+  (10 h à Paris ou à Lomé). Une réservation revient avec `startAt` (et `proposedStartAt`, une nouvelle heure en
+  attente de réponse) écrite à l'heure **du lieu**, avec son décalage, et `timezone`, le fuseau IANA du lieu
+  (`"Europe/Paris"`). Montrez à la cliente l'heure du lieu (« 10 h, heure de Paris ») : la convertir dans le fuseau
+  de son téléphone ferait arriver à la mauvaise heure quelqu'un qui voyage.
+- **Un refus a un `code` stable**, et parfois `reason` / `reasons` (des mots-clés, sur la `TechnasError` levée) qui
+  disent pourquoi. Affichez votre propre phrase pour le code ; `message` est un repli.
+
+| `code` | Quand |
+|---|---|
+| `slot_unavailable` | L'heure n'est pas ouverte chez cette prestataire. `reason` : `break`, `outside_hours`, `closed_day`, `day_off`, `time_off`, `public_holiday`, `salon_closed`, `unavailable` |
+| `too_many_open_bookings` | Elle a déjà une demande qui attend la réponse de cette prestataire pour cette prestation, peut-être faite dans une autre application ou dans l'app BeautyGo : attendre la réponse, ou annuler cette demande là où elle a été faite |
+| `provider_not_found` | Pas de telle prestataire pour cette clé (une clé de test ne réserve que des prestataires de démonstration) |
+| `service_not_found` | Pas de telle prestation chez cette prestataire |
+| `deposit_not_supported`, `salon_not_supported` | Pas encore réservable par cette API |
+| `idempotency_key_reused` | La même `idempotencyKey` a déjà servi pour une autre réservation |
+| `booking_not_found` | Pas de telle réservation pour cette cliente dans votre application (celles des autres applications ne sont jamais visibles) |
+
 Le secret Technas et le jeton de la cliente restent sur votre serveur : jamais dans une page.
 
 Un prestataire ou un salon gère tout son compte depuis votre produit, jamais depuis un écran BeautyGo :

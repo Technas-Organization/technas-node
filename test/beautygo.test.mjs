@@ -9,7 +9,8 @@ import { createTechnas } from "../src/index.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
 const USER = "aaa.bbb.ccc";
-const BOOKING = { id: "bk_1", status: "pending", provider_id: "pro_1", service_id: "svc_1", start_at: "2027-01-12T09:00:00Z",
+const BOOKING = { id: "bk_1", status: "pending", provider_id: "pro_1", service_id: "svc_1", start_at: "2027-01-12T10:00:00+01:00",
+  proposed_start_at: null, timezone: "Europe/Paris",
   deposit: { required: true, paid: false, amount: 10, due_at: "2027-01-10T09:00:00Z" } };
 
 /** A fake Technas: records each call and answers from `routes` ("METHOD /path" → body, or [status, body]). */
@@ -429,4 +430,38 @@ test("provider: every alias is one catalogue route, with the identifier in its p
   await refused(() => provider.clients.get(""));
   await refused(() => provider.hours.removeDateOverride("demain"));
   await refused(() => provider.agenda.get("../admin"));
+});
+
+test("booking: a time without an offset never leaves", async () => {
+  const { beautygo, seen } = client({ "POST /v1/beautygo/bookings": BOOKING, "POST /v1/beautygo/bookings/bk_1/reschedule": BOOKING });
+  const b = beautygo.as(USER).bookings;
+  for (const startAt of ["2027-01-12T10:00", "2027-01-12T10:00:00", "2027-01-12T10:00:00.000", "2027-01-12T10:00+0100",
+                         "2027-01-12 10:00:00+01:00", "2027-01-12T10:00:00+01"]) {
+    await refused(() => b.create({ providerId: "pro_1", serviceId: "svc_1", startAt }));
+    await refused(() => b.reschedule("bk_1", { startAt }));
+  }
+  assert.equal(seen.length, 0);
+  for (const startAt of ["2027-01-12T10:00+01:00", "2027-01-12T09:00:00Z", "2027-01-12T09:00:00.000Z", "2027-01-12T04:00:00-05:00"]) {
+    await b.create({ providerId: "pro_1", serviceId: "svc_1", startAt });
+    assert.equal(seen.at(-1).body.start_at, startAt);
+  }
+});
+
+test("booking: the answer carries the offset, the venue's time zone and the proposed time", async () => {
+  const { beautygo } = client({ "GET /v1/beautygo/bookings/bk_1": { ...BOOKING, proposed_start_at: "2027-01-13T11:00:00+01:00" } });
+  const got = await beautygo.as(USER).bookings.get("bk_1");
+  assert.equal(got.startAt, "2027-01-12T10:00:00+01:00");
+  assert.equal(got.proposedStartAt, "2027-01-13T11:00:00+01:00");
+  assert.equal(got.timezone, "Europe/Paris");
+  assert.equal(new Date(got.startAt).toISOString(), "2027-01-12T09:00:00.000Z");
+});
+
+test("booking: a refusal says why, as a keyword", async () => {
+  const { beautygo } = client({ "POST /v1/beautygo/bookings": [409, {
+    code: "slot_unavailable", message: "C'est la pause de ta prestataire beauté.", reason: "break", reasons: ["break", "outside_hours"] }] });
+  await assert.rejects(() => beautygo.as(USER).bookings.create({ providerId: "pro_1", serviceId: "svc_1", startAt: "2027-01-12T13:00:00+01:00" }),
+    (error) => error.code === "slot_unavailable" && error.reason === "break" && error.reasons.join() === "break,outside_hours");
+  const autre = client({ "POST /v1/beautygo/bookings": [429, { code: "too_many_open_bookings", message: "…" }] }).beautygo;
+  await assert.rejects(() => autre.as(USER).bookings.create({ providerId: "pro_1", serviceId: "svc_1", startAt: "2027-01-12T10:00:00Z" }),
+    (error) => error.code === "too_many_open_bookings" && error.reason === undefined);
 });

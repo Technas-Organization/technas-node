@@ -80,10 +80,13 @@ function id(value, name = "id") {
   return value;
 }
 
+/** A date, a time AND an offset: "10:00" alone does not say which instant (10:00 in Paris or in Lomé). */
+const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
+
 function instant(value, name) {
   const text = value instanceof Date ? value.toISOString() : value;
-  if (typeof text !== "string" || Number.isNaN(Date.parse(text)) || !/T\d{2}:\d{2}/.test(text)) {
-    throw invalid(`${name}: a date and a time, ISO 8601 ("2027-01-12T10:00:00+01:00")`);
+  if (typeof text !== "string" || !INSTANT_RE.test(text) || Number.isNaN(Date.parse(text))) {
+    throw invalid(`${name}: a date, a time and an offset, ISO 8601 ("2027-01-12T10:00:00+01:00", "2027-01-12T09:00:00Z") or a Date`);
   }
   return text;
 }
@@ -134,7 +137,8 @@ function booking(raw) {
   const d = raw.deposit ?? {};
   return {
     id: raw.id, status: raw.status, providerId: raw.provider_id, serviceId: raw.service_id ?? null,
-    serviceName: raw.service_name ?? null, startAt: raw.start_at, durationMinutes: raw.duration_minutes ?? null,
+    serviceName: raw.service_name ?? null, startAt: raw.start_at, proposedStartAt: raw.proposed_start_at ?? null,
+    timezone: raw.timezone ?? null, durationMinutes: raw.duration_minutes ?? null,
     venue: raw.venue ?? null, price: raw.price ?? null, currency: raw.currency ?? null, notes: raw.notes ?? null,
     createdAt: raw.created_at ?? null, cancellable: raw.cancellable !== false, reviewable: Boolean(raw.reviewable),
     deposit: { required: Boolean(d.required), paid: Boolean(d.paid), amount: d.amount ?? null,
@@ -250,8 +254,12 @@ export function createBeautygo(options = {}) {
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
+      const error = new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
         data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+      // Why, as a keyword, when BeautyGo says it ("pause", "closed_day"…): show your own sentence for it.
+      if (typeof data?.reason === "string") error.reason = data.reason;
+      if (Array.isArray(data?.reasons)) error.reasons = data.reasons;
+      throw error;
     }
     return data;
   }
