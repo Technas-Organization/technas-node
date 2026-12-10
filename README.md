@@ -70,7 +70,10 @@ BeautyGo's servers: the module sends the call and gives the answer back.
 | `t.beautygo.site({ key })` | **live** | The page of ONE professional or ONE salon, with the public key she gives you (`bgo_pk_…`): profile, services, hours, slots, portfolio, reviews, offers, products. It is the [`@beautygo/site`](https://github.com/Technas-Organization/beautygo-js) client. |
 | `t.beautygo.siteServer({ secretKey })` | **live** | Her portfolio and profile data, with her secret key (`bgs_…`). Server only. |
 | `t.beautygo.providers`, `.categories` | preview | `search`, `get`, `hours`, `slots`, `reviews` |
-| `t.beautygo.as(token).me` | preview | `get`, `update`, `delete`: the BeautyGo account of the client signed in with `t.accounts` |
+| `t.beautygo.as(token).me` | preview | `get`, `update`, `unlink`: the BeautyGo account of the person signed in with `t.accounts`. `role` says client or provider, `scope` says how much your app may do |
+| `t.beautygo.as(token).link` | preview | `request`, `confirm(code)`: consent to manage an account that existed before your app. BeautyGo e-mails a one-time code; the person types it in your interface |
+| `t.beautygo.as(token).api` | preview | The whole account, by the routes the BeautyGo apps call: `get`, `post`, `put`, `patch`, `delete`, `request`. A closed catalogue (`BEAUTYGO_ROUTES`, `routeFor`): a call outside it never leaves |
+| `t.beautygo.as(token).provider` | preview | Running a professional's or a salon's account: `profile`, `services`, `hours`, `timeBlocks`, `vacations`, `agenda`, `clients`, `stats`, `products`, `offers`, `portfolio`, `site`, `subscription` |
 | `t.beautygo.as(token).bookings` | preview | `create`, `list`, `get`, `cancel`, `reschedule`, `payDeposit`, `review` |
 | `t.beautygo.as(token).conversations` / `.notifications` | preview | `list`, `open`, `messages`, `send` / `list`, `markRead`, `markAllRead` |
 | `t.beautygo.webhooks.verify` | preview | Signed events (`booking.created`, `payment.succeeded`…) |
@@ -93,7 +96,25 @@ if (booking.deposit.required) {
 }
 ```
 
-The Technas secret and the client's token stay on your server: never in a page.
+A professional or a salon runs the whole account from your product, never from a BeautyGo screen:
+
+```js
+const pro = t.beautygo.as(accessToken);
+const me = await pro.me.get();
+if (me.scope !== "account") {
+  await pro.link.request();          // BeautyGo e-mails her a code
+  await pro.link.confirm(codeTyped); // she types it in your interface
+}
+const week = await pro.provider.agenda.list({ from: "2027-01-11", to: "2027-01-17" });
+await pro.provider.services.create({ name: "Braids", price: 60, duration_minutes: 180 });
+// Anything else the BeautyGo apps do, by its route:
+const clients = await pro.api.get("/bookings/stylist/me/clients");
+```
+
+Bodies and answers of `api` and `provider` are BeautyGo's own. Money (payouts, plan, gift cards) is read-only
+for now. Every call goes through Technas with your key and her token: nothing reaches BeautyGo directly.
+
+The Technas secret and the person's token stay on your server: never in a page.
 
 ## Tests
 

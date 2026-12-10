@@ -9,7 +9,7 @@ export declare const SIGNATURE_HEADER: "x-technas-beautygo-signature";
 
 export type Journey =
   | "site" | "siteServer" | "categories" | "providers" | "me" | "bookings"
-  | "reviews" | "conversations" | "notifications" | "webhooks";
+  | "reviews" | "conversations" | "notifications" | "link" | "api" | "provider" | "webhooks";
 /** "live": served in production. "preview": specified, not open yet (the call answers `not_found`). */
 export declare const STATUS: Readonly<Record<Journey, "live" | "preview">>;
 
@@ -48,15 +48,92 @@ export interface Notification {
   id: string; type: string; title: string | null; body: string | null; read: boolean;
   bookingId: string | null; conversationId: string | null; createdAt: string | null;
 }
-export interface ClientProfile { id: string; name: string | null; email: string | null; phone: string | null; locale: string | null; created: boolean }
+export interface ClientProfile {
+  id: string; name: string | null; email: string | null; phone: string | null; locale: string | null; created: boolean;
+  /** "provider": a professional's or a salon's account. */
+  role: "client" | "provider";
+  /** "app": only what your app created. "account": the whole account (created by your app, or consented by code). */
+  scope: "app" | "account";
+}
+
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+/** Every route a linked account may call: `[path, "GET POST …"]`. `{x}`: one segment, `{x+}`: several. */
+export declare const BEAUTYGO_ROUTES: readonly (readonly [string, string])[];
+/** The catalogue route a call would use, or `null`. */
+export declare function routeFor(method: string, path: string): string | null;
+
+type Json = Record<string, unknown> | unknown[];
+type Query = Record<string, string | undefined>;
+
+/** The account's own BeautyGo API: the routes the BeautyGo apps call, bodies and answers as they are. */
+export interface BeautygoApi {
+  request<T = unknown>(method: HttpMethod, path: string, input?: { query?: Query; body?: Json }): Promise<T>;
+  get<T = unknown>(path: string, query?: Query): Promise<T>;
+  post<T = unknown>(path: string, body?: Json, query?: Query): Promise<T>;
+  put<T = unknown>(path: string, body?: Json, query?: Query): Promise<T>;
+  patch<T = unknown>(path: string, body?: Json, query?: Query): Promise<T>;
+  delete<T = unknown>(path: string, query?: Query): Promise<T>;
+}
+
+/** Running a professional's or a salon's account. Each call is one catalogue route. */
+export interface BeautygoProvider {
+  profile: { update(input: Json): Promise<unknown> };
+  services: {
+    list(query?: Query): Promise<unknown>; create(input: Json): Promise<unknown>; get(serviceId: string): Promise<unknown>;
+    update(serviceId: string, input: Json): Promise<unknown>; remove(serviceId: string): Promise<unknown>;
+    toggleActive(serviceId: string): Promise<unknown>;
+  };
+  hours: {
+    get(providerId: string): Promise<unknown>; set(input: Json): Promise<unknown>;
+    setDateOverrides(input: Json): Promise<unknown>; removeDateOverride(date: string): Promise<unknown>;
+  };
+  timeBlocks: { list(query?: Query): Promise<unknown>; create(input: Json): Promise<unknown>; remove(blockId: string): Promise<unknown> };
+  vacations: { list(query?: Query): Promise<unknown>; create(input: Json): Promise<unknown>; remove(vacationId: string): Promise<unknown> };
+  agenda: {
+    list(query?: Query): Promise<unknown>; search(query?: Query): Promise<unknown>; get(bookingId: string): Promise<unknown>;
+    update(bookingId: string, input: Json): Promise<unknown>; counterPropose(bookingId: string, input: Json): Promise<unknown>;
+    acceptProposal(bookingId: string, input?: Json): Promise<unknown>; noShow(bookingId: string, input?: Json): Promise<unknown>;
+    addGuestBooking(input: Json): Promise<unknown>;
+  };
+  clients: {
+    list(query?: Query): Promise<unknown>; get(clientId: string): Promise<unknown>;
+    bookings(clientId: string, query?: Query): Promise<unknown>; notes(clientId: string): Promise<unknown>;
+    addNote(clientId: string, input: Json): Promise<unknown>;
+  };
+  stats: { get(query?: Query): Promise<unknown>; performance(query?: Query): Promise<unknown> };
+  products: {
+    list(query?: Query): Promise<unknown>; create(input: Json): Promise<unknown>;
+    update(productId: string, input: Json): Promise<unknown>; remove(productId: string): Promise<unknown>;
+  };
+  offers: { mine(query?: Query): Promise<unknown>; create(input: Json): Promise<unknown>; update(offerId: string, input: Json): Promise<unknown> };
+  portfolio: {
+    uploadUrl(input: Json): Promise<unknown>; confirm(input: Json): Promise<unknown>;
+    update(imageId: string, input: Json): Promise<unknown>; remove(imageId: string): Promise<unknown>;
+  };
+  site: {
+    get(): Promise<unknown>;
+    linked: { get(): Promise<unknown>; set(input: Json): Promise<unknown>; remove(): Promise<unknown> };
+  };
+  /** Read only: changing the plan is not open to partners yet. */
+  subscription: { get(): Promise<unknown> };
+}
 export interface BeautygoEvent { id: string; type: BeautygoEventType; createdAt: string | null; data: Record<string, unknown> }
 
-/** Everything one signed-in client does. */
+/** Everything one signed-in person does: a client, a professional or a salon. */
 export interface BeautygoClientSession {
+  /** The whole account. Needs `scope: "account"`; a test secret reads only. */
+  api: BeautygoApi;
+  /** Consent by a one-time code e-mailed by BeautyGo, for an account that existed before your app. */
+  link: {
+    request(): Promise<{ sent: boolean; channel: string }>;
+    confirm(code: string): Promise<ClientProfile>;
+  };
+  provider: BeautygoProvider;
   me: {
     get(): Promise<ClientProfile>;
     update(input: { name?: string; locale?: string }): Promise<ClientProfile>;
-    delete(input?: { reason?: string }): Promise<true>;
+    /** Removes the link between your app and the account. The account itself stays. */
+    unlink(): Promise<true>;
   };
   bookings: {
     create(input: {

@@ -72,7 +72,10 @@ restent décidées par les serveurs de BeautyGo : le module envoie l'appel et re
 | `t.beautygo.site({ key })` | **en service** | La page d'UNE prestataire ou d'UN salon, avec la clé publique qu'elle vous donne (`bgo_pk_…`) : fiche, prestations, horaires, créneaux, portfolio, avis, offres, articles. C'est le client [`@beautygo/site`](https://github.com/Technas-Organization/beautygo-js). |
 | `t.beautygo.siteServer({ secretKey })` | **en service** | Son portfolio et ses données de profil, avec sa clé secrète (`bgs_…`). Serveur seulement. |
 | `t.beautygo.providers`, `.categories` | aperçu | `search`, `get`, `hours`, `slots`, `reviews` |
-| `t.beautygo.as(jeton).me` | aperçu | `get`, `update`, `delete` : le compte BeautyGo de la cliente connectée avec `t.accounts` |
+| `t.beautygo.as(jeton).me` | aperçu | `get`, `update`, `unlink` : le compte BeautyGo de la personne connectée avec `t.accounts`. `role` dit cliente ou prestataire, `scope` dit ce que votre application peut faire |
+| `t.beautygo.as(jeton).link` | aperçu | `request`, `confirm(code)` : l'accord pour gérer un compte qui existait avant votre application. BeautyGo envoie un code à usage unique par e-mail ; la personne le saisit dans votre interface |
+| `t.beautygo.as(jeton).api` | aperçu | Tout le compte, par les routes que les apps BeautyGo appellent : `get`, `post`, `put`, `patch`, `delete`, `request`. Un catalogue fermé (`BEAUTYGO_ROUTES`, `routeFor`) : un appel hors catalogue ne part jamais |
+| `t.beautygo.as(jeton).provider` | aperçu | Gérer le compte d'un prestataire ou d'un salon : `profile`, `services`, `hours`, `timeBlocks`, `vacations`, `agenda`, `clients`, `stats`, `products`, `offers`, `portfolio`, `site`, `subscription` |
 | `t.beautygo.as(jeton).bookings` | aperçu | `create`, `list`, `get`, `cancel`, `reschedule`, `payDeposit`, `review` |
 | `t.beautygo.as(jeton).conversations` / `.notifications` | aperçu | `list`, `open`, `messages`, `send` / `list`, `markRead`, `markAllRead` |
 | `t.beautygo.webhooks.verify` | aperçu | Les événements signés (`booking.created`, `payment.succeeded`…) |
@@ -96,6 +99,25 @@ if (rdv.deposit.required) {
 ```
 
 Le secret Technas et le jeton de la cliente restent sur votre serveur : jamais dans une page.
+
+Un prestataire ou un salon gère tout son compte depuis votre produit, jamais depuis un écran BeautyGo :
+
+```js
+const pro = t.beautygo.as(jetonDAcces);
+const moi = await pro.me.get();
+if (moi.scope !== "account") {
+  await pro.link.request();           // BeautyGo lui envoie un code par e-mail
+  await pro.link.confirm(codeSaisi);  // elle le saisit dans votre interface
+}
+const semaine = await pro.provider.agenda.list({ from: "2027-01-11", to: "2027-01-17" });
+await pro.provider.services.create({ name: "Tresses", price: 60, duration_minutes: 180 });
+// Tout le reste de ce que font les apps BeautyGo, par sa route :
+const clientes = await pro.api.get("/bookings/stylist/me/clients");
+```
+
+Les corps et les réponses de `api` et de `provider` sont ceux de BeautyGo. L'argent (versements, formule,
+cartes cadeaux) est en lecture seule pour l'instant. Chaque appel passe par Technas avec votre clé et son
+jeton : rien n'atteint BeautyGo en direct.
 
 ## Tests
 

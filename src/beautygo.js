@@ -19,11 +19,13 @@ import { createBeautyGoServer } from "@beautygo/site/server";
 
 import { resolveSecret } from "./secret.js";
 
-export { TechnasError };
+import { BEAUTYGO_ROUTES } from "./beautygo-routes.js";
+
+export { TechnasError, BEAUTYGO_ROUTES };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const SIGNATURE_HEADER = "x-technas-beautygo-signature";
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const USER_TOKEN_HEADER = "X-Technas-User-Token";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -46,6 +48,9 @@ export const STATUS = Object.freeze({
   reviews: "preview",
   conversations: "preview",
   notifications: "preview",
+  link: "preview",
+  api: "preview",
+  provider: "preview",
   webhooks: "preview",
 });
 
@@ -159,7 +164,8 @@ function notification(raw) {
 
 function profile(raw) {
   return { id: raw.id, name: raw.name ?? null, email: raw.email ?? null, phone: raw.phone ?? null,
-    locale: raw.locale ?? null, created: Boolean(raw.created) };
+    locale: raw.locale ?? null, created: Boolean(raw.created),
+    role: raw.role === "provider" ? "provider" : "client", scope: raw.scope === "account" ? "account" : "app" };
 }
 
 /** Web Crypto: global from Node 19, Bun, Deno and edge runtimes; from `node:crypto` on Node 18. */
@@ -181,6 +187,43 @@ function sameText(a, b) {
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+/** Every function of the tree answers with a promise: a malformed call rejects, it never throws in passing. */
+function promised(tree) {
+  return Object.fromEntries(Object.entries(tree).map(([key, value]) =>
+    [key, typeof value === "function" ? async (...args) => value(...args) : promised(value)]));
+}
+
+const UNSAFE_PATH_RE = /\.\.|\/\/|%2[fe]|%5c|\\|[\u0000-\u001f\u007f]|[?#]/i;
+
+function routePattern(template) {
+  const parts = template.split("/").slice(1).map((segment) => {
+    if (/^\{[^{}]+\+\}$/.test(segment)) return ".+";
+    return segment.split(/\{[^{}]+\}/).map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^/]+");
+  });
+  return new RegExp(`^/${parts.join("/")}$`);
+}
+
+let compiledRoutes;
+function routes() {
+  compiledRoutes ??= BEAUTYGO_ROUTES.map(([template, methods]) => ({
+    template, methods: methods.split(" "), literal: !template.includes("{"), pattern: routePattern(template),
+  }));
+  return compiledRoutes;
+}
+
+/**
+ * The catalogue route a call would use, or `null`: `routeFor("GET", "/bookings/stylist/me")`.
+ * A literal route wins over a route with parameters. The server holds the same closed list.
+ */
+export function routeFor(method, path) {
+  const verb = String(method ?? "").toUpperCase();
+  if (typeof path !== "string" || UNSAFE_PATH_RE.test(path)) return null;
+  const clean = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  const all = routes().filter((r) => r.methods.includes(verb));
+  const found = all.find((r) => r.literal && r.template === clean) ?? all.find((r) => !r.literal && r.pattern.test(clean));
+  return found ? found.template : null;
 }
 
 /** @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, now?: () => number }} [options] */
@@ -219,7 +262,138 @@ export function createBeautygo(options = {}) {
       throw invalid("as(userToken): the access token your app received from Technas Accounts");
     }
     const mine = (method, path, extra = {}) => call(method, path, { ...extra, userToken });
+
+    /** One call on the linked account's own BeautyGo API: the route the BeautyGo apps use, body and answer as they are. */
+    async function request(method, path, { query, body } = {}) {
+      const verb = String(method ?? "").toUpperCase();
+      if (routeFor(verb, path) === null) {
+        throw invalid(`${verb} ${path}: not in the BeautyGo route catalogue (see BEAUTYGO_ROUTES)`);
+      }
+      if (body !== undefined && (verb === "GET" || body === null || typeof body !== "object")) {
+        throw invalid("body: a JSON object or array, never with GET");
+      }
+      const clean = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+      return mine(verb, `/api${clean}`, { query, body });
+    }
+    const api = {
+      request,
+      get: (path, query) => request("GET", path, { query }),
+      post: (path, body, query) => request("POST", path, { body: body ?? {}, query }),
+      put: (path, body, query) => request("PUT", path, { body: body ?? {}, query }),
+      patch: (path, body, query) => request("PATCH", path, { body: body ?? {}, query }),
+      delete: (path, query) => request("DELETE", path, { query }),
+    };
+    const seg = (value, name) => encodeURIComponent(id(value, name));
+
     return {
+      /**
+       * The whole account, by the routes the BeautyGo apps call. Needs `scope: "account"` (see `link`).
+       * A test secret reads only.
+       */
+      api,
+
+      /**
+       * Consent to manage an account that existed before your app: BeautyGo e-mails a one-time code
+       * to the account's verified address; the person types it in YOUR interface.
+       */
+      link: {
+        async request() {
+          const raw = await mine("POST", "/link", { body: {} });
+          return { sent: Boolean(raw?.sent), channel: raw?.channel ?? "email" };
+        },
+        async confirm(code) {
+          if (typeof code !== "string" || !/^\d{6}$/.test(code)) throw invalid("code: the 6 digits received by e-mail");
+          return profile(await mine("POST", "/link/confirm", { body: { code } }));
+        },
+      },
+
+      /**
+       * Running a professional's or a salon's account. Bodies and answers are BeautyGo's own
+       * (the same the BeautyGo professional app sends and reads); every call is one catalogue route.
+       */
+      provider: promised({
+        profile: {
+          update: (input) => api.put("/users/profile", input),
+        },
+        services: {
+          list: (query) => api.get("/services", query),
+          create: (input) => api.post("/services", input),
+          get: (serviceId) => api.get(`/services/${seg(serviceId, "serviceId")}`),
+          update: (serviceId, input) => api.put(`/services/${seg(serviceId, "serviceId")}`, input),
+          remove: (serviceId) => api.delete(`/services/${seg(serviceId, "serviceId")}`),
+          toggleActive: (serviceId) => api.patch(`/services/${seg(serviceId, "serviceId")}/toggle-active`),
+        },
+        hours: {
+          get: (providerId) => api.get(`/bookings/availability/${seg(providerId, "providerId")}`),
+          set: (input) => api.put("/bookings/availability", input),
+          setDateOverrides: (input) => api.put("/bookings/availability/date-overrides", input),
+          removeDateOverride(date) {
+            if (typeof date !== "string" || !DAY_RE.test(date)) throw invalid("date: YYYY-MM-DD");
+            return api.delete(`/bookings/availability/date-overrides/${date}`);
+          },
+        },
+        timeBlocks: {
+          list: (query) => api.get("/bookings/time-blocks", query),
+          create: (input) => api.post("/bookings/time-blocks", input),
+          remove: (blockId) => api.delete(`/bookings/time-blocks/${seg(blockId, "blockId")}`),
+        },
+        vacations: {
+          list: (query) => api.get("/bookings/vacations", query),
+          create: (input) => api.post("/bookings/vacations", input),
+          remove: (vacationId) => api.delete(`/bookings/vacations/${seg(vacationId, "vacationId")}`),
+        },
+        agenda: {
+          list: (query) => api.get("/bookings/stylist/me", query),
+          search: (query) => api.get("/bookings/search", query),
+          get: (bookingId) => api.get(`/bookings/${seg(bookingId, "bookingId")}`),
+          update: (bookingId, input) => api.patch(`/bookings/${seg(bookingId, "bookingId")}`, input),
+          counterPropose: (bookingId, input) => api.post(`/bookings/${seg(bookingId, "bookingId")}/counter-propose`, input),
+          acceptProposal: (bookingId, input) => api.post(`/bookings/${seg(bookingId, "bookingId")}/accept-proposal`, input),
+          noShow: (bookingId, input) => api.patch(`/bookings/${seg(bookingId, "bookingId")}/no-show`, input),
+          addGuestBooking: (input) => api.post("/bookings/stylist/guest", input),
+        },
+        clients: {
+          list: (query) => api.get("/bookings/stylist/me/clients", query),
+          get: (clientId) => api.get(`/bookings/stylist/me/clients/${seg(clientId, "clientId")}`),
+          bookings: (clientId, query) => api.get(`/bookings/stylist/me/clients/${seg(clientId, "clientId")}/bookings`, query),
+          notes: (clientId) => api.get(`/stylists/me/client-notes/${seg(clientId, "clientId")}`),
+          addNote: (clientId, input) => api.post(`/stylists/me/client-notes/${seg(clientId, "clientId")}/entrees`, input),
+        },
+        stats: {
+          get: (query) => api.get("/bookings/stylist/me/stats", query),
+          performance: (query) => api.get("/bookings/stylist/me/performance", query),
+        },
+        products: {
+          list: (query) => api.get("/products", query),
+          create: (input) => api.post("/products", input),
+          update: (productId, input) => api.patch(`/products/${seg(productId, "productId")}`, input),
+          remove: (productId) => api.delete(`/products/${seg(productId, "productId")}`),
+        },
+        offers: {
+          mine: (query) => api.get("/offers/mine", query),
+          create: (input) => api.post("/offers", input),
+          update: (offerId, input) => api.patch(`/offers/${seg(offerId, "offerId")}`, input),
+        },
+        portfolio: {
+          uploadUrl: (input) => api.post("/media/portfolio/upload-url", input),
+          confirm: (input) => api.post("/media/portfolio/confirm", input),
+          update: (imageId, input) => api.patch(`/media/portfolio/${seg(imageId, "imageId")}`, input),
+          remove: (imageId) => api.delete(`/media/portfolio/${seg(imageId, "imageId")}`),
+        },
+        site: {
+          get: () => api.get("/users/me/site"),
+          linked: {
+            get: () => api.get("/users/me/site-relie"),
+            set: (input) => api.put("/users/me/site-relie", input),
+            remove: () => api.delete("/users/me/site-relie"),
+          },
+        },
+        subscription: {
+          /** Read only: changing the plan is not open to partners yet. */
+          get: () => api.get("/subscriptions/me"),
+        },
+      }),
+
       me: {
         /** Her BeautyGo client account: found, or created from her VERIFIED e-mail or phone. */
         async get() {
@@ -232,9 +406,9 @@ export function createBeautygo(options = {}) {
           if (Object.keys(body).length === 0) throw invalid("update: give name or locale");
           return profile(await mine("PATCH", "/me", { body }));
         },
-        /** Asks for the deletion of her BeautyGo account. Not undone by this SDK. */
-        async delete({ reason } = {}) {
-          await mine("DELETE", "/me", { body: reason ? { reason: String(reason) } : {} });
+        /** Removes the link between your app and this BeautyGo account. The account itself stays. */
+        async unlink() {
+          await mine("DELETE", "/me");
           return true;
         },
       },

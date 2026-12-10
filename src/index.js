@@ -15,7 +15,7 @@ import { createBeautygo } from "./beautygo.js";
 import { createPay } from "./pay.js";
 import { resolveSecret } from "./secret.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 /** @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options] */
 export function createTechnas(options = {}) {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
-import { createBeautygo, EVENTS, SIGNATURE_HEADER, STATUS, TechnasError } from "../src/beautygo.js";
+import { BEAUTYGO_ROUTES, createBeautygo, EVENTS, routeFor, SIGNATURE_HEADER, STATUS, TechnasError } from "../src/beautygo.js";
 import { createTechnas } from "../src/index.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
@@ -118,19 +118,22 @@ test("as() wants a real token, and every call of the session carries it", async 
   assert.throws(() => beautygo.as("not a token"), TechnasError);
   assert.throws(() => beautygo.as(undefined), TechnasError);
   const me = await beautygo.as(USER).me.get();
-  assert.deepEqual(me, { id: "u1", name: null, email: "awa@example.com", phone: null, locale: null, created: true });
+  assert.deepEqual(me, { id: "u1", name: null, email: "awa@example.com", phone: null, locale: null, created: true,
+    role: "client", scope: "app" });
   assert.equal(seen[0].headers["X-Technas-User-Token"], USER);
   assert.equal(seen[0].headers.Authorization, "Bearer pk_demo12345678");
 });
 
-test("account: update and delete", async () => {
+test("account: update, and unlink removes the link only", async () => {
   const { beautygo, seen } = client({ "PATCH /v1/beautygo/me": { id: "u1", name: "Awa" }, "DELETE /v1/beautygo/me": {} });
   const session = beautygo.as(USER);
   await refused(() => session.me.update({}));
   assert.equal((await session.me.update({ name: "Awa" })).name, "Awa");
   assert.deepEqual(seen[0].body, { name: "Awa" });
-  assert.equal(await session.me.delete({ reason: "plus besoin" }), true);
-  assert.deepEqual(seen[1].body, { reason: "plus besoin" });
+  assert.equal(await session.me.unlink(), true);
+  assert.equal(seen[1].method, "DELETE");
+  assert.equal(seen[1].body, undefined);
+  assert.equal(session.me.delete, undefined);
 });
 
 test("booking: create sends the body the contract names, with one idempotency key per attempt", async () => {
@@ -281,4 +284,149 @@ test("webhooks: only a body signed with the secret's last part, recently, is an 
   await bad(() => beautygo.webhooks.verify(body, "s=abc"));
   await bad(() => beautygo.webhooks.verify(JSON.parse(body), sign("whsec_demo", t)));
   await bad(() => beautygo.webhooks.verify("not json", sign("whsec_demo", t, "not json")));
+});
+
+// ── The whole account: link by code, the generic door, the professional's side ───────────────
+
+test("link: the code is asked, then confirmed, and the profile says the scope and the role", async () => {
+  const { beautygo, seen } = client({
+    "POST /v1/beautygo/link": [202, { sent: true, channel: "email" }],
+    "POST /v1/beautygo/link/confirm": { id: "u9", role: "provider", scope: "account" },
+  });
+  const session = beautygo.as(USER);
+  assert.deepEqual(await session.link.request(), { sent: true, channel: "email" });
+  for (const bad of [undefined, "", "12345", "1234567", "12a456", 123456]) await refused(() => session.link.confirm(bad));
+  assert.equal(seen.length, 1);
+  const me = await session.link.confirm("123456");
+  assert.equal(me.role, "provider");
+  assert.equal(me.scope, "account");
+  assert.deepEqual(seen[1].body, { code: "123456" });
+  assert.equal(seen[1].headers["X-Technas-User-Token"], USER);
+});
+
+test("a profile never claims more than the server said", async () => {
+  const { beautygo } = client({ "GET /v1/beautygo/me": { id: "u1", role: "admin", scope: "everything" } });
+  const me = await beautygo.as(USER).me.get();
+  assert.equal(me.role, "client");
+  assert.equal(me.scope, "app");
+});
+
+test("api: a catalogue route goes out under /api, with the token, the query and the body as given", async () => {
+  const { beautygo, seen } = client({
+    "GET /v1/beautygo/api/bookings/stylist/me": { bookings: [{ id: "b1" }] },
+    "PUT /v1/beautygo/api/users/profile": { ok: true },
+  });
+  const { api } = beautygo.as(USER);
+  assert.deepEqual(await api.get("/bookings/stylist/me", { status: "confirmed" }), { bookings: [{ id: "b1" }] });
+  assert.deepEqual(seen[0].query, { status: "confirmed" });
+  assert.equal(seen[0].headers["X-Technas-User-Token"], USER);
+  assert.equal(seen[0].body, undefined);
+  await api.request("put", "/users/profile/", { body: { bio: "Bonjour" } });
+  assert.equal(seen[1].path, "/v1/beautygo/api/users/profile");
+  assert.deepEqual(seen[1].body, { bio: "Bonjour" });
+});
+
+test("api: nothing leaves for a route outside the catalogue, a twisted path or a wrong body", async () => {
+  const { beautygo, seen } = client({});
+  const { api } = beautygo.as(USER);
+  for (const [method, path] of [
+    ["GET", "/admin/users"], ["POST", "/users/fcm-token"], ["POST", "/payments/checkout-boost"],
+    ["POST", "/subscriptions/checkout-stripe"], ["GET", "/internal/users/u1/authz"], ["POST", "/ai-chat"],
+    ["GET", "/bookings/../admin/users"], ["GET", "/bookings//stylist/me"], ["GET", "/bookings/%2e%2e/admin"],
+    ["GET", "/users/a%2Fb/addresses"], ["GET", "bookings"], ["GET", "/bookings?x=1"], ["GET", "/bookings#x"],
+    ["TRACE", "/bookings"], ["GET", undefined],
+  ]) {
+    await refused(() => api.request(method, path));
+  }
+  await refused(() => api.request("GET", "/bookings", { body: { a: 1 } }));
+  await refused(() => api.request("POST", "/bookings", { body: "text" }));
+  await refused(() => api.request("POST", "/bookings", { body: null }));
+  assert.equal(seen.length, 0);
+});
+
+test("routeFor: literal first, one segment per parameter, several for {x+}", () => {
+  assert.equal(routeFor("GET", "/bookings/stylist/me"), "/bookings/stylist/me");
+  assert.equal(routeFor("get", "/bookings/stylist/me/"), "/bookings/stylist/me");
+  assert.equal(routeFor("POST", "/users/u1/block"), "/users/{user_id}/block");
+  assert.equal(routeFor("POST", "/users/u1/u2/block"), null);
+  assert.equal(routeFor("GET", "/media/public-url/a/b/c.jpg"), "/media/public-url/{object_key+}");
+  assert.equal(routeFor("DELETE", "/bookings/stylist/me"), null);
+  // A literal route is named as itself, even when a route with parameters has its shape.
+  assert.equal(routeFor("GET", "/bookings/search"), "/bookings/search");
+  assert.equal(routeFor("GET", "bookings"), null);
+});
+
+test("the catalogue holds no closed family, and money stays read-only", () => {
+  const closed = /(^|\/)(admin|internal)(\/|$)|webhook|callback|fcm-token|^\/auth(\/|$)|connexion-web|verify-apple|verify-google|linked-accounts|entitlements|^\/ai(\/|$)|ecran/;
+  assert.deepEqual(BEAUTYGO_ROUTES.filter(([path]) => closed.test(path)), []);
+  const money = /^\/(payments|subscriptions|stripe-connect|wallet|gifts|gift-cards|gift-pots|shop|streak|boosts|referrals|campaigns|delegations|config)(\/|$)/;
+  assert.deepEqual(BEAUTYGO_ROUTES.filter(([path, methods]) => money.test(path) && methods !== "GET"), []);
+  assert.equal(BEAUTYGO_ROUTES.length, 618);
+  assert.equal(BEAUTYGO_ROUTES.reduce((n, [, methods]) => n + methods.split(" ").length, 0), 711);
+});
+
+test("provider: every alias is one catalogue route, with the identifier in its place", async () => {
+  const s = server({});
+  const answering = async (url, init) => { await s.doFetch(url, init); return new Response("{}", { status: 200 }); };
+  const { provider } = createBeautygo({ secret: SECRET, fetch: answering }).as(USER);
+  const expected = [
+    [() => provider.profile.update({ bio: "x" }), "PUT /users/profile"],
+    [() => provider.services.list({ active: "true" }), "GET /services"],
+    [() => provider.services.create({ name: "Tresses" }), "POST /services"],
+    [() => provider.services.get("s1"), "GET /services/s1"],
+    [() => provider.services.update("s1", { price: 30 }), "PUT /services/s1"],
+    [() => provider.services.remove("s1"), "DELETE /services/s1"],
+    [() => provider.services.toggleActive("s1"), "PATCH /services/s1/toggle-active"],
+    [() => provider.hours.get("p1"), "GET /bookings/availability/p1"],
+    [() => provider.hours.set({ monday: [] }), "PUT /bookings/availability"],
+    [() => provider.hours.setDateOverrides({ overrides: [] }), "PUT /bookings/availability/date-overrides"],
+    [() => provider.hours.removeDateOverride("2027-01-02"), "DELETE /bookings/availability/date-overrides/2027-01-02"],
+    [() => provider.timeBlocks.list(), "GET /bookings/time-blocks"],
+    [() => provider.timeBlocks.create({ start: "x" }), "POST /bookings/time-blocks"],
+    [() => provider.timeBlocks.remove("t1"), "DELETE /bookings/time-blocks/t1"],
+    [() => provider.vacations.list(), "GET /bookings/vacations"],
+    [() => provider.vacations.create({ start: "x" }), "POST /bookings/vacations"],
+    [() => provider.vacations.remove("v1"), "DELETE /bookings/vacations/v1"],
+    [() => provider.agenda.list({ from: "2027-01-01" }), "GET /bookings/stylist/me"],
+    [() => provider.agenda.search({ q: "awa" }), "GET /bookings/search"],
+    [() => provider.agenda.get("b1"), "GET /bookings/b1"],
+    [() => provider.agenda.update("b1", { status: "confirmed" }), "PATCH /bookings/b1"],
+    [() => provider.agenda.counterPropose("b1", { datetime: "x" }), "POST /bookings/b1/counter-propose"],
+    [() => provider.agenda.acceptProposal("b1", {}), "POST /bookings/b1/accept-proposal"],
+    [() => provider.agenda.noShow("b1", {}), "PATCH /bookings/b1/no-show"],
+    [() => provider.agenda.addGuestBooking({ name: "Awa" }), "POST /bookings/stylist/guest"],
+    [() => provider.clients.list(), "GET /bookings/stylist/me/clients"],
+    [() => provider.clients.get("c1"), "GET /bookings/stylist/me/clients/c1"],
+    [() => provider.clients.bookings("c1"), "GET /bookings/stylist/me/clients/c1/bookings"],
+    [() => provider.clients.notes("c1"), "GET /stylists/me/client-notes/c1"],
+    [() => provider.clients.addNote("c1", { text: "x" }), "POST /stylists/me/client-notes/c1/entrees"],
+    [() => provider.stats.get(), "GET /bookings/stylist/me/stats"],
+    [() => provider.stats.performance(), "GET /bookings/stylist/me/performance"],
+    [() => provider.products.list(), "GET /products"],
+    [() => provider.products.create({ name: "x" }), "POST /products"],
+    [() => provider.products.update("p1", { price: 5 }), "PATCH /products/p1"],
+    [() => provider.products.remove("p1"), "DELETE /products/p1"],
+    [() => provider.offers.mine(), "GET /offers/mine"],
+    [() => provider.offers.create({ title: "x" }), "POST /offers"],
+    [() => provider.offers.update("o1", { title: "y" }), "PATCH /offers/o1"],
+    [() => provider.portfolio.uploadUrl({ content_type: "image/jpeg" }), "POST /media/portfolio/upload-url"],
+    [() => provider.portfolio.confirm({ key: "k" }), "POST /media/portfolio/confirm"],
+    [() => provider.portfolio.update("i1", { caption: "x" }), "PATCH /media/portfolio/i1"],
+    [() => provider.portfolio.remove("i1"), "DELETE /media/portfolio/i1"],
+    [() => provider.site.get(), "GET /users/me/site"],
+    [() => provider.site.linked.get(), "GET /users/me/site-relie"],
+    [() => provider.site.linked.set({ url: "https://exemple.fr" }), "PUT /users/me/site-relie"],
+    [() => provider.site.linked.remove(), "DELETE /users/me/site-relie"],
+    [() => provider.subscription.get(), "GET /subscriptions/me"],
+  ];
+  for (const [run] of expected) await run();
+  assert.deepEqual(s.seen.map((c) => `${c.method} ${c.path.replace("/v1/beautygo/api", "")}`), expected.map(([, route]) => route));
+  // Every function of the tree is in the list above: an alias added without its line fails here.
+  const count = (node) => Object.values(node).reduce((n, v) => n + (typeof v === "function" ? 1 : count(v)), 0);
+  assert.equal(count(provider), expected.length);
+  await refused(() => provider.services.get("a/b"));
+  await refused(() => provider.services.get("a b"));
+  await refused(() => provider.clients.get(""));
+  await refused(() => provider.hours.removeDateOverride("demain"));
+  await refused(() => provider.agenda.get("../admin"));
 });

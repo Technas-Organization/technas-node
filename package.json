@@ -1,6 +1,6 @@
 {
   "name": "technas",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Technas: payments and user accounts behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
   "license": "MIT",
   "type": "module",
