@@ -147,6 +147,7 @@ const usage = await t.usage.get();              // ce mois-ci, mois calendaire d
 await t.usage.get({ month: "2026-11" });        // un mois passé
 ```
 
+**Rien ici ne vous est facturé** : BeautyGo est payé par la formule BeautyGo des prestataires beauté. Ces compteurs mesurent ce que votre application apporte, et un plafond large ne sert qu'à se garder des abus ; les réservations ne sont jamais plafonnées.
 Le secret désigne le projet : vous ne lisez jamais que vos propres compteurs. Chaque appel `/v1` compte ;
 une réservation BeautyGo compte une fois, même quand un réessai avec la même `idempotencyKey` la rejoue.
 Dès 80 % d'un plafond, les réponses portent `X-Usage-Warning: bookings_created=85%`. Tant que `blocking`

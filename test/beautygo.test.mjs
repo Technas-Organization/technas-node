@@ -468,7 +468,7 @@ test("booking: a refusal says why, as a keyword", async () => {
 
 test("usage: this month's counters of the secret's own project", async () => {
   const seen = [];
-  const answer = { month: "2026-12", timezone: "Europe/Paris", plan: "starter", blocking: false,
+  const answer = { month: "2026-12", timezone: "Europe/Paris", plan: "standard", blocking: false,
     metrics: { api_calls: { used: 17000, limit: 20000, percent: 85, warning: true, exceeded: false },
                bookings_created: { used: 3, limit: 200, percent: 1, warning: false, exceeded: false } },
     api_calls_by_family: { beautygo: 12000, payments: 5000 } };

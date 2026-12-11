@@ -141,12 +141,13 @@ The Technas secret and the person's token stay on your server: never in a page.
 
 ```js
 const usage = await t.usage.get();              // this month, Europe/Paris calendar
-// { month: "2026-12", plan: "starter", blocking: false,
-//   apiCalls: { used: 17000, limit: 20000, percent: 85, warning: true, exceeded: false },
-//   bookingsCreated: { used: 3, limit: 200, … }, apiCallsByFamily: { beautygo: 12000, payments: 5000 } }
+// { month: "2026-12", plan: "standard", blocking: false,
+//   apiCalls: { used: 17000, limit: 2000000, percent: 0, warning: false, exceeded: false },
+//   bookingsCreated: { used: 3, limit: null, … }, apiCallsByFamily: { beautygo: 12000, payments: 5000 } }
 await t.usage.get({ month: "2026-11" });        // a past month
 ```
 
+**Nothing here is billed to you**: BeautyGo is paid by the beauty professionals' own BeautyGo plans. These counters measure what your app brings, and a generous limit only guards against abuse; bookings are never capped.
 The secret decides the project: you only ever read your own counters. Every `/v1` call counts; a
 BeautyGo booking counts once, even when a retry with the same `idempotencyKey` replays it. From 80 % of
 a limit, answers carry `X-Usage-Warning: bookings_created=85%`. While `blocking` is false, nothing is
