@@ -1,7 +1,7 @@
 {
   "name": "technas",
   "version": "0.1.0",
-  "description": "Technas: payments, user accounts and WhatsApp flows behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
+  "description": "Technas: payments, user accounts, WhatsApp flows and AI behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
   "license": "MIT",
   "type": "module",
   "main": "./src/index.js",
@@ -10,7 +10,8 @@
     ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
     "./pay": { "types": "./src/pay.d.ts", "default": "./src/pay.js" },
     "./accounts": { "types": "./src/accounts.d.ts", "default": "./src/accounts.js" },
-    "./whatsapp": { "types": "./src/whatsapp.d.ts", "default": "./src/whatsapp.js" }
+    "./whatsapp": { "types": "./src/whatsapp.d.ts", "default": "./src/whatsapp.js" },
+    "./llm": { "types": "./src/llm.d.ts", "default": "./src/llm.js" }
   },
   "files": ["src", "README.md", "README.fr.md", "AGENTS.md", "llms.txt", "LICENSE"],
   "sideEffects": false,
@@ -20,7 +21,7 @@
     "@technas/accounts": "github:Technas-Organization/technas-accounts-node#v0.1.0",
     "@technas/pay": "github:Technas-Organization/technas-pay-node#v0.14.0"
   },
-  "keywords": ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot"],
+  "keywords": ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot", "llm", "ai"],
   "repository": { "type": "git", "url": "git+https://github.com/Technas-Organization/technas-node.git" },
   "homepage": "https://github.com/Technas-Organization/technas-node#readme"
 }

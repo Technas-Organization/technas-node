@@ -1,0 +1,150 @@
+// `technas/llm` : l'IA de Technas, seule, payée en crédits IA prépayés (rechargés depuis la Console).
+// Même secret que les paiements, les comptes et WhatsApp. Aucune dépendance : le fetch de la plateforme.
+//
+//   import { createTechnasLlm } from "technas/llm";
+//   const llm = createTechnasLlm();                        // reads TECHNAS_SECRET
+//   const { models } = await llm.models();
+//   const out = await llm.chat({ model: models[0].id, messages: [{ role: "user", content: "Bonjour" }] });
+//   console.log(out.content, out.creditsCharged);
+//
+// Côté serveur seulement : le secret ne va jamais dans un navigateur ni dans une app mobile.
+// Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
+import { resolveSecret } from "./secret.js";
+import { TechnasError } from "./whatsapp.js";
+
+export { TechnasError };
+
+export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
+export const VERSION = "0.1.0";
+const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
+const ROLES = new Set(["system", "user", "assistant"]);
+const RESPONSE_FORMATS = new Set(["text", "json_object"]);
+const CHAT_KEYS = new Set(["model", "messages", "maxTokens", "temperature", "responseFormat"]);
+const MAX_MESSAGES = 100;
+const MAX_TOKENS = 4096;
+
+function parseSecret(secret) {
+  const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
+  // Ne jamais citer la valeur reçue : elle finirait dans les journaux.
+  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+  return { mode: match[1], apiKey: match[2] };
+}
+
+function refuse(field, message) {
+  return new TechnasError("invalid_request", `${field}: ${message}`, 0, [{ field, message }]);
+}
+
+// Tout est vérifié ici, avant l'appel : une requête fausse ne coûte ni réseau ni crédits.
+function chatBody(request) {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) {
+    throw refuse("request", "is an object: { model, messages, maxTokens?, temperature?, responseFormat? }");
+  }
+  for (const key of Object.keys(request)) {
+    if (!CHAT_KEYS.has(key)) {
+      throw refuse(key, key === "stream" ? "streaming is not available" : "unknown field");
+    }
+  }
+  const { model, messages, maxTokens, temperature, responseFormat } = request;
+  if (typeof model !== "string" || model.trim() === "") throw refuse("model", "is a model id from llm.models()");
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > MAX_MESSAGES) {
+    throw refuse("messages", `is an array of 1 to ${MAX_MESSAGES} messages`);
+  }
+  const sent = messages.map((m, i) => {
+    if (m === null || typeof m !== "object" || Array.isArray(m)) throw refuse(`messages[${i}]`, "is an object: { role, content }");
+    if (!ROLES.has(m.role)) throw refuse(`messages[${i}].role`, "is system, user or assistant");
+    if (typeof m.content !== "string") throw refuse(`messages[${i}].content`, "is a string");
+    return { role: m.role, content: m.content };
+  });
+  const body = { model, messages: sent };
+  if (maxTokens !== undefined) {
+    if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MAX_TOKENS) {
+      throw refuse("maxTokens", `is an integer from 1 to ${MAX_TOKENS}`);
+    }
+    body.max_tokens = maxTokens;
+  }
+  if (temperature !== undefined) {
+    if (typeof temperature !== "number" || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+      throw refuse("temperature", "is a number from 0 to 2");
+    }
+    body.temperature = temperature;
+  }
+  if (responseFormat !== undefined) {
+    const type = typeof responseFormat === "string" ? responseFormat : responseFormat?.type;
+    if (!RESPONSE_FORMATS.has(type)) throw refuse("responseFormat", 'is "text" or "json_object"');
+    body.response_format = { type };
+  }
+  return body;
+}
+
+const count = (n) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
+
+/**
+ * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options]
+ */
+export function createTechnasLlm(options = {}) {
+  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  let parsed;
+  // Le secret est lu au premier appel : importer sans variable d'environnement ne casse rien.
+  const secret = () => (parsed ??= parseSecret(options.secret));
+
+  async function call(method, path, { body } = {}) {
+    const { apiKey } = secret();
+    const doFetch = options.fetch ?? fetch;
+    let response;
+    try {
+      response = await doFetch(new URL(baseUrl + path), {
+        method,
+        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new TechnasError("unavailable", "Technas could not be reached");
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
+        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+    }
+    return data;
+  }
+
+  return {
+    /** True with a tps_test_ secret: the test-mode AI credits are used. */
+    get testMode() {
+      return secret().mode === "test";
+    },
+
+    /** The models your key may use. Pass one `id` to `chat`. */
+    async models() {
+      const d = await call("GET", "/v1/llm/models");
+      return { models: (d?.models ?? []).map((m) => ({ id: String(m.id) })) };
+    },
+
+    /** Your app's AI credits for this mode. `balance` can be negative. */
+    async balance() {
+      const d = await call("GET", "/v1/llm/balance");
+      return { balance: count(d?.balance), unit: d?.unit ?? "ai_tokens" };
+    },
+
+    /**
+     * One answer from the model, no streaming. Checked before any call (TechnasError `invalid_request`,
+     * status 0). Too few credits: TechnasError `insufficient_credits` (402), nothing is called nor charged.
+     */
+    async chat(request) {
+      const d = await call("POST", "/v1/llm/chat/completions", { body: chatBody(request) });
+      const choice = d?.choices?.[0];
+      const usage = d?.usage ?? {};
+      return {
+        id: d?.id ?? null,
+        model: d?.model ?? request.model,
+        content: typeof choice?.message?.content === "string" ? choice.message.content : "",
+        finishReason: choice?.finish_reason ?? null,
+        usage: { promptTokens: count(usage.prompt_tokens), completionTokens: count(usage.completion_tokens),
+          totalTokens: count(usage.total_tokens) },
+        creditsCharged: count(d?.credits_charged),
+        raw: d,
+      };
+    },
+  };
+}

@@ -4,7 +4,8 @@ export declare const VERSION: string;
 /** An error returned by Technas, or caught before any call (`status` is then 0). Test `code`. */
 export declare class TechnasError extends Error {
   readonly code: "invalid_secret" | "invalid_api_key" | "missing_api_key" | "not_found" | "line_taken" | "too_large"
-    | "invalid_flow" | "invalid_request" | "rate_limited" | "unavailable" | "request_refused" | (string & {});
+    | "invalid_flow" | "invalid_request" | "rate_limited" | "unavailable" | "request_refused"
+    | "insufficient_credits" | "ai_not_available" | "unknown_model" | (string & {});
   readonly status: number;
   /** The refused fields, on `invalid_request`. */
   readonly errors: Array<{ field: string; message: string }>;

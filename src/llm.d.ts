@@ -1,0 +1,77 @@
+import { TechnasError } from "./whatsapp.js";
+
+/**
+ * The same class as `technas/whatsapp`. Codes of this module: `invalid_secret` (0), `invalid_request`
+ * (0 before any call, or 422 with `errors`), `missing_api_key`/`invalid_api_key` (401),
+ * `insufficient_credits` (402: never retryable, tell the user), `ai_not_available` (404),
+ * `unknown_model` (422), `rate_limited` (429), `unavailable` (503 or 0).
+ */
+export { TechnasError };
+
+export declare const DEFAULT_BASE_URL: string;
+export declare const VERSION: string;
+
+export interface LlmMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export type LlmResponseFormat = "text" | "json_object";
+
+export interface LlmChatRequest {
+  /** A model id from `llm.models()`. */
+  model: string;
+  /** 1 to 100 messages. */
+  messages: LlmMessage[];
+  /** 1 to 4096. The server defaults to 1024. */
+  maxTokens?: number;
+  /** 0 to 2. */
+  temperature?: number;
+  /** `"json_object"` asks for a JSON answer. `{ type }` is accepted too. */
+  responseFormat?: LlmResponseFormat | { type: LlmResponseFormat };
+}
+
+export interface LlmUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface LlmChatResult {
+  id: string | null;
+  model: string;
+  /** The assistant's answer. */
+  content: string;
+  finishReason: string | null;
+  usage: LlmUsage;
+  /** The AI credits taken from your balance for this call. */
+  creditsCharged: number;
+  /** The server's answer, unchanged. */
+  raw: unknown;
+}
+
+export interface LlmBalance {
+  /** In AI credits. Can be negative. */
+  balance: number;
+  unit: "ai_tokens" | (string & {});
+}
+
+export interface TechnasLlmOptions {
+  /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */
+  secret?: string;
+  baseUrl?: string;
+  fetch?: typeof fetch;
+}
+
+export interface TechnasLlm {
+  readonly testMode: boolean;
+  models(): Promise<{ models: Array<{ id: string }> }>;
+  balance(): Promise<LlmBalance>;
+  /**
+   * One answer, no streaming. Throws TechnasError `invalid_request` (status 0) before any call when the
+   * request is wrong, and `insufficient_credits` (402) when the balance is too low: nothing is charged.
+   */
+  chat(request: LlmChatRequest): Promise<LlmChatResult>;
+}
+
+export declare function createTechnasLlm(options?: TechnasLlmOptions): TechnasLlm;
