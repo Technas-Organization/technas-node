@@ -191,7 +191,7 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 
 ## IA : `technas.llm`
 
-L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas, rechargés depuis la Console Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
+L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; la recharge se demande à Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
 
 1. **Côté serveur seulement.** Placez l'appel dans une route ou une action serveur de l'app. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : la clé y serait lisible et n'importe qui dépenserait les crédits IA. L'interface appelle le serveur de l'app, qui appelle Technas.
 2. Prenez `model` dans `technas.llm.models()` (n'inventez pas d'identifiant).
@@ -217,7 +217,7 @@ export async function POST(request) {
   } catch (error) {
     if (error instanceof TechnasError && error.code === "insufficient_credits") {
       // Dire à l'utilisateur que les crédits IA sont épuisés. NE PAS réessayer.
-      return Response.json({ erreur: "Les crédits IA sont épuisés : rechargez-les depuis la Console Technas." }, { status: 402 });
+      return Response.json({ erreur: "Les crédits IA sont épuisés : contactez Technas pour les recharger." }, { status: 402 });
     }
     throw error;
   }
@@ -230,7 +230,7 @@ Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1
 
 | `error.code` | Statut | Que faire |
 |---|---|---|
-| `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur (crédits IA à recharger depuis la Console Technas). **Ne jamais réessayer en boucle** : `retryable` vaut `false` |
+| `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur (crédits IA à recharger auprès de Technas). **Ne jamais réessayer en boucle** : `retryable` vaut `false` |
 | `invalid_request` | 0 | Levée AVANT tout appel : corriger le champ de `error.errors[0].field` |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
 | `unknown_model` | 422 | Reprendre un `id` de `technas.llm.models()` |

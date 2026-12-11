@@ -1,4 +1,4 @@
-// `technas/llm` : l'IA de Technas, seule, payée en crédits IA prépayés (rechargés depuis la Console).
+// `technas/llm` : l'IA de Technas, seule, payée en crédits IA prépayés (solde lisible dans la Console, recharge auprès de Technas).
 // Même secret que les paiements, les comptes et WhatsApp. Aucune dépendance : le fetch de la plateforme.
 //
 //   import { createTechnasLlm } from "technas/llm";
