@@ -103,7 +103,7 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
 - `put` refuses a wrong flow whole: `TechnasError` with `code` `invalid_flow` and `defects`. Other codes:
   `not_found` (404), `line_taken` (409), `too_large` (413, over 192 KB), `rate_limited`, `unavailable`.
 - `phoneNumberId` is a string of 5 to 30 digits, read from `lines.list()`; anything else throws
-  `invalid_request` before any call.
+  `not_found` before any call (the same code the server gives for a number outside your app).
 
 Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
 

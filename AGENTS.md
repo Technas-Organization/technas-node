@@ -177,7 +177,8 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 |---|---|---|
 | `invalid_secret` | 0 | Variable absente ou mal copiée : demandez à l'utilisateur de la vérifier |
 | `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demandez à l'utilisateur d'en vérifier la valeur dans la console |
-| `invalid_request` | 0 | Levée AVANT tout appel : `phoneNumberId` n'est pas une chaîne de 5 à 30 chiffres, ou `flow` n'est pas un objet |
+| `not_found` | 0 | Levée AVANT tout appel : `phoneNumberId` n'est pas une chaîne de 5 à 30 chiffres (même code que le serveur pour un numéro hors de l'app) |
+| `invalid_request` | 0 | Levée AVANT tout appel : `flow` n'est pas un objet |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
 | `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
 | `not_found` | 404 | Numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |

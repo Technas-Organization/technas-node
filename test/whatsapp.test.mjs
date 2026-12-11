@@ -169,7 +169,7 @@ test("an invalid phone number id is refused before any network call", async () =
   const w = whatsapp(s.fetch);
   for (const bad of ["1234", "1".repeat(31), "12345a", "+22890000001", "../../accounts", "", 1234567890, null, undefined]) {
     for (const call of [() => w.flows.get(bad), () => w.flows.put(bad, FLOW), () => w.flows.remove(bad)]) {
-      await assert.rejects(call(), (e) => e instanceof TechnasError && e.code === "invalid_request" && e.status === 0, `refused: ${String(bad)}`);
+      await assert.rejects(call(), (e) => e instanceof TechnasError && e.code === "not_found" && e.status === 0, `refused: ${String(bad)}`);
     }
   }
   assert.equal(s.seen.length, 0, "nothing left the server");

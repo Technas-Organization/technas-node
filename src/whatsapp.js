@@ -47,7 +47,7 @@ function parseSecret(secret) {
 
 function phoneNumberIdOf(id) {
   if (typeof id !== "string" || !PHONE_NUMBER_ID_RE.test(id)) {
-    throw new TechnasError("invalid_request", "phoneNumberId is the WhatsApp phone number id: 5 to 30 digits, as a string");
+    throw new TechnasError("not_found", "phoneNumberId is the WhatsApp phone number id: 5 to 30 digits, as a string");
   }
   return id;
 }

@@ -107,7 +107,7 @@ await t.whatsapp.flows.put(pilote.phoneNumberId, parcours, { notUnderstood: "Éc
 - `put` refuse un parcours faux en entier : `TechnasError` de `code` `invalid_flow`, avec `defects`.
   Autres codes : `not_found` (404), `line_taken` (409), `too_large` (413, plus de 192 Ko),
   `rate_limited`, `unavailable`.
-- `phoneNumberId` est une chaîne de 5 à 30 chiffres, lue dans `lines.list()` ; sinon `invalid_request`
+- `phoneNumberId` est une chaîne de 5 à 30 chiffres, lue dans `lines.list()` ; sinon `not_found`
   avant tout appel.
 
 Règles pour les agents de code, avec un exemple complet : [AGENTS.md](AGENTS.md), [llms.txt](llms.txt).
