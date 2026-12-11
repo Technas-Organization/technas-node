@@ -1,6 +1,6 @@
 # Technas for JavaScript and TypeScript
 
-Payments and user accounts behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts and WhatsApp flows behind **one client and one secret**. [Lire en français](README.fr.md).
 
 ```js
 import { createTechnas } from "technas";
@@ -16,6 +16,9 @@ console.log(payment.checkoutUrl);
 
 const user = await t.accounts.users.resolve({ phone: "+22890123456", proof: "verified" });
 const check = await t.accounts.tokens.verify(accessToken);
+
+const { lines } = await t.whatsapp.lines.list();
+await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
 ```
 
 ## Pick your package
@@ -27,9 +30,10 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Everything | `technas` (this package): `import { createTechnas } from "technas"` |
 | Payments only | [`@technas/pay`](https://github.com/Technas-Organization/technas-pay-node), or `import { createPay } from "technas/pay"` |
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
+| WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay` and `technas/accounts` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts` and `technas/whatsapp` let a bundler keep only the product you import.
 
 ## Install
 
@@ -54,10 +58,54 @@ in `TECHNAS_SECRET`.
 | `t.accounts.users` | `resolve`, `get`, `list`, `setRoles`, `disable`, `enable`, `revokeSessions` |
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | What your app plugs in to sign users in |
+| `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
+| `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
 (**Developers › Reference**).
+
+## WhatsApp flows
+
+A flow is a bot written as **data**: JSON with French keys, played by Technas on your app's WhatsApp
+number. No server to host, no webhook to receive. Steps send actions (`texte`, `choix`, `media`, `lien`,
+`paiement`, `humain`, `ia`) and say where the answer leads (`suite`, or `puis` to go on at once).
+
+```js
+const flow = {
+  depart: "accueil",
+  mots: { menu: "accueil" },                   // "menu" brings back to the start, from anywhere
+  etapes: {
+    accueil: {
+      actions: [{ type: "choix", texte: "Bonjour {prenom} ! Que voulez-vous savoir ?",
+        choix: [{ id: "horaires", titre: "Nos horaires" }, { id: "question", titre: "Une autre question" }] }],
+      suite: { horaires: "horaires", question: "poser", "*": "reponse_ia" },
+    },
+    horaires: { actions: [{ type: "texte", texte: "Du lundi au samedi, de 8 h à 19 h." }], puis: "accueil" },
+    poser: { actions: [{ type: "texte", texte: "Posez votre question." }], suite: { "*": "reponse_ia" } },
+    reponse_ia: { actions: [{ type: "ia" }], suite: { "*": "reponse_ia" } },
+  },
+};
+
+const check = await t.whatsapp.flows.validate(flow);          // { valid, defects }: never throws for a wrong flow
+if (!check.valid) throw new Error(check.defects.join("\n"));
+
+const { lines, pilotJoinCode } = await t.whatsapp.lines.list();
+const pilot = lines.find((line) => line.pilot);                // test mode: the shared Technas pilot number
+await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez menu pour revenir." });
+// On WhatsApp, send `test <pilotJoinCode>` to pilot.displayNumber: for 24 h, you talk to YOUR flow.
+```
+
+- `{ type: "ia" }` answers the person's last text message from the information your app set in the
+  console (WhatsApp AI settings); when it does not know, it hands over to a person. Optional `consigne`
+  (500 characters), one per step. Without AI or credits, the handoff message is sent: never silence.
+- `paiement` never carries a link: Technas creates it. `modele` (a Meta message template) is refused.
+- `put` refuses a wrong flow whole: `TechnasError` with `code` `invalid_flow` and `defects`. Other codes:
+  `not_found` (404), `line_taken` (409), `too_large` (413, over 192 KB), `rate_limited`, `unavailable`.
+- `phoneNumberId` is a string of 5 to 30 digits, read from `lines.list()`; anything else throws
+  `invalid_request` before any call.
+
+Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
 
 ## Tests
 

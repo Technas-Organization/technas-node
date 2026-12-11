@@ -1,0 +1,191 @@
+# technas (Node, TypeScript) : règles pour un agent de code
+
+Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
+
+Un seul client, un seul secret, trois produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`) et les parcours WhatsApp (`t.whatsapp`).
+
+## Avant de commencer
+
+1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
+2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
+3. Installez : `npm install github:Technas-Organization/technas-node` (le module `technas/whatsapp` arrive après la 0.1.0 : ne figez pas le tag `v0.1.0`).
+
+```js
+// lib/technas.js
+import { createTechnas } from "technas";
+
+export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
+```
+
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts` ou `technas/whatsapp`.
+
+## Quel produit pour quoi
+
+| Besoin | Appel | Règles détaillées |
+|---|---|---|
+| Faire payer, rembourser, recevoir les webhooks | `technas.pay.payments.create(...)`, `technas.pay.webhooks.handle(...)` | `node_modules/@technas/pay/AGENTS.md` |
+| Retrouver ou créer le compte d'un utilisateur, vérifier un jeton | `technas.accounts.users.resolve(...)`, `technas.accounts.tokens.verify(token)` | README de [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node#readme) |
+| Lister les numéros WhatsApp de l'app | `technas.whatsapp.lines.list()` | ci-dessous |
+| Vérifier un parcours sans rien enregistrer | `technas.whatsapp.flows.validate(flow)` | ci-dessous |
+| Mettre un parcours sur un numéro (remplace l'ancien) | `technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood })` | ci-dessous |
+| Lire le parcours d'un numéro | `technas.whatsapp.flows.get(phoneNumberId)` | ci-dessous |
+| Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
+
+## WhatsApp : ce qu'est un parcours
+
+Un parcours est un bot décrit en **données** : un objet JSON aux clés **en français**, joué par Technas sur le numéro WhatsApp de l'app. Aucun serveur à héberger, aucun webhook à recevoir. Le SDK l'envoie tel quel.
+
+```js
+{
+  depart: "accueil",                 // la première étape
+  mots: { menu: "accueil" },         // un mot qui ramène à une étape, d'où qu'on soit
+  etapes: {
+    accueil: {
+      actions: [ /* ce que le bot envoie, 5 au plus */ ],
+      suite: { horaires: "horaires", "*": "reponse_ia" },   // réponse -> étape suivante
+    },
+    // ...
+  },
+}
+```
+
+Une étape :
+
+- `actions` : la liste de ce que le bot envoie, **5 au plus**.
+- `suite` : où aller selon la réponse. La clé est l'`id` d'un choix de l'étape, ou `"*"` pour un texte libre.
+- `puis` : enchaîne tout de suite sur une autre étape, sans attendre de réponse. Jamais avec `suite`, jamais après des choix.
+- `retenir` : range la réponse sous ce nom ; `{nom}` la ressort dans les textes suivants. Exige une `suite`.
+- Sans `suite` ni `puis`, l'étape **termine** la conversation.
+
+`{prenom}` insère le prénom de la personne. 200 étapes au plus ; un parcours fait au plus 192 Ko.
+
+### Les actions
+
+| `type` | Champs | Règles |
+|---|---|---|
+| `texte` | `texte` | 4 096 signes au plus |
+| `choix` | `texte`, `choix: [{ id, titre, description? }]`, `bouton?` | 3 choix sans description = des boutons ; au-delà, ou avec une description, une liste (ouverte par `bouton`). `id` : lettres, chiffres, `_ . -`, 64 au plus, uniques. Chaque `id` a sa `suite` (ou l'étape a `"*"`) |
+| `media` | `genre` (`image`, `document`, `video`, `audio`), `url`, `legende?` | `url` en `https://` ; pas de légende sur un audio |
+| `lien` | `texte`, `bouton`, `url` | Un bouton qui ouvre une page `https://` |
+| `paiement` | `texte`, `bouton`, `montant`, `devise` | **Jamais d'`url`** : Technas crée lui-même le lien de paiement. `montant` : entier positif, dans la plus petite unité de la devise (XOF : `5000` = 5 000 F). `devise` : `XOF`, `EUR`… |
+| `humain` | `texte?` | Passe la conversation à une personne de l'équipe |
+| `ia` | `consigne?` | Voir ci-dessous |
+
+**N'utilisez jamais `modele`** : c'est un modèle de message facturé par Meta, refusé aux clients (`invalid_flow`). Ce n'est pas une IA.
+
+### L'action `ia`
+
+`{ type: "ia" }` ou `{ type: "ia", consigne: "Réponds en deux phrases." }` (`consigne` facultative, 500 signes au plus).
+
+- L'IA répond au **dernier message texte** de la personne, à partir des informations que le client a saisies dans la console (réglage IA de WhatsApp). Ce réglage, les crédits et le plafond quotidien ne passent **pas** par le SDK : renvoyez l'utilisateur vers la console.
+- Si elle ne sait pas, elle passe la main à un humain (message de renvoi du réglage).
+- **Une seule `ia` par étape.**
+- Atteinte par un bouton (aucune question tapée), elle invite la personne à poser sa question.
+- IA désactivée ou crédits épuisés : le message de renvoi part. Jamais de silence.
+- Pour enchaîner plusieurs questions, l'étape `ia` revient sur elle-même (`suite: { "*": "reponse_ia" }`) ; prévoyez un mot (`menu`) pour en sortir, et dites-le dans un texte.
+
+## WhatsApp : étapes
+
+1. `const { lines, pilotJoinCode } = await technas.whatsapp.lines.list();` Chaque ligne : `phoneNumberId` (des chiffres, en **chaîne**), `displayNumber`, `pilot`. Ne codez jamais un `phoneNumberId` en dur : lisez-le ici, ou dans une variable d'environnement que l'utilisateur fournit.
+2. Écrivez le parcours (dans un fichier `whatsapp/flow.js` ou `.json`, versionné avec l'app).
+3. `const check = await technas.whatsapp.flows.validate(flow);` Si `check.valid` est faux, **corrigez chaque ligne de `check.defects`** puis revalidez. `validate` ne lève jamais pour un parcours faux.
+4. `await technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood: "Je n'ai pas compris. Écrivez menu pour revenir." });` `notUnderstood` (facultatif) : la réponse à un message que le parcours n'attendait pas. `put` remplace le parcours précédent ; un parcours faux est refusé **en entier** (`invalid_flow`, avec `error.defects`), l'ancien reste en place.
+5. Testez sur le numéro pilote (ci-dessous) avant tout numéro réel.
+
+Placez ces appels dans un script de déploiement ou une route d'administration, **jamais** dans une route publique : `put` change ce que reçoivent les clients de l'utilisateur.
+
+## Tester sur le numéro pilote
+
+Avec un secret `tps_test_`, `lines.list()` rend en plus le **numéro pilote** de Technas (`pilot: true`). Il est partagé : chaque app y range son propre parcours, sans gêner les autres.
+
+1. `const pilot = lines.find((l) => l.pilot);`
+2. `validate`, puis `put(pilot.phoneNumberId, flow)`.
+3. Depuis un téléphone, le testeur écrit **`test <pilotJoinCode>`** (par exemple `test AB12CD`) sur WhatsApp au `pilot.displayNumber`. Il est rattaché au parcours de CETTE app pendant 24 h.
+4. Il écrit ensuite comme un client (`bonjour`, une question, `menu`…).
+
+Donnez à l'utilisateur le numéro et la phrase exacte à envoyer. Ne prétendez pas avoir testé sur WhatsApp vous-même.
+
+## Exemple complet : accueil et questions fréquentes
+
+Un menu de trois choix, deux réponses fixes, puis l'IA pour les questions libres ; `menu` ramène à l'accueil.
+
+```js
+// scripts/whatsapp-flow.js : node scripts/whatsapp-flow.js
+import { createTechnas } from "technas";
+
+const technas = createTechnas();
+
+const flow = {
+  depart: "accueil",
+  mots: { menu: "accueil" },
+  etapes: {
+    accueil: {
+      actions: [{
+        type: "choix",
+        texte: "Bonjour {prenom} ! Que voulez-vous savoir ?",
+        choix: [
+          { id: "horaires", titre: "Nos horaires" },
+          { id: "adresse", titre: "Notre adresse" },
+          { id: "question", titre: "Une autre question" },
+        ],
+      }],
+      // Une question tapée au lieu d'un bouton va directement à l'IA.
+      suite: { horaires: "horaires", adresse: "adresse", question: "poser", "*": "reponse_ia" },
+    },
+    horaires: {
+      actions: [{ type: "texte", texte: "Du lundi au samedi, de 8 h à 19 h." }],
+      puis: "accueil",
+    },
+    adresse: {
+      actions: [{ type: "texte", texte: "Rue des Cocotiers, à Lomé." }],
+      puis: "accueil",
+    },
+    poser: {
+      actions: [{ type: "texte", texte: "Posez votre question. Écrivez menu pour revenir au début." }],
+      suite: { "*": "reponse_ia" },
+    },
+    reponse_ia: {
+      actions: [{ type: "ia" }],
+      suite: { "*": "reponse_ia" },
+    },
+  },
+};
+
+const check = await technas.whatsapp.flows.validate(flow);
+if (!check.valid) {
+  console.error("Parcours refusé :\n- " + check.defects.join("\n- "));
+  process.exit(1);
+}
+
+const { lines, pilotJoinCode } = await technas.whatsapp.lines.list();
+const pilot = lines.find((l) => l.pilot);   // présent en mode test seulement
+if (!pilot) throw new Error("Aucun numéro pilote : utilisez un secret tps_test_.");
+
+await technas.whatsapp.flows.put(pilot.phoneNumberId, flow, {
+  notUnderstood: "Je n'ai pas compris. Écrivez menu pour revenir au début.",
+});
+console.log(`Sur WhatsApp, écrivez « test ${pilotJoinCode} » au ${pilot.displayNumber}.`);
+```
+
+Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informations (horaires, tarifs, adresse, conditions) dans la console. Sans cela, l'étape `reponse_ia` envoie le message de renvoi.
+
+## WhatsApp : erreurs
+
+Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` vrai : refaites **le même appel**.
+
+| `error.code` | Statut | Que faire |
+|---|---|---|
+| `invalid_secret` | 0 | Variable absente ou mal copiée : demandez à l'utilisateur de la vérifier |
+| `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demandez à l'utilisateur d'en vérifier la valeur dans la console |
+| `invalid_request` | 0 | Levée AVANT tout appel : `phoneNumberId` n'est pas une chaîne de 5 à 30 chiffres, ou `flow` n'est pas un objet |
+| `invalid_request` | 422 | Corriger les champs de `error.errors` |
+| `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
+| `not_found` | 404 | Numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |
+| `line_taken` | 409 | Le numéro est pris par une autre app : contacter Technas, ne pas réessayer |
+| `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
+| `rate_limited` | 429 | Ralentir, réessayer |
+| `unavailable` | 503 ou 0 | Panne passagère : refaire le même appel |
+
+## Passer en réel
+
+Remplacez seulement le secret par `tps_live_…` : `lines.list()` rend alors les numéros réels de l'app, sans numéro pilote. Un `put` sur un numéro réel répond aussitôt aux vrais clients : **ne le faites qu'avec l'accord explicite de l'utilisateur**, après un test sur le pilote.
