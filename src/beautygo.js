@@ -68,7 +68,7 @@ function invalid(message) {
   return new TechnasError("invalid_request", message);
 }
 
-function parseSecret(secret) {
+export function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
   // Never quote the value received: it would end up in logs.
   if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
@@ -221,6 +221,15 @@ function routes() {
  * The catalogue route a call would use, or `null`: `routeFor("GET", "/bookings/stylist/me")`.
  * A literal route wins over a route with parameters. The server holds the same closed list.
  */
+/** `usage_limit_reached`: which monthly metric, how much used, the plan's limit, which month (Europe/Paris). */
+export function usageDetails(error, data) {
+  if (data?.code !== "usage_limit_reached") return;
+  if (typeof data.metric === "string") error.metric = data.metric;
+  if (Number.isInteger(data.used)) error.used = data.used;
+  if (Number.isInteger(data.limit)) error.limit = data.limit;
+  if (typeof data.month === "string") error.month = data.month;
+}
+
 export function routeFor(method, path) {
   const verb = String(method ?? "").toUpperCase();
   if (typeof path !== "string" || UNSAFE_PATH_RE.test(path)) return null;
@@ -259,6 +268,7 @@ export function createBeautygo(options = {}) {
       // Why, as a keyword, when BeautyGo says it ("pause", "closed_day"…): show your own sentence for it.
       if (typeof data?.reason === "string") error.reason = data.reason;
       if (Array.isArray(data?.reasons)) error.reasons = data.reasons;
+      usageDetails(error, data);
       throw error;
     }
     return data;

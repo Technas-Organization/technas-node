@@ -465,3 +465,35 @@ test("booking: a refusal says why, as a keyword", async () => {
   await assert.rejects(() => autre.as(USER).bookings.create({ providerId: "pro_1", serviceId: "svc_1", startAt: "2027-01-12T10:00:00Z" }),
     (error) => error.code === "too_many_open_bookings" && error.reason === undefined);
 });
+
+test("usage: this month's counters of the secret's own project", async () => {
+  const seen = [];
+  const answer = { month: "2026-12", timezone: "Europe/Paris", plan: "starter", blocking: false,
+    metrics: { api_calls: { used: 17000, limit: 20000, percent: 85, warning: true, exceeded: false },
+               bookings_created: { used: 3, limit: 200, percent: 1, warning: false, exceeded: false } },
+    api_calls_by_family: { beautygo: 12000, payments: 5000 } };
+  const t = createTechnas({ secret: SECRET, baseUrl: "https://api.test", fetch: async (url, init) => {
+    seen.push({ url: new URL(url), init });
+    return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+  } });
+  const u = await t.usage.get();
+  assert.equal(seen[0].url.pathname, "/v1/usage");
+  assert.equal(seen[0].url.search, "");
+  assert.deepEqual(u.apiCalls, { used: 17000, limit: 20000, percent: 85, warning: true, exceeded: false });
+  assert.equal(u.bookingsCreated.used, 3);
+  assert.deepEqual(u.apiCallsByFamily, { beautygo: 12000, payments: 5000 });
+  assert.equal(u.blocking, false);
+  await t.usage.get({ month: "2026-11" });
+  assert.equal(seen[1].url.searchParams.get("month"), "2026-11");
+  for (const month of ["2026-13", "2026-1", "nov", 202611]) {
+    await assert.rejects(() => t.usage.get({ month }), (e) => e.code === "invalid_request");
+  }
+  assert.equal(seen.length, 2);
+});
+
+test("usage: a plan's limit reached says which metric, how much and which month", async () => {
+  const { beautygo } = client({ "POST /v1/beautygo/bookings": [429, { code: "usage_limit_reached", message: "…",
+    metric: "bookings_created", used: 200, limit: 200, month: "2026-12" }] });
+  await assert.rejects(() => beautygo.as(USER).bookings.create({ providerId: "pro_1", serviceId: "svc_1", startAt: "2027-01-12T10:00:00Z" }),
+    (e) => e.code === "usage_limit_reached" && e.metric === "bookings_created" && e.used === 200 && e.limit === 200 && e.month === "2026-12");
+});

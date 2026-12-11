@@ -18,6 +18,18 @@ export interface Technas {
   readonly accounts: TechnasAccounts;
   /** BeautyGo behind your own screens. Created the first time you touch it. */
   readonly beautygo: Beautygo;
+  /** This month's usage of your project against your plan. The secret decides the project. */
+  readonly usage: Usage;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;
+
+export interface UsageMetric { used: number; limit: number | null; percent: number | null; warning: boolean; exceeded: boolean }
+export interface UsageReport {
+  /** "2026-12": a calendar month in Europe/Paris. */
+  month: string; timezone: string; plan: string | null;
+  /** When false (the default), limits are only counted: nothing is refused. */
+  blocking: boolean;
+  apiCalls: UsageMetric; bookingsCreated: UsageMetric; apiCallsByFamily: Record<string, number>;
+}
+export interface Usage { get(input?: { month?: string }): Promise<UsageReport> }

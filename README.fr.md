@@ -140,6 +140,20 @@ Les corps et les réponses de `api` et de `provider` sont ceux de BeautyGo. L'ar
 cartes cadeaux) est en lecture seule pour l'instant. Chaque appel passe par Technas avec votre clé et son
 jeton : rien n'atteint BeautyGo en direct.
 
+## Votre usage du mois (`t.usage`)
+
+```js
+const usage = await t.usage.get();              // ce mois-ci, mois calendaire de Paris
+await t.usage.get({ month: "2026-11" });        // un mois passé
+```
+
+Le secret désigne le projet : vous ne lisez jamais que vos propres compteurs. Chaque appel `/v1` compte ;
+une réservation BeautyGo compte une fois, même quand un réessai avec la même `idempotencyKey` la rejoue.
+Dès 80 % d'un plafond, les réponses portent `X-Usage-Warning: bookings_created=85%`. Tant que `blocking`
+vaut false, rien n'est refusé. Allumé et plafond atteint, seul ce qui DÉMARRE quelque chose (un nouveau
+paiement, une nouvelle réservation) est refusé avec `usage_limit_reached` (l'erreur porte `metric`,
+`used`, `limit`, `month`) ; lire, annuler, déplacer, rembourser marchent toujours.
+
 ## Tests
 
 ```bash

@@ -137,6 +137,23 @@ for now. Every call goes through Technas with your key and her token: nothing re
 
 The Technas secret and the person's token stay on your server: never in a page.
 
+## Your usage this month (`t.usage`)
+
+```js
+const usage = await t.usage.get();              // this month, Europe/Paris calendar
+// { month: "2026-12", plan: "starter", blocking: false,
+//   apiCalls: { used: 17000, limit: 20000, percent: 85, warning: true, exceeded: false },
+//   bookingsCreated: { used: 3, limit: 200, … }, apiCallsByFamily: { beautygo: 12000, payments: 5000 } }
+await t.usage.get({ month: "2026-11" });        // a past month
+```
+
+The secret decides the project: you only ever read your own counters. Every `/v1` call counts; a
+BeautyGo booking counts once, even when a retry with the same `idempotencyKey` replays it. From 80 % of
+a limit, answers carry `X-Usage-Warning: bookings_created=85%`. While `blocking` is false, nothing is
+refused. When it is on and a limit is reached, only what STARTS something (a new payment, a new booking)
+is refused with `usage_limit_reached` (the error carries `metric`, `used`, `limit`, `month`); reading,
+cancelling, rescheduling and refunding always work.
+
 ## Tests
 
 ```bash

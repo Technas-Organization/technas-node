@@ -13,6 +13,7 @@ import { createTechnasAccounts } from "@technas/accounts";
 
 import { createBeautygo } from "./beautygo.js";
 import { createPay } from "./pay.js";
+import { createUsage } from "./usage.js";
 import { resolveSecret } from "./secret.js";
 
 export const VERSION = "0.3.0";
@@ -22,6 +23,7 @@ export function createTechnas(options = {}) {
   let pay;
   let accounts;
   let beautygo;
+  let usage;
   // Each product is created the first time you touch it, with the same secret.
   const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
   return {
@@ -33,6 +35,10 @@ export function createTechnas(options = {}) {
     },
     get beautygo() {
       return (beautygo ??= createBeautygo(shared()));
+    },
+    /** This month's usage of your project against your plan (calls, BeautyGo bookings). */
+    get usage() {
+      return (usage ??= createUsage(shared()));
     },
   };
 }
