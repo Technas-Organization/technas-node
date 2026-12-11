@@ -1,6 +1,6 @@
 # Technas pour JavaScript and TypeScript
 
-Les paiements, les comptes de vos utilisateurs et vos parcours WhatsApp derrière **un seul client et un seul secret**.
+Les paiements, les comptes de vos utilisateurs, vos parcours WhatsApp et l'IA derrière **un seul client et un seul secret**.
 [Read in English](README.md).
 
 ```js
@@ -20,6 +20,8 @@ const check = await t.accounts.tokens.verify(jetonDAcces);
 
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, parcours);
+
+const { content } = await t.llm.chat({ model: "claude-haiku-4-5", messages: [{ role: "user", content: "Bonjour" }] });
 ```
 
 ## Choisir son paquet
@@ -33,9 +35,10 @@ code, plusieurs découpes :
 | Les paiements seuls | [`@technas/pay`](https://github.com/Technas-Organization/technas-pay-node), ou `import { createPay } from "technas/pay"` |
 | Les comptes seuls | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), ou `import { createTechnasAccounts } from "technas/accounts"` |
 | Les parcours WhatsApp seuls | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
+| L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
-autre produit. Les entrées `technas/pay`, `technas/accounts` et `technas/whatsapp` laissent un empaqueteur ne garder que le produit que vous importez.
+autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp` et `technas/llm` laissent un empaqueteur ne garder que le produit que vous importez.
 
 ## Installer
 
@@ -62,6 +65,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` | `list` (vos numéros WhatsApp, et le numéro pilote en test) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (le parcours de conversation d'un numéro) |
+| `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-node/blob/main/README.fr.md). La référence complète de l'API est dans
@@ -111,6 +115,42 @@ await t.whatsapp.flows.put(pilote.phoneNumberId, parcours, { notUnderstood: "Éc
   avant tout appel.
 
 Règles pour les agents de code, avec un exemple complet : [AGENTS.md](AGENTS.md), [llms.txt](llms.txt).
+
+## IA (`llm`)
+
+L'IA de Technas, seule, payée en **crédits IA** achetés à l'avance chez Technas et rechargés depuis la
+Console Technas. Un solde par app et par mode, partagé avec l'action `ia` de vos parcours WhatsApp. Le
+solde est vérifié avant chaque appel ; les crédits consommés sont débités après.
+
+```js
+const { models } = await t.llm.models();                      // [{ id }] : les modèles permis à votre clé
+
+const resume = await t.llm.chat({
+  model: models[0].id,
+  messages: [
+    { role: "system", content: "Résume le texte en deux phrases." },
+    { role: "user", content: texteLong },
+  ],
+  maxTokens: 300,                                              // 1 à 4096
+  temperature: 0.3,                                            // 0 à 2
+});
+console.log(resume.content);                                   // aussi : finishReason, usage, creditsCharged, raw
+
+const { balance } = await t.llm.balance();                     // en crédits IA, peut être négatif
+```
+
+- Pas de flux : un appel, une réponse. `responseFormat: "json_object"` demande du JSON.
+- La requête est vérifiée avant tout appel : 1 à 100 messages, rôles `system`, `user` ou `assistant`,
+  `content` en chaîne, `maxTokens` de 1 à 4096, `temperature` de 0 à 2. Sinon `TechnasError`
+  `invalid_request` de `status` 0, et rien ne part.
+- **Crédits insuffisants** : `TechnasError` de `code` `insufficient_credits` et de `status` 402. Rien n'a
+  été appelé, rien n'a été débité. Dites à votre utilisateur que les crédits IA sont à recharger depuis
+  la Console Technas. Ne réessayez pas en boucle : `error.retryable` vaut `false`.
+- Autres codes : `unknown_model` (422), `ai_not_available` (404), `rate_limited` (429) et `unavailable`
+  (503, rien de débité) ; seuls les deux derniers se réessaient.
+- **La clé reste sur votre serveur.** N'appelez jamais `t.llm` depuis un navigateur ni une app mobile :
+  n'importe qui y lirait la clé et dépenserait vos crédits IA. Votre interface appelle VOTRE serveur,
+  qui appelle Technas.
 
 ## Tests
 

@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, trois produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`) et les parcours WhatsApp (`t.whatsapp`).
+Un seul client, un seul secret, quatre produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`) et l'IA de Technas (`t.llm`).
 
 ## Avant de commencer
 
 1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node` (le module `technas/whatsapp` arrive après la 0.1.0 : ne figez pas le tag `v0.1.0`).
+3. Installez : `npm install github:Technas-Organization/technas-node` (les modules `technas/whatsapp` et `technas/llm` arrivent après la 0.1.0 : ne figez pas le tag `v0.1.0`).
 
 ```js
 // lib/technas.js
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts` ou `technas/whatsapp`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp` ou `technas/llm`.
 
 ## Quel produit pour quoi
 
@@ -30,6 +30,8 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts` ou `technas/w
 | Mettre un parcours sur un numéro (remplace l'ancien) | `technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood })` | ci-dessous |
 | Lire le parcours d'un numéro | `technas.whatsapp.flows.get(phoneNumberId)` | ci-dessous |
 | Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
+| Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
+| Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
 
 ## WhatsApp : ce qu'est un parcours
 
@@ -77,7 +79,7 @@ Une étape :
 
 `{ type: "ia" }` ou `{ type: "ia", consigne: "Réponds en deux phrases." }` (`consigne` facultative, 500 signes au plus).
 
-- L'IA répond au **dernier message texte** de la personne, à partir des informations que le client a saisies dans la console (réglage IA de WhatsApp). Ce réglage, les crédits et le plafond quotidien ne passent **pas** par le SDK : renvoyez l'utilisateur vers la console.
+- L'IA répond au **dernier message texte** de la personne, à partir des informations que le client a saisies dans la console (réglage IA de WhatsApp). Ce réglage et le plafond quotidien ne passent **pas** par le SDK : renvoyez l'utilisateur vers la console. Le solde de crédits IA (partagé avec `technas.llm`) se lit par `technas.llm.balance()`.
 - Si elle ne sait pas, elle passe la main à un humain (message de renvoi du réglage).
 - **Une seule `ia` par étape.**
 - Atteinte par un bouton (aucune question tapée), elle invite la personne à poser sa question.
@@ -186,6 +188,56 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 | `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
 | `rate_limited` | 429 | Ralentir, réessayer |
 | `unavailable` | 503 ou 0 | Panne passagère : refaire le même appel |
+
+## IA : `technas.llm`
+
+L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas, rechargés depuis la Console Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
+
+1. **Côté serveur seulement.** Placez l'appel dans une route ou une action serveur de l'app. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : la clé y serait lisible et n'importe qui dépenserait les crédits IA. L'interface appelle le serveur de l'app, qui appelle Technas.
+2. Prenez `model` dans `technas.llm.models()` (n'inventez pas d'identifiant).
+3. Pas de flux (`stream`) : un appel rend une réponse entière.
+
+```js
+// app/api/resume/route.js (serveur)
+import { TechnasError } from "technas/llm";
+import { technas } from "@/lib/technas";
+
+export async function POST(request) {
+  const { texte } = await request.json();
+  try {
+    const { content } = await technas.llm.chat({
+      model: "claude-haiku-4-5",                 // un id rendu par technas.llm.models()
+      messages: [
+        { role: "system", content: "Résume le texte en deux phrases, en français." },
+        { role: "user", content: texte },
+      ],
+      maxTokens: 300,
+    });
+    return Response.json({ resume: content });
+  } catch (error) {
+    if (error instanceof TechnasError && error.code === "insufficient_credits") {
+      // Dire à l'utilisateur que les crédits IA sont épuisés. NE PAS réessayer.
+      return Response.json({ erreur: "Les crédits IA sont épuisés : rechargez-les depuis la Console Technas." }, { status: 402 });
+    }
+    throw error;
+  }
+}
+```
+
+La réponse : `{ id, model, content, finishReason, usage: { promptTokens, completionTokens, totalTokens }, creditsCharged, raw }`. `technas.llm.balance()` rend `{ balance, unit: "ai_tokens" }` (le solde peut être négatif).
+
+Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1 à 100 messages ; `role` vaut `system`, `user` ou `assistant` ; `content` est une chaîne ; `maxTokens` entier de 1 à 4096 ; `temperature` de 0 à 2 ; `responseFormat` vaut `"text"` ou `"json_object"` ; aucun autre champ.
+
+| `error.code` | Statut | Que faire |
+|---|---|---|
+| `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur (crédits IA à recharger depuis la Console Technas). **Ne jamais réessayer en boucle** : `retryable` vaut `false` |
+| `invalid_request` | 0 | Levée AVANT tout appel : corriger le champ de `error.errors[0].field` |
+| `invalid_request` | 422 | Corriger les champs de `error.errors` |
+| `unknown_model` | 422 | Reprendre un `id` de `technas.llm.models()` |
+| `ai_not_available` | 404 | La clé n'est rattachée à aucune app : demander à l'utilisateur de vérifier sa clé |
+| `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demander à l'utilisateur d'en vérifier la valeur dans la console |
+| `rate_limited` | 429 | Ralentir, réessayer |
+| `unavailable` | 503 ou 0 | IA ou crédits injoignables, rien n'est débité : refaire le même appel, avec un délai |
 
 ## Passer en réel
 

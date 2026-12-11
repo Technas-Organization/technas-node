@@ -1,6 +1,6 @@
 # Technas for JavaScript and TypeScript
 
-Payments, user accounts and WhatsApp flows behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts, WhatsApp flows and AI behind **one client and one secret**. [Lire en français](README.fr.md).
 
 ```js
 import { createTechnas } from "technas";
@@ -19,6 +19,8 @@ const check = await t.accounts.tokens.verify(accessToken);
 
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
+
+const { content } = await t.llm.chat({ model: "claude-haiku-4-5", messages: [{ role: "user", content: "Bonjour" }] });
 ```
 
 ## Pick your package
@@ -31,9 +33,10 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Payments only | [`@technas/pay`](https://github.com/Technas-Organization/technas-pay-node), or `import { createPay } from "technas/pay"` |
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
+| AI only | `import { createTechnasLlm } from "technas/llm"` |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts` and `technas/whatsapp` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp` and `technas/llm` let a bundler keep only the product you import.
 
 ## Install
 
@@ -60,6 +63,7 @@ in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
+| `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
@@ -106,6 +110,41 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
   `not_found` before any call (the same code the server gives for a number outside your app).
 
 Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
+
+## AI (`llm`)
+
+The Technas AI on its own, paid with **AI credits** bought in advance from Technas and topped up from
+the Technas Console. One balance per app and per mode, shared with the `ia` action of your WhatsApp
+flows. The balance is checked before each call; the credits used are taken after it.
+
+```js
+const { models } = await t.llm.models();                      // [{ id }]: the models your key may use
+
+const summary = await t.llm.chat({
+  model: models[0].id,
+  messages: [
+    { role: "system", content: "Summarise the text in two sentences." },
+    { role: "user", content: longText },
+  ],
+  maxTokens: 300,                                              // 1 to 4096
+  temperature: 0.3,                                            // 0 to 2
+});
+console.log(summary.content);                                  // also: finishReason, usage, creditsCharged, raw
+
+const { balance } = await t.llm.balance();                     // in AI credits, can be negative
+```
+
+- No streaming: one call, one answer. `responseFormat: "json_object"` asks for JSON.
+- The request is checked before any call: 1 to 100 messages, roles `system`, `user` or `assistant`,
+  `content` a string, `maxTokens` 1 to 4096, `temperature` 0 to 2. Otherwise `TechnasError`
+  `invalid_request` with `status` 0, and nothing is sent.
+- **Not enough credits**: `TechnasError` with `code` `insufficient_credits` and `status` 402. Nothing was
+  called, nothing was charged. Tell your user that the AI credits must be topped up from the Technas
+  Console. Do not retry in a loop: `error.retryable` is `false`.
+- Other codes: `unknown_model` (422), `ai_not_available` (404), `rate_limited` (429) and `unavailable`
+  (503, nothing charged); only the last two are worth retrying.
+- **The key stays on your server.** Never call `t.llm` from a browser or a mobile app: anyone could read
+  the key there and spend your AI credits. Your front end calls YOUR server, which calls Technas.
 
 ## Tests
 

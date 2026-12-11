@@ -1,10 +1,10 @@
 # technas (Node, TypeScript)
 
-> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), trois produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise.
+> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), quatre produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise ; `t.llm` donne accès à l'IA de Technas seule, payée en crédits IA prépayés.
 
 Agents de code : lisez d'abord AGENTS.md, qui donne les règles courtes (installation, sécurité du secret, parcours WhatsApp, erreurs). Pour les paiements, les règles détaillées sont dans `node_modules/@technas/pay/AGENTS.md`.
 
-`createTechnas()` lit `TECHNAS_SECRET` au premier appel ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Un produit seul : `technas/pay`, `technas/accounts`, `technas/whatsapp`.
+`createTechnas()` lit `TECHNAS_SECRET` au premier appel ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Un produit seul : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm`.
 
 WhatsApp : `t.whatsapp.lines.list()` rend `{ lines: [{ phoneNumberId, displayNumber, pilot }], pilotJoinCode }` ; `t.whatsapp.flows.validate(flow)` rend `{ valid, defects }` sans rien enregistrer ; `flows.put(phoneNumberId, flow, { notUnderstood })` range le parcours (remplace l'ancien) ; `flows.get(phoneNumberId)` et `flows.remove(phoneNumberId)`. Toujours `validate` puis `put`. `phoneNumberId` est une chaîne de 5 à 30 chiffres, lue dans `lines.list()`, sinon `not_found` sans appel réseau. Un parcours faux est refusé en entier : `TechnasError` `invalid_flow` (422) avec `error.defects`.
 
@@ -12,7 +12,10 @@ Un parcours est du JSON aux clés françaises : `{ depart, mots?, etapes: { nom:
 
 Tester : en mode test, `lines.list()` contient le numéro pilote partagé (`pilot: true`). Rangez-y le parcours, puis le testeur écrit `test <pilotJoinCode>` sur WhatsApp au `displayNumber` du pilote : il est rattaché au parcours de l'app pendant 24 h. Un `put` sur un numéro réel répond aux vrais clients : seulement avec l'accord de l'utilisateur.
 
+IA : `t.llm.models()` rend `{ models: [{ id }] }` ; `t.llm.balance()` rend `{ balance, unit: "ai_tokens" }` (solde en crédits IA, peut être négatif) ; `t.llm.chat({ model, messages, maxTokens?, temperature?, responseFormat? })` rend `{ id, model, content, finishReason, usage: { promptTokens, completionTokens, totalTokens }, creditsCharged, raw }`. Pas de flux. Vérifié avant tout appel (`invalid_request`, statut 0) : 1 à 100 messages, rôles `system`/`user`/`assistant`, `content` chaîne, `maxTokens` 1 à 4096, `temperature` 0 à 2. Solde trop bas : `TechnasError` `insufficient_credits` (402), rien n'est appelé ni débité : le dire à l'utilisateur (crédits IA à recharger depuis la Console Technas), ne jamais réessayer en boucle. La clé reste côté serveur : jamais d'appel `t.llm` depuis un navigateur ni une app mobile. Aucun prix ni équivalent en monnaie des crédits IA.
+
 - [AGENTS.md](AGENTS.md) : règles pour un agent de code, avec l'exemple complet « accueil et questions fréquentes »
 - [README.md](README.md) : guide (anglais) ; [README.fr.md](README.fr.md) : guide (français)
 - [src/whatsapp.d.ts](src/whatsapp.d.ts) : types du parcours et de chaque fonction WhatsApp
+- [src/llm.d.ts](src/llm.d.ts) : types de l'IA (`models`, `balance`, `chat`)
 - [src/index.d.ts](src/index.d.ts) : le client complet
