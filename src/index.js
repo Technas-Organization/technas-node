@@ -6,25 +6,30 @@
 //   await t.accounts.users.resolve({ phone: "+22890123456", proof: "verified" });
 //   await t.whatsapp.flows.put(phoneNumberId, flow);
 //   const { content } = await t.llm.chat({ model, messages: [{ role: "user", content: "Bonjour" }] });
+//   const { text } = await t.speech.transcribe({ audio, language: "fr" });
 //
 // The FULL package: it depends on the thin ones (@technas/pay, @technas/accounts) and adds only
 // this entry point. Want one product in your bundle? Import "technas/pay", "technas/accounts" or
-// "technas/whatsapp" or "technas/llm".
+// "technas/whatsapp", "technas/llm" or "technas/speech".
 import { createTechnasAccounts } from "@technas/accounts";
 
 import { createPay } from "./pay.js";
 import { resolveSecret } from "./secret.js";
 import { createTechnasLlm } from "./llm.js";
+import { createTechnasSpeech } from "./speech.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
 export const VERSION = "0.1.0";
 
-/** @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options] */
+/**
+ * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, WebSocket?: any }} [options]
+ */
 export function createTechnas(options = {}) {
   let pay;
   let accounts;
   let whatsapp;
   let llm;
+  let speech;
   // Each product is created the first time you touch it, with the same secret.
   const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
   return {
@@ -39,6 +44,9 @@ export function createTechnas(options = {}) {
     },
     get llm() {
       return (llm ??= createTechnasLlm(shared()));
+    },
+    get speech() {
+      return (speech ??= createTechnasSpeech(shared()));
     },
   };
 }

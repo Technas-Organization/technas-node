@@ -1,6 +1,7 @@
 import type { TechnasAccounts } from "@technas/accounts";
 import type { Pay } from "./pay.js";
 import type { TechnasLlm } from "./llm.js";
+import type { TechnasSpeech } from "./speech.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
@@ -10,6 +11,8 @@ export interface TechnasOptions {
   secret?: string;
   baseUrl?: string;
   fetch?: typeof fetch;
+  /** For `speech.realtime()` before Node 22: the WebSocket class of the `ws` package. */
+  WebSocket?: unknown;
 }
 
 export interface Technas {
@@ -21,6 +24,8 @@ export interface Technas {
   readonly whatsapp: TechnasWhatsApp;
   /** The Technas AI, paid with prepaid AI credits. Server side only. Created the first time you touch it. */
   readonly llm: TechnasLlm;
+  /** Speech-to-text, text-to-speech and voice-to-voice, paid with the same AI credits. Server side only. */
+  readonly speech: TechnasSpeech;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;

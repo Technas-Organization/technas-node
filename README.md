@@ -134,7 +134,7 @@ console.log(summary.content);                                  // also: finishRe
 const { balance } = await t.llm.balance();                     // in AI credits, can be negative
 ```
 
-- No streaming: one call, one answer. `responseFormat: "json_object"` asks for JSON.
+- `chat` is one call, one answer; `t.llm.stream(request)` gives it piece by piece (see below). `responseFormat: "json_object"` asks for JSON.
 - The request is checked before any call: 1 to 100 messages, roles `system`, `user` or `assistant`,
   `content` a string, `maxTokens` 1 to 4096, `temperature` 0 to 2. Otherwise `TechnasError`
   `invalid_request` with `status` 0, and nothing is sent.
@@ -145,6 +145,35 @@ const { balance } = await t.llm.balance();                     // in AI credits,
   (503, nothing charged); only the last two are worth retrying.
 - **The key stays on your server.** Never call `t.llm` from a browser or a mobile app: anyone could read
   the key there and spend your AI credits. Your front end calls YOUR server, which calls Technas.
+
+## Voice (`speech`) and streaming
+
+`t.speech` hears, speaks and talks, paid with the same AI credits as `t.llm`: per minute of audio heard,
+per 1,000 characters said, per 1,000 tokens of a voice-to-voice turn.
+
+```js
+const heard = await t.speech.transcribe({ audio: buffer, filename: "note.ogg", language: "fr" }); // 25 MB, 10 min
+console.log(heard.text, heard.durationSeconds, heard.creditsCharged);
+
+const { voices, default: voice } = await t.speech.voices();
+const said = await t.speech.synthesize({ text: "Bonjour et bienvenue.", voice, format: "mp3" });   // said.audio: Uint8Array
+
+for await (const chunk of t.llm.stream({ model: "claude-haiku-4-5", messages })) {
+  process.stdout.write(chunk.content);        // the last chunk has usage and creditsCharged
+}
+```
+
+Voice to voice (live calls) speaks the OpenAI Realtime events, unchanged. It opens a WebSocket with a
+header: Node 22 has it built in; before, pass the `ws` package (`createTechnas({ WebSocket })`).
+
+```js
+const session = await t.speech.realtime();
+session.send({ type: "session.update", session: { instructions: "Sois bref." } });
+for await (const event of session) { /* each turn is charged when response.done arrives */ }
+```
+
+A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
+`t.speech.realtimeEndpoint()`: give it `baseUrl` and `apiKey`. Server side only.
 
 ## Tests
 

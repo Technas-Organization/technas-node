@@ -17,5 +17,6 @@ IA : `t.llm.models()` rend `{ models: [{ id }] }` ; `t.llm.balance()` rend `{ ba
 - [AGENTS.md](AGENTS.md) : règles pour un agent de code, avec l'exemple complet « accueil et questions fréquentes »
 - [README.md](README.md) : guide (anglais) ; [README.fr.md](README.fr.md) : guide (français)
 - [src/whatsapp.d.ts](src/whatsapp.d.ts) : types du parcours et de chaque fonction WhatsApp
-- [src/llm.d.ts](src/llm.d.ts) : types de l'IA (`models`, `balance`, `chat`)
+- [src/llm.d.ts](src/llm.d.ts) : types de l'IA (`models`, `balance`, `chat`, `stream`)
+- [src/speech.d.ts](src/speech.d.ts) : types de la voix (`transcribe`, `synthesize`, `voices`, `realtime`, `realtimeEndpoint`), payée en crédits IA
 - [src/index.d.ts](src/index.d.ts) : le client complet

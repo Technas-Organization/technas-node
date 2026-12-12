@@ -6,6 +6,7 @@
 //   const { models } = await llm.models();
 //   const out = await llm.chat({ model: models[0].id, messages: [{ role: "user", content: "Bonjour" }] });
 //   console.log(out.content, out.creditsCharged);
+//   for await (const chunk of llm.stream({ model, messages })) process.stdout.write(chunk.content);
 //
 // Côté serveur seulement : le secret ne va jamais dans un navigateur ni dans une app mobile.
 // Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
@@ -41,7 +42,7 @@ function chatBody(request) {
   }
   for (const key of Object.keys(request)) {
     if (!CHAT_KEYS.has(key)) {
-      throw refuse(key, key === "stream" ? "streaming is not available" : "unknown field");
+      throw refuse(key, key === "stream" ? "use llm.stream(request) to stream" : "unknown field");
     }
   }
   const { model, messages, maxTokens, temperature, responseFormat } = request;
@@ -109,6 +110,75 @@ export function createTechnasLlm(options = {}) {
     return data;
   }
 
+  // Le flux de la passerelle : des événements SSE, le dernier porte usage et credits_charged.
+  async function* technasStream(body) {
+    const { apiKey } = secret();
+    const doFetch = options.fetch ?? fetch;
+    let response;
+    try {
+      response = await doFetch(new URL(baseUrl + "/v1/llm/chat/completions"), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, stream: true }),
+      });
+    } catch {
+      throw new TechnasError("unavailable", "Technas could not be reached");
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
+        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const events = [];
+    const take = (final) => {
+      const lines = buffer.split("\n");
+      buffer = final ? "" : lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (raw === "[DONE]") { events.push(null); continue; }
+        try { events.push(JSON.parse(raw)); } catch { /* une ligne illisible ne casse pas le flux */ }
+      }
+    };
+    try {
+      for await (const piece of response.body) {
+        buffer += decoder.decode(piece, { stream: true });
+        take(false);
+        while (events.length) {
+          const event = events.shift();
+          if (event === null) return;
+          yield* chunks(event);
+        }
+      }
+    } catch (error) {
+      if (error instanceof TechnasError) throw error;
+      throw new TechnasError("unavailable", "The stream was interrupted");
+    }
+    take(true);
+    for (const event of events) {
+      if (event === null) return;
+      yield* chunks(event);
+    }
+  }
+
+  function* chunks(event) {
+    if (event === null || typeof event !== "object") return;
+    if (event.error) throw new TechnasError(event.error.code ?? "unavailable", event.error.message ?? "", 503);
+    if ("credits_charged" in event) {
+      const usage = event.usage ?? {};
+      yield { content: "", finishReason: null, creditsCharged: count(event.credits_charged),
+        usage: { promptTokens: count(usage.prompt_tokens), completionTokens: count(usage.completion_tokens),
+          totalTokens: count(usage.total_tokens) } };
+      return;
+    }
+    for (const choice of event.choices ?? []) {
+      yield { content: typeof choice?.delta?.content === "string" ? choice.delta.content : "",
+        finishReason: choice?.finish_reason ?? null };
+    }
+  }
+
   return {
     /** True with a tps_test_ secret: the test-mode AI credits are used. */
     get testMode() {
@@ -132,7 +202,8 @@ export function createTechnasLlm(options = {}) {
      * status 0). Too few credits: TechnasError `insufficient_credits` (402), nothing is called nor charged.
      */
     async chat(request) {
-      const d = await call("POST", "/v1/llm/chat/completions", { body: chatBody(request) });
+      const body = chatBody(request);
+      const d = await call("POST", "/v1/llm/chat/completions", { body });
       const choice = d?.choices?.[0];
       const usage = d?.usage ?? {};
       return {
@@ -145,6 +216,15 @@ export function createTechnasLlm(options = {}) {
         creditsCharged: count(d?.credits_charged),
         raw: d,
       };
+    },
+
+    /**
+     * The answer piece by piece: `for await (const chunk of llm.stream(request))`. Checked now, called when
+     * you start iterating. Credits are charged at the end: the LAST chunk has `usage` and `creditsCharged`.
+     */
+    stream(request) {
+      const body = chatBody(request);
+      return technasStream(body);
     },
   };
 }

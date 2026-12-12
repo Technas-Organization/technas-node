@@ -239,6 +239,25 @@ Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1
 | `rate_limited` | 429 | Ralentir, réessayer |
 | `unavailable` | 503 ou 0 | IA ou crédits injoignables, rien n'est débité : refaire le même appel, avec un délai |
 
+## Voix : `technas.speech`, et le flux de `technas.llm`
+
+Mêmes crédits IA que `technas.llm`, même règle : côté serveur seulement, et `insufficient_credits` (402)
+se dit à l'utilisateur sans réessayer.
+
+| Besoin | Appel | Débité |
+|---|---|---|
+| Transcrire un audio (25 Mo, 10 min) | `technas.speech.transcribe({ audio, filename?, language?, prompt? })` → `{ text, language, durationSeconds, creditsCharged }` | par minute d'audio |
+| Dire un texte (4 000 caractères) | `technas.speech.synthesize({ text, voice?, format?, instructions? })` → `{ audio: Uint8Array, contentType, creditsCharged }` | pour 1 000 caractères |
+| Lister les voix | `technas.speech.voices()` → `{ voices: [{ id }], default }` | rien |
+| Converser à la voix (appel en direct) | `await technas.speech.realtime()` → session : `send(event)`, `for await`, `close()` | à chaque tour |
+| Brancher LiveKit, Pipecat… | `technas.speech.realtimeEndpoint()` → `{ url, baseUrl, apiKey }` | à chaque tour |
+| Recevoir la réponse au fil de l'eau | `for await (const c of technas.llm.stream({ model, messages }))` | à la fin du flux |
+
+- `voice` vient de `technas.speech.voices()`, `model` de `technas.llm.models()` : n'inventez pas d'identifiant.
+- Le voix à voix parle les événements OpenAI Realtime tels quels ; avant Node 22, passez `{ WebSocket }` du paquet `ws` à `createTechnas`.
+- `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
+- Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.
+
 ## Passer en réel
 
 Remplacez seulement le secret par `tps_live_…` : `lines.list()` rend alors les numéros réels de l'app, sans numéro pilote. Un `put` sur un numéro réel répond aussitôt aux vrais clients : **ne le faites qu'avec l'accord explicite de l'utilisateur**, après un test sur le pilote.

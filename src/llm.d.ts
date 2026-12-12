@@ -56,6 +56,23 @@ export interface LlmBalance {
   unit: "ai_tokens" | (string & {});
 }
 
+/** A piece of a streamed answer. The LAST chunk has `usage` and `creditsCharged`, and no content. */
+export interface LlmChatChunk {
+  content: string;
+  finishReason: string | null;
+  usage?: LlmUsage;
+  creditsCharged?: number;
+}
+
+/** The checked request, as sent to the Technas API (snake_case). */
+export interface LlmChatBody {
+  model: string;
+  messages: LlmMessage[];
+  max_tokens?: number;
+  temperature?: number;
+  response_format?: { type: LlmResponseFormat };
+}
+
 export interface TechnasLlmOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */
   secret?: string;
@@ -68,10 +85,15 @@ export interface TechnasLlm {
   models(): Promise<{ models: Array<{ id: string }> }>;
   balance(): Promise<LlmBalance>;
   /**
-   * One answer, no streaming. Throws TechnasError `invalid_request` (status 0) before any call when the
+   * One answer. Throws TechnasError `invalid_request` (status 0) before any call when the
    * request is wrong, and `insufficient_credits` (402) when the balance is too low: nothing is charged.
    */
   chat(request: LlmChatRequest): Promise<LlmChatResult>;
+  /**
+   * The answer piece by piece. Checked now (throws `invalid_request`), called when you iterate. Credits
+   * are charged at the end of the stream: the last chunk has `usage` and `creditsCharged`.
+   */
+  stream(request: LlmChatRequest): AsyncIterable<LlmChatChunk>;
 }
 
 export declare function createTechnasLlm(options?: TechnasLlmOptions): TechnasLlm;
