@@ -8,7 +8,7 @@ Un seul client, un seul secret, quatre produits : les paiements (`t.pay`), les c
 
 1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node` (les modules `technas/whatsapp` et `technas/llm` arrivent après la 0.1.0 : ne figez pas le tag `v0.1.0`).
+3. Installez : `npm install github:Technas-Organization/technas-node#v0.2.0` (les modules `technas/whatsapp`, `technas/llm` et `technas/speech` arrivent avec la 0.2.0 : la `v0.1.0` ne les a pas).
 
 ```js
 // lib/technas.js

@@ -43,7 +43,7 @@ autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp
 ## Installer
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.1.0
+npm install github:Technas-Organization/technas-node#v0.2.0
 ```
 
 Node 18.17 ou plus. Types fournis.

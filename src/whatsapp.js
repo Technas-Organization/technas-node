@@ -12,7 +12,7 @@
 import { resolveSecret } from "./secret.js";
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 // Un identifiant de numéro WhatsApp : des chiffres seulement. Le reste n'atteint jamais Technas.
 const PHONE_NUMBER_ID_RE = /^[0-9]{5,30}$/;

@@ -19,7 +19,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_TEXT = 4000;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;

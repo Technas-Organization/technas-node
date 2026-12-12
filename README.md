@@ -41,7 +41,7 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.1.0
+npm install github:Technas-Organization/technas-node#v0.2.0
 ```
 
 Node 18.17+. Types included.
