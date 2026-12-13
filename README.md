@@ -103,6 +103,8 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
 // On WhatsApp, send `test <pilotJoinCode>` to pilot.displayNumber: for 24 h, you talk to YOUR flow.
 ```
 
+> On the shared pilot number, `menu`, `retour`, `quitter`, `sortir` and `recommencer` belong to Technas's front desk: they take the tester out of your flow (send `test <code>` again to come back). While testing, use another word for your way back (`debut`); on your own number, these words are yours.
+
 - `{ type: "ia" }` answers the person's last text message from the information your app set in the
   console (WhatsApp AI settings); when it does not know, it hands over to a person. Optional `consigne`
   (500 characters), one per step. Without AI or credits, the handoff message is sent: never silence.

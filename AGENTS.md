@@ -103,7 +103,9 @@ Avec un secret `tps_test_`, `lines.list()` rend en plus le **numéro pilote** de
 1. `const pilot = lines.find((l) => l.pilot);`
 2. `validate`, puis `put(pilot.phoneNumberId, flow)`.
 3. Depuis un téléphone, le testeur écrit **`test <pilotJoinCode>`** (par exemple `test AB12CD`) sur WhatsApp au `pilot.displayNumber`. Il est rattaché au parcours de CETTE app pendant 24 h.
-4. Il écrit ensuite comme un client (`bonjour`, une question, `menu`…).
+4. Il écrit ensuite comme un client (`bonjour`, une question…).
+
+   Sur le numéro pilote, partagé, les mots `menu`, `retour`, `quitter`, `sortir` et `recommencer` appartiennent à l'accueil de Technas : ils font sortir le testeur de votre parcours (il y revient par `test <code>`). Pour l'essai, donnez un autre mot à votre retour à l'accueil (`debut`) ; sur votre propre numéro, ces mots sont à vous.
 
 Donnez à l'utilisateur le numéro et la phrase exacte à envoyer. Ne prétendez pas avoir testé sur WhatsApp vous-même.
 
