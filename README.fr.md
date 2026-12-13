@@ -45,7 +45,7 @@ autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp
 ## Installer
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.3.0
+npm install github:Technas-Organization/technas-node#v0.4.0
 ```
 
 Node 18.17 ou plus. Types fournis.
@@ -67,6 +67,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` | `list` (vos numéros WhatsApp, et le numéro pilote en test) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (le parcours de conversation d'un numéro) |
+| `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -109,6 +110,21 @@ await t.whatsapp.flows.put(pilote.phoneNumberId, parcours, { notUnderstood: "Éc
   dans la console (réglage IA de WhatsApp) ; quand elle ne sait pas, elle passe la main à un humain.
   `consigne` facultative (500 signes), une seule par étape. Sans IA ou sans crédits, le message de
   renvoi part : jamais de silence.
+- **Connecteurs** : ils donnent à une action `ia` de quoi lire des données à jour.
+  `t.whatsapp.connectors.catalog()` les liste ;
+  `t.whatsapp.connectors.put(phoneNumberId, "beautygo", { cle: "bgo_pk_…" })` en relie un à un numéro
+  (vérifié sur-le-champ : une clé fausse lève `invalid_connector`, avec `defects` ; un champ secret ne
+  revient jamais de `t.whatsapp.connectors.list(phoneNumberId)`) ;
+  `t.whatsapp.connectors.remove(phoneNumberId, name)` le débranche. L'action nomme ce dont elle se
+  sert : `{ type: "ia", connecteurs: ["beautygo"] }`, et `t.whatsapp.flows.validate(flow, phoneNumberId)`
+  refuse un connecteur inconnu ou non relié.
+- **Bot de salon tout prêt** : avec la clé publique d'un site relié BeautyGo,
+  `const parcours = await t.whatsapp.salonBot(phoneNumberId, process.env.BEAUTYGO_KEY)` relie le
+  connecteur `beautygo` et rend un parcours complet (accueil, soins et prix, créneaux libres, lien de
+  réservation, renvoi à l'équipe). Il ne range rien : modifiez-le, puis `flows.put`. Le bot lit les
+  vrais soins, prix et créneaux, puis envoie un bouton qui ouvre la réservation dans BeautyGo ; il ne
+  réserve jamais lui-même. `import { salonFlow } from "technas/whatsapp"` rend le même parcours sans
+  aucun appel.
 - `paiement` ne porte jamais de lien : Technas le crée. `modele` (modèle de message Meta) est refusé.
 - `put` refuse un parcours faux en entier : `TechnasError` de `code` `invalid_flow`, avec `defects`.
   Autres codes : `not_found` (404), `line_taken` (409), `too_large` (413, plus de 192 Ko),

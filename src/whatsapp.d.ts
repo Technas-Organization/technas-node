@@ -4,12 +4,12 @@ export declare const VERSION: string;
 /** An error returned by Technas, or caught before any call (`status` is then 0). Test `code`. */
 export declare class TechnasError extends Error {
   readonly code: "invalid_secret" | "invalid_api_key" | "missing_api_key" | "not_found" | "line_taken" | "too_large"
-    | "invalid_flow" | "invalid_request" | "rate_limited" | "unavailable" | "request_refused"
+    | "invalid_flow" | "invalid_connector" | "invalid_request" | "rate_limited" | "unavailable" | "request_refused"
     | "insufficient_credits" | "ai_not_available" | "unknown_model" | (string & {});
   readonly status: number;
   /** The refused fields, on `invalid_request`. */
   readonly errors: Array<{ field: string; message: string }>;
-  /** What is wrong with the flow, on `invalid_flow` (422). Empty otherwise. */
+  /** What is wrong with the flow (`invalid_flow`) or the connector configuration (`invalid_connector`). Empty otherwise. */
   readonly defects: string[];
   /** Does sending THE SAME call again make sense? */
   readonly retryable: boolean;
@@ -87,6 +87,13 @@ export interface AiAction {
   type: "ia";
   /** An extra instruction for this step, e.g. "Réponds en deux phrases." 500 characters at most. */
   consigne?: string;
+  /**
+   * The connectors this step may use, e.g. `["beautygo"]`: the AI then reads live data (services, prices,
+   * free slots) and can send a booking link. Each must be linked to the number (`connectors.put`). 4 at most.
+   */
+  connecteurs?: string[];
+  /** The question answered when the person arrives by a button, with nothing typed. 300 characters at most. */
+  question?: string;
 }
 
 export type FlowAction = TextAction | ChoiceAction | MediaAction | LinkAction | PaymentAction | HumanAction | AiAction;
@@ -131,6 +138,45 @@ export interface FlowCheck {
   defects: string[];
 }
 
+/** A connector you can link to a number: what it does and the configuration it expects. */
+export interface Connector {
+  name: string;
+  title: string | null;
+  summary: string | null;
+  /** `{ key: what it is }`: the configuration to pass to `connectors.put`. */
+  fields: Record<string, string>;
+  /** The configuration keys that are never read back. */
+  secretFields: string[];
+}
+
+/** A connector linked to one number. Its secrets are never returned: `secretFields` names those set. */
+export interface LineConnector {
+  name: string;
+  title: string | null;
+  config: Record<string, unknown>;
+  secretFields: string[];
+  /** What the connector found when it was linked (BeautyGo: `nom`, `type`, `prestations`, `reservation_ouverte`). */
+  preview: Record<string, unknown>;
+  connectedAt: number | null;
+  /** False only on the answer of `connectors.remove`. */
+  connected: boolean;
+}
+
+export interface SalonFlowOptions {
+  salonName?: string;
+  /** The welcome text. */
+  welcome?: string;
+  /** The tone of the AI, 500 characters at most. */
+  instruction?: string;
+  /** The text sent when handing over to the team. */
+  handoff?: string;
+  /** The word that brings back to the welcome menu. `debut` by default (`menu` belongs to Technas on the pilot number). */
+  homeWord?: string;
+}
+
+/** The ready-made salon flow, with no call. The number must have the `beautygo` connector linked. */
+export declare function salonFlow(options?: SalonFlowOptions): Flow;
+
 export type StoredFlow =
   | { phoneNumberId: string; configured: false }
   | { phoneNumberId: string; configured: true; flow: Flow; notUnderstood: string | null };
@@ -149,13 +195,23 @@ export interface TechnasWhatsApp {
   };
   flows: {
     /** Never throws for a wrong flow: read `defects`. */
-    validate(flow: Flow): Promise<FlowCheck>;
+    validate(flow: Flow, phoneNumberId?: string): Promise<FlowCheck>;
     get(phoneNumberId: string): Promise<StoredFlow>;
     /** Throws TechnasError `invalid_flow` (with `defects`), `line_taken`, `too_large`, `not_found`. */
     put(phoneNumberId: string, flow: Flow, options?: { notUnderstood?: string }): Promise<{ phoneNumberId: string; configured: true }>;
     /** Throws TechnasError `not_found` if no flow was stored. */
     remove(phoneNumberId: string): Promise<{ phoneNumberId: string; configured: false }>;
   };
+  connectors: {
+    catalog(): Promise<Connector[]>;
+    list(phoneNumberId: string): Promise<{ phoneNumberId: string; connectors: LineConnector[] }>;
+    /** Throws TechnasError `invalid_connector` (with `defects`) for an unknown connector or a refused configuration. */
+    put(phoneNumberId: string, name: string, config: Record<string, unknown>): Promise<LineConnector>;
+    /** Throws TechnasError `not_found` if it was not linked. */
+    remove(phoneNumberId: string, name: string): Promise<LineConnector>;
+  };
+  /** Links the `beautygo` connector with this public key (`bgo_pk_…`) and returns the salon flow. Stores no flow. */
+  salonBot(phoneNumberId: string, beautygoKey: string, options?: SalonFlowOptions): Promise<Flow>;
 }
 
 export declare function createTechnasWhatsApp(options?: TechnasWhatsAppOptions): TechnasWhatsApp;

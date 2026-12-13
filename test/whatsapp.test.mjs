@@ -214,3 +214,98 @@ test("technas.whatsapp shares the secret and the base URL of the full client", a
   assert.equal(s.seen[0].url, "https://example.test/v1/whatsapp/lines");
   assert.equal(s.seen[0].headers.Authorization, "Bearer pk_demo12345678");
 });
+
+// ---- Connecteurs et bot de salon ----------------------------------------------------------------
+
+import { salonFlow } from "../src/whatsapp.js";
+
+const LINKED = { name: "beautygo", title: "BeautyGo", config: {}, secret_fields: ["cle"],
+  preview: { nom: "Studio Azur", type: "salon", prestations: 5, reservation_ouverte: true }, connected_at: 1797199416 };
+
+test("connectors.catalog and list: their paths, camelCase, and no secret comes back", async () => {
+  const s = server((req) => req.path.endsWith("/v1/whatsapp/connectors")
+    ? { status: 200, body: { connectors: [{ name: "beautygo", title: "BeautyGo", summary: "Lit les prestations.",
+      fields: { cle: "La clé publique" }, secret_fields: ["cle"] }] } }
+    : { status: 200, body: { phone_number_id: LINE, connectors: [LINKED] } });
+  const w = whatsapp(s.fetch);
+  assert.deepEqual(await w.connectors.catalog(), [{ name: "beautygo", title: "BeautyGo", summary: "Lit les prestations.",
+    fields: { cle: "La clé publique" }, secretFields: ["cle"] }]);
+  const out = await w.connectors.list(LINE);
+  assert.deepEqual(s.seen.map((r) => `${r.method} ${r.path}`),
+    ["GET /v1/whatsapp/connectors", `GET /v1/whatsapp/lines/${LINE}/connectors`]);
+  assert.equal(out.phoneNumberId, LINE);
+  assert.deepEqual(out.connectors[0], { name: "beautygo", title: "BeautyGo", config: {}, secretFields: ["cle"],
+    preview: LINKED.preview, connectedAt: 1797199416, connected: true });
+  assert.ok(!JSON.stringify(out).includes("bgo_pk_"));
+});
+
+test("connectors.put and remove: the configuration in the body, never in the URL", async () => {
+  const s = server((req) => ({ status: 200, body: req.method === "DELETE" ? { ...LINKED, connected: false } : LINKED }));
+  const w = whatsapp(s.fetch);
+  const linked = await w.connectors.put(LINE, "beautygo", { cle: "bgo_pk_test_abc" });
+  const removed = await w.connectors.remove(LINE, "beautygo");
+  assert.equal(s.seen[0].method, "PUT");
+  assert.equal(s.seen[0].url, `${BASE}/v1/whatsapp/lines/${LINE}/connectors/beautygo`);
+  assert.deepEqual(s.seen[0].body, { config: { cle: "bgo_pk_test_abc" } });
+  assert.ok(!s.seen[0].url.includes("bgo_pk_"));
+  assert.equal(linked.preview.nom, "Studio Azur");
+  assert.equal(s.seen[1].method, "DELETE");
+  assert.equal(removed.connected, false);
+});
+
+test("connectors: a wrong name or configuration never reaches Technas; a refused key carries its defects", async () => {
+  const s = server(() => ({ status: 422, body: { code: "invalid_connector", message: "refused",
+    defects: ["`cle` : clé refusée par BeautyGo"] } }));
+  const w = whatsapp(s.fetch);
+  await assert.rejects(w.connectors.put(LINE, "Beauty Go", { cle: "x" }), (e) => e.code === "not_found" && e.status === 0);
+  await assert.rejects(w.connectors.put(LINE, "beautygo", "bgo_pk_x"), (e) => e.code === "invalid_request");
+  await assert.rejects(w.connectors.remove("abc", "beautygo"), (e) => e.code === "not_found");
+  assert.equal(s.seen.length, 0);
+  await assert.rejects(w.connectors.put(LINE, "beautygo", { cle: "bgo_pk_faux" }),
+    (e) => e instanceof TechnasError && e.code === "invalid_connector" && e.defects.length === 1);
+});
+
+test("flows.validate: with a number, the flow is checked against the connectors linked to it", async () => {
+  const s = server(() => ({ status: 200, body: { valid: false, defects: ["connecteur non relié : beautygo"] } }));
+  const w = whatsapp(s.fetch);
+  const out = await w.flows.validate(salonFlow(), LINE);
+  assert.deepEqual(s.seen[0].body.phone_number_id, LINE);
+  assert.deepEqual(out, { valid: false, defects: ["connecteur non relié : beautygo"] });
+  await w.flows.validate(FLOW);
+  assert.ok(!("phone_number_id" in s.seen[1].body));
+  await assert.rejects(w.flows.validate(FLOW, "abc"), (e) => e.code === "not_found");
+});
+
+test("salonFlow: a full flow on the beautygo connector, that the developer can change", () => {
+  const flow = salonFlow({ salonName: "Studio Azur" });
+  assert.equal(flow.depart, "assistant");
+  assert.deepEqual(Object.keys(flow.etapes), ["accueil", "soins", "rdv", "assistant", "humain"]);
+  assert.equal(flow.mots.debut, "accueil");
+  assert.ok(!("menu" in flow.mots), "menu belongs to Technas on the pilot number");
+  assert.ok(flow.etapes.accueil.actions[0].texte.includes("chez Studio Azur"));
+  for (const step of ["soins", "assistant"]) {
+    assert.deepEqual(flow.etapes[step].actions[0].connecteurs, ["beautygo"]);
+    assert.ok(flow.etapes[step].actions[0].consigne.length <= 500);
+  }
+  assert.equal(flow.etapes.soins.actions[0].question, "Quels sont vos soins et vos prix ?");
+  assert.ok(!("question" in flow.etapes.assistant.actions[0]));
+  assert.equal(flow.etapes.humain.actions[0].type, "humain");
+  // Chaque étape nommée par une suite ou un mot existe.
+  const cibles = [...Object.values(flow.mots), ...Object.values(flow.etapes).flatMap((e) => Object.values(e.suite ?? {}))];
+  assert.deepEqual(cibles.filter((c) => !(c in flow.etapes)), []);
+  const mine = salonFlow({ welcome: "Bienvenue !", instruction: "Sois brève.", handoff: "On vous rappelle.", homeWord: "accueil" });
+  assert.equal(mine.etapes.accueil.actions[0].texte, "Bienvenue !");
+  assert.equal(mine.etapes.assistant.actions[0].consigne, "Sois brève.");
+  assert.equal(mine.etapes.humain.actions[0].texte, "On vous rappelle.");
+  assert.equal(mine.mots.accueil, "accueil");
+});
+
+test("salonBot: links the key, names the salon as BeautyGo does, and stores no flow", async () => {
+  const s = server(() => ({ status: 200, body: LINKED }));
+  const flow = await whatsapp(s.fetch).salonBot(LINE, "bgo_pk_test_abc");
+  assert.equal(s.seen.length, 1);
+  assert.equal(`${s.seen[0].method} ${s.seen[0].path}`, `PUT /v1/whatsapp/lines/${LINE}/connectors/beautygo`);
+  assert.deepEqual(s.seen[0].body, { config: { cle: "bgo_pk_test_abc" } });
+  assert.ok(flow.etapes.accueil.actions[0].texte.includes("chez Studio Azur"));
+  assert.ok(!JSON.stringify(flow).includes("bgo_pk_"), "the key never goes into the flow");
+});

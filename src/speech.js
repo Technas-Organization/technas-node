@@ -20,7 +20,7 @@ import { Voice } from "./names.js";
 export { TechnasError, Voice };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_TEXT = 4000;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;

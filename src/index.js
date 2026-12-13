@@ -19,7 +19,7 @@ import { createTechnasLlm } from "./llm.js";
 import { createTechnasSpeech } from "./speech.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 export { Model, Voice } from "./names.js";
 
 /**

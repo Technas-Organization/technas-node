@@ -44,7 +44,7 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.3.0
+npm install github:Technas-Organization/technas-node#v0.4.0
 ```
 
 Node 18.17+. Types included.
@@ -66,6 +66,7 @@ in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
+| `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -108,6 +109,18 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
 - `{ type: "ia" }` answers the person's last text message from the information your app set in the
   console (WhatsApp AI settings); when it does not know, it hands over to a person. Optional `consigne`
   (500 characters), one per step. Without AI or credits, the handoff message is sent: never silence.
+- **Connectors** let an `ia` action read live data. `t.whatsapp.connectors.catalog()` lists them;
+  `t.whatsapp.connectors.put(phoneNumberId, "beautygo", { cle: "bgo_pk_…" })` links one to a number
+  (checked at once: a wrong key throws `invalid_connector` with `defects`; secret fields never come
+  back from `t.whatsapp.connectors.list(phoneNumberId)`); `t.whatsapp.connectors.remove(phoneNumberId, name)`
+  unlinks it. The action names what it uses: `{ type: "ia", connecteurs: ["beautygo"] }`, and
+  `t.whatsapp.flows.validate(flow, phoneNumberId)` refuses a connector that is unknown or not linked.
+- **Ready-made salon bot**: with the public key of a BeautyGo linked site,
+  `const flow = await t.whatsapp.salonBot(phoneNumberId, process.env.BEAUTYGO_KEY)` links the
+  `beautygo` connector and returns a full flow (welcome, services and prices, free slots, booking
+  link, hand-off to the team). It stores nothing: edit it, then `flows.put`. The bot reads real
+  services, prices and slots, then sends a button that opens the booking in BeautyGo; it never books
+  by itself. `import { salonFlow } from "technas/whatsapp"` gives the same flow with no call.
 - `paiement` never carries a link: Technas creates it. `modele` (a Meta message template) is refused.
 - `put` refuses a wrong flow whole: `TechnasError` with `code` `invalid_flow` and `defects`. Other codes:
   `not_found` (404), `line_taken` (409), `too_large` (413, over 192 KB), `rate_limited`, `unavailable`.

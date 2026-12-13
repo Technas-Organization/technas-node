@@ -8,7 +8,7 @@ Un seul client, un seul secret, cinq produits : les paiements (`t.pay`), les com
 
 1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node#v0.3.0` (les constantes `Model` et `Voice` arrivent avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install github:Technas-Organization/technas-node#v0.4.0` (les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -30,6 +30,8 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Mettre un parcours sur un numéro (remplace l'ancien) | `technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood })` | ci-dessous |
 | Lire le parcours d'un numéro | `technas.whatsapp.flows.get(phoneNumberId)` | ci-dessous |
 | Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
+| Brancher le bot sur un service (agenda, catalogue) | `technas.whatsapp.connectors.catalog()`, `connectors.list(phoneNumberId)`, `connectors.put(phoneNumberId, name, config)`, `connectors.remove(phoneNumberId, name)` | [Connecteurs](#whatsapp--connecteurs) |
+| Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `technas.whatsapp.salonBot(phoneNumberId, beautygoKey)`, `salonFlow(options)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
 
@@ -175,6 +177,50 @@ console.log(`Sur WhatsApp, écrivez « test ${pilotJoinCode} » au ${pilot.displ
 
 Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informations (horaires, tarifs, adresse, conditions) dans la console. Sans cela, l'étape `reponse_ia` envoie le message de renvoi.
 
+## WhatsApp : connecteurs
+
+Un connecteur donne à l'étape `ia` de quoi **lire ailleurs** pendant la conversation : les prestations, les prix et les créneaux libres d'un salon, par exemple. Sans connecteur, l'IA ne sait que ce que l'utilisateur a saisi dans la console.
+
+1. `await technas.whatsapp.connectors.catalog()` rend les connecteurs proposés : `name`, `title`, `summary`, `fields` (ce qu'il faut fournir) et `secretFields`.
+2. `await technas.whatsapp.connectors.put(phoneNumberId, "beautygo", { cle })` relie le connecteur à CE numéro. Le réglage est vérifié sur-le-champ (une clé fausse lève `invalid_connector`, avec `error.defects`) ; `put` rend `preview` (ce que le connecteur a lu : le nom du salon, le nombre de prestations).
+3. Dans le parcours, l'action `ia` nomme ce dont elle se sert : `{ type: "ia", connecteurs: ["beautygo"] }`.
+4. `await technas.whatsapp.flows.validate(flow, phoneNumberId)` refuse un connecteur inconnu, ou non relié à ce numéro. Sans `phoneNumberId`, seul le nom est vérifié.
+
+Règles :
+
+- **Un champ secret ne revient jamais** : `connectors.list(phoneNumberId)` rend `config` sans lui, et le nomme dans `secretFields`. Lisez la clé dans une variable d'environnement (`BEAUTYGO_KEY`), ne l'écrivez pas dans le code.
+- Reliez **avant** de ranger le parcours : `flows.put` refuse (`invalid_flow`) un parcours dont un connecteur n'est pas relié au numéro.
+- `connectors.remove(phoneNumberId, name)` débranche tout de suite : l'action `ia` répond alors sans lui.
+- Une action `ia` avec connecteur garde le fil des derniers échanges (« mardi », puis « 10 h »). Elle accepte `question` (300 signes au plus) : la question traitée quand la personne arrive par un bouton, sans rien avoir écrit.
+- Un service en panne ne rend jamais la conversation muette : l'IA répond avec ce qu'elle a, ou le message de renvoi part.
+
+Connecteur `beautygo` : champ `cle`, la clé publique d'un site relié (`bgo_pk_…`), que la pro ou le salon lit dans l'app BeautyGo Pro, section « Mon site ». Le bot lit les prestations, les prix et les créneaux libres, puis envoie un bouton « Réserver » qui ouvre la réservation dans BeautyGo, sur le jour et l'heure choisis. **Le bot ne réserve pas lui-même** : la personne confirme dans BeautyGo. Ne lui faites jamais écrire qu'un rendez-vous est pris.
+
+## Bot de salon tout prêt
+
+`await technas.whatsapp.salonBot(phoneNumberId, beautygoKey)` relie le connecteur `beautygo` au numéro et **rend** un parcours complet : accueil, soins et prix, créneaux, lien de réservation, renvoi à l'équipe. Il ne range rien : modifiez le parcours si besoin, puis `flows.put`.
+
+```js
+// scripts/salon-bot.js : node scripts/salon-bot.js
+import { createTechnas } from "technas";
+
+const technas = createTechnas();
+const { lines, pilotJoinCode } = await technas.whatsapp.lines.list();
+const pilot = lines.find((l) => l.pilot);                  // en test ; en production, le numéro du salon
+
+const flow = await technas.whatsapp.salonBot(pilot.phoneNumberId, process.env.BEAUTYGO_KEY, { salonName: "Studio Azur" });
+flow.etapes.accueil.actions[0].texte = "Bonjour {prenom} 👋 Ici Studio Azur. Que puis-je pour vous ?";
+
+const check = await technas.whatsapp.flows.validate(flow, pilot.phoneNumberId);
+if (!check.valid) throw new Error(check.defects.join("\n"));
+await technas.whatsapp.flows.put(pilot.phoneNumberId, flow);
+console.log(`Sur WhatsApp, écrivez « test ${pilotJoinCode} » au ${pilot.displayNumber}.`);
+```
+
+- Options : `salonName`, `welcome` (le texte d'accueil), `instruction` (le ton de l'IA, 500 signes au plus), `handoff` (le texte du renvoi à l'équipe), `homeWord` (le mot qui ramène à l'accueil, `debut` par défaut : `menu` appartient à Technas sur le numéro pilote).
+- `import { salonFlow } from "technas/whatsapp"` rend le même parcours sans aucun appel (pour le versionner ou le tester).
+- L'utilisateur doit avoir activé l'IA dans la console, et la pro avoir relié un site dans BeautyGo (sa clé `bgo_pk_…`). Sans IA, les questions reçoivent le message de renvoi.
+
 ## WhatsApp : erreurs
 
 Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` vrai : refaites **le même appel**.
@@ -187,6 +233,7 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 | `invalid_request` | 0 | Levée AVANT tout appel : `flow` n'est pas un objet |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
 | `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
+| `invalid_connector` | 422 | Connecteur inconnu, ou réglage refusé (clé fausse) : lire `error.defects`, demander la bonne valeur à l'utilisateur |
 | `not_found` | 404 | Numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |
 | `line_taken` | 409 | Le numéro est pris par une autre app : contacter Technas, ne pas réessayer |
 | `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
