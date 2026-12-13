@@ -1,7 +1,7 @@
-# Technas pour JavaScript and TypeScript
+# Technas pour JavaScript et TypeScript
 
-Les paiements, les comptes de vos utilisateurs, vos parcours WhatsApp et l'IA derrière **un seul client et un seul secret**.
-[Read in English](README.md).
+Les paiements, les comptes de vos utilisateurs, vos parcours WhatsApp, l'IA et la voix derrière **un seul client et un seul secret**.
+[Read in English](README.md). Ce qu'on construit avec : [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
 import { createTechnas } from "technas";
@@ -22,6 +22,7 @@ const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, parcours);
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
+const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                       // Voice.ALBA
 ```
 
 ## Choisir son paquet
@@ -36,9 +37,10 @@ code, plusieurs découpes :
 | Les comptes seuls | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), ou `import { createTechnasAccounts } from "technas/accounts"` |
 | Les parcours WhatsApp seuls | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
+| La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
-autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp` et `technas/llm` laissent un empaqueteur ne garder que le produit que vous importez.
+autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm` et `technas/speech` laissent un empaqueteur ne garder que le produit que vous importez.
 
 ## Installer
 

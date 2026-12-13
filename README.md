@@ -1,6 +1,7 @@
 # Technas for JavaScript and TypeScript
 
-Payments, user accounts, WhatsApp flows and AI behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts, WhatsApp flows, AI and voice behind **one client and one secret**. [Lire en français](README.fr.md).
+What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
 import { createTechnas } from "technas";
@@ -21,6 +22,7 @@ const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
+const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
 ```
 
 ## Pick your package
@@ -34,9 +36,10 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
+| Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp` and `technas/llm` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
 
 ## Install
 
