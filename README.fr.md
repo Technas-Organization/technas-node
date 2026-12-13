@@ -67,6 +67,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` | `list` (vos numéros WhatsApp, et le numéro pilote en test) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (le parcours de conversation d'un numéro) |
+| `t.whatsapp.calls` | `get`, `put`, `remove`, `keysPressed` (la voix qui décroche les appels WhatsApp d'un numéro, et son pavé numérique) |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -117,6 +118,56 @@ await t.whatsapp.flows.put(pilote.phoneNumberId, parcours, { notUnderstood: "Éc
   avant tout appel.
 
 Règles pour les agents de code, avec un exemple complet : [AGENTS.md](AGENTS.md), [llms.txt](llms.txt).
+
+## Appels WhatsApp : la voix qui décroche, et le pavé numérique
+
+Un numéro peut répondre à ses appels WhatsApp par une voix. Vous lui donnez sa consigne, sa première phrase et une
+`Voice`. Pendant l'appel, l'appelant peut ouvrir le pavé numérique de son téléphone : `keypad` dit ce que deviennent
+les touches, un choix parmi trois.
+
+```js
+import { createTechnas, Key, Voice } from "technas";
+import { Keypad } from "technas/whatsapp";
+
+const t = createTechnas();
+await t.whatsapp.calls.put(phoneNumberId, {
+  instructions: "Tu réponds pour le Salon Awa. Touche 1 : les horaires (lun-sam, 8 h - 19 h). Touche 2 : l'adresse.",
+  greeting: "Salon Awa, bonjour !",
+  voice: Voice.NINA,
+  keypad: Keypad.toVoice({ accept: [Key.ONE, Key.TWO] }),
+});
+```
+
+| Choix | La voix | Votre serveur |
+|---|---|---|
+| `Keypad.toVoice()` | apprend chaque touche et y répond, selon `instructions` | ne reçoit rien |
+| `Keypad.toVoiceAndApp(url)` | apprend les touches, avec ce que votre serveur a répondu | reçoit les touches |
+| `Keypad.toApp(url)` | ne voit jamais les touches : le choix pour un code | reçoit les touches |
+
+`accept` ne garde que certaines touches (`Key.ZERO` à `Key.NINE`, `Key.STAR`, `Key.HASH` ; les douze par défaut).
+Sans `keypad`, les touches sont ignorées. Des touches composées d'un trait (un code, puis `#`) arrivent ensemble.
+
+Votre serveur reçoit les touches par un POST signé sur `url` (HTTPS). Lisez-le avec le corps BRUT :
+
+```js
+import { keysReply } from "technas/whatsapp";
+
+app.post("/technas/keys", express.raw({ type: "*/*" }), async (req, res) => {
+  let evenement;
+  try {
+    evenement = await t.whatsapp.calls.keysPressed(req.body, req.get("X-Technas-Signature"));
+  } catch {
+    return res.status(400).json({});
+  }
+  const commande = await trouverLaCommande(evenement.digits);   // « 42# » : ne le journalisez jamais, ce peut être un code
+  res.json(keysReply(commande ? `La commande ${commande.numero} est prête.` : "Aucune commande sous ce numéro."));
+});
+```
+
+`keysReply(note)` est ce que la voix doit savoir de ces touches (ignoré avec `Keypad.toApp`). `evenement.keys` et
+`evenement.digits` sont cachés à `console.log` et à `JSON.stringify`. `calls.get(id)` relit le réglage,
+`calls.remove(id)` arrête de décrocher. Les appels s'ouvrent numéro par numéro, par Technas : d'ici là le serveur
+répond `calls_not_available`.
 
 ## IA (`llm`)
 

@@ -5,8 +5,8 @@ import type { TechnasSpeech } from "./speech.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
-export { Model, Voice } from "./names.js";
-export type { ModelName, VoiceName } from "./names.js";
+export { Key, Model, Voice } from "./names.js";
+export type { KeyName, ModelName, VoiceName } from "./names.js";
 
 export interface TechnasOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */
@@ -22,7 +22,7 @@ export interface Technas {
   readonly pay: Pay;
   /** Your app's users. Created the first time you touch it. */
   readonly accounts: TechnasAccounts;
-  /** The conversation flows played on your WhatsApp numbers. Created the first time you touch it. */
+  /** The conversation flows played on your WhatsApp numbers, and the voice that answers their calls. Created the first time you touch it. */
   readonly whatsapp: TechnasWhatsApp;
   /** The Technas AI, paid with prepaid AI credits. Server side only. Created the first time you touch it. */
   readonly llm: TechnasLlm;

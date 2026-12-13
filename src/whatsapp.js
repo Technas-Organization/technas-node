@@ -10,6 +10,10 @@
 // Un secret tps_test_ voit les numéros de test (plus le numéro pilote partagé de Technas), un
 // secret tps_live_ ceux de production. Le parcours est du JSON à clés françaises : il part tel quel.
 import { resolveSecret } from "./secret.js";
+import { createCalls } from "./whatsapp-calls.js";
+
+export { Key } from "./names.js";
+export { ALL_KEYS, Keypad, SIGNATURE_HEADER, keysReply, signKeys } from "./whatsapp-calls.js";
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.3.0";
@@ -42,7 +46,7 @@ function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
   // Ne jamais citer la valeur reçue : elle finirait dans les journaux.
   if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
-  return { mode: match[1], apiKey: match[2] };
+  return { mode: match[1], apiKey: match[2], webhookSecret: match[3] };
 }
 
 function phoneNumberIdOf(id) {
@@ -113,6 +117,9 @@ export function createTechnasWhatsApp(options = {}) {
         };
       },
     },
+
+    /** The voice that answers the WhatsApp calls of a number, and its keypad. */
+    calls: createCalls({ call, lineId: phoneNumberIdOf, webhookSecret: () => secret().webhookSecret, TechnasError }),
 
     flows: {
       /** Checks a flow without storing anything. Never throws for a wrong flow: read `defects`. */

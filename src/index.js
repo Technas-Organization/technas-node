@@ -20,7 +20,7 @@ import { createTechnasSpeech } from "./speech.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
 export const VERSION = "0.3.0";
-export { Model, Voice } from "./names.js";
+export { Key, Model, Voice } from "./names.js";
 
 /**
  * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, WebSocket?: any }} [options]

@@ -30,6 +30,8 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Mettre un parcours sur un numéro (remplace l'ancien) | `technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood })` | ci-dessous |
 | Lire le parcours d'un numéro | `technas.whatsapp.flows.get(phoneNumberId)` | ci-dessous |
 | Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
+| Faire décrocher une voix sur les appels WhatsApp d'un numéro | `technas.whatsapp.calls.put(phoneNumberId, { instructions, greeting, voice, keypad })`, `technas.whatsapp.calls.get(phoneNumberId)`, `technas.whatsapp.calls.remove(phoneNumberId)` | [Appels](#whatsapp--appels-et-pavé-numérique) |
+| Recevoir les touches que l'appelant compose pendant l'appel | `Keypad.toVoiceAndApp(url)` ou `Keypad.toApp(url)`, puis `technas.whatsapp.calls.keysPressed(rawBody, signature)` | [Appels](#whatsapp--appels-et-pavé-numérique) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
 
@@ -175,6 +177,47 @@ console.log(`Sur WhatsApp, écrivez « test ${pilotJoinCode} » au ${pilot.displ
 
 Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informations (horaires, tarifs, adresse, conditions) dans la console. Sans cela, l'étape `reponse_ia` envoie le message de renvoi.
 
+## WhatsApp : appels et pavé numérique
+
+`technas.whatsapp.calls.put(phoneNumberId, { instructions, greeting, voice, keypad })` fait décrocher une voix sur les appels WhatsApp du numéro. `instructions` (1 à 8 000 caractères) : qui est la voix et ce qu'elle sait. `greeting` (300 au plus) : sa première phrase. `voice` : une `Voice`. `technas.whatsapp.calls.get(phoneNumberId)` relit le réglage (`configured` faux : personne ne décroche), `technas.whatsapp.calls.remove(phoneNumberId)` l'enlève.
+
+Les appels s'ouvrent numéro par numéro, par Technas. Tant que ce n'est pas fait, le serveur rend `calls_not_available` (404) : **dites-le à l'utilisateur, ne réessayez pas**.
+
+Pendant l'appel, l'appelant peut ouvrir le pavé numérique. `keypad` dit ce que deviennent les touches. Trois choix, pas un de plus (`import { Keypad } from "technas/whatsapp"`) :
+
+| Choix | Effet |
+|---|---|
+| `Keypad.toVoice()` | La voix apprend chaque touche et y répond selon `instructions` (« Touche 1 : les horaires ») |
+| `Keypad.toVoiceAndApp(url)` | Le serveur de l'app reçoit les touches ; la voix les apprend, avec ce que le serveur a répondu |
+| `Keypad.toApp(url)` | Le serveur de l'app reçoit les touches ; **la voix ne les voit jamais**. À prendre pour tout code (commande, code secret) |
+
+- Les touches sont des constantes : `import { Key } from "technas"`, puis `Key.ZERO` à `Key.NINE`, `Key.STAR`, `Key.HASH`. Jamais `"A"`, `"12"` ni `"étoile"`.
+- `{ accept: [Key.ONE, Key.TWO] }` ne garde que ces touches ; sans `accept`, les douze. Sans `keypad`, les touches sont ignorées.
+- `url` est une adresse `https://` de l'app, sans paramètres. Un pavé caché à la voix sans `url` est refusé (`invalid_request`).
+- Des touches composées d'un trait (un code puis `#`) arrivent en un seul événement, dans l'ordre.
+
+La route qui reçoit les touches :
+
+```js
+import { keysReply } from "technas/whatsapp";
+
+export async function recevoirLesTouches(rawBody, signature) {
+  let evenement;
+  try {
+    evenement = await technas.whatsapp.calls.keysPressed(rawBody, signature);   // en-tête X-Technas-Signature
+  } catch {
+    return { status: 400, body: {} };
+  }
+  const commande = await trouverLaCommande(evenement.digits);
+  return { status: 200, body: keysReply(commande ? "La commande est prête." : "Aucune commande sous ce numéro.") };
+}
+```
+
+- Vérifiez toujours sur le corps **brut**, avant tout `JSON.parse`. Signature fausse, absente ou vieille de plus de 5 minutes : `invalid_signature`, répondre 400 et ne rien faire.
+- `evenement.keys` (des `Key`), `evenement.digits` (`"42#"`), `evenement.keyCount`, `evenement.callId`, `evenement.phoneNumberId`, `evenement.reference`.
+- **Ne journalisez jamais `keys` ni `digits`** : ce peut être un code. `console.log(evenement)` et `JSON.stringify(evenement)` ne les montrent pas.
+- Répondez en moins de 5 secondes, statut 200, avec `keysReply(note)` : `note` est ce que la voix doit savoir (2 000 caractères au plus), ignoré avec `Keypad.toApp`.
+
 ## WhatsApp : erreurs
 
 Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` vrai : refaites **le même appel**.
@@ -188,6 +231,8 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
 | `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
 | `not_found` | 404 | Numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |
+| `calls_not_available` | 404 | Les appels ne sont pas ouverts sur ce numéro : le dire à l'utilisateur, contacter Technas, ne pas réessayer |
+| `invalid_signature` | 0 | `keysPressed` : la demande ne vient pas de Technas. Répondre 400, ne rien faire |
 | `line_taken` | 409 | Le numéro est pris par une autre app : contacter Technas, ne pas réessayer |
 | `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
 | `rate_limited` | 429 | Ralentir, réessayer |

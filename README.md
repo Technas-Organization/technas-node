@@ -66,6 +66,7 @@ in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
+| `t.whatsapp.calls` | `get`, `put`, `remove`, `keysPressed` (the voice that answers a number's WhatsApp calls, and its keypad) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -115,6 +116,56 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
   `not_found` before any call (the same code the server gives for a number outside your app).
 
 Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
+
+## WhatsApp calls: the voice that answers, and the keypad
+
+A number can answer its WhatsApp calls with a voice. You give it its instructions, its first sentence and a
+`Voice`. During the call, the caller can open the keypad of the phone: `keypad` says what happens to the keys,
+one of three choices.
+
+```js
+import { createTechnas, Key, Voice } from "technas";
+import { Keypad } from "technas/whatsapp";
+
+const t = createTechnas();
+await t.whatsapp.calls.put(phoneNumberId, {
+  instructions: "You answer for Salon Awa. Key 1: opening hours (Mon-Sat, 8 am to 7 pm). Key 2: the address.",
+  greeting: "Salon Awa, bonjour !",
+  voice: Voice.NINA,
+  keypad: Keypad.toVoice({ accept: [Key.ONE, Key.TWO] }),
+});
+```
+
+| Choice | The voice | Your server |
+|---|---|---|
+| `Keypad.toVoice()` | learns each key and answers it, following `instructions` | receives nothing |
+| `Keypad.toVoiceAndApp(url)` | learns the keys, with what your server answered | receives the keys |
+| `Keypad.toApp(url)` | never sees the keys: the choice for a code | receives the keys |
+
+`accept` keeps some keys only (`Key.ZERO` to `Key.NINE`, `Key.STAR`, `Key.HASH`; the twelve by default). Without
+`keypad`, keys are ignored. Keys entered in one go (a code, then `#`) arrive together.
+
+Your server receives the keys as a signed POST on `url` (HTTPS). Read it with the RAW body:
+
+```js
+import { keysReply } from "technas/whatsapp";
+
+app.post("/technas/keys", express.raw({ type: "*/*" }), async (req, res) => {
+  let event;
+  try {
+    event = await t.whatsapp.calls.keysPressed(req.body, req.get("X-Technas-Signature"));
+  } catch {
+    return res.status(400).json({});
+  }
+  const order = await findOrder(event.digits);          // "42#": never log it, it can be a code
+  res.json(keysReply(order ? `Order ${order.number} is ready.` : "No order under this number."));
+});
+```
+
+`keysReply(note)` is what the voice should know about these keys (ignored with `Keypad.toApp`). `event.keys` and
+`event.digits` are hidden from `console.log` and `JSON.stringify`. `calls.get(id)` reads the setting,
+`calls.remove(id)` stops answering. Calls are opened number by number by Technas: until then the server answers
+`calls_not_available`.
 
 ## AI (`llm`)
 

@@ -18,7 +18,7 @@ const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort()
 test("the guard sees the five modules and the constants", () => {
   assert.deepEqual(ENTRIES, ["accounts", "llm", "pay", "speech", "whatsapp"]);
   assert.deepEqual(PRODUCTS, ENTRIES);
-  assert.deepEqual(CONSTANTS, ["Model", "Voice"]);
+  assert.deepEqual(CONSTANTS, ["Key", "Model", "Voice"]);
 });
 
 for (const name of ["README.md", "README.fr.md"]) {

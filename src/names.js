@@ -27,3 +27,22 @@ export const Voice = Object.freeze({
   OSCAR: "oscar",
   SOPHIE: "sophie",
 });
+
+/**
+ * The twelve keys of the phone keypad a caller can press during a WhatsApp call (`whatsapp.calls`).
+ * The value is the sign itself: `Key.ONE === "1"`, `Key.STAR === "*"`, `Key.HASH === "#"`.
+ */
+export const Key = Object.freeze({
+  ZERO: "0",
+  ONE: "1",
+  TWO: "2",
+  THREE: "3",
+  FOUR: "4",
+  FIVE: "5",
+  SIX: "6",
+  SEVEN: "7",
+  EIGHT: "8",
+  NINE: "9",
+  STAR: "*",
+  HASH: "#",
+});

@@ -135,6 +135,60 @@ export type StoredFlow =
   | { phoneNumberId: string; configured: false }
   | { phoneNumberId: string; configured: true; flow: Flow; notUnderstood: string | null };
 
+// ---- Calls --------------------------------------------------------------------------------------
+
+import type { KeyName, VoiceName } from "./names.js";
+export { Key } from "./names.js";
+export type { KeyName } from "./names.js";
+
+/** The twelve keys, in the order of a keypad. */
+export declare const ALL_KEYS: readonly KeyName[];
+/** `X-Technas-Signature`: the header that signs what Technas sends to `deliverTo`. */
+export declare const SIGNATURE_HEADER: string;
+
+/** What happens to the keys a caller presses during a call. Build it with `Keypad`. */
+export interface KeypadSetting {
+  /** The voice learns the keys and answers them. */
+  readonly tellVoice: boolean;
+  /** Your HTTPS address that receives the keys, or null. */
+  readonly deliverTo: string | null;
+  /** The keys you keep. The others are ignored. */
+  readonly accept: readonly KeyName[];
+}
+
+/** The three choices. `accept` keeps some keys only (the twelve by default). */
+export declare const Keypad: {
+  /** Say the keys to the voice: it answers them, following `instructions`. */
+  toVoice(options?: { accept?: readonly KeyName[] }): KeypadSetting;
+  /** Hand the keys to your server, and say them to the voice with what your server answered. */
+  toVoiceAndApp(deliverTo: string, options?: { accept?: readonly KeyName[] }): KeypadSetting;
+  /** Hand the keys to your server and hide them from the voice: the choice for a code. */
+  toApp(deliverTo: string, options?: { accept?: readonly KeyName[] }): KeypadSetting;
+};
+
+export type CallAnswering =
+  | { phoneNumberId: string; configured: false }
+  | { phoneNumberId: string; configured: true; instructions: string | null; greeting: string | null;
+      voice: string | null; keypad: KeypadSetting | null };
+
+/** The keys a caller pressed in one go. `keys` and `digits` are hidden from `console.log` and `JSON.stringify`. */
+export interface KeysPressed {
+  readonly callId: string;
+  readonly phoneNumberId: string;
+  /** Your own reference for this call, when you gave one. */
+  readonly reference: string | null;
+  readonly keyCount: number;
+  /** In the order pressed. Do not log them: they can be a code. */
+  readonly keys: readonly KeyName[];
+  /** The keys as one string: `"42#"`. */
+  readonly digits: string;
+}
+
+/** The JSON body your route answers with (status 200). `note` (2,000 characters at most) is ignored with `Keypad.toApp`. */
+export declare function keysReply(note?: string | null): { note?: string };
+/** The value of `X-Technas-Signature` for this body (for your tests). */
+export declare function signKeys(body: string | Uint8Array, webhookSecret: string, timestamp?: number): Promise<string>;
+
 export interface TechnasWhatsAppOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */
   secret?: string;
@@ -146,6 +200,16 @@ export interface TechnasWhatsApp {
   readonly testMode: boolean;
   lines: {
     list(): Promise<WhatsAppLines>;
+  };
+  calls: {
+    get(phoneNumberId: string): Promise<CallAnswering>;
+    /** Throws TechnasError `invalid_request` before any call, `calls_not_available` (404) while calls are not open on the number. */
+    put(phoneNumberId: string, answering: { instructions: string; greeting?: string; voice?: VoiceName; keypad?: KeypadSetting }): Promise<CallAnswering>;
+    /** Throws TechnasError `not_found` if nothing was set. */
+    remove(phoneNumberId: string): Promise<{ phoneNumberId: string; configured: false }>;
+    /** Checks `X-Technas-Signature` on the RAW body. Throws TechnasError `invalid_signature`. */
+    keysPressed(rawBody: string | Uint8Array, signature: string | null | undefined,
+      options?: { toleranceSeconds?: number; now?: number }): Promise<KeysPressed>;
   };
   flows: {
     /** Never throws for a wrong flow: read `defects`. */
