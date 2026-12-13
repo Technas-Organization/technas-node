@@ -46,3 +46,21 @@ for (const name of ["AGENTS.md", "llms.txt"]) {
     assert.deepEqual(CONSTANTS.filter((c) => !text.includes(`${c}.`)), []);
   });
 }
+
+// Les agents de code des clients lisent AGENTS.md : il part du besoin, et dit ce qui n'existe pas.
+test("AGENTS.md: seven recipes by need, each saying what works in test and what needs Technas", () => {
+  const text = read("AGENTS.md");
+  const start = text.indexOf("## Recettes : partir du besoin");
+  assert.ok(start > 0);
+  const recipes = text.slice(start, text.indexOf("\n## ", start + 1));
+  const rows = recipes.split("\n").filter((line) => /^\| [1-7] \|/.test(line));
+  assert.equal(rows.length, 7);
+  for (const row of rows) assert.equal(row.split("|").filter((c) => c.trim()).length, 5, row);
+  assert.ok(rows[6].includes("pas dans le SDK"));
+  assert.ok(recipes.includes("Automatiser un process d'entreprise"));
+  assert.deepEqual(PRODUCTS.filter((p) => !recipes.includes(`technas.${p}.`) && p !== "whatsapp"), []);
+  assert.ok(recipes.includes("technas.whatsapp.flows.validate"));
+  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("cinq produits"));
+  assert.ok(!text.includes("quatre produits"));
+});
+

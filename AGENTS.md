@@ -2,7 +2,7 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, quatre produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`) et l'IA de Technas (`t.llm`).
+Un seul client, un seul secret, cinq produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp` ou `technas/llm`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm` ou `technas/speech`.
 
 ## Quel produit pour quoi
 
@@ -107,6 +107,8 @@ Avec un secret `tps_test_`, `lines.list()` rend en plus le **numéro pilote** de
 
 Donnez à l'utilisateur le numéro et la phrase exacte à envoyer. Ne prétendez pas avoir testé sur WhatsApp vous-même.
 
+Si `lines.list()` ne rend aucun numéro pilote avec un secret de test, ou si `validate` lève `not_found`, WhatsApp n'est pas encore ouvert pour cette app : demandez à l'utilisateur de l'ouvrir dans la Console (section WhatsApp de l'app), n'essayez pas de contourner.
+
 ## Exemple complet : accueil et questions fréquentes
 
 Un menu de trois choix, deux réponses fixes, puis l'IA pour les questions libres ; `menu` ramène à l'accueil.
@@ -191,11 +193,11 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 
 ## IA : `technas.llm`
 
-L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; la recharge se demande à Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
+L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; les crédits s'obtiennent auprès de Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
 
 1. **Côté serveur seulement.** Placez l'appel dans une route ou une action serveur de l'app. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : la clé y serait lisible et n'importe qui dépenserait les crédits IA. L'interface appelle le serveur de l'app, qui appelle Technas.
 2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), importées de `technas` ou `technas/llm`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
-3. Pas de flux (`stream`) : un appel rend une réponse entière.
+3. `chat` rend une réponse entière ; pour la recevoir au fil de l'eau, `technas.llm.stream(…)` (section Voix).
 
 ```js
 // app/api/resume/route.js (serveur)
@@ -257,6 +259,46 @@ se dit à l'utilisateur sans réessayer.
 - Le voix à voix parle les événements OpenAI Realtime tels quels ; avant Node 22, passez `{ WebSocket }` du paquet `ws` à `createTechnas`.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
 - Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.
+
+## Recettes : partir du besoin
+
+Sept besoins courants, et ce qu'il faut pour chacun. « En test » : marche tout de suite avec un secret `tps_test_`. « Demande Technas » : ce que l'utilisateur doit avoir ouvert ou acheté avant la production. Dites-le-lui, ne le contournez pas.
+
+| # | Besoin | Appels | En test | Demande Technas |
+|---|---|---|---|---|
+| 1 | Encaisser (mobile money, carte) | `technas.pay.payments.create(…)`, puis le webhook `onCompleted` | oui : page de test, `simulateTestPayment` | production ouverte dans la Console (compte d'encaissement) |
+| 2 | Connecter une personne par son numéro ou son e-mail | `technas.accounts.users.resolve({ phone, proof })`, `technas.accounts.tokens.verify(token)` | oui | la connexion ouverte pour l'app dans la Console |
+| 3 | Accueillir sur WhatsApp (menu, réponses fixes) | `technas.whatsapp.flows.validate(flow)`, `flows.put(…)` | oui, sur le numéro pilote, une fois WhatsApp ouvert pour l'app dans la Console | un numéro WhatsApp relié à l'app pour la production |
+| 4 | Vendre dans la conversation | action `paiement` du parcours (Technas crée le lien) | oui, sur le numéro pilote | un numéro relié et la production ouverte |
+| 5 | Faire répondre, résumer, classer par l'IA | `technas.llm.chat(…)`, ou l'action `ia` d'un parcours | oui, tant que le solde de test a des crédits IA | des crédits IA |
+| 6 | Notes vocales : transcrire un audio, dire un texte | `technas.speech.transcribe(…)`, `technas.speech.synthesize(…)` | oui, tant qu'il reste des crédits IA | des crédits IA |
+| 7 | Appels téléphoniques | **pas dans le SDK aujourd'hui** | non | ne l'inventez pas : dites-le à l'utilisateur |
+
+### 1. Encaisser
+
+Créez le paiement côté serveur, envoyez la personne sur `checkoutUrl`, et ne marquez la commande payée **que** dans `onCompleted` (avis signé), jamais au retour sur `returnUrl`. `reference` est votre numéro de commande, unique. Les règles complètes (webhook selon le cadre web, remboursement, `failed` qui n'est pas définitif) : `node_modules/@technas/pay/AGENTS.md`.
+
+### 2. Connecter par numéro
+
+`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient.
+
+### 3 et 4. Accueil et vente sur WhatsApp
+
+Un parcours est du JSON (sections WhatsApp ci-dessus) : validez, rangez sur le numéro pilote, donnez la phrase `test <code>` à l'utilisateur. Pour vendre, une étape porte une action `paiement` avec `montant` et `devise` ; n'écrivez jamais d'`url` de paiement.
+
+### 5 et 6. IA et voix
+
+Toujours côté serveur, toujours une constante (`Model.FAST`, `Voice.ALBA`…). `insufficient_credits` se dit à l'utilisateur et ne se réessaie pas. Une note vocale : votre serveur a le fichier audio, `transcribe` rend le texte, `chat` le résume ou le classe, `synthesize` rend une réponse parlée.
+
+### Automatiser un process d'entreprise
+
+Exemple : prise de commande, devis ou relance, pour une entreprise cliente de l'utilisateur. Assemblez trois briques, dans cet ordre :
+
+1. **Le guichet** : un parcours WhatsApp (menu `choix`, `retenir` pour garder une réponse, `humain` pour passer la main). Il tourne chez Technas : aucun serveur à héberger pour la conversation.
+2. **Le jugement** : l'action `ia` pour les questions libres dans la conversation ; `technas.llm.chat` sur votre serveur pour ce qui touche vos données (classer une demande, rédiger un devis, résumer un dossier). Demandez `responseFormat: "json_object"` quand votre code doit lire la réponse.
+3. **L'argent** : l'action `paiement` dans la conversation, ou `technas.pay.payments.create` depuis votre serveur ; la commande n'avance que sur `onCompleted`.
+
+Limites à dire à l'utilisateur plutôt qu'à contourner : un parcours a 200 étapes au plus et ne lit pas vos bases de données (pour une donnée propre à l'entreprise, envoyez un `lien` vers une page de l'app, ou traitez sur votre serveur) ; chaque entreprise cliente a son app, son secret et son numéro ; la production demande un numéro relié, des crédits IA et l'encaissement ouvert. Faites tout marcher en test d'abord, sur le numéro pilote.
 
 ## Passer en réel
 

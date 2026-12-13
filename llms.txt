@@ -1,6 +1,6 @@
 # technas (Node, TypeScript)
 
-> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), quatre produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise ; `t.llm` donne accès à l'IA de Technas seule, payée en crédits IA prépayés.
+> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), cinq produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise ; `t.llm` donne accès à l'IA de Technas seule, payée en crédits IA prépayés.
 
 Agents de code : lisez d'abord AGENTS.md, qui donne les règles courtes (installation, sécurité du secret, parcours WhatsApp, erreurs). Pour les paiements, les règles détaillées sont dans `node_modules/@technas/pay/AGENTS.md`.
 
@@ -14,7 +14,9 @@ Tester : en mode test, `lines.list()` contient le numéro pilote partagé (`pilo
 
 IA : le modèle est une constante `Model.FAST` (`technas-fast`, défaut si `model` est omis), `Model.BALANCED` (`technas-balanced`) ou `Model.EXPERT` (`technas-expert`), `import { Model, Voice } from "technas"` ; jamais l'identifiant d'un fournisseur. `t.llm.models()` rend `{ models: [{ id, creditsPer1kInput, creditsPer1kOutput }], default }` (le prix de chaque nom en crédits IA pour 1 000 jetons) ; `t.llm.balance()` rend `{ balance, unit: "ai_tokens" }` (solde en crédits IA, peut être négatif) ; `t.llm.chat({ messages, model?, maxTokens?, temperature?, responseFormat? })` rend `{ id, model, content, finishReason, usage: { promptTokens, completionTokens, totalTokens }, creditsCharged, raw }`. Pas de flux. Vérifié avant tout appel (`invalid_request`, statut 0) : 1 à 100 messages, rôles `system`/`user`/`assistant`, `content` chaîne, `maxTokens` 1 à 4096, `temperature` 0 à 2. Solde trop bas : `TechnasError` `insufficient_credits` (402), rien n'est appelé ni débité : le dire à l'utilisateur (crédits IA à recharger auprès de Technas), ne jamais réessayer en boucle. La clé reste côté serveur : jamais d'appel `t.llm` depuis un navigateur ni une app mobile. Aucun prix ni équivalent en monnaie des crédits IA. Voix (`technas/speech`, `createTechnasSpeech`) : `t.speech.synthesize({ text, voice?, format?, instructions? })`, `voice` est une constante `Voice.ALBA` (défaut si omise), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR` ou `Voice.SOPHIE`.
 
-- [AGENTS.md](AGENTS.md) : règles pour un agent de code, avec l'exemple complet « accueil et questions fréquentes »
+Recettes par besoin (AGENTS.md, « Recettes ») : encaisser, connecter par numéro, accueil WhatsApp, vendre dans la conversation, IA, notes vocales, automatiser un process d'entreprise (parcours WhatsApp + IA + paiement). Les appels téléphoniques ne sont pas dans le SDK.
+
+- [AGENTS.md](AGENTS.md) : règles pour un agent de code, les recettes par besoin, et l'exemple complet « accueil et questions fréquentes »
 - [README.md](README.md) : guide (anglais) ; [README.fr.md](README.fr.md) : guide (français)
 - [src/whatsapp.d.ts](src/whatsapp.d.ts) : types du parcours et de chaque fonction WhatsApp
 - [src/llm.d.ts](src/llm.d.ts) : types de l'IA (`models`, `balance`, `chat`, `stream`)
