@@ -21,7 +21,7 @@ const check = await t.accounts.tokens.verify(jetonDAcces);
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, parcours);
 
-const { content } = await t.llm.chat({ model: "claude-haiku-4-5", messages: [{ role: "user", content: "Bonjour" }] });
+const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 ```
 
 ## Choisir son paquet
@@ -43,7 +43,7 @@ autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp
 ## Installer
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.2.0
+npm install github:Technas-Organization/technas-node#v0.3.0
 ```
 
 Node 18.17 ou plus. Types fournis.
@@ -123,10 +123,10 @@ Console Technas. Un solde par app et par mode, partagé avec l'action `ia` de vo
 solde est vérifié avant chaque appel ; les crédits consommés sont débités après.
 
 ```js
-const { models } = await t.llm.models();                      // [{ id }] : les modèles permis à votre clé
+import { Model } from "technas";
 
 const resume = await t.llm.chat({
-  model: models[0].id,
+  model: Model.BALANCED,                                       // sans modèle : Model.FAST
   messages: [
     { role: "system", content: "Résume le texte en deux phrases." },
     { role: "user", content: texteLong },
@@ -137,7 +137,21 @@ const resume = await t.llm.chat({
 console.log(resume.content);                                   // aussi : finishReason, usage, creditsCharged, raw
 
 const { balance } = await t.llm.balance();                     // en crédits IA, peut être négatif
+const { models } = await t.llm.models();                      // [{ id, creditsPer1kInput, creditsPer1kOutput }]
 ```
+
+Les modèles et les voix portent des noms Technas, en constantes : `import { Model, Voice } from "technas"`.
+Vous n'écrivez jamais l'identifiant d'un fournisseur : Technas résout le nom, et le modèle derrière peut
+changer sans toucher à votre code.
+
+| Constante | Nom | Pour |
+|---|---|---|
+| `Model.FAST` (défaut) | `technas-fast` | réponses courtes, tri, extraction |
+| `Model.BALANCED` | `technas-balanced` | rédaction, résumés, conversations qui demandent du jugement |
+| `Model.EXPERT` | `technas-expert` | raisonnement difficile, travail long et soigné |
+
+Le prix en crédits est attaché au nom, pas au modèle derrière : `t.llm.models()` le donne, pour 1 000
+jetons lus et pour 1 000 jetons écrits. Sans `model`, Technas prend `Model.FAST`.
 
 - `chat` : un appel, une réponse ; `t.llm.stream(demande)` la donne au fil de l'eau (voir plus bas). `responseFormat: "json_object"` demande du JSON.
 - La requête est vérifiée avant tout appel : 1 à 100 messages, rôles `system`, `user` ou `assistant`,
@@ -159,13 +173,15 @@ const { balance } = await t.llm.balance();                     // en crédits IA
 
 ```js
 const entendu = await t.speech.transcribe({ audio: buffer, filename: "note.ogg", language: "fr" }); // 25 Mo, 10 min
-const { voices, default: voix } = await t.speech.voices();
-const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue.", voice: voix });              // dit.audio : Uint8Array
+const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue.", voice: Voice.NINA });       // dit.audio : Uint8Array
 
-for await (const morceau of t.llm.stream({ model: "claude-haiku-4-5", messages })) {
+for await (const morceau of t.llm.stream({ model: Model.FAST, messages })) {
   process.stdout.write(morceau.content);      // le dernier morceau porte usage et creditsCharged
 }
 ```
+
+Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`.
+Elles valent aussi pour la `voice` d'une session de voix à voix.
 
 Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels quels. Il ouvre un
 WebSocket avec un en-tête : Node 22 l'a d'origine ; avant, passez le paquet `ws`

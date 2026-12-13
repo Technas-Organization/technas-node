@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createTechnas } from "../src/index.js";
-import { TechnasError, createTechnasLlm } from "../src/llm.js";
+import { Model, TechnasError, createTechnasLlm } from "../src/llm.js";
+import { Model as SameModel, Voice } from "../src/index.js";
 import { TechnasError as WhatsAppError } from "../src/whatsapp.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
@@ -44,7 +45,7 @@ test("models: GET /v1/llm/models, the key as Bearer", async () => {
   assert.equal(s.seen[0].url, `${BASE}/v1/llm/models`);
   assert.equal(s.seen[0].headers.Authorization, "Bearer pk_demo12345678");
   assert.equal(s.seen[0].body, undefined);
-  assert.deepEqual(out, { models: [{ id: MODEL }] });
+  assert.deepEqual(out, { models: [{ id: MODEL, creditsPer1kInput: 0, creditsPer1kOutput: 0 }], default: null });
 });
 
 test("balance: GET /v1/llm/balance, a negative balance stays negative", async () => {
@@ -133,7 +134,7 @@ test("a wrong request is refused before any network call", async () => {
   const ok = { model: MODEL, messages: MESSAGES };
   const bad = [
     [null, "request"], ["Bonjour", "request"], [[], "request"],
-    [{ messages: MESSAGES }, "model"], [{ ...ok, model: "" }, "model"], [{ ...ok, model: 3 }, "model"],
+    [{ ...ok, model: "" }, "model"], [{ ...ok, model: "  " }, "model"], [{ ...ok, model: 3 }, "model"], [{ ...ok, model: null }, "model"],
     [{ model: MODEL }, "messages"], [{ ...ok, messages: [] }, "messages"], [{ ...ok, messages: "Bonjour" }, "messages"],
     [{ ...ok, messages: Array(101).fill(MESSAGES[1]) }, "messages"],
     [{ ...ok, messages: [null] }, "messages[0]"],
@@ -188,4 +189,34 @@ test("technas.llm shares the secret and the base URL of the full client", async 
   assert.deepEqual(await t.llm.balance(), { balance: 150, unit: "ai_tokens" });
   assert.equal(s.seen[0].url, "https://example.test/v1/llm/balance");
   assert.equal(s.seen[0].headers.Authorization, "Bearer pk_demo12345678");
+});
+
+// ── Les noms de Technas : Model ──────────────────────────────────────────────────────────────
+
+test("Model: the names of Technas, never a provider's identifier, and frozen", () => {
+  assert.equal(Model, SameModel);
+  assert.deepEqual({ ...Model }, { FAST: "technas-fast", BALANCED: "technas-balanced", EXPERT: "technas-expert" });
+  assert.ok(Object.isFrozen(Model) && Object.isFrozen(Voice));
+  assert.throws(() => { "use strict"; Model.FAST = "claude-haiku-4-5"; }, TypeError);
+});
+
+test("chat and stream: a Model constant is sent as its name, no model sends none", async () => {
+  const s = server(() => ({ status: 200, body: { ...COMPLETION, model: "technas-fast" } }));
+  const l = llm(s.fetch);
+  await l.chat({ model: Model.BALANCED, messages: MESSAGES });
+  const out = await l.chat({ messages: MESSAGES });
+  assert.deepEqual(s.seen[0].body, { model: "technas-balanced", messages: MESSAGES });
+  assert.deepEqual(s.seen[1].body, { messages: MESSAGES });        // le défaut est le choix de Technas
+  assert.equal(out.model, "technas-fast");
+  const bare = server(() => ({ status: 200, body: { choices: [] } }));
+  assert.equal((await llm(bare.fetch).chat({ messages: MESSAGES })).model, null);
+});
+
+test("models: the price of each name in credits, and the default", async () => {
+  const s = server(() => ({ status: 200, body: { default: "technas-fast", models: [
+    { id: "technas-fast", credits_per_1k_input: 2, credits_per_1k_output: 10 },
+    { id: "technas-expert", credits_per_1k_input: 10, credits_per_1k_output: 50 }] } }));
+  assert.deepEqual(await llm(s.fetch).models(), { default: "technas-fast", models: [
+    { id: Model.FAST, creditsPer1kInput: 2, creditsPer1kOutput: 10 },
+    { id: Model.EXPERT, creditsPer1kInput: 10, creditsPer1kOutput: 50 }] });
 });

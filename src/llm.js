@@ -3,20 +3,23 @@
 //
 //   import { createTechnasLlm } from "technas/llm";
 //   const llm = createTechnasLlm();                        // reads TECHNAS_SECRET
-//   const { models } = await llm.models();
-//   const out = await llm.chat({ model: models[0].id, messages: [{ role: "user", content: "Bonjour" }] });
+//   const out = await llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });      // Model.FAST
 //   console.log(out.content, out.creditsCharged);
-//   for await (const chunk of llm.stream({ model, messages })) process.stdout.write(chunk.content);
+//   for await (const chunk of llm.stream({ model: Model.BALANCED, messages })) process.stdout.write(chunk.content);
+//
+// `Model.FAST`, `Model.BALANCED`, `Model.EXPERT` sont des noms Technas : le modèle derrière peut changer,
+// votre code non. Le prix en crédits est attaché au nom : `llm.models()`.
 //
 // Côté serveur seulement : le secret ne va jamais dans un navigateur ni dans une app mobile.
 // Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
+import { Model } from "./names.js";
 
-export { TechnasError };
+export { TechnasError, Model };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const ROLES = new Set(["system", "user", "assistant"]);
 const RESPONSE_FORMATS = new Set(["text", "json_object"]);
@@ -38,7 +41,7 @@ function refuse(field, message) {
 // Tout est vérifié ici, avant l'appel : une requête fausse ne coûte ni réseau ni crédits.
 function chatBody(request) {
   if (request === null || typeof request !== "object" || Array.isArray(request)) {
-    throw refuse("request", "is an object: { model, messages, maxTokens?, temperature?, responseFormat? }");
+    throw refuse("request", "is an object: { messages, model?, maxTokens?, temperature?, responseFormat? }");
   }
   for (const key of Object.keys(request)) {
     if (!CHAT_KEYS.has(key)) {
@@ -46,7 +49,9 @@ function chatBody(request) {
     }
   }
   const { model, messages, maxTokens, temperature, responseFormat } = request;
-  if (typeof model !== "string" || model.trim() === "") throw refuse("model", "is a model id from llm.models()");
+  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
+    throw refuse("model", "is a Model (Model.FAST, Model.BALANCED, Model.EXPERT) or an id from llm.models()");
+  }
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > MAX_MESSAGES) {
     throw refuse("messages", `is an array of 1 to ${MAX_MESSAGES} messages`);
   }
@@ -56,7 +61,8 @@ function chatBody(request) {
     if (typeof m.content !== "string") throw refuse(`messages[${i}].content`, "is a string");
     return { role: m.role, content: m.content };
   });
-  const body = { model, messages: sent };
+  // Sans modèle, rien n'est envoyé : c'est Technas qui choisit son défaut.
+  const body = model === undefined ? { messages: sent } : { model, messages: sent };
   if (maxTokens !== undefined) {
     if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MAX_TOKENS) {
       throw refuse("maxTokens", `is an integer from 1 to ${MAX_TOKENS}`);
@@ -185,10 +191,14 @@ export function createTechnasLlm(options = {}) {
       return secret().mode === "test";
     },
 
-    /** The models your key may use. Pass one `id` to `chat`. */
+    /** The models your key may use, with the price of each in AI credits per 1,000 tokens. Their ids are the values of `Model`. */
     async models() {
       const d = await call("GET", "/v1/llm/models");
-      return { models: (d?.models ?? []).map((m) => ({ id: String(m.id) })) };
+      return {
+        models: (d?.models ?? []).map((m) => ({ id: String(m.id), creditsPer1kInput: count(m.credits_per_1k_input),
+          creditsPer1kOutput: count(m.credits_per_1k_output) })),
+        default: typeof d?.default === "string" ? d.default : null,
+      };
     },
 
     /** Your app's AI credits for this mode. `balance` can be negative. */
@@ -208,7 +218,7 @@ export function createTechnasLlm(options = {}) {
       const usage = d?.usage ?? {};
       return {
         id: d?.id ?? null,
-        model: d?.model ?? request.model,
+        model: d?.model ?? request.model ?? null,
         content: typeof choice?.message?.content === "string" ? choice.message.content : "",
         finishReason: choice?.finish_reason ?? null,
         usage: { promptTokens: count(usage.prompt_tokens), completionTokens: count(usage.completion_tokens),

@@ -1,4 +1,6 @@
 import { TechnasError } from "./whatsapp.js";
+import { Model } from "./names.js";
+import type { ModelName } from "./names.js";
 
 /**
  * The same class as `technas/whatsapp`. Codes of this module: `invalid_secret` (0), `invalid_request`
@@ -6,7 +8,8 @@ import { TechnasError } from "./whatsapp.js";
  * `insufficient_credits` (402: never retryable, tell the user), `ai_not_available` (404),
  * `unknown_model` (422), `rate_limited` (429), `unavailable` (503 or 0).
  */
-export { TechnasError };
+export { TechnasError, Model };
+export type { ModelName };
 
 export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
@@ -19,8 +22,8 @@ export interface LlmMessage {
 export type LlmResponseFormat = "text" | "json_object";
 
 export interface LlmChatRequest {
-  /** A model id from `llm.models()`. */
-  model: string;
+  /** `Model.FAST`, `Model.BALANCED` or `Model.EXPERT`. Left out: Technas uses its default (`Model.FAST`). */
+  model?: ModelName;
   /** 1 to 100 messages. */
   messages: LlmMessage[];
   /** 1 to 4096. The server defaults to 1024. */
@@ -39,7 +42,8 @@ export interface LlmUsage {
 
 export interface LlmChatResult {
   id: string | null;
-  model: string;
+  /** The name the answer was served under (the default's name when you left `model` out). */
+  model: string | null;
   /** The assistant's answer. */
   content: string;
   finishReason: string | null;
@@ -48,6 +52,14 @@ export interface LlmChatResult {
   creditsCharged: number;
   /** The server's answer, unchanged. */
   raw: unknown;
+}
+
+export interface LlmModel {
+  id: ModelName;
+  /** AI credits per 1,000 tokens you send. Credits are not money. */
+  creditsPer1kInput: number;
+  /** AI credits per 1,000 tokens of the answer. */
+  creditsPer1kOutput: number;
 }
 
 export interface LlmBalance {
@@ -66,7 +78,7 @@ export interface LlmChatChunk {
 
 /** The checked request, as sent to the Technas API (snake_case). */
 export interface LlmChatBody {
-  model: string;
+  model?: string;
   messages: LlmMessage[];
   max_tokens?: number;
   temperature?: number;
@@ -82,7 +94,8 @@ export interface TechnasLlmOptions {
 
 export interface TechnasLlm {
   readonly testMode: boolean;
-  models(): Promise<{ models: Array<{ id: string }> }>;
+  /** The models your key may use and their price in AI credits per 1,000 tokens read and written. */
+  models(): Promise<{ models: LlmModel[]; default: string | null }>;
   balance(): Promise<LlmBalance>;
   /**
    * One answer. Throws TechnasError `invalid_request` (status 0) before any call when the

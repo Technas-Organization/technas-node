@@ -8,7 +8,7 @@ Un seul client, un seul secret, quatre produits : les paiements (`t.pay`), les c
 
 1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node#v0.2.0` (les modules `technas/whatsapp`, `technas/llm` et `technas/speech` arrivent avec la 0.2.0 : la `v0.1.0` ne les a pas).
+3. Installez : `npm install github:Technas-Organization/technas-node#v0.3.0` (les constantes `Model` et `Voice` arrivent avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -194,19 +194,19 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; la recharge se demande à Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
 
 1. **Côté serveur seulement.** Placez l'appel dans une route ou une action serveur de l'app. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : la clé y serait lisible et n'importe qui dépenserait les crédits IA. L'interface appelle le serveur de l'app, qui appelle Technas.
-2. Prenez `model` dans `technas.llm.models()` (n'inventez pas d'identifiant).
+2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), importées de `technas` ou `technas/llm`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
 3. Pas de flux (`stream`) : un appel rend une réponse entière.
 
 ```js
 // app/api/resume/route.js (serveur)
-import { TechnasError } from "technas/llm";
+import { Model, TechnasError } from "technas/llm";
 import { technas } from "@/lib/technas";
 
 export async function POST(request) {
   const { texte } = await request.json();
   try {
     const { content } = await technas.llm.chat({
-      model: "claude-haiku-4-5",                 // un id rendu par technas.llm.models()
+      model: Model.FAST,                         // ou Model.BALANCED, Model.EXPERT
       messages: [
         { role: "system", content: "Résume le texte en deux phrases, en français." },
         { role: "user", content: texte },
@@ -233,7 +233,7 @@ Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1
 | `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur (crédits IA à recharger auprès de Technas). **Ne jamais réessayer en boucle** : `retryable` vaut `false` |
 | `invalid_request` | 0 | Levée AVANT tout appel : corriger le champ de `error.errors[0].field` |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
-| `unknown_model` | 422 | Reprendre un `id` de `technas.llm.models()` |
+| `unknown_model` | 422 | Écrire `Model.FAST`, `Model.BALANCED` ou `Model.EXPERT` |
 | `ai_not_available` | 404 | La clé n'est rattachée à aucune app : demander à l'utilisateur de vérifier sa clé |
 | `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demander à l'utilisateur d'en vérifier la valeur dans la console |
 | `rate_limited` | 429 | Ralentir, réessayer |
@@ -248,12 +248,12 @@ se dit à l'utilisateur sans réessayer.
 |---|---|---|
 | Transcrire un audio (25 Mo, 10 min) | `technas.speech.transcribe({ audio, filename?, language?, prompt? })` → `{ text, language, durationSeconds, creditsCharged }` | par minute d'audio |
 | Dire un texte (4 000 caractères) | `technas.speech.synthesize({ text, voice?, format?, instructions? })` → `{ audio: Uint8Array, contentType, creditsCharged }` | pour 1 000 caractères |
-| Lister les voix | `technas.speech.voices()` → `{ voices: [{ id }], default }` | rien |
+| Choisir une voix | constante `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` | rien |
 | Converser à la voix (appel en direct) | `await technas.speech.realtime()` → session : `send(event)`, `for await`, `close()` | à chaque tour |
 | Brancher LiveKit, Pipecat… | `technas.speech.realtimeEndpoint()` → `{ url, baseUrl, apiKey }` | à chaque tour |
 | Recevoir la réponse au fil de l'eau | `for await (const c of technas.llm.stream({ model, messages }))` | à la fin du flux |
 
-- `voice` vient de `technas.speech.voices()`, `model` de `technas.llm.models()` : n'inventez pas d'identifiant.
+- `voice` est une constante `Voice`, `model` une constante `Model` (`import { Model, Voice } from "technas"`) : n'inventez pas d'identifiant et n'écrivez pas celui d'un fournisseur. `technas.llm.models()` rend le prix de chaque modèle en crédits IA (`creditsPer1kInput`, `creditsPer1kOutput`).
 - Le voix à voix parle les événements OpenAI Realtime tels quels ; avant Node 22, passez `{ WebSocket }` du paquet `ws` à `createTechnas`.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
 - Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.

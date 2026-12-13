@@ -5,6 +5,8 @@ import type { TechnasSpeech } from "./speech.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
+export { Model, Voice } from "./names.js";
+export type { ModelName, VoiceName } from "./names.js";
 
 export interface TechnasOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */

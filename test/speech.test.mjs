@@ -253,3 +253,22 @@ test("everything goes through Technas: an own provider handed to the public pack
   assert.equal(called, 0);
   assert.equal(s.seen.length, 3);
 });
+
+// ── Les noms de Technas : Voice ──────────────────────────────────────────────────────────────
+
+test("Voice: the names of Technas, sent as names; a wrong voice is refused before any call", async () => {
+  const { Voice } = await import("../src/speech.js");
+  const { Voice: SameVoice } = await import("../src/index.js");
+  assert.equal(Voice, SameVoice);
+  assert.deepEqual(Object.values(Voice), ["alba", "eliott", "flore", "nina", "oscar", "sophie"]);
+  const s = server(() => new Response(new Uint8Array([1]), { status: 200, headers: { "x-credits-charged": "1" } }));
+  await speech(s.fetch).synthesize({ text: "Bonjour", voice: Voice.NINA });
+  await speech(s.fetch).synthesize({ text: "Bonjour" });
+  assert.equal(JSON.parse(s.seen[0].body).voice, "nina");
+  assert.equal("voice" in JSON.parse(s.seen[1].body), false);
+  for (const voice of ["", 3, null, ["alba"]]) {
+    await assert.rejects(() => speech(s.fetch).synthesize({ text: "Bonjour", voice }),
+      (e) => e.code === "invalid_request" && e.status === 0 && e.message.includes("Voice.ALBA"));
+  }
+  assert.equal(s.seen.length, 2);
+});

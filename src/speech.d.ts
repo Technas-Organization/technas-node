@@ -1,4 +1,6 @@
 import { TechnasError } from "./whatsapp.js";
+import { Voice } from "./names.js";
+import type { VoiceName } from "./names.js";
 
 /**
  * The same class as `technas/whatsapp` and `technas/llm`. Codes of this module: `invalid_secret` (0),
@@ -7,7 +9,8 @@ import { TechnasError } from "./whatsapp.js";
  * `too_many_sessions`, `session_expired`, `idle_timeout` (voice to voice), `rate_limited` (429),
  * `realtime_not_available` (0: no WebSocket), `unavailable` (503 or 0).
  */
-export { TechnasError };
+export { TechnasError, Voice };
+export type { VoiceName };
 
 export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
@@ -38,8 +41,8 @@ export interface Transcription {
 export interface SynthesizeRequest {
   /** 1 to 4,000 characters. */
   text: string;
-  /** A voice id from `speech.voices()`. Defaults to the gateway's default voice. */
-  voice?: string;
+  /** A `Voice` constant (`Voice.NINA`…). Left out: Technas uses its default (`Voice.ALBA`). */
+  voice?: VoiceName;
   /** Defaults to `"mp3"`. */
   format?: SpeechFormat;
   /** The tone, 500 characters at most, e.g. "Ton calme et souriant.". */

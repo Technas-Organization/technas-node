@@ -15,11 +15,12 @@
 // branche avec `speech.realtimeEndpoint()` : `baseUrl` et `apiKey`.
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
+import { Voice } from "./names.js";
 
-export { TechnasError };
+export { TechnasError, Voice };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_TEXT = 4000;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
@@ -74,7 +75,7 @@ function checkedText(request) {
   const { text, voice, format = "mp3", instructions } = request;
   if (typeof text !== "string" || text.length < 1 || text.length > MAX_TEXT) throw refuse("text", `is a string of 1 to ${MAX_TEXT} characters`);
   if (!FORMATS.has(format)) throw refuse("format", "is mp3, wav, opus or pcm");
-  if (voice !== undefined && (typeof voice !== "string" || voice === "")) throw refuse("voice", "is a voice id from speech.voices()");
+  if (voice !== undefined && (typeof voice !== "string" || voice === "")) throw refuse("voice", "is a Voice (Voice.ALBA, Voice.NINA, …) or an id from speech.voices()");
   optionalText(instructions, "instructions", 500);
   return { text, voice, format, instructions };
 }
@@ -214,7 +215,7 @@ export function createTechnasSpeech(options = {}) {
       return secret().mode === "test";
     },
 
-    /** The voices of the Technas gateway. Pass one `id` to `synthesize`. */
+    /** The voice names your key may use. They are the values of `Voice`: prefer the constants. */
     async voices() {
       const d = await (await call("GET", "/v1/speech/voices")).json().catch(() => null);
       return { voices: (d?.voices ?? []).map((v) => ({ id: String(v.id) })), default: typeof d?.default === "string" ? d.default : null };
