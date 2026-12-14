@@ -48,10 +48,18 @@ autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp
 ## Installer
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.7.0
+npm install technas
 ```
 
-Node 18.19 ou plus. Types fournis.
+Node 18.19 ou plus. Types fournis. Vous avez la bibliothèque et la commande `technas` (`npx technas`).
+Pour la commande sur toute la machine :
+
+```bash
+npm install -g technas
+brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
+```
+
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.7.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`

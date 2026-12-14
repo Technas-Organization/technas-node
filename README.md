@@ -47,10 +47,18 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.7.0
+npm install technas
 ```
 
-Node 18.19+. Types included.
+Node 18.19+. Types included. This brings the library and the `technas` command (`npx technas`). For
+the command on the whole machine:
+
+```bash
+npm install -g technas
+brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
+```
+
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.7.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
