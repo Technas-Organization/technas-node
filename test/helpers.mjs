@@ -1,5 +1,6 @@
 // Ce que plusieurs fichiers d'essais partagent : lire un zip, capter une sortie, jouer la commande.
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { inflateRawSync } from "node:zlib";
 
@@ -30,6 +31,31 @@ export function unzip(buffer) {
 export function sink() {
   let text = "";
   return { isTTY: false, write(chunk) { text += chunk; return true; }, get text() { return text; } };
+}
+
+// Un terminal où l'essai tape : chaque morceau arrive à son tour, une fois le clavier écouté. `raw` dit si le mode brut est posé.
+export function typist(chunks) {
+  const stdin = new EventEmitter();
+  const left = [...chunks];
+  let feeding = false;
+  const feed = () => {
+    if (!left.length) {
+      feeding = false;
+      stdin.emit("end");
+      return;
+    }
+    stdin.emit("data", left.shift());
+    setImmediate(feed);
+  };
+  Object.assign(stdin, { isTTY: true, raw: false, setEncoding() {}, pause() {},
+    setRawMode(on) { stdin.raw = on; return stdin; },
+    resume() { if (!feeding && left.length) { feeding = true; setImmediate(feed); } } });
+  return stdin;
+}
+
+// Une sortie qui se dit terminal : la commande y dessine (couleurs, lignes redessinées).
+export function screen() {
+  return Object.assign(sink(), { isTTY: true, columns: 100 });
 }
 
 // Joue la commande contre un faux serveur : aucun appel réseau. `stdin` : le texte reçu sur l'entrée standard.
