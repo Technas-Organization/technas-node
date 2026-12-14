@@ -93,7 +93,7 @@ test("--json is never touched: the same bytes on a terminal, forced or not, and 
   assert.ok(!failed.err.includes(ESC));
   // Un dépôt en --json : ni étape, ni phrase de fin.
   const deployed = await technas(["deploy", root, "--json"], { outTty: true, reply: () => ({ status: 200, body: FUNCTION }) });
-  assert.deepEqual(Object.keys(JSON.parse(deployed.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "updatedAt", "versions", "secrets"]);
+  assert.deepEqual(Object.keys(JSON.parse(deployed.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "instructions", "updatedAt", "versions", "secrets"]);
   assert.ok(deployed.out.startsWith("{\n") && !deployed.out.includes("✓"));
 });
 
@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.6.1");
+  assert.equal(version, "0.7.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {

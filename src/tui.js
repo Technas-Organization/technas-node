@@ -43,6 +43,12 @@ export const FRAME_MS = 80;
 export const ANSI = Object.freeze({ green: 32, red: 31, yellow: 33, dim: 2, bold: 1, reset: 0 });
 /** What the bot is called in a conversation. */
 export const BOT = "Bot";
+/** The bot when it speaks in a voice call, the one who calls, and the Technas AI. */
+export const VOICE = "Bot (voice)";
+export const CALLER = "Caller";
+export const AI = "AI";
+/** What is shown when a conversation or a call goes to a person of the team. */
+export const HANDED_OVER = "handed over to a person of your team";
 
 const ESC = "\u001b";
 const ERASE_LINE = `\r${ESC}[2K`;
@@ -188,31 +194,49 @@ export function memory(kept, paint = PLAIN) {
   return paint.dim(state("memory", fields.length ? short(fields.map(([key, value]) => `${key}=${short(value, 40)}`).join(", ")) : "forgotten"));
 }
 
-/** What the event shows of the one who speaks: a person writing or picking a button, or the AI calling a tool. */
+/** `numero=42, detail=court`: the arguments of a tool, in one line. */
+const argumentsOf = (given) => (isObject(given) ? Object.entries(given).map(([key, value]) => `${key}=${short(value, 40)}`).join(", ") : "");
+
+/**
+ * What the event shows of the one who speaks: a person writing or picking a button, a caller, the AI
+ * calling a tool or writing its answer. A call that starts shows nothing: the bot speaks first.
+ */
 export function asked(event, paint = PLAIN) {
   if (!isObject(event)) return [];
-  if (event.type === "connector.tool") {
-    const args = isObject(event.arguments) ? Object.entries(event.arguments).map(([key, value]) => `${key}=${short(value, 40)}`).join(", ") : "";
-    return says("AI", `${event.outil ?? "?"}(${args})`, paint);
-  }
   const text = String(event.text ?? "");
+  if (event.type === "connector.tool") return says(AI, `${event.outil ?? "?"}(${argumentsOf(event.arguments)})`, paint);
+  if (event.type === "call.start") return [];
+  if (event.type === "call.speech") return says(CALLER, text, paint);
+  if (event.type === "call.end") {
+    return [state(paint.bold("Call ended"), event.reason ?? "hangup", `${event.duration ?? 0} s`, `${event.turns ?? 0} turns`)];
+  }
+  if (event.type === "ai.tool_call") return says(AI, `${event.tool ?? "?"}(${argumentsOf(event.arguments)})`, paint);
+  if (event.type === "ai.after_reply") return says(AI, String(event.reply ?? ""), paint);
+  if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
   const picked = event.choice == null ? "" : `[ ${event.choice} ]`;
   return says(event.name || "Test", text && picked ? `${text}  ${picked}` : text || picked, paint);
 }
 
+// What is shown when the code of the bot leaves the hand to Technas, by event.
+const LEFT = { "ai.before_reply": "left to the Technas AI", "ai.after_reply": "sent as it is", "ai.unknown": "the Technas handover is sent" };
+
 /**
  * The answer of a bot as the person lives it: each message on its line, a link as `[Button] url`,
  * choices as buttons, a hand-off said, the memory in one dim line; the result of a tool as `key: value`.
- * An answer in a shape Technas does not know is shown as JSON.
+ * In a call, what the voice says is `Bot (voice) › …`, then the WhatsApp messages it asked for, then
+ * how the call goes on. Around the AI: what the bot sends, or what Technas does when it sends nothing;
+ * for a tool call, the decision. An answer in a shape Technas does not know is shown as JSON.
  *
- * @param {unknown} response the answer on the wire: { actions, etat } or { contenu, liens }
+ * @param {unknown} response the answer on the wire: { actions, etat }, { contenu, liens }, { dire, fin }, { passer }, { decision }
+ * @param {unknown} [event] the event it answers: it tells a call and a step around the AI from a written message
  * @returns {string[]}
  */
-export function answered(response, paint = PLAIN) {
+export function answered(response, paint = PLAIN, event = null) {
   if (response === null || response === undefined) return [];
   const under = " ".repeat(BOT.length + 3);
   const raw = () => JSON.stringify(response, null, 2).split("\n");
   if (!isObject(response)) return raw();
+  const type = isObject(event) ? event.type : undefined;
   const lines = [];
   const links = (list) => {
     for (const one of Array.isArray(list) ? list : []) {
@@ -220,21 +244,51 @@ export function answered(response, paint = PLAIN) {
       lines.push(...says(BOT, one.texte ?? "", paint), under + link(one.bouton ?? "", one.url ?? "", paint));
     }
   };
-  if (Array.isArray(response.actions)) {
-    for (const action of response.actions) {
-      if (!isObject(action)) return raw();
+  // The WhatsApp messages of an answer, one after the other. False: a shape Technas does not know.
+  const messages = (actions) => {
+    for (const action of actions) {
+      if (!isObject(action)) return false;
       if (action.type === "lien") links([action]);
       else if (action.type === "choix") {
         lines.push(...says(BOT, action.texte ?? "", paint),
           under + choices((Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? "")), paint));
       } else if (action.type === "humain") {
-        lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow("handed over to a person of your team"));
+        lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow(HANDED_OVER));
       } else if (action.type === "texte") lines.push(...says(BOT, action.texte ?? "", paint));
-      else return raw();
+      else return false;
     }
+    return true;
+  };
+  const kept = () => {
     if ("etat" in response) lines.push(memory(response.etat, paint));
     return lines;
+  };
+  if (type === "call.start" || type === "call.speech") {
+    if (typeof response.dire !== "string") return raw();
+    lines.push(...says(VOICE, response.dire, paint));
+    if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
+    if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
+    else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER));
+    return kept();
   }
+  if (type === "call.end") {
+    const actions = response.actions ?? [];
+    if (!Array.isArray(actions) || !messages(actions)) return raw();
+    if (!actions.length) lines.push(under + paint.dim("nothing sent"));
+    return kept();
+  }
+  if (type === "ai.tool_call") {
+    if (response.decision === "permettre") lines.push(`${paint.green(CHECK)} allowed`);
+    else if (response.decision === "refuser") lines.push(`${paint.red(CROSS)} ${state("denied", response.raison)}`);
+    else if (response.decision === "modifier") lines.push(`${paint.yellow(WARNING)} ${state("replaced", argumentsOf(response.arguments))}`);
+    else return raw();
+    return kept();
+  }
+  if (type in LEFT && response.passer === true) {
+    lines.push(under + paint.dim(LEFT[type]));
+    return kept();
+  }
+  if (Array.isArray(response.actions)) return messages(response.actions) ? kept() : raw();
   if ("contenu" in response) {
     const content = response.contenu;
     if (typeof content === "string") lines.push(...content.split(/\r?\n/).map((line) => `  ${line}`));

@@ -282,7 +282,9 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
   assert.deepEqual(await sent("--unknown", "Bonjour", "--reason", "no_credits"), { type: "ai.unknown", text: "Bonjour", reason: "no_credits", from: "22890000000" });
   const spoken = { ok: true, outcome: "ok", version: 3, ms: 12, response: { dire: "Votre commande part demain.", fin: "raccrocher" }, logs: "" };
   r = await run(["invoke", NAME, "--call-speech", "Où est ma commande ?"], { reply: () => ({ status: 200, body: spoken }) });
-  assert.ok(r.code === 0 && r.out.startsWith("ok  v3  12 ms\n") && r.out.includes('"dire": "Votre commande part demain."'));
+  assert.deepEqual([r.code, r.out], [0, "Caller › Où est ma commande ?\nBot (voice) › Votre commande part demain.\n      hangs up\nok · v3 · 12 ms\n"]);
+  r = await run(["invoke", NAME, "--call-speech", "Où est ma commande ?", "--raw"], { reply: () => ({ status: 200, body: spoken }) });
+  assert.deepEqual(JSON.parse(r.out), spoken.response);
 
   // Le JSON brut reste accepté.
   const event = { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" };
