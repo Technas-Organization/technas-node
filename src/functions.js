@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, LIMITS, Media, MediaKind, MediaRefused } from "./bot.mjs";
+import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -38,7 +38,7 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 /** Where `run` keeps the memory of local conversations, and where installed dependencies are cached. Never in the archive. */
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
-export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export const WEB_EVENT = "web.request";
@@ -82,8 +82,9 @@ const PREFLIGHT_MAX_AGE_S = 600;
 const MAX_HOOKS_TIMEOUT_S = 6;
 /** Who answers a voice call, in the manifest: the code (as when the key is left out), or our AI. */
 const CALL_MODES = ["code", "ia"];
-/** Tools of a bot whose calls are led by our AI: the voice carries no more during a call. */
-const MAX_CALL_TOOLS = 5;
+/** What a caller may press, in one go: the keys of a phone, 32 at most. */
+const KEYS_RE = /^[0-9*#]*$/;
+const MAX_KEYS = LIMITS.callKeys;
 const MAX_SAY = 600;
 const MIN_GREETING = 3;
 const MAX_GREETING = 400;
@@ -178,7 +179,7 @@ function manifestDefects(m) {
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${EVENTS.map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
-    const alone = ["call.start", "call.end"].find((e) => m.evenements.includes(e));
+    const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
   // Who answers a voice call. Left out, or "code": the code, by "call.speech". "ia": our AI, with the tools and the instructions.
@@ -194,7 +195,7 @@ function manifestDefects(m) {
     if (!tools && !(typeof m.consignes === "string" && m.consignes.trim())) {
       defects.push("`appels`: with { \"mode\": \"ia\" } declare at least one tool or instructions. Without them our AI has nothing to say on the phone");
     }
-    if (tools > MAX_CALL_TOOLS) defects.push(`\`appels\`: with { "mode": "ia" } a bot has ${MAX_CALL_TOOLS} tools at most (the voice carries no more during a call), and this one has ${tools}`);
+    // Since 0.13.0 a call led by our AI takes the same tools as writing: the limit of `outils` below holds for both.
   }
   defects.push(...webDefects(m));
   if ("outils" in m) {
@@ -937,7 +938,7 @@ export function responseDefects(eventType, response) {
     if (defect) return [defect];
   }
   const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien", "media"] };
-  if (eventType === "call.start" || eventType === "call.speech") {
+  if (eventType === "call.start" || eventType === "call.speech" || eventType === "call.keys") {
     const start = eventType === "call.start";
     const [least, most] = start ? [MIN_GREETING, MAX_GREETING] : [1, MAX_SAY];
     if (typeof response.dire !== "string" || response.dire.trim().length < least || response.dire.length > most) {
@@ -1167,6 +1168,7 @@ export function toolEvent(tool, args = {}, { from = "22890000000" } = {}) {
 const EVENT_DEFAULTS = {
   "call.start": { call: "essai" },
   "call.speech": { call: "essai", text: "", turn: 1, elapsed: 0 },
+  "call.keys": { call: "essai", keys: "", end: KeysEnd.Terminator, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
@@ -1184,6 +1186,21 @@ export function callStartEvent(options = {}) {
 /** A `call.speech` event to give to `invoke` or `run`: the caller says this. */
 export function callSpeechEvent(text, options = {}) {
   return tried("call.speech", { text, turn: options.turn, elapsed: options.elapsed }, options);
+}
+
+/**
+ * A `call.keys` event to give to `invoke` or `run`: the caller pressed these keys ("1234", without the # that
+ * ends them). `end`: how they ended, a `KeysEnd` constant ("terminator" by default: the caller pressed #).
+ */
+export function callKeysEvent(keys, options = {}) {
+  if (typeof keys !== "string" || !KEYS_RE.test(keys) || keys.length > MAX_KEYS) {
+    throw new TechnasError("invalid_request", `keys are what the caller pressed, ${MAX_KEYS} at most among 0-9, * and #, e.g. callKeysEvent("1234")`);
+  }
+  const end = options.end ?? KeysEnd.Terminator;
+  if (!Object.values(KeysEnd).includes(end)) {
+    throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
+  }
+  return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed }, options);
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

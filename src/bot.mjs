@@ -26,6 +26,7 @@
 // The same bot can answer voice calls and step in around the Technas AI:
 //
 //   bot.onCallSpeech((turn, ctx) => new Say("Votre commande part demain."));      // said aloud by the voice
+//   bot.onCallKeys((turn, ctx) => new Say(`Commande ${turn.digits} : elle part demain.`));   // the keys the caller pressed
 //   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
 //   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
 //
@@ -48,6 +49,8 @@ const PARAM_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const CHOICE_RE = /^[a-z0-9_]{1,40}$/;
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const LANGUAGE_RE = /^[a-z]{2}(-[A-Z]{2})?$/;
+// The keys of a phone: what a caller may press during a call.
+const KEYS_RE = /^[0-9*#]*$/;
 const SDK_SECRET = "TECHNAS_SECRET";
 const MESSAGE = "whatsapp.message";
 // Every channel sends its messages under its own name: "whatsapp.message" today, others tomorrow.
@@ -56,6 +59,7 @@ const isMessageType = (type) => typeof type === "string" && type.length > MESSAG
 const TOOL = "connector.tool";
 const CALL_START = "call.start";
 const CALL_SPEECH = "call.speech";
+const CALL_KEYS = "call.keys";
 const CALL_END = "call.end";
 const BEFORE_REPLY = "ai.before_reply";
 const TOOL_CALL = "ai.tool_call";
@@ -114,10 +118,14 @@ export const LIMITS = Object.freeze({
   instructionsLength: 2000,
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI. */
   hooksTimeoutMax: 6,
-  /** Tools of a bot built with `calls: Calls.AI`: the voice carries no more during a call. */
-  callTools: 5,
-  /** Tool calls our AI makes during ONE call led by it (`calls: Calls.AI`). Past it, it answers with what it has. */
+  /** Tools of a bot built with `calls: Calls.AI`: the same 8 as in writing (our hand-off to your team comes on top). */
+  callTools: 8,
+  /** Tool calls our AI makes during ONE call led by it (`calls: Calls.AI`), keys pressed included. Past it, it answers with what it has. */
   callToolCalls: 40,
+  /** Keys the caller presses in one go, at most: the keys end there (`KeysEnd.Max`). */
+  callKeys: 32,
+  /** Seconds without a key that end what the caller presses (`KeysEnd.Timeout`). */
+  callKeysSilence: 3,
   /** Files (image, audio, video, document) sent in one reply. Each one counts among the actions. */
   attachments: 3,
   /** Characters of the caption under an image, a video or a document. */
@@ -483,12 +491,19 @@ export const Channel = Object.freeze({ WhatsApp: "whatsapp" });
  *
  * - `Calls.AI`: our AI leads the call. It calls the tools of the bot (`bot.tool`, declared once, the same
  *   as in writing), behind the same guard (`bot.onToolCall`), with the `bot.instructions` ADDED to ours.
- *   Your code is never asked what to say: no `bot.onCallSpeech`. `bot.onCallStart` (your greeting) and
- *   `bot.onCallEnd` stay possible.
+ *   Your code is never asked what to say: no `bot.onCallSpeech`. `bot.onCallStart` (your greeting),
+ *   `bot.onCallKeys` (the keys the caller presses) and `bot.onCallEnd` stay possible.
  * - `Calls.Code`: your code answers each turn, with `bot.onCallSpeech`. It is what a bot does when
  *   `calls` is left out: writing it changes nothing.
  */
 export const Calls = Object.freeze({ AI: "ia", Code: "code" });
+
+/**
+ * How the keys a caller pressed came to an end: `turn.end === KeysEnd.Terminator`.
+ * `Terminator`: the caller pressed # (the # itself is not in `turn.keys`). `Timeout`: 3 seconds without a key.
+ * `Max`: 32 keys.
+ */
+export const KeysEnd = Object.freeze({ Terminator: "terminator", Timeout: "timeout", Max: "max" });
 
 /**
  * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
@@ -752,6 +767,44 @@ export class CallTurn {
     /** The country of the number, two letters, or null. */
     this.country = country ?? null;
     Object.freeze(this);
+  }
+}
+
+/**
+ * The keys a caller pressed on the phone during a call: a menu choice, an order number. Read only.
+ * `bot.onCallKeys` receives one.
+ */
+export class CallKeys {
+  /**
+   * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
+   *   language?: string | null }} [fields]
+   */
+  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null } = {}) {
+    /** The id of the call. */
+    this.id = String(id ?? "");
+    /**
+     * The keys pressed, in order, among 0-9, * and #: "1234". The # that ENDS the keys is not in it (see `end`):
+     * a # alone gives "". 32 keys at most.
+     */
+    this.keys = String(keys ?? "");
+    /** How the keys came to an end: a `KeysEnd` constant. */
+    this.end = Object.values(KeysEnd).includes(end) ? end : KeysEnd.Timeout;
+    /** The number of this turn in the call, from 1: spoken turns and keys count together. */
+    this.turn = Number(turn) || 1;
+    /** Seconds since the call started. */
+    this.elapsed = Number(elapsed) || 0;
+    /** The caller's number, digits only. */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country ?? null;
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    Object.freeze(this);
+  }
+
+  /** The digits only, without * and #: "12*3" gives "123". "" when no digit was pressed. */
+  get digits() {
+    return this.keys.replace(/[^0-9]/g, "");
   }
 }
 
@@ -1805,7 +1858,7 @@ export class MessageResult {
   }
 }
 
-/** What `bot.testCallStart` and `bot.testCallSpeech` give back: what the voice says, and the memory after it. */
+/** What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` give back: what the voice says, and the memory after it. */
 export class Spoken {
   /**
    * @param {Say} say
@@ -1876,6 +1929,7 @@ export class Guarded {
 const HOOKS = Object.freeze({
   [CALL_START]: ["onCallStart", "(call, ctx) => new Say(\"Bonjour, je vous écoute.\")"],
   [CALL_SPEECH]: ["onCallSpeech", "(turn, ctx) => new Say(\"...\")"],
+  [CALL_KEYS]: ["onCallKeys", "(turn, ctx) => new Say(\"...\")"],
   [CALL_END]: ["onCallEnd", "(call, ctx) => Reply.text(\"Merci pour votre appel.\")"],
   [BEFORE_REPLY]: ["beforeReply", "(message, ctx) => Reply.text(\"...\") or nothing"],
   [TOOL_CALL]: ["onToolCall", "(call, ctx) => call.allow(), call.deny(\"...\") or call.replace({ ... })"],
@@ -1997,7 +2051,7 @@ export class Bot {
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
    *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told);
    *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
-   *   (5 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`)
+   *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`)
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
@@ -2136,8 +2190,8 @@ export class Bot {
         + `build it with { timeout: ${LIMITS.toolsTimeoutMax} } or less, or put the tool ${name} in a second bot.`);
     }
     if (this.calls === Calls.AI && this.#tools.size >= LIMITS.callTools) {
-      throw new ToolError(`A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most (the voice carries no more during a call): ${name} is one too many. `
-        + "Join two tools, or put the others in a second bot.");
+      throw new ToolError(`A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most, the same as in writing (our hand-off to your team comes on top): `
+        + `${name} is one too many. Join two tools, or put the others in a second bot.`);
     }
     if (this.#tools.size >= LIMITS.tools) throw new ToolError(`A bot has ${LIMITS.tools} tools at most: ${name} is one too many. Join two tools, or make a second bot.`);
     if (!isObject(definition) || typeof handler !== "function") {
@@ -2209,6 +2263,19 @@ export class Bot {
    */
   onCallSpeech(handler) {
     return this.#hook(CALL_SPEECH, handler);
+  }
+
+  /**
+   * The caller pressed keys on the phone: what the voice answers. `turn.keys` is what was pressed ("1234",
+   * without the # that ends it), `turn.end` how it ended (a `KeysEnd` constant), `turn.digits` the digits only.
+   * Return a Say (or a string), on every path, as for `onCallSpeech`. With `calls: Calls.AI` your code answers
+   * the keys and our AI says your sentence; otherwise it needs `onCallSpeech`. Without this handler the keys
+   * are not asked for, and a key pressed is ignored.
+   *
+   * @param {(turn: CallKeys, ctx: Context) => Say | string | Promise<Say | string>} handler
+   */
+  onCallKeys(handler) {
+    return this.#hook(CALL_KEYS, handler);
   }
 
   /**
@@ -2310,10 +2377,13 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
         + "or bot.onMessage(...) and read message.media in it.");
     }
-    const alone = [CALL_START, CALL_END].find((event) => this.#hooks.has(event));
+    const alone = [CALL_START, CALL_KEYS, CALL_END].find((event) => this.#hooks.has(event));
     if (alone && !byAi && !this.#hooks.has(CALL_SPEECH)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.${HOOKS[alone][0]} but no bot.onCallSpeech: nobody would answer the caller. `
-        + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")).");
+      throw new BotError("invalid_bot", alone === CALL_KEYS
+        ? `The bot ${this.name} has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. `
+          + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")), or build the bot with calls: Calls.AI (our AI answers the words, your code the keys)."
+        : `The bot ${this.name} has bot.${HOOKS[alone][0]} but no bot.onCallSpeech: nobody would answer the caller. `
+          + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")).");
     }
     return {
       nom: this.name,
@@ -2412,9 +2482,10 @@ export class Bot {
     const person = { sender: event.from, country: event.country, language };
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), ...more });
 
-    if (event.type === CALL_START || event.type === CALL_SPEECH) {
+    if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
       const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person })
-        : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, ...person });
+        : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, ...person })
+          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, ...person });
       const say = Say.from(await handler(received, ctx), where);
       if (event.type === CALL_START) {
         if (say.ending || say.actions.length) {
@@ -2570,6 +2641,32 @@ export class Bot {
    */
   async testCallSpeech(text = "", options = {}) {
     const answer = await this.#play("testCallSpeech", { type: CALL_SPEECH, call: options?.call ?? "essai", text,
+      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
+    return new Spoken(answer.say, answer.state);
+  }
+
+  /**
+   * Plays keys the caller pressed during a call, on this machine: no network, no call. Gives what the voice
+   * answers; pass the memory back as `state` to play the next turn.
+   *
+   *   const { say } = await bot.testCallKeys("1234", { end: KeysEnd.Terminator });
+   *
+   * @param {string} keys what the caller pressed, among 0-9, * and #, without the # that ends it ("" for a # alone)
+   * @param {{ end?: string, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string,
+   *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   *   end: a `KeysEnd` constant, `KeysEnd.Terminator` by default (the caller pressed #)
+   * @returns {Promise<Spoken>}
+   */
+  async testCallKeys(keys = "", options = {}) {
+    const end = options?.end ?? KeysEnd.Terminator;
+    if (typeof keys !== "string" || !KEYS_RE.test(keys) || keys.length > LIMITS.callKeys) {
+      throw new BotError("invalid_event", `testCallKeys: \`keys\` is what the caller pressed, ${LIMITS.callKeys} keys at most among 0-9, * and #, `
+        + `e.g. bot.testCallKeys("1234"), received ${show(keys)}.`);
+    }
+    if (!Object.values(KeysEnd).includes(end)) {
+      throw new BotError("invalid_event", `testCallKeys: \`end\` is a KeysEnd constant (KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max), received ${show(end)}.`);
+    }
+    const answer = await this.#play("testCallKeys", { type: CALL_KEYS, call: options?.call ?? "essai", keys, end,
       turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
     return new Spoken(answer.say, answer.state);
   }

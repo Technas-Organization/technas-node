@@ -377,18 +377,18 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
   assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw", ...requests]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--raw", "--web"]);
-  for (const flag of events.slice(0, 7)) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
+  for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason")) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Team", "Timezone", "Language", "Channel", "Calls", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Team", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallKeys", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -411,7 +411,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
-    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "hook_timeout", "hook_reply", "deny_reason", "instructions",
+    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "call_keys", "call_keys_silence", "hook_timeout", "hook_reply", "deny_reason", "instructions",
     "media_sent", "media_caption", "media_received", "handoff_silence", "handoff_emails", "web_request", "quote"]);
   assert.deepEqual(["media_sent", "media_caption", "media_received", "quote"].map((name) => guide.limits.find((l) => l.name === name).value), [3, 1000, 16, 200]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
@@ -429,7 +429,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(part.fallbacks.length, 4);
     assert.ok(part.example.includes("technas/bot") && part.example.includes("export const handle = bot.handle;") && !part.example.includes('"dire"') && !part.example.includes("passer"));
   }
-  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallEnd"]);
+  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallKeys", "onCallEnd"]);
   assert.deepEqual(guide.ai_hooks.handlers.map((h) => h.method), ["beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions"]);
   const honest = guide.calls.honest.join(" ");
   for (const word of ["opened account by account by Technas", "The voice is a model", "may rephrase", "not transferred to a phone", "onCallEnd receives it with the reason \"silence\""]) {
@@ -682,7 +682,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   assert.deepEqual([lost.ok, lost.response.actions.at(-1).type, lost.logs.includes("technas secrets set boutique CLE_API")], [true, "humain", true]);
 
   // Un appel, de l'accueil au message d'après ; la mémoire est celle des messages écrits.
-  assert.equal((await play("--call-start", "--state", "{}")).response.dire, "Bonjour, ici la boutique. Dites-moi le numéro de votre commande.");
+  assert.equal((await play("--call-start", "--state", "{}")).response.dire, "Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
   const spoken = await play("--call-speech", "Où est la commande 42 ?", "--state", "{}");
   assert.deepEqual([spoken.response.dire.startsWith("La commande 42"), spoken.response.actions.map((a) => a.type), spoken.response.etat], [true, ["texte", "lien"], { order: "42" }]);
   assert.equal((await play("--call-speech", "Un conseiller, s'il vous plaît")).response.fin, "humain");
@@ -701,7 +701,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 20\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 23\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------

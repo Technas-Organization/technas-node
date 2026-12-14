@@ -16,7 +16,7 @@ export declare const INSTALL_TIMEOUT_MS: number;
 /** `.technas`: where `run` keeps the memory of local conversations and where installed dependencies are cached. Never in the archive. */
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
-export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
@@ -53,7 +53,7 @@ export interface FunctionManifest {
   runtime: "python" | "node";
   /** The file that exports `handle`, at the root of the folder: `bot.py` or `bot.mjs`. */
   entree: string;
-  /** Default: `["whatsapp.message"]`. `call.start` and `call.end` need `call.speech`. */
+  /** Default: `["whatsapp.message"]`. `call.start`, `call.keys` and `call.end` need `call.speech`, unless `appels` is `{ "mode": "ia" }`. */
   evenements?: FunctionEventType[];
   outils?: FunctionTool[];
   /** Seconds, 1 to 30, and 6 at most with `outils` or with a `call.*` or `ai.*` event. Default 3. */
@@ -194,6 +194,19 @@ export interface CallSpeechEvent extends EventCommon {
   elapsed?: number;
 }
 
+/** The caller pressed keys on the phone. Your code answers with `CallSpeechReply`, as for `call.speech`. */
+export interface CallKeysEvent extends EventCommon {
+  type: "call.keys";
+  call?: string;
+  /** The keys pressed, among 0-9, * and #, without the # that ends them ("" for a # alone). 32 at most. */
+  keys: string;
+  /** How they ended: "terminator" (the caller pressed #), "timeout" (3 seconds without a key) or "max" (32 keys). */
+  end?: "terminator" | "timeout" | "max";
+  /** The same counter as `call.speech`: a spoken turn and keys are one turn each. */
+  turn?: number;
+  elapsed?: number;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -238,7 +251,7 @@ export interface UnknownEvent extends EventCommon {
   reason?: "unknown" | "unavailable" | "no_credits" | "off";
 }
 
-export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent;
 
 type MemoryKey = {
@@ -567,6 +580,8 @@ export interface TryOptions {
 export declare function callStartEvent(options?: TryOptions): CallStartEvent;
 /** A `call.speech` event: the caller says this. */
 export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number }): CallSpeechEvent;
+/** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
+export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */

@@ -45,7 +45,7 @@ const byAi = (options = {}) => new Bot("accueil", { calls: Calls.AI, timeout: 5,
 test("Calls: two frozen constants, the same in the code and in the types, and the limits of a call led by our AI", () => {
   assert.deepEqual({ ...Calls }, { AI: "ia", Code: "code" });
   assert.ok(Object.isFrozen(Calls));
-  assert.deepEqual([LIMITS.callTools, LIMITS.callToolCalls], [5, 40]);
+  assert.deepEqual([LIMITS.callTools, LIMITS.callToolCalls], [8, 40]);
   const types = read("src/bot.d.mts");
   for (const word of ["export declare const Calls: {", 'readonly AI: "ia";', 'readonly Code: "code";', "calls?: CallsMode | null;", "readonly calls: CallsMode | null;",
     "callTools: number;", "callToolCalls: number;"]) assert.ok(types.includes(word), word);
@@ -101,11 +101,12 @@ test("Calls.AI: what Technas would refuse is refused where it is written, with w
   const alone = byAi();
   alone.instructions("Vouvoie toujours.");
   refused(() => alone.manifest(), BotError, "The bot accueil has instructions and nothing else: add bot.tool(...) (our AI calls it on the phone and in writing)");
+  // 0.13.0: the same 8 tools as in writing; our hand-off to the team comes on top.
   const full = byAi();
-  for (let i = 1; i <= 5; i += 1) full.tool(`outil_${i}`, TOOL, state);
-  assert.equal(full.manifest().outils.length, 5);
-  refused(() => full.tool("outil_6", TOOL, state), ToolError, "A bot built with calls: Calls.AI has 5 tools at most (the voice carries no more during a call): outil_6 is one too many. "
-    + "Join two tools, or put the others in a second bot.");
+  for (let i = 1; i <= 8; i += 1) full.tool(`outil_${i}`, TOOL, state);
+  assert.equal(full.manifest().outils.length, 8);
+  refused(() => full.tool("outil_9", TOOL, state), ToolError, "A bot built with calls: Calls.AI has 8 tools at most, the same as in writing (our hand-off to your team comes on top): "
+    + "outil_9 is one too many. Join two tools, or put the others in a second bot.");
   // The same bot in code mode keeps the 8 tools of a bot.
   const wide = new Bot("accueil", { timeout: 5 });
   for (let i = 1; i <= 8; i += 1) wide.tool(`outil_${i}`, TOOL, state);
@@ -135,8 +136,9 @@ test("a manifest written by hand: `appels` is checked as Technas checks it", asy
     ["`appels`: with { \"mode\": \"ia\" } our AI answers the caller: remove \"call.speech\" from `evenements` (bot.onCallSpeech in the code), or use { \"mode\": \"code\" }"]);
   assert.deepEqual(await defectsOf({ appels: { mode: "ia" }, evenements: ["whatsapp.message"], outils: [] }),
     ["`appels`: with { \"mode\": \"ia\" } declare at least one tool or instructions. Without them our AI has nothing to say on the phone"]);
-  assert.deepEqual(await defectsOf({ appels: { mode: "ia" }, outils: [1, 2, 3, 4, 5, 6].map((i) => tool(`outil_${i}`)) }),
-    ["`appels`: with { \"mode\": \"ia\" } a bot has 5 tools at most (the voice carries no more during a call), and this one has 6"]);
+  assert.deepEqual(await defectsOf({ appels: { mode: "ia" }, outils: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => tool(`outil_${i}`)) }), []);
+  assert.deepEqual(await defectsOf({ appels: { mode: "ia" }, outils: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => tool(`outil_${i}`)) }),
+    ["`outils`: 9 tools, 8 at most"]);
   // Code mode keeps the rule of before.
   assert.deepEqual(await defectsOf({ appels: { mode: "code" }, evenements: ["connector.tool", "call.start"] }),
     ["`evenements`: \"call.start\" needs \"call.speech\", the event that answers the caller. Without it nobody would speak"]);
@@ -172,8 +174,8 @@ test("check: the row `calls` says who answers the phone, and is absent for a bot
   r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.AI")}${END}` })]);
   assert.deepEqual([r.code, r.seen.length], [1, 0]);
   assert.ok(r.err.includes("built with calls: Calls.AI but has neither a tool nor instructions"), r.err);
-  r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.AI")}${tools(6)}${END}` })]);
-  assert.ok(r.code === 1 && r.err.includes("has 5 tools at most (the voice carries no more during a call): outil_6 is one too many"), r.err);
+  r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.AI")}${tools(9)}${END}` })]);
+  assert.ok(r.code === 1 && r.err.includes("has 8 tools at most, the same as in writing (our hand-off to your team comes on top): outil_9 is one too many"), r.err);
   r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.AI")}${tools(1)}bot.onCallSpeech((turn, ctx) => new Say("x"));\n${END}` })]);
   assert.ok(r.code === 1 && r.err.includes("bot.onCallSpeech does not go with calls: Calls.AI"), r.err);
 });
@@ -252,23 +254,23 @@ test("the docs, the guide and the model: the two modes, when to choose which, th
     const text = read(name);
     for (const word of ["Calls.AI", "Calls.Code", "calls: Calls.AI", "bot.instructions", "bot.onToolCall", "onCallSpeech", "technas run . --tool", "40"]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
-    for (const word of english ? ["Choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas", "5 tools at most", "40 tool calls per call",
-      "The voice itself is not simulated", "hands the caller to your team by itself", "leaves on WhatsApp during the call", "`call.text` is empty"]
-      : ["hoisir quand", "une seule fois", "AJOUTENT aux consignes de Technas", "5 outils au plus", "40 appels d'outil par appel", "pas simulée", "à l'équipe", "sur WhatsApp pendant l'appel"]) {
+    for (const word of english ? ["Choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas", "8 tools at most", "40 tool calls per call",
+      "The voice itself is not simulated", "hands the caller to your team by itself", "leaves on WhatsApp during the call", "`call.text` is what the caller said"]
+      : ["hoisir quand", "une seule fois", "AJOUTENT aux consignes de Technas", "8 outils au plus", "40 appels d'outil par appel", "pas simulée", "à l'équipe", "sur WhatsApp pendant l'appel"]) {
       assert.ok(text.includes(word), `${name}: ${word}`);
     }
     assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => text.includes(word)), [], name);
   }
   const { modes } = GUIDE.calls;
   assert.deepEqual(modes.choose.map((one) => one.mode), ["Calls.Code", "Calls.AI"]);
-  assert.ok(modes.example.includes("calls: Calls.AI") && modes.rules.length === 9);
+  assert.ok(modes.example.includes("calls: Calls.AI") && modes.rules.length === 11);
   const text = guideText();
   for (const word of ["Your code, or our AI with your tools", "Calls.AI: choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas",
-    "5 tools at most", "40 tool calls per call", "The voice itself is not simulated", "Calls: Calls.AI, Calls.Code"]) assert.ok(text.replace(/\n\s+/g, " ").includes(word), word);
-  assert.deepEqual(GUIDE.limits.filter((limit) => limit.name.startsWith("call_tool")).map((limit) => [limit.name, limit.value]), [["call_tools", 5], ["call_tool_calls", 40]]);
+    "8 tools at most", "40 tool calls per call", "The voice itself is not simulated", "Calls: Calls.AI, Calls.Code"]) assert.ok(text.replace(/\n\s+/g, " ").includes(word), word);
+  assert.deepEqual(GUIDE.limits.filter((limit) => limit.name.startsWith("call_tool")).map((limit) => [limit.name, limit.value]), [["call_tools", 8], ["call_tool_calls", 40]]);
   // The model: one line, commented out. Uncommented as it says, the model is refused for its onCallSpeech, with the sentence that says so.
   const model = read("src/templates/node-more/bot.mjs");
   const lines = model.split("\n").filter((line) => line.includes("Calls.AI"));
-  assert.deepEqual(lines, ["  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (5 at most): import Calls, and remove bot.onCallSpeech"]);
+  assert.deepEqual(lines, ["  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (8 at most): import Calls, and remove bot.onCallSpeech"]);
   assert.ok(!/^import .*\bCalls\b/m.test(model), "the model does not import what it does not use");
 });

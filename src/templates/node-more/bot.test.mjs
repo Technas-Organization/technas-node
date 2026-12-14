@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { MediaKind, MediaRefused } from "technas/bot";
+import { KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CallReason, Detail, Files, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CallReason, Detail, Files, Key, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -101,9 +101,43 @@ test("a person sends a file: the bot reads it, and answers that very message", a
     assert.deepEqual(reply.texts, ["Bien reçu : photo.jpg, 2 Ko (« Ma facture »)."]);
     assert.equal(reply.quoted, MESSAGE_ID);                              // shown as a reply to the photo
 
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a photo of a receipt is kept at your API, then acknowledged under that photo", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "bot-"));
+  try {
+    const photo = join(folder, "recu.jpg");
+    await writeFile(photo, new Uint8Array(2048));
+    const sent = [];
+    globalThis.fetch = async (url, init) => { sent.push({ url, init }); return new Response(JSON.stringify({ id: "R-7" }), { status: 201 }); };
+    const { reply, state } = await bot.testMedia(photo, { caption: "Mon reçu", id: MESSAGE_ID, secrets: SECRETS });
+    assert.deepEqual(reply.texts, ["Reçu enregistré (n° R-7). Merci, nous le vérifions."]);
+    assert.equal(reply.quoted, MESSAGE_ID);
+    assert.deepEqual(state, { receipt: "R-7" });
+    assert.deepEqual([sent[0].url, sent[0].init.method, sent[0].init.body.length], ["https://api.example.com/receipts", "POST", 2048]);   // the bytes of the photo
+
+    api(500, {});
+    assert.ok((await bot.testMedia(photo, { caption: "Mon reçu", secrets: SECRETS })).reply.texts[0].includes("à nouveau"));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a voice note is written down by our AI, then answered", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "bot-"));
+  try {
     const voice = join(folder, "note.ogg");
     await writeFile(voice, new Uint8Array(10));
-    assert.ok((await bot.testMedia(voice)).reply.texts[0].includes("message vocal"));
+    // A fake client stands for ctx.technas: nothing is sent, no AI credit is spent.
+    const heard = (text) => ({ speech: { transcribe: async ({ audio }) => ({ text, language: "fr", durationSeconds: audio.length ? 3 : 0, creditsCharged: 1 }) } });
+    assert.deepEqual((await bot.testMedia(voice, { technas: heard("Quels sont vos horaires ?") })).reply.texts,
+      ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
+    assert.ok((await bot.testMedia(voice, { technas: heard("Je cherche un cadeau") })).reply.texts[0].startsWith("J'ai bien entendu : « Je cherche un cadeau »."));
+    const failing = { speech: { transcribe: async () => { throw new Error("no AI credit left"); } } };
+    assert.ok((await bot.testMedia(voice, { technas: failing })).reply.texts[0].includes("pas pu écouter"));
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -153,6 +187,14 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
   assert.equal((await bot.testCallSpeech("euh")).say.actions.length, 0);    // never silent: a sentence all the same
 });
 
+test("keys pressed during a call: the menu, an order number, anything else", async () => {
+  assert.ok((await bot.testCallKeys(Key.Order)).say.sentence.includes("puis dièse"));
+  const order = await bot.testCallKeys("42", { end: KeysEnd.Terminator });
+  assert.equal(order.say.sentence, "La commande 42 est en préparation.");
+  assert.deepEqual(order.state, { order: "42" });                       // the same memory as written messages
+  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+});
+
 test("after the call: a message, a word about the silence, or nothing", async () => {
   const ended = await bot.testCallEnd({ reason: CallReason.Hangup, duration: 95, turns: 6, state: { order: "42" } });
   assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
@@ -196,7 +238,7 @@ test("our AI has no answer: the bot hands over itself, or lets Technas do it", a
 
 test("what Technas receives: the events of the handlers, and the instructions", () => {
   const manifest = bot.manifest();
-  for (const event of ["call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);

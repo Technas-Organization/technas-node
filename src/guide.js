@@ -31,6 +31,9 @@ const EVENT_OPTIONS = (local) => [
   option("--sender-name", "their first name (default Test)", { value: "NAME" }),
   option("--call-start", "a voice call: a person calls the number (bot.onCallStart)"),
   option("--call-speech", "a voice call: the caller says this (bot.onCallSpeech)", { value: "TEXT" }),
+  option("--call-keys", "a voice call: the caller presses these keys, 0-9, * and #, 32 at most, then # (bot.onCallKeys); \"\" for a # alone", { value: "KEYS" }),
+  option("--keys-end", "with --call-keys: how the keys ended, terminator (the caller pressed #, default), timeout (3 seconds without a key) or max (32 keys)",
+    { value: "END" }),
   option("--call-end", "a voice call: the call is over (bot.onCallEnd); --reason says why"),
   option("--before-reply", "the AI is about to answer this message (bot.beforeReply)", { value: "TEXT" }),
   option("--tool-call", "the AI is about to call this tool (bot.onToolCall); its arguments with --arg, where a number, true or false "
@@ -86,7 +89,7 @@ const COMMANDS = [
     examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
-      "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+      "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
       "technas run my_bot --message \"42\" --raw", "technas run my_api --web", `technas run my_api --web --port ${WEB_PORT}`, "technas run my_api --get /api/tarifs",
@@ -137,7 +140,8 @@ const COMMANDS = [
     options: [...EVENT_OPTIONS(false), RAW_OPTION, ...WEB_OPTIONS],
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
-      "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
+      "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
+      "technas invoke my_bot --call-end --reason silence",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
       "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
@@ -184,6 +188,9 @@ const CLASSES = [
       method("onCallStart", "onCallStart((call, ctx) => Say | string)", "A person calls the number: what the voice says first, 3 to 400 characters, nothing else. "
         + "Without it, the greeting of Technas. Needs onCallSpeech."),
       method("onCallSpeech", "onCallSpeech((turn, ctx) => Say | string)", "The caller just said something (`turn.text`): what the voice answers. Return a `Say` on every path: a call is never silent."),
+      method("onCallKeys", "onCallKeys((turn, ctx) => Say | string)", "The caller pressed keys on the phone (`turn.keys`, `turn.end`, `turn.digits`): what the voice answers. "
+        + "Return a `Say` on every path. Needs onCallSpeech, unless the bot is built with calls: Calls.AI (then your code answers the keys and our AI says your sentence). "
+        + "Without it, the keys are not asked for."),
       method("onCallEnd", "onCallEnd((call, ctx) => Reply | string | nothing)", "The call is over; `call.reason` says why (a long silence arrives here, as \"silence\"). "
         + "Return up to 3 texts and links sent on WhatsApp, or nothing. Needs onCallSpeech."),
       method("beforeReply", "beforeReply((message, ctx) => Reply | string | nothing)", "Before the Technas AI answers. A `Reply`: the bot answers, the AI is not called, no AI credit is spent. Nothing: the AI answers."),
@@ -204,6 +211,8 @@ const CLASSES = [
       method("testTool", "await testTool(name, args, { secrets, sender, log, technas })", "Call one tool as the AI would, here: `bot.testTool(\"etat_commande\", { numero: \"42\" })`."),
       method("testCallStart", "await testCallStart({ state, sender, country, secrets, now, log, technas })", "Play the start of a call, here. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
+      method("testCallKeys", "await testCallKeys(keys, { end, turn, elapsed, state, sender, … })", "Play keys pressed during a call: "
+        + "`bot.testCallKeys(\"1234\", { end: KeysEnd.Terminator })`. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallEnd", "await testCallEnd({ reason, duration, turns, transcript, state, sender, … })", "Play the end of a call. Returns an `AfterCall`: `.reply` (or null), `.passed`, `.state`."),
       method("testBeforeReply", "await testBeforeReply(text, { state, sender, … })", "Play beforeReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the AI answers), `.state`."),
       method("testToolCall", "await testToolCall(tool, args, { text, state, sender, … })", "Play onToolCall: `bot.testToolCall(\"rembourser\", { montant: 150 })`. "
@@ -231,9 +240,13 @@ const CLASSES = [
       + "the same bot.onMessage answers them all.", constructor: "Channel.WhatsApp",
     members: [attribute("WhatsApp", "\"whatsapp\".")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
-      + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 5 tools at most, no bot.onCallSpeech. "
+      + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
       + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
     members: [attribute("AI", "\"ia\": our AI answers the phone with your tools and your instructions."), attribute("Code", "\"code\": your code answers each turn (onCallSpeech).")] },
+  { name: "KeysEnd", summary: "How the keys a caller pressed came to an end, as a constant: `turn.end === KeysEnd.Terminator` in bot.onCallKeys.",
+    constructor: "KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max",
+    members: [attribute("Terminator", "\"terminator\": the caller pressed #. The # itself is not in turn.keys."),
+      attribute("Timeout", `"timeout": ${LIMITS.callKeysSilence} seconds without a key.`), attribute("Max", `"max": ${LIMITS.callKeys} keys, the most.`)] },
   { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
     constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
@@ -343,6 +356,11 @@ const CLASSES = [
     members: [attribute("id", "", "string"), attribute("text", "What the caller said, 1,000 characters at most.", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
       attribute("language", "", "string | null")] },
+  { name: "CallKeys", summary: "The keys a caller pressed on the phone during a call.", constructor: "(given to bot.onCallKeys)",
+    members: [attribute("id", "", "string"), attribute("keys", `The keys, in order, among 0-9, * and #, without the # that ends them ("" for a # alone). ${LIMITS.callKeys} at most.`, "string"),
+      attribute("end", "How they ended: a KeysEnd constant.", "string"), attribute("digits", "The digits only, without * and #.", "string"),
+      attribute("turn", "From 1: spoken turns and keys count together.", "number"), attribute("elapsed", "Seconds since the call started.", "number"),
+      attribute("sender", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null")] },
   { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
     members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
       attribute("duration", "Seconds.", "number"), attribute("turns", "", "number"),
@@ -358,7 +376,8 @@ const CLASSES = [
       attribute("tools", "The tools the AI called to answer.", "string[]"), attribute("sender", "", "string")] },
   { name: "MessageResult", summary: "What `bot.testMessage` returns: one exchange, as the person would live it.", constructor: "(returned by bot.testMessage)",
     members: [attribute("reply", "", "Reply"), attribute("state", "", "object")] },
-  { name: "Spoken", summary: "What `bot.testCallStart` and `bot.testCallSpeech` return.", constructor: "(returned by bot.testCallStart, bot.testCallSpeech)",
+  { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
+    constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
     members: [attribute("say", "", "Say"), attribute("state", "", "object")] },
   { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
     members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when nothing is sent.", "boolean"), attribute("state", "", "object")] },
@@ -420,9 +439,13 @@ const LIMIT_LIST = [
     text: `Written messages during a call turn or after the call: ${LIMITS.callActions} at most, texts, links and files (${LIMITS.links} links at most). No choices; a hand-off is say.handoff().` },
   { name: "call_functions", value: 1, unit: "per account", text: "One bot per account answers the calls: a second one that declares a call handler is refused at deploy." },
   { name: "call_tools", value: LIMITS.callTools, unit: "tools",
-    text: `A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most: the voice carries no more during a call. It needs at least one tool, or instructions.` },
+    text: `A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most, the same as in writing; our hand-off to your team comes on top. It needs at least one tool, or instructions.` },
   { name: "call_tool_calls", value: LIMITS.callToolCalls, unit: "per call",
-    text: `During one call led by our AI (calls: Calls.AI), the tools of the bot are called ${LIMITS.callToolCalls} times at most. Past it, our AI answers with what it has.` },
+    text: `During one call led by our AI (calls: Calls.AI), the tools of the bot are called ${LIMITS.callToolCalls} times at most, keys pressed included. Past it, our AI answers with what it has.` },
+  { name: "call_keys", value: LIMITS.callKeys, unit: "keys",
+    text: `Keys pressed during a call (bot.onCallKeys): ${LIMITS.callKeys} at most among 0-9, * and #. They end on #, after ${LIMITS.callKeysSilence} seconds without a key, `
+      + `or at ${LIMITS.callKeys} keys (turn.end says which). The voice answers with 1 to ${LIMITS.sayLength} characters, as for a spoken turn.` },
+  { name: "call_keys_silence", value: LIMITS.callKeysSilence, unit: "seconds", text: "Seconds without a key that end the keys a caller presses." },
   { name: "hook_timeout", value: LIMITS.hooksTimeoutMax, unit: "seconds",
     text: `A bot that answers calls or steps in around the AI: a timeout of ${LIMITS.hooksTimeoutMax} seconds at most. Technas never waits longer.` },
   { name: "hook_reply", value: LIMITS.actions, unit: "per reply",
@@ -458,11 +481,11 @@ export const GUIDE = Object.freeze({
   steps: [
     { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; "
       + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
-    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; the files people send with bot.onMedia; voice calls with Say and bot.onCallSpeech; "
+    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; the files people send with bot.onMedia; voice calls with Say, bot.onCallSpeech and bot.onCallKeys; "
       + "the steps around the AI with bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown. The bot may be split over several files and folders: the whole folder travels. "
       + "Import your own files with a relative path and their extension: import { deliveryFees } from \"./boutique/livraison.mjs\"", command: null },
     { do: "Play it on your machine: no key, no deploy. One message with run (shown as a conversation; a file with --media, a quote with --reply-to, a place with "
-      + "--location, a call with --call-speech, a step around the AI with --before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
+      + "--location, a call with --call-speech or --call-keys, a step around the AI with --before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
       command: "technas run suivi_commande --message \"42\"" },
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
     { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
@@ -564,10 +587,14 @@ export const handle = bot.handle;
       { method: "onCallStart", receives: "CallStart", returns: "Say or string: the greeting, 3 to 400 characters", try: "technas run . --call-start" },
       { method: "onCallSpeech", receives: "CallTurn", returns: "Say or string, on every path; .text/.link send WhatsApp messages, .hangup()/.handoff() end the call",
         try: "technas run . --call-speech \"Où est ma commande ?\"" },
+      { method: "onCallKeys", receives: "CallKeys", returns: "Say or string, on every path, as for onCallSpeech: the keys the caller pressed (turn.keys, turn.end, turn.digits)",
+        try: "technas run . --call-keys 1234" },
       { method: "onCallEnd", receives: "CallEnd", returns: "Reply or string (3 texts and links at most), or nothing", try: "technas run . --call-end --reason silence" },
     ],
     rules: [
-      "onCallStart or onCallEnd without onCallSpeech is refused: nobody would answer the caller.",
+      "onCallStart, onCallKeys or onCallEnd without onCallSpeech is refused: nobody would answer the caller (with calls: Calls.AI, onCallKeys goes alone: our AI answers the words).",
+      `Keys are asked for only when the bot has onCallKeys. They end on #, after ${LIMITS.callKeysSilence} seconds without a key, or at ${LIMITS.callKeys} keys; the # that ends them is not in turn.keys. `
+        + "A key may be a code: never write turn.keys in the journal.",
       "Without onCallStart, the voice says the greeting of Technas.",
       "One bot per account answers the calls.",
       "The timeout of the bot is 6 seconds at most.",
@@ -593,20 +620,24 @@ export const handle = bot.handle;
 `,
       rules: [
         "The tools are declared once, for writing and for voice: the same bot.tool, called with the same checked arguments.",
-        "The same guard runs: bot.onToolCall decides before each tool call. During a call, call.text is empty.",
+        "The same guard runs: bot.onToolCall decides before each tool call. During a call, call.text is what the caller said.",
         "bot.instructions are ADDED to the instructions of Technas for the voice, as in writing. They never replace them.",
         "A link a tool returns leaves on WhatsApp during the call.",
         "Our AI hands the caller to your team by itself when it cannot help.",
         "bot.onCallStart (your greeting) and bot.onCallEnd stay possible. bot.onCallSpeech is refused with Calls.AI: nobody would call it.",
-        "5 tools at most (the voice carries no more), at least one tool or instructions, 6 seconds per tool, 40 tool calls per call (past it, our AI answers with what it has).",
+        "A call is counted on the AI balance of your account, as writing is, within the same daily limit. When the AI is off, or the balance is empty, "
+          + "the voice says the fallback of the bot and hangs up, and your team is told as for a failure.",
+        "bot.onCallKeys stays possible: your code answers the keys the caller presses, and our AI says your sentence.",
+        "8 tools at most, the same as in writing (our hand-off to your team comes on top), at least one tool or instructions, 6 seconds per tool, "
+          + "40 tool calls per call, keys pressed included (past it, our AI answers with what it has).",
         "On your machine a tool is played with `technas run . --tool NAME --arg KEY=VALUE`, or bot.testTool(name, args). The voice itself is not simulated.",
         "`technas check` and `technas deploy` say who answers, in the row `calls`.",
       ],
     },
     fallbacks: [
       { when: "onCallStart crashes, is too slow or answers wrong", then: "the voice says the greeting of Technas (\"Bonjour, je vous écoute.\", or in English by the country of the number)" },
-      { when: "onCallSpeech crashes, is too slow or answers wrong", then: "the voice says the fallback of the bot and the call goes on" },
-      { when: "onCallSpeech fails twice in a row", then: "the voice says the fallback and hangs up; onCallEnd receives the reason \"error\"" },
+      { when: "onCallSpeech or onCallKeys crashes, is too slow or answers wrong", then: "the voice says the fallback of the bot and the call goes on" },
+      { when: "onCallSpeech or onCallKeys fails twice in a row", then: "the voice says the fallback and hangs up; onCallEnd receives the reason \"error\"" },
       { when: "onCallEnd crashes, is too slow or answers wrong", then: "nothing is sent: the call is already over" },
     ],
   },
@@ -949,8 +980,8 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
       delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
-    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
-      + "needs call.speech; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
+    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start, call.keys or call.end "
+      + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
         timezone: "Africa/Lome", now: 1797000000, state: {},
@@ -971,6 +1002,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
         rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most." },
+      { event: { type: "call.keys", call: "k3J9xQ2mZa", keys: "1234", end: "terminator", turn: 4, elapsed: 50, from: "22890000000", state: {} },
+        answer: { dire: "Votre commande 1234 part demain." },
+        rules: "keys: 0-9, * and #, 32 at most, without the # that ends them. end: terminator (#), timeout (3 s without a key) or max (32 keys). "
+          + "turn: the same counter as call.speech. The answer is that of call.speech." },
       { event: { type: "call.end", call: "k3J9xQ2mZa", reason: "hangup", duration: 95, turns: 6, transcript: [{ who: "caller", text: "…" }, { who: "bot", text: "…" }],
         from: "22890000000", state: {} },
       answer: { actions: [{ type: "texte", texte: "Merci pour votre appel." }] },

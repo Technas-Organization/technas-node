@@ -11,6 +11,7 @@
 //   technas run . --message "Oui" --reply-to wamid.1              a person answers one message in particular
 //   technas run . --call-start                a person calls the number: the greeting
 //   technas run . --call-speech "Où est la commande 42 ?"          one turn of the call
+//   technas run . --call-keys 42              the caller presses 4, 2, then # on the phone
 //   technas run . --call-end --reason silence                     the call is over
 //   technas run . --before-reply "horaires"   in a flow where our AI answers: before it does
 //   technas run . --tool-call frais_livraison --arg colis=12      our AI is about to ask your code something
@@ -20,7 +21,7 @@
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -44,11 +45,13 @@ export const Detail = Object.freeze({ Short: "court", Full: "complet" });
 export const CallReason = Object.freeze({ Hangup: "hangup", Silence: "silence", Bot: "bot", Handoff: "handoff", Limit: "limit", Error: "error" });
 /** Why our AI has no answer: what message.reason holds in bot.onUnknown. */
 export const NoAnswer = Object.freeze({ Unknown: "unknown", Unavailable: "unavailable", NoCredits: "no_credits", Off: "off" });
+/** The keys of the phone menu, said at the start of a call: what turn.keys holds in bot.onCallKeys. */
+export const Key = Object.freeze({ Order: "1" });
 /** The most parcels our AI may quote alone; above, a person of the team writes the quote. */
 export const MOST_PARCELS = 10;
 /** The words a person may write, or say in a call, to reach one part of the bot. */
 const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande",
-  Catalogue: "catalogue" });
+  Catalogue: "catalogue", Receipt: "reçu" });
 /** The files the bot sends. Each one is an https address: put your files online first, the bot sends what the address gives. */
 export const Files = Object.freeze({ Catalogue: "https://example.com/catalogue.jpg", Prices: "https://example.com/tarifs.pdf", PricesName: "tarifs.pdf" });
 const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
@@ -71,7 +74,7 @@ export const bot = new Bot("__NAME__", {
   // `technas check` says so. See who is with your team:   technas handoffs
   team: new Team({ email: "equipe@example.com" }),
 
-  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (5 at most): import Calls, and remove bot.onCallSpeech
+  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (8 at most): import Calls, and remove bot.onCallSpeech
 
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
@@ -224,14 +227,40 @@ bot.onMessage(async (message, ctx) => {
 bot.onMedia(async (message, ctx) => {
   const { media } = message;
 
-  // media.kind says what it is: MediaKind.Image, Audio, Video, Document or Sticker.
-  // .quote(message) shows the answer as a reply to THAT message: the person sees which one is meant.
-  if (media.kind === MediaKind.Audio) return Reply.text("Je ne sais pas encore écouter un message vocal. Écrivez-moi, je vous réponds.").quote(message);
-
   // The bytes of the file. Read them NOW: the link of a file lives 15 minutes after the message.
   // Keep what you need in your own storage; never write media.url in the journal.
   const data = await media.download();
   ctx.log("file", media.kind, media.mime, data.length, "bytes");
+
+  // media.kind says what it is: MediaKind.Image, Audio, Video, Document or Sticker.
+  // .quote(message) shows the answer as a reply to THAT message: the person sees which one is meant.
+
+  // A voice note: our AI writes down what was said (ctx.technas.speech, paid with your AI credits),
+  // and the bot answers what it reads, as if the person had written it.
+  if (media.kind === MediaKind.Audio) {
+    try {
+      const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.Fr });
+      const said = heard.text.trim();
+      if (said.toLowerCase().includes(Word.Hours)) return Reply.text(HOURS).quote(message);
+      return Reply.text(said ? `J'ai bien entendu : « ${said} ». ${MENU}` : "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?").quote(message);
+    } catch (error) {
+      ctx.log("voice note not written down:", error.message);
+      return Reply.text("Je n'ai pas pu écouter ce message. Écrivez-moi, je vous réponds.").quote(message);
+    }
+  }
+
+  // A photo of a receipt (« reçu » in its caption): kept in YOUR storage (your API, below), then acknowledged.
+  // Technas erases the file after 24 hours: what you want to keep, you keep yourself.
+  if (media.kind === MediaKind.Image && message.text.toLowerCase().includes(Word.Receipt)) {
+    try {
+      const receipt = await keepReceipt(data, media, message.sender, ctx);
+      ctx.state.receipt = receipt.id;                      // remembered for the rest of the conversation
+      return Reply.text(`Reçu enregistré (n° ${receipt.id}). Merci, nous le vérifions.`).quote(message);
+    } catch (error) {
+      ctx.log("receipt not kept:", error.message);
+      return Reply.text("Je n'ai pas pu enregistrer ce reçu. Pouvez-vous l'envoyer à nouveau ?").quote(message);
+    }
+  }
 
   const what = media.name ?? "votre fichier";                // a document has a name, a photo has none
   const about = message.text ? ` (« ${message.text} »)` : "";
@@ -301,7 +330,7 @@ bot.tool(Tool.DeliveryFees, {
 
 // The call starts: this function gives the first sentence the voice says, and nothing else (3 to 400
 // characters). Without it, the voice says the greeting of Technas.
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse."));
 
 // The caller said something: this function gives what the voice answers. turn.text is what was said.
 // It must give back a Say (or simply a text) every time: a call is never left silent.
@@ -329,6 +358,21 @@ bot.onCallSpeech((turn, ctx) => {
 
   // A simple text is enough: it is the same as new Say("…").
   return `Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un ${Word.Adviser}.`;
+});
+
+// The caller pressed keys on the phone instead of speaking (a menu, a number): this function gives what
+// the voice answers. turn.keys is what was pressed ("1", "42"), without the # that ends it; turn.digits
+// is the same without * and #; turn.end says how it ended (KeysEnd.Terminator: the caller pressed #,
+// KeysEnd.Timeout: 3 seconds without a key, KeysEnd.Max: 32 keys). A key is never written in the journal:
+// it may be a code. Play it here:   technas run . --call-keys 42
+bot.onCallKeys((turn, ctx) => {
+  // The menu the voice reads: for an order, 1; or the order number, then #.
+  if (turn.keys === Key.Order) return new Say("Votre numéro de commande, puis dièse.");
+  if (turn.end === KeysEnd.Terminator && turn.digits) {
+    ctx.state.order = turn.digits;                          // the same memory as the written messages
+    return new Say(`La commande ${turn.digits} est en préparation.`);
+  }
+  return new Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
 });
 
 // The call is over: this function may write to the caller on WhatsApp (up to 3 texts and links), or
@@ -393,6 +437,21 @@ bot.onUnknown((message, ctx) => {
 });
 
 // ---- Your own API -----------------------------------------------------------------------------------
+
+// Keeps the photo of a receipt in your own storage: the bytes go to your API, which gives back its id.
+async function keepReceipt(data, media, sender, ctx) {
+  const key = ctx.secret(Secret.OrdersApiKey);
+  const response = await fetch("https://api.example.com/receipts", {
+    method: "POST",
+    // The number in a header, never in the address: an address ends up in the journals of every server it crosses.
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": media.mime, "X-Sender": sender },
+    body: data,
+    signal: AbortSignal.timeout(Math.max(200, (ctx.remaining() - 0.5) * 1000)),
+  });
+  if (!response.ok) throw new Error(`the API answered ${response.status}`);
+  const { id } = await response.json();
+  return { id: String(id) };
+}
 
 async function fetchOrder(number, ctx) {
   const key = ctx.secret(Secret.OrdersApiKey);              // set with `technas secrets set`; fails with MissingSecret otherwise

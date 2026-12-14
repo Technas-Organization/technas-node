@@ -4,6 +4,7 @@
 //   technas init my_bot                      # technas.json and a bot written with objects (never replaces a file)
 //   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
 //   technas run my_bot --call-speech "Où est ma commande ?"       # one turn of a voice call
+//   technas run my_bot --call-keys 1234                           # the caller presses keys: 1234, then #
 //   technas run my_bot --tool-call rembourser --arg montant=150   # the AI is about to call a tool
 //   technas run my_bot --media ./photo.jpg --message "Ma facture" # a person sends a file, with its caption
 //   technas run my_bot --message "Oui" --reply-to wamid.1         # a person answers one message in particular
@@ -25,7 +26,7 @@
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
+import { HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
   createTechnasFunctions, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
@@ -53,10 +54,11 @@ const ORIGINS_ANY = "every site (a public API)";
 /** What `check` says of what a web app receives and answers. */
 const WEB_LIMITS_ROW = "16 KB received, 64 KB answered, 20 requests a minute per visitor for now";
 /** What a person writes in `technas chat` to send a file, to forget the memory, and to leave. */
-const CHAT = Object.freeze({ Media: "/media", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
+const CHAT = Object.freeze({ Media: "/media", Keys: "/keys", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
 /** How long Technas keeps a file a person sent, and how long its link lives: what `check` says. */
 const MEDIA_KEPT = "received (kept 24 h, link valid 15 min)";
 /** Said in `technas chat` when a file is sent to a bot that reads none. */
+const NO_KEYS = "this bot does not receive the keys of a call: add the handler of the keys (bot.onCallKeys in node), then start the chat again";
 const NO_MEDIA = "this bot does not receive files: add bot.onMedia (node) or @bot.on_media (python), then start the chat again";
 /**
  * How long the bot stays silent for a person after a hand-off, as `run`, `invoke` and `chat` say it. Written here
@@ -84,12 +86,13 @@ const GROUPS = [
   ["Try", "on this machine, no secret (invoke: the version in service)", [
     ["run [directory] --message \"42\"", "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
       + "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
-      + "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
+      + "a voice call: --call-start, --call-speech \"TEXT\", --call-keys 1234 [--keys-end timeout],\n"
+      + "--call-end [--reason silence]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
       + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
       + "a web app: --web [--port 8787] serves it here, one line per request;\n"
       + "--get PATH, --post PATH --data '{…}' (also --put, --patch, --delete) play one request"],
-    ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), see its memory and its journal"],
+    ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), press keys of a call (/keys 1234),\nsee its memory and its journal"],
     ["check [directory]", "everything deploy checks, without sending"],
     ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run; --media takes an https address)\n"
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
@@ -152,7 +155,7 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat:
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--reason": "reason",
+  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -193,6 +196,9 @@ function pairs(list, option) {
 }
 
 const CALL_REASONS = ["hangup", "silence", "bot", "handoff", "limit", "error"];
+/** How the keys of a call end, as --keys-end takes it: the KeysEnd values of technas/bot. */
+const KEYS_ENDS = ["terminator", "timeout", "max"];
+const KEYS_MOST = 32;
 const UNKNOWN_REASONS = ["unknown", "unavailable", "no_credits", "off"];
 // An argument of --tool-call, as the AI would send it: a number, true, false or null is read as such, the rest is text.
 const typed = (value) => (/^(-?(0|[1-9]\d*)(\.\d+)?|true|false|null)$/.test(value) ? JSON.parse(value) : value);
@@ -224,6 +230,16 @@ async function mediaOf(value, command) {
   }
 }
 
+// --call-keys 1234 [--keys-end timeout]: what the caller pressed, and how it ended. Said before anything is played.
+function keysOf(keys, end) {
+  if (!/^[0-9*#]*$/.test(keys) || keys.length > KEYS_MOST) {
+    throw new Usage(`--call-keys is what the caller pressed, ${KEYS_MOST} keys at most among 0-9, * and #, without the # that ends them, e.g. --call-keys 1234 ("" for a # alone)`);
+  }
+  if (end !== undefined && !KEYS_ENDS.includes(end)) {
+    throw new Usage(`--keys-end is one of ${KEYS_ENDS.join(", ")}: the caller pressed # (default), 3 seconds without a key, or ${KEYS_MOST} keys`);
+  }
+}
+
 // The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
 async function eventOf(flags, json, command) {
   const requested = Object.keys(WEB_REQUESTS).filter((name) => flags[name] !== undefined);
@@ -233,13 +249,13 @@ async function eventOf(flags, json, command) {
   // What a person sends besides words: a file, a place, an answer to one message. Each one makes a written message.
   const sent = flags.media !== undefined || flags.location !== undefined;
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
-    callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
+    callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
-    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-end, `
+    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-end, `
       + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text"${command === "invoke" ? ", or the event as JSON" : ""}. `
       + `Try: technas ${command} --help`);
   }
@@ -254,6 +270,8 @@ async function eventOf(flags, json, command) {
     throw new Usage(`--reply-to is the id of the message the person answers, ${MAX_QUOTE} characters at most, e.g. --reply-to wamid.1`);
   }
   if (question && flags.choice !== undefined) throw new Usage("--choice goes with --message: a choice is a written message");
+  if (flags.keysEnd !== undefined && kind !== "callKeys") throw new Usage("--keys-end goes with --call-keys: technas run . --call-keys 1234 --keys-end timeout");
+  if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
   if (flags.args.length && kind !== "tool" && kind !== "toolCall") throw new Usage("--arg goes with --tool NAME or --tool-call NAME");
   if (flags.reason !== undefined) {
     const reasons = kind === "callEnd" ? CALL_REASONS : kind === "unknown" ? UNKNOWN_REASONS : null;
@@ -278,6 +296,7 @@ async function eventOf(flags, json, command) {
   }
   if (kind === "callStart") return callStartEvent(who);
   if (kind === "callSpeech") return callSpeechEvent(flags.callSpeech, who);
+  if (kind === "callKeys") return callKeysEvent(flags.callKeys, { ...who, end: flags.keysEnd });
   if (kind === "callEnd") return callEndEvent({ ...who, reason: flags.reason });
   if (kind === "beforeReply") return beforeReplyEvent(flags.beforeReply, who);
   if (kind === "toolCall") {
@@ -303,7 +322,7 @@ function requestOf(flags, json, command, requested) {
     throw new Usage(requested.length ? "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"
       : `--data and --origin go with a request: ${example}`);
   }
-  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
+  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
     "media", "replyTo", "location"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
@@ -573,12 +592,14 @@ const ledByAi = (manifest) => manifest?.appels?.mode === "ia";
 
 /** What `check` and `deploy` say of voice calls: who answers the phone. No row for a bot that takes no call. */
 function callsRow(manifest) {
+  const keys = (manifest?.evenements ?? []).includes("call.keys");
   if (ledByAi(manifest)) {
     const tools = (manifest.outils ?? []).length;
     const parts = [...(tools ? [`your ${tools} tool${tools === 1 ? "" : "s"}`] : []), ...(manifest.consignes ? ["your instructions"] : [])];
-    return [["calls", `our AI answers the phone with ${parts.join(" and ")}`]];
+    return [["calls", `our AI answers the phone with ${parts.join(" and ")}${keys ? "; your code answers the keys pressed (onCallKeys)" : ""}`]];
   }
-  return (manifest?.evenements ?? []).includes("call.speech") ? [["calls", "your code answers each turn (onCallSpeech)"]] : [];
+  if (!(manifest?.evenements ?? []).includes("call.speech")) return [];
+  return [["calls", `your code answers each turn (onCallSpeech)${keys ? " and the keys pressed (onCallKeys)" : ""}`]];
 }
 
 /** What `run` and `chat` say, once, of a bot whose calls are led by our AI: what is played on this machine. */
@@ -698,6 +719,7 @@ async function chat(flags, [directory = "."], out, io) {
   const write = (lines) => io.stdout.write(`${out.clean(lines.join("\n"))}\n`);
   write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
     paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`),
+    ...((manifest.evenements ?? []).includes("call.keys") ? [paint.dim(`${CHAT.Keys} 1234 plays keys pressed during a call (then timeout or max to end them otherwise than by #).`)] : []),
     ...(ledByAi(manifest) ? [paint.dim(callsHere(directory))] : []), ""]);
   const keys = tui.keyboard(io.stdin);
   const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
@@ -727,7 +749,19 @@ async function chat(flags, [directory = "."], out, io) {
         continue;
       }
       let event;
-      if (typed.text === CHAT.Media || typed.text?.startsWith(`${CHAT.Media} `)) {
+      if (typed.text === CHAT.Keys || typed.text?.startsWith(`${CHAT.Keys} `)) {
+        // /keys 1234 [timeout|max]: keys pressed during a call, as onCallKeys receives them.
+        const [pressed = "", end, ...more] = typed.text.slice(CHAT.Keys.length).trim().split(/\s+/);
+        const wrong = !(manifest.evenements ?? []).includes("call.keys") ? NO_KEYS
+          : more.length || (end !== undefined && !KEYS_ENDS.includes(end)) || !/^[0-9*#]*$/.test(pressed) || pressed.length > KEYS_MOST
+            ? `${CHAT.Keys} 1234 plays the keys 1234 then #; ${CHAT.Keys} 1234 timeout or max ends them otherwise (${KEYS_MOST} keys at most, among 0-9, * and #)` : null;
+        if (wrong) {
+          write([...tui.margin([`${tui.WARNING} ${wrong}`], paint), ""]);
+          continue;
+        }
+        event = callKeysEvent(pressed, { from, end });
+        write(tui.asked(event, paint));
+      } else if (typed.text === CHAT.Media || typed.text?.startsWith(`${CHAT.Media} `)) {
         // /media FILE, then a caption if one follows. A name with spaces is read whole when the file exists.
         const rest = typed.text.slice(CHAT.Media.length).trim();
         const [first = "", ...words] = rest.split(/\s+/);
@@ -759,7 +793,7 @@ async function chat(flags, [directory = "."], out, io) {
       turns += 1;
       const options = result.response?.actions?.at?.(-1);
       buttons = result.ok && options?.type === "choix" && Array.isArray(options.options) ? options.options : [];
-      const answer = tui.answered(result.response, paint);
+      const answer = tui.answered(result.response, paint, event.type === "call.keys" ? event : null);
       if (result.ok && handsOver(result.response)) {
         handed = true;
         buttons = [];
@@ -791,7 +825,7 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
         .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);

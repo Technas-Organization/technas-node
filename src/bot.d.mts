@@ -7,7 +7,7 @@
 //
 // Files people send: bot.onMedia, with message.media. Files sent: Reply.image, Reply.document, Reply.audio, Reply.video.
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
-// Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallEnd, with Say.
+// Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
@@ -58,10 +58,14 @@ export declare const LIMITS: Readonly<{
   instructionsLength: number;
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI: 6. */
   hooksTimeoutMax: number;
-  /** Tools of a bot built with `calls: Calls.AI`. */
+  /** Tools of a bot built with `calls: Calls.AI`: 8, the same as in writing (our hand-off to your team comes on top). */
   callTools: number;
-  /** Tool calls our AI makes during one call led by it. */
+  /** Tool calls our AI makes during one call led by it, keys pressed included: 40. */
   callToolCalls: number;
+  /** Keys the caller presses in one go, at most: 32 (`KeysEnd.Max`). */
+  callKeys: number;
+  /** Seconds without a key that end what the caller presses: 3 (`KeysEnd.Timeout`). */
+  callKeysSilence: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
   /** Characters of the caption of an image, a video or a document: 1,000. */
@@ -91,8 +95,8 @@ export declare const Channel: {
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
  * `Calls.AI`: our AI leads the call with the tools of the bot (`bot.tool`, declared once for writing and for
  * voice), behind the same guard (`bot.onToolCall`), with `bot.instructions` ADDED to the instructions of
- * Technas; 5 tools at most, no `bot.onCallSpeech`. `Calls.Code`: your code answers each turn
- * (`bot.onCallSpeech`), which is also what happens when `calls` is left out.
+ * Technas; 8 tools at most, no `bot.onCallSpeech` (`bot.onCallKeys` stays possible). `Calls.Code`: your code
+ * answers each turn (`bot.onCallSpeech`), which is also what happens when `calls` is left out.
  */
 export declare const Calls: {
   readonly AI: "ia";
@@ -100,6 +104,18 @@ export declare const Calls: {
 };
 /** A `Calls` constant. */
 export type CallsMode = (typeof Calls)[keyof typeof Calls];
+
+/**
+ * How the keys a caller pressed came to an end: `turn.end === KeysEnd.Terminator`. `Terminator`: the caller
+ * pressed # (not in `turn.keys`). `Timeout`: 3 seconds without a key. `Max`: 32 keys.
+ */
+export declare const KeysEnd: {
+  readonly Terminator: "terminator";
+  readonly Timeout: "timeout";
+  readonly Max: "max";
+};
+/** A `KeysEnd` constant. */
+export type KeysEndName = (typeof KeysEnd)[keyof typeof KeysEnd];
 
 /** A channel known today, or one added since this version. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
@@ -851,6 +867,30 @@ export declare class CallTurn {
     language?: string | null });
 }
 
+/** The keys a caller pressed on the phone during a call. Read only. `bot.onCallKeys` receives one. */
+export declare class CallKeys {
+  /** The id of the call. */
+  readonly id: string;
+  /** The keys pressed, in order, among 0-9, * and #, without the # that ends them ("" for a # alone). 32 at most. */
+  readonly keys: string;
+  /** How the keys came to an end: a `KeysEnd` constant. */
+  readonly end: KeysEndName;
+  /** The digits only, without * and #: "12*3" gives "123". */
+  readonly digits: string;
+  /** The number of this turn in the call, from 1: spoken turns and keys count together. */
+  readonly turn: number;
+  /** Seconds since the call started. */
+  readonly elapsed: number;
+  /** The caller's number, digits only. */
+  readonly sender: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
+    language?: string | null });
+}
+
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
 export declare class CallEnd {
   /** The id of the call. */
@@ -1338,7 +1378,7 @@ export interface BotOptions {
    */
   team?: Team | null;
   /**
-   * Who answers a voice call: `Calls.AI` (our AI, with the tools and the instructions of this bot: 5 tools at
+   * Who answers a voice call: `Calls.AI` (our AI, with the tools and the instructions of this bot: 8 tools at
    * most, no `onCallSpeech`) or `Calls.Code` (your code, with `onCallSpeech`). Left out: as `Calls.Code`.
    */
   calls?: CallsMode | null;
@@ -1370,6 +1410,8 @@ type MaybePromise<T> = T | Promise<T>;
 /** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */
 export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string>;
 export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string>;
+/** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
+export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
 /** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
@@ -1380,7 +1422,7 @@ export type UnknownHandler = (message: Message & { readonly reason: UnknownReaso
 export type ToolCallHandler = (call: ToolCall, ctx: Context) => MaybePromise<Decision | void | null>;
 
 /** An event Technas sends to a bot. `manifest().evenements` lists the ones this bot declared. Any other type that ends with ".message" is handled as a message. */
-export type BotEvent = "whatsapp.message" | "connector.tool" | "call.start" | "call.speech" | "call.end"
+export type BotEvent = "whatsapp.message" | "connector.tool" | "call.start" | "call.speech" | "call.keys" | "call.end"
   | "ai.before_reply" | "ai.tool_call" | "ai.after_reply" | "ai.unknown";
 
 export interface ToolDefinition<P extends Params> {
@@ -1462,7 +1504,7 @@ export interface TestMediaOptions extends Omit<TestMessageOptions, "media" | "me
   fileName?: string;
 }
 
-/** What `bot.testCallStart` and `bot.testCallSpeech` give back. */
+/** What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` give back. */
 export declare class Spoken {
   /** What the voice says, the messages sent meanwhile, and how the turn ends. */
   readonly say: Say;
@@ -1534,6 +1576,11 @@ export interface TestCallSpeechOptions extends TestCallOptions {
   turn?: number;
   /** Seconds since the call started. Default 0. */
   elapsed?: number;
+}
+
+export interface TestCallKeysOptions extends TestCallSpeechOptions {
+  /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
+  end?: KeysEndName;
 }
 
 export interface TestCallEndOptions extends TestCallOptions {
@@ -1652,6 +1699,13 @@ export declare class Bot {
    */
   onCallSpeech(handler: CallSpeechHandler): this;
   /**
+   * The caller pressed keys on the phone: what the voice answers. `turn.keys` ("1234", without the # that
+   * ends it), `turn.end` (a `KeysEnd` constant), `turn.digits`. Return a Say (or a string) on every path.
+   * With `calls: Calls.AI` your code answers the keys and our AI says your sentence; otherwise it needs
+   * `onCallSpeech`. Without it, the keys are not asked for.
+   */
+  onCallKeys(handler: CallKeysHandler): this;
+  /**
    * The call is over: `call.reason` says why ("silence" after a long silence). Return a Reply (or a string)
    * to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
    */
@@ -1685,7 +1739,8 @@ export declare class Bot {
   /**
    * What `technas deploy` sends with the code. Built from this object: you write none of it by hand.
    *
-   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart` or `onCallEnd` without `onCallSpeech`
+   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart`, `onCallKeys` or `onCallEnd` without `onCallSpeech`
+   *   (and without `calls: Calls.AI`)
    */
   manifest(): BotManifest;
   /** Plays a message on this machine, as the channel would: no network, no key, nothing sent. */
@@ -1701,6 +1756,8 @@ export declare class Bot {
   testCallStart(options?: TestCallOptions): Promise<Spoken>;
   /** Plays one turn of a call: the caller says `text`. `.say` is what the voice answers; pass `.state` to the next turn. */
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
+  /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.Terminator })`. `.say` is what the voice answers. */
+  testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
   /** Plays the end of a call. `.reply` is what is sent after it, or null. */
   testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
   /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */

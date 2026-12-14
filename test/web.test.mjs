@@ -968,9 +968,9 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
   assert.deepEqual(new ToolResult({ etat: "prêt" }).content, { etat: "prêt" });
 });
 
-test("0.12.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
+test("0.13.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.12.0", "0.12.0", "0.12.0"]);
+  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.13.0", "0.13.0", "0.13.0"]);
   assert.deepEqual(pkg.exports["./web"], { types: "./src/web.d.mts", default: "./src/web.mjs" });
   assert.deepEqual(pkg.exports["./bot"], { types: "./src/bot.d.mts", default: "./src/bot.mjs" });
   const listed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });

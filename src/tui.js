@@ -264,6 +264,17 @@ export function memory(kept, paint = PLAIN) {
 const argumentsOf = (given) => (isObject(given) ? Object.entries(given).map(([key, value]) => `${key}=${short(value, 40)}`).join(", ") : "");
 
 /**
+ * The keys a caller pressed, as `run`, `invoke` and `chat` show them: `[keys] 1234 #` when the caller ended with #,
+ * then nothing more; otherwise how they ended (3 seconds without a key, or the most keys).
+ */
+function pressed(event, paint) {
+  const keys = String(event.keys ?? "");
+  if (event.end === "timeout") return `${paint.bold("[keys]")} ${keys || "none"} ${paint.dim("· then 3 s without a key")}`;
+  if (event.end === "max") return `${paint.bold("[keys]")} ${keys} ${paint.dim("· the most keys")}`;
+  return `${paint.bold("[keys]")} ${keys ? `${keys} #` : "#"}`;
+}
+
+/**
  * What the event shows of the one who speaks: a person writing or picking a button, a caller, the AI
  * calling a tool or writing its answer. A call that starts shows nothing: the bot speaks first.
  */
@@ -273,6 +284,7 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "connector.tool") return says(AI, `${event.outil ?? "?"}(${argumentsOf(event.arguments)})`, paint);
   if (event.type === "call.start") return [];
   if (event.type === "call.speech") return says(CALLER, text, paint);
+  if (event.type === "call.keys") return says(CALLER, pressed(event, paint), paint);
   if (event.type === "call.end") {
     return [state(paint.bold("Call ended"), event.reason ?? "hangup", `${event.duration ?? 0} s`, `${event.turns ?? 0} turns`)];
   }
@@ -348,7 +360,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if ("etat" in response) lines.push(memory(response.etat, paint));
     return lines;
   };
-  if (type === "call.start" || type === "call.speech") {
+  if (type === "call.start" || type === "call.speech" || type === "call.keys") {
     if (typeof response.dire !== "string") return raw();
     lines.push(...says(VOICE, response.dire, paint));
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
