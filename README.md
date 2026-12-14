@@ -114,9 +114,9 @@ await pay.payments.create({
 
 | | |
 |---|---|
-| `new Money(amount, currency)` | An amount and its `Currency`, frozen. `.amount`, `.currency`; `String(money)` gives `5 000 XOF` or `12.50 EUR` |
+| `new Money(amount, currency)` | An amount and its `Currency`, frozen. `.amount`, `.currency`; `String(money)` gives `5 000 FCFA` (in XOF and in XAF) or `12.50 EUR` |
 | `Money.cfa(5000)` | CFA francs whose currency (XOF or XAF) follows the country of the customer, or is chosen by the payer. What a bare number does |
-| `Currency.XOF`, `Currency.EUR`… | The currencies the payment service knows. `.code` (ISO 4217), `.decimals` (0, 2 or 3) |
+| `Currency.XOF`, `Currency.EUR`… | The currencies the payment service knows. `.code` (ISO 4217), `.decimals` (0, 2 or 3), `.label` (what a person reads: `FCFA` for XOF and XAF, the code otherwise) |
 | `Country.TG`, `Country.CM`… | The countries the payment service knows. `.code`; `.currency` is `Currency.XOF` or `Currency.XAF` in the CFA franc zone, `null` elsewhere |
 | `new Customer({ email, name, phone, country })` | The person who pays, checked when it is built: `email` and `name` required (the real ones, 1 to 120 characters for the name), `phone` is `+` then 7 to 15 digits, `country` a `Country` (or the two letters of a country that has no constant, `"FR"`) |
 | `PaymentMethod.MobileMoney`, `PaymentMethod.Card` | The `method` option. Mobile money is the default |
@@ -361,7 +361,7 @@ bot.onMessage(async (message, ctx) => {
     amount: price, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
     customer: new Customer({ email: "client@example.com", name: message.name }), returnUrl: "https://example.com/merci",
   });
-  // the person reads the same object: "Votre commande : 5 000 XOF."
+  // the person reads the same object: "Votre commande : 5 000 FCFA."
   return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
 });
 ```

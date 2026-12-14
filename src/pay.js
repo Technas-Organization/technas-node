@@ -35,7 +35,8 @@ export const PaymentMethod = Object.freeze({ MobileMoney: "mobile_money", Card: 
 
 /**
  * A currency the payment service knows: `Currency.XOF`, `Currency.XAF`, `Currency.EUR`…
- * `.code` is its ISO 4217 code, `.decimals` how many decimals an amount may have in it (0, 2 or 3).
+ * `.code` is its ISO 4217 code, `.decimals` how many decimals an amount may have in it (0, 2 or 3),
+ * `.label` what a person reads after an amount ("FCFA" for XOF and XAF, the code otherwise).
  * The list is closed: a currency is one of these constants, never a string you build.
  */
 export class Currency {
@@ -47,6 +48,8 @@ export class Currency {
     this.code = code;
     /** How many decimals an amount may have in this currency. */
     this.decimals = decimals;
+    /** What a person reads after an amount: "FCFA" for the two CFA francs, the code for every other currency. */
+    this.label = code === "XOF" || code === "XAF" ? "FCFA" : code;
     Object.freeze(this);
   }
 
@@ -143,7 +146,7 @@ function amountOf(amount, decimals, code, example) {
  * `Money.cfa(5000)` is 5 000 CFA francs whose currency (XOF or XAF, the same amount) follows the country
  * of the customer, or is chosen by the payer on the payment page when no country is given.
  *
- * A Money cannot change once built. `String(money)` gives a text a person can read: "5 000 XOF", "12.50 EUR".
+ * A Money cannot change once built. `String(money)` gives a text a person can read: "5 000 FCFA", "12.50 EUR".
  */
 export class Money {
   /**
@@ -173,10 +176,10 @@ export class Money {
     return new Money(amount, NO_CURRENCY);
   }
 
-  /** "5 000 XOF", "12.50 EUR"; "5 000 FCFA" for `Money.cfa(5000)`. */
+  /** "5 000 FCFA" in XOF, in XAF and for `Money.cfa(5000)`; "12.50 EUR". The ISO code stays in `.currency.code`. */
   toString() {
     const [whole, cents] = this.amount.toFixed(this.currency?.decimals ?? 0).split(".");
-    return `${whole.replace(/\B(?=(\d{3})+$)/g, " ")}${cents ? `.${cents}` : ""} ${this.currency?.code ?? "FCFA"}`;
+    return `${whole.replace(/\B(?=(\d{3})+$)/g, " ")}${cents ? `.${cents}` : ""} ${this.currency?.label ?? "FCFA"}`;
   }
 }
 

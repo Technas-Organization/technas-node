@@ -26,6 +26,8 @@ export declare class Currency<Code extends string = string, Decimals extends 0 |
   readonly code: Code;
   /** How many decimals an amount may have in this currency: 0 (a whole number), 2 or 3. By mobile money an amount is always a whole number. */
   readonly decimals: Decimals;
+  /** What a person reads after an amount: "FCFA" for the two CFA francs, the code for every other currency. */
+  readonly label: Code extends "XOF" | "XAF" ? "FCFA" : Code;
   /** The code. */
   toString(): Code;
   toJSON(): Code;
@@ -117,7 +119,7 @@ export declare class Country<Code extends string = string, Of extends Currency |
  * francs, where an amount is a whole number. Nothing is rounded for you. A refusal is a `TechnasPayError`
  * "invalid_amount", raised when the object is built.
  *
- * `String(money)` gives a text a person can read: "5 000 XOF", "12.50 EUR".
+ * `String(money)` gives a text a person can read: "5 000 FCFA", "12.50 EUR".
  */
 export declare class Money {
   /**
@@ -134,7 +136,7 @@ export declare class Money {
   readonly amount: number;
   /** The currency, or null for `Money.cfa(…)`. */
   readonly currency: Currency | null;
-  /** "5 000 XOF", "12.50 EUR"; "5 000 FCFA" for `Money.cfa(5000)`. */
+  /** "5 000 FCFA" in XOF, in XAF and for `Money.cfa(5000)`; "12.50 EUR". The ISO code stays in `.currency.code`. */
   toString(): string;
 }
 

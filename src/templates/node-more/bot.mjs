@@ -181,7 +181,7 @@ bot.onMessage(async (message, ctx) => {
         customer: new Customer({ email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` }),
         returnUrl: "https://example.com/merci",
       });
-      // The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+      // The sentence reads the same Money: "Votre commande : 5 000 FCFA." The price is written once.
       return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
     }
 

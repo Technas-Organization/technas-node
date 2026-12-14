@@ -115,9 +115,9 @@ await pay.payments.create({
 
 | | |
 |---|---|
-| `new Money(montant, devise)` | Un montant et sa `Currency`, figés. `.amount`, `.currency` ; `String(money)` rend `5 000 XOF` ou `12.50 EUR` |
+| `new Money(montant, devise)` | Un montant et sa `Currency`, figés. `.amount`, `.currency` ; `String(money)` rend `5 000 FCFA` (en XOF comme en XAF) ou `12.50 EUR` |
 | `Money.cfa(5000)` | Des francs CFA dont la devise (XOF ou XAF) suit le pays du client, ou que le payeur choisit. Ce que fait un nombre nu |
-| `Currency.XOF`, `Currency.EUR`… | Les devises que connaît le service de paiement. `.code` (ISO 4217), `.decimals` (0, 2 ou 3) |
+| `Currency.XOF`, `Currency.EUR`… | Les devises que connaît le service de paiement. `.code` (ISO 4217), `.decimals` (0, 2 ou 3), `.label` (ce que lit une personne : `FCFA` pour XOF et XAF, le code sinon) |
 | `Country.TG`, `Country.CM`… | Les pays que connaît le service de paiement. `.code` ; `.currency` vaut `Currency.XOF` ou `Currency.XAF` dans la zone franc CFA, `null` ailleurs |
 | `new Customer({ email, name, phone, country })` | La personne qui paie, vérifiée à la construction : `email` et `name` obligatoires (les vrais, 1 à 120 signes pour le nom), `phone` : `+` puis 7 à 15 chiffres, `country` : un `Country` (ou les deux lettres d'un pays qui n'a pas de constante, `"FR"`) |
 | `PaymentMethod.MobileMoney`, `PaymentMethod.Card` | L'option `method`. Le mobile money est le défaut |
@@ -369,7 +369,7 @@ bot.onMessage(async (message, ctx) => {
     amount: price, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
     customer: new Customer({ email: "client@example.com", name: message.name }), returnUrl: "https://example.com/merci",
   });
-  // la personne lit le même objet : « Votre commande : 5 000 XOF. »
+  // la personne lit le même objet : « Votre commande : 5 000 FCFA. »
   return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
 });
 ```

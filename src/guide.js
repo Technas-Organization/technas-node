@@ -737,7 +737,7 @@ await functions.handBackAll();                              // how many people t
       + "written. The amount is in the main unit, never multiplied by 100: 5000 is 5 000 CFA francs, 12.5 is "
       + "12.50 euros; a whole number in CFA francs and for every mobile money payment, the decimals of the "
       + "currency by card (Currency.EUR.decimals is 2). XOF and XAF: the same amount in both. Money and Customer "
-      + "refuse a wrong value when they are built; String(new Money(5000, Currency.XOF)) reads 5 000 XOF. "
+      + "refuse a wrong value when they are built; String(new Money(5000, Currency.XOF)) reads 5 000 FCFA (Currency.XOF.label; the code stays in .currency.code). "
       + "`technas/pay` travels with the whole SDK: a bot that imports it is built with { sdk: true }, and `technas check` refuses it otherwise.",
   },
   limits: LIMIT_LIST,

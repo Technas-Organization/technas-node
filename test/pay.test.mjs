@@ -76,6 +76,9 @@ test("Currency: the currencies the payment service knows, each with its decimals
     assert.deepEqual([currency.code, String(currency), JSON.stringify(currency)], [name, name, `"${name}"`]);
   }
   assert.deepEqual([Currency.EUR.decimals, Currency.XOF.decimals, Currency.TND.decimals], [2, 0, 3]);
+  // What a person reads after an amount: FCFA for the two CFA francs, the code for every other currency.
+  assert.deepEqual([Currency.XOF.label, Currency.XAF.label, Currency.EUR.label], ["FCFA", "FCFA", "EUR"]);
+  for (const currency of Object.values(Currency)) assert.equal(currency.label, ["XOF", "XAF"].includes(currency.code) ? "FCFA" : currency.code);
   assert.ok(Object.isFrozen(Currency));
   assert.equal(refused(() => new Currency("ABC", 2), "invalid_request"), "A currency is one of the Currency constants, e.g. Currency.XOF: it is not built with new.");
 });
@@ -103,14 +106,16 @@ test("PaymentMethod: the two values of the method option", () => {
 
 test("Money: an amount in the main unit and its currency, frozen, written as a person reads it", () => {
   const price = new Money(5000, Currency.XOF);
-  assert.deepEqual([price.amount, price.currency, String(price), `${price}`, price.toString()], [5000, Currency.XOF, "5 000 XOF", "5 000 XOF", "5 000 XOF"]);
+  assert.deepEqual([price.amount, price.currency, String(price), `${price}`, price.toString()], [5000, Currency.XOF, "5 000 FCFA", "5 000 FCFA", "5 000 FCFA"]);
   assert.ok(Object.isFrozen(price));
   assert.throws(() => { "use strict"; price.amount = 1; }, TypeError);
   assert.equal(String(new Money(12.5, Currency.EUR)), "12.50 EUR");
   assert.equal(String(new Money("12.50", Currency.EUR)), "12.50 EUR");
   assert.equal(new Money("12.50", Currency.EUR).amount, 12.5);
-  assert.equal(String(new Money(1234567, Currency.XAF)), "1 234 567 XAF");
-  assert.equal(String(new Money(999, Currency.XOF)), "999 XOF");
+  assert.equal(String(new Money(1234567, Currency.XAF)), "1 234 567 FCFA");
+  assert.equal(String(new Money(999, Currency.XOF)), "999 FCFA");
+  // The ISO code stays in the object, in its JSON and in the request.
+  assert.deepEqual([price.currency.code, JSON.stringify(price)], ["XOF", '{"amount":5000,"currency":"XOF"}']);
   assert.equal(String(new Money(1234.5, Currency.USD)), "1 234.50 USD");
   assert.equal(String(new Money("1.234", Currency.TND)), "1.234 TND");
   // What falls exactly on the decimals is accepted, however it is written.
@@ -348,7 +353,7 @@ test("init --more: the payment line is a Money and a Customer, played here and a
   const source = readFileSync(join(root, "bot.mjs"), "utf8");
   for (const word of ['import { Currency, Customer, Money } from "technas/pay";', "new Money(5000, Currency.XOF)", "amount: price,", "new Customer({ email:", "never multiplied", "written HERE",
     "a whole number", "`Votre commande : ${price}.`"]) assert.ok(source.includes(word), `${word} is not shown`);
-  assert.ok(!source.includes("amount: 5000") && !source.includes("5 000 FCFA"), "the amount is written once, with its currency");
+  assert.ok(!source.includes("amount: 5000") && !source.includes('Reply.text("Votre commande'), "the amount is written once, with its currency");
   assert.equal(source, read("src/templates/node-more/bot.mjs").replaceAll("__NAME__", "boutique"));
 
   r = await technas(["check", root, "--json"]);
@@ -379,7 +384,7 @@ test("init --more: the payment line is a Money and a Customer, played here and a
   assert.equal(asked[0], `ASKED /v1/payments {"amount":5000,"currency":"XOF","reference":"${reference}",`
     + '"customer":{"email":"client@example.com","name":"Awa","phone":"+22890000000"},"return_url":"https://example.com/merci","metadata":{}}');
   const answer = JSON.parse(lines.find((line) => line.startsWith(PAY_LINE)).slice(PAY_LINE.length));
-  assert.deepEqual(answer.actions, [{ type: "texte", texte: "Votre commande : 5 000 XOF." },
+  assert.deepEqual(answer.actions, [{ type: "texte", texte: "Votre commande : 5 000 FCFA." },
     { type: "lien", texte: "Régler en ligne", bouton: "Payer", url: "https://pay.example.com/p/1" }]);
 });
 
@@ -393,7 +398,7 @@ test("init --more: its own test of the payment passes where technas is installed
   const { bot } = await import(pathToFileURL(join(root, "bot.mjs")).href);
   const s = service();
   const paid = await bot.testMessage("payer", { technas: createTechnas({ secret: SECRET, fetch: s.fetch }), name: "Awa" });
-  assert.deepEqual([paid.reply.texts[0], paid.reply.links[0].url], ["Votre commande : 5 000 XOF.", "https://pay.example.com/p/1"]);
+  assert.deepEqual([paid.reply.texts[0], paid.reply.links[0].url], ["Votre commande : 5 000 FCFA.", "https://pay.example.com/p/1"]);
   assert.deepEqual([JSON.parse(s.seen[0].body).amount, JSON.parse(s.seen[0].body).currency, JSON.parse(s.seen[0].body).customer],
     [5000, "XOF", { email: "client@example.com", name: "Awa", phone: "+22890000000" }]);
   const tests = spawnSync(process.execPath, ["--test", "--test-name-pattern", "payment link"], { cwd: root, env: ENV, encoding: "utf8" });
@@ -421,7 +426,7 @@ export const handle = bot.handle;
   r = await technas(["check", root, "--json"]);
   assert.deepEqual([r.code, r.err], [0, ""]);
   r = await technas(["run", root, "--message", "prix", "--json", "--secret", `TECHNAS_SECRET=${SECRET}`]);
-  assert.equal(JSON.parse(r.out).response.actions[0].texte, "5 000 XOF");
+  assert.equal(JSON.parse(r.out).response.actions[0].texte, "5 000 FCFA");
 });
 
 // ---- The docs -------------------------------------------------------------------------------------
@@ -433,7 +438,7 @@ test("0.10.0 everywhere the version is written", () => {
 
 const NAMES = ["Money", "Currency", "Customer", "Country", "PaymentMethod"];
 const SHOWN = ["new Money(5000, Currency.XOF)", "Money.cfa(5000)", "new Customer({ email", "Country.TG", "PaymentMethod.Card", "PaymentMethod.MobileMoney", "Currency.EUR",
-  "currency_required", "currency_conversion_unavailable", "12.505", "5000.5", "5 000 XOF", "12.50 EUR", '"technas/pay"', ...Object.keys(Currency), ...Object.keys(Country)];
+  "currency_required", "currency_conversion_unavailable", "12.505", "5000.5", "5 000 FCFA", "12.50 EUR", ".label", '"technas/pay"', ...Object.keys(Currency), ...Object.keys(Country)];
 
 for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
   test(`${name}: the objects of a payment, every currency and country, and which currency applies`, () => {
@@ -460,6 +465,7 @@ test("the types name every object, and every currency and country as a constant"
   for (const name of ["Money", "Currency", "Customer", "Country"]) assert.ok(types.includes(`export declare class ${name}`), name);
   assert.ok(types.includes("export declare const PaymentMethod") && types.includes('readonly MobileMoney: "mobile_money"') && types.includes('readonly Card: "card"'));
   for (const [code, currency] of Object.entries(Currency)) assert.ok(types.includes(`static readonly ${code}: Currency<"${code}", ${currency.decimals}>;`), code);
+  assert.ok(types.includes('readonly label: Code extends "XOF" | "XAF" ? "FCFA" : Code;'));
   for (const [code, country] of Object.entries(Country)) {
     assert.ok(types.includes(`static readonly ${code}: Country<"${code}", ${country.currency ? `Currency<"${country.currency.code}", 0>` : "null"}>;`), code);
   }
@@ -473,6 +479,6 @@ test("guide: one paragraph about payments, where the python guide has it, in the
   const places = order.map((word) => paragraph.indexOf(word));
   assert.ok(places.every((at) => at >= 0), `${order.filter((w, i) => places[i] < 0)} is missing`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b));
-  assert.deepEqual([...NAMES, "new Money(5000, Currency.XOF)", "Money.cfa(5000)", "Country.TG", "PaymentMethod.Card", "5 000 XOF", "{ sdk: true }"].filter((word) => !paragraph.includes(word)), []);
+  assert.deepEqual([...NAMES, "new Money(5000, Currency.XOF)", "Money.cfa(5000)", "Country.TG", "PaymentMethod.Card", "5 000 FCFA", "{ sdk: true }"].filter((word) => !paragraph.includes(word)), []);
   assert.ok(guideText().includes("A payment from the bot: import { Country, Currency, Customer, Money, PaymentMethod } from"));
 });
