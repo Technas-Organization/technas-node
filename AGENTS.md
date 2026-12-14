@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.9.0` ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.10.0` ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -23,7 +23,7 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 
 | Besoin | Appel | Règles détaillées |
 |---|---|---|
-| Faire payer, rembourser, recevoir les webhooks | `technas.pay.payments.create(...)`, `technas.pay.webhooks.handle(...)` | `node_modules/@technas/pay/AGENTS.md` |
+| Faire payer, rembourser, recevoir les webhooks | `technas.pay.payments.create({ amount: new Money(5000, Currency.XOF), customer: new Customer({ email, name }), … })`, `technas.pay.webhooks.handle(...)` | « Paiements » ci-dessous, puis `node_modules/@technas/pay/AGENTS.md` |
 | Retrouver ou créer le compte d'un utilisateur, vérifier un jeton | `technas.accounts.users.resolve(...)`, `technas.accounts.tokens.verify(token)` | README de [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node#readme) |
 | Lister les numéros WhatsApp de l'app | `technas.whatsapp.lines.list()` | ci-dessous |
 | Vérifier un parcours sans rien enregistrer | `technas.whatsapp.flows.validate(flow)` | ci-dessous |
@@ -35,6 +35,78 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `technas.functions.deploy(directory)`, `technas.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
+
+## Paiements : le montant et sa devise, écrits ensemble (0.10.0)
+
+Un paiement s'écrit avec des objets : la ligne qui demande l'argent dit combien, et dans quelle
+devise.
+
+```js
+import { Country, Currency, Customer, Money, PaymentMethod, createPay } from "technas/pay";
+
+const pay = createPay();                           // le même client que createTechnas().pay
+
+const payment = await pay.payments.create({
+  amount: new Money(5000, Currency.XOF),           // 5 000 F CFA : la devise est écrite, jamais devinée
+  reference: "commande-42",
+  customer: new Customer({ email: "awa@example.com", name: "Awa Mensah", phone: "+22890000000", country: Country.TG }),
+  returnUrl: "https://example.com/merci",
+});
+
+// Par carte, en euros : la devise est obligatoire, et les décimales sont permises.
+await pay.payments.create({
+  amount: new Money("12.50", Currency.EUR), method: PaymentMethod.Card, reference: "commande-43",
+  customer: new Customer({ email: "awa@example.com", name: "Awa Mensah" }), returnUrl: "https://example.com/merci",
+});
+```
+
+| | |
+|---|---|
+| `new Money(montant, devise)` | Un montant et sa `Currency`, figés. `.amount`, `.currency` ; `String(money)` rend `5 000 XOF` ou `12.50 EUR` |
+| `Money.cfa(5000)` | Des francs CFA dont la devise (XOF ou XAF) suit le pays du client, ou que le payeur choisit. Ce que fait un nombre nu |
+| `Currency.XOF`, `Currency.EUR`… | Les devises que connaît le service de paiement. `.code` (ISO 4217), `.decimals` (0, 2 ou 3) |
+| `Country.TG`, `Country.CM`… | Les pays que connaît le service de paiement. `.code` ; `.currency` vaut `Currency.XOF` ou `Currency.XAF` dans la zone franc CFA, `null` ailleurs |
+| `new Customer({ email, name, phone, country })` | La personne qui paie, vérifiée à la construction : `email` et `name` obligatoires (les vrais, 1 à 120 signes pour le nom), `phone` : `+` puis 7 à 15 chiffres, `country` : un `Country` (ou les deux lettres d'un pays qui n'a pas de constante, `"FR"`) |
+| `PaymentMethod.MobileMoney`, `PaymentMethod.Card` | L'option `method`. Le mobile money est le défaut |
+
+**Le montant est dans l'unité principale de la devise, jamais multiplié par 100.** `5000` vaut
+5 000 F CFA, `12.5` vaut 12,50 €. Les nombres de JavaScript sont à virgule flottante : `Money` compare
+donc le montant aux décimales de sa devise et n'arrondit rien. `new Money(12.5, Currency.EUR)` est
+accepté, `new Money(12.505, Currency.EUR)` est refusé, et `new Money(5000.5, Currency.XOF)` aussi, car
+un montant en francs CFA est un nombre entier. Un nombre calculé qui ne tombe pas juste sur les
+décimales (`0.1 + 0.2`) est refusé lui aussi : arrondissez-le vous-même, ou donnez une chaîne décimale,
+`new Money("0.30", Currency.EUR)`. Un refus est une `TechnasPayError` (`invalid_amount` pour un `Money`,
+`invalid_request` pour un `Customer`), levée à la construction de l'objet, avant tout appel.
+
+### Quelle devise s'applique (« Which currency applies »)
+
+Dans cet ordre :
+
+1. **La devise que vous écrivez** : `new Money(5000, Currency.XOF)`. Elle part telle quelle.
+2. **Sinon le pays du client**, s'il est dans la zone franc CFA : `Money.cfa(5000)` avec `Country.TG`
+   se paie en XOF, avec `Country.CM` en XAF. Un pays hors de cette zone ne donne aucune devise :
+   écrivez-la, sinon le paiement est refusé (`currency_conversion_unavailable`), sauf si le paiement
+   dans d'autres devises est ouvert sur votre compte.
+3. **Sinon le payeur choisit** : avec `Money.cfa(5000)` et sans pays, la page de paiement demande son
+   pays au payeur, et la devise le suit.
+4. **Par carte, la devise est toujours écrite** : sans elle le paiement est refusé (`currency_required`).
+5. **L'unité** : l'unité principale, jamais multipliée par 100. En francs CFA, et pour tout paiement
+   par mobile money, le montant est un nombre entier. Les décimales sont pour les paiements par carte,
+   autant que la devise en a (`Currency.EUR.decimals` vaut 2, `Currency.XOF.decimals` vaut 0).
+6. **XOF et XAF sont les deux francs CFA** : le même montant dans les deux, un pour un.
+
+Devises : `XOF`, `XAF` (les francs CFA) ; `GHS`, `NGN`, `KES`, `GNF`, `CDF`, `RWF`, `UGX`, `TZS`,
+`ZMW`, `MWK`, `MZN`, `SLE` (mobile money hors de la zone franc CFA) ; `EUR`, `USD`, `BIF`, `CLP`,
+`DJF`, `JPY`, `KMF`, `KRW`, `MGA`, `PYG`, `VND`, `VUV`, `XPF`, `BHD`, `JOD`, `KWD`, `OMR`, `TND` (carte).
+Pays : `BJ`, `BF`, `CI`, `GW`, `ML`, `NE`, `SN`, `TG` (XOF) ; `CM`, `CF`, `CG`, `GA`, `GQ`, `TD`
+(XAF) ; `GH`, `NG`, `KE`, `GN`, `CD`, `RW`, `UG`, `TZ`, `ZM`, `MW`, `MZ`, `SL`.
+
+La forme d'avant la 0.10.0 est toujours lue et envoie la même requête : un nombre nu
+(`amount: 5000`), un objet simple (`customer: { email, name }`), les chaînes `"mobile_money"` et
+`"card"`, et `currency: "XOF"`. Une devise écrite deux fois doit être la même :
+`new Money(5000, Currency.XOF)` avec `currency: "XAF"` est refusé avant tout appel ; avec un `Money`,
+n'écrivez pas `currency`. `pay.balance.topUp({ amount: new Money(5000, Currency.XOF) })` prend aussi un
+`Money`. Ce que rend `payments.create` n'a pas changé, et un remboursement prend toujours un nombre.
 
 ## WhatsApp : ce qu'est un parcours
 
@@ -381,13 +453,18 @@ commenté, des constantes à la place des chaînes, un second fichier, et ses es
 est son client, le même que `createTechnas()` sur votre poste :
 
 ```js
+import { Bot, Reply } from "technas/bot";
+import { Currency, Customer, Money } from "technas/pay";
+
 const bot = new Bot("boutique", { sdk: true });
 bot.onMessage(async (message, ctx) => {
+  const price = new Money(5000, Currency.XOF);     // le montant ET sa devise
   const payment = await ctx.technas.pay.payments.create({
-    amount: 5000, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
-    customer: { email: "client@example.com", name: message.name }, returnUrl: "https://example.com/merci",
+    amount: price, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
+    customer: new Customer({ email: "client@example.com", name: message.name }), returnUrl: "https://example.com/merci",
   });
-  return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+  // la personne lit le même objet : « Votre commande : 5 000 XOF. »
+  return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
 });
 ```
 

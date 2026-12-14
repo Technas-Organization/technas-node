@@ -21,6 +21,7 @@
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
 import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
 // Import your own files with a relative path and their extension, as here.
@@ -168,13 +169,20 @@ bot.onMessage(async (message, ctx) => {
     // Technas inside the bot: ctx.technas is the Technas client, already connected with your account
     // (the bot is built with sdk: true; `technas deploy` stores the key). Here, a payment link…
     if (word === Word.Pay) {
+      // The price, with its currency written HERE: Currency.XOF is the CFA franc of West Africa (Currency.XAF
+      // the one of Central Africa, Currency.EUR the euro). The amount is in the main unit, never multiplied
+      // by 100: 5000 is 5 000 CFA francs. In CFA francs it is a whole number; Money refuses anything else.
+      const price = new Money(5000, Currency.XOF);
       const payment = await ctx.technas.pay.payments.create({
-        amount: 5000,                                       // 5 000 FCFA
+        amount: price,                                      // the service charges this currency
         reference: `commande-${message.sender}-${ctx.now().isoDate}`,
-        customer: { email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` },
+        // Who pays: the e-mail and the name are required (yours come from your own records).
+        // new Customer({ …, country: Country.TG }) says the country too, when you know it.
+        customer: new Customer({ email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` }),
         returnUrl: "https://example.com/merci",
       });
-      return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+      // The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+      return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
     }
 
     // … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).

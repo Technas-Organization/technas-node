@@ -726,6 +726,19 @@ await functions.handBackAll();                              // how many people t
       + "ctx.technas is there in every handler: messages, tools, calls and the steps around the AI. "
       + "On your machine, `technas run` gives ctx.technas the TECHNAS_SECRET of your terminal (use a tps_test_… key), and a test gives a stand-in: "
       + "bot.testMessage(…, { technas: fake }).",
+    payment: "A payment from the bot: import { Country, Currency, Customer, Money, PaymentMethod } from \"technas/pay\", then "
+      + "ctx.technas.pay.payments.create({ amount: new Money(5000, Currency.XOF), reference: \"order-42\", "
+      + "customer: new Customer({ email: \"awa@example.com\", name: \"Awa\", phone: \"+22890000000\", country: Country.TG }), "
+      + "returnUrl: \"https://example.com/thanks\" }) gives payment.checkoutUrl. "
+      + "Which currency applies, in this order: the one written (new Money(5000, Currency.XOF), or the option currency); "
+      + "otherwise the country of the customer when it is in the CFA franc zone (Country.TG gives XOF, Country.CM "
+      + "gives XAF); otherwise the payer chooses their country on the payment page (Money.cfa(5000) with no "
+      + "country, which is what a bare number does). By card (method: PaymentMethod.Card) the currency is always "
+      + "written. The amount is in the main unit, never multiplied by 100: 5000 is 5 000 CFA francs, 12.5 is "
+      + "12.50 euros; a whole number in CFA francs and for every mobile money payment, the decimals of the "
+      + "currency by card (Currency.EUR.decimals is 2). XOF and XAF: the same amount in both. Money and Customer "
+      + "refuse a wrong value when they are built; String(new Money(5000, Currency.XOF)) reads 5 000 XOF. "
+      + "`technas/pay` travels with the whole SDK: a bot that imports it is built with { sdk: true }, and `technas check` refuses it otherwise.",
   },
   limits: LIMIT_LIST,
   errors: [
@@ -925,7 +938,7 @@ export function guideText(paint = NO_STYLE) {
 
   title("9. On the server");
   const s = g.server;
-  out.push(`Node ${s.node} or Python ${s.python}, ${s.architecture}, ${s.memory_mb} MB.`, `The clock: ${s.clock}.`, wrap(s.packages, ""), wrap(s.module, ""), wrap(s.sdk, ""),
+  out.push(`Node ${s.node} or Python ${s.python}, ${s.architecture}, ${s.memory_mb} MB.`, `The clock: ${s.clock}.`, wrap(s.packages, ""), wrap(s.module, ""), wrap(s.sdk, ""), wrap(s.payment, ""),
     wrap("When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence.", ""));
 
   title("10. The limits");

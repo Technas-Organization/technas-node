@@ -23,7 +23,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.9.0";
+export const VERSION = "0.10.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -263,7 +263,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("export async function resolve(s, c, n) { return s === 'technas/bot' ? { url: " + JSON.stringify(input.bot) + ", shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -363,7 +363,8 @@ async function play(root, manifest, mode, more = {}) {
   const box = fs.mkdtempSync(path.join(os.tmpdir(), "technas-run-"));
   const result = path.join(box, "result.json");
   try {
-    const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href, ...more });
+    const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
+      pay: new URL("./pay.js", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -380,6 +381,9 @@ async function play(root, manifest, mode, more = {}) {
 }
 
 // ---- The folder you deploy: its manifest ---------------------------------------------------------
+
+/** The objects of a payment (Money, Customer…) live in the whole SDK: a bot that imports them is built with it. */
+const PAY_MARK = /["']technas\/pay["']/;
 
 const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/bot["']/], python: [/\.py$/, /\btechnas\.bot\b|from\s+technas\s+import\s+[^\n]*\bbot\b/] };
 
@@ -429,6 +433,10 @@ async function load(directory) {
   if (merged.length) throw invalid(merged);
   if (out.sdk && written.runtime === "python") {
     throw invalid(["this python bot is built with sdk=True: the python command packs the python SDK with it. Deploy it with that command: `pip install \"technas>=0.6.0\"`, then `technas deploy`"]);
+  }
+  if (!out.sdk && written.runtime === "node" && fs.readdirSync(root, { withFileTypes: true })
+    .some((entry) => entry.isFile() && SOURCES.node[0].test(entry.name) && !/\.test\.[a-z]+$/.test(entry.name) && PAY_MARK.test(fs.readFileSync(path.join(root, entry.name), "utf8")))) {
+    throw invalid(["the code imports `technas/pay`, which travels with the whole Technas SDK only: build the bot with it, new Bot(name, { sdk: true })"]);
   }
   return { manifest, bot: true, sdk: Boolean(out.sdk) };
 }

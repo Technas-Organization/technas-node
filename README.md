@@ -5,13 +5,15 @@ What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
 import { createTechnas } from "technas";
+import { Currency, Customer, Money } from "technas/pay";
 
 const t = createTechnas();                       // reads TECHNAS_SECRET
 
 const payment = await t.pay.payments.create({
-  amount: 5000, reference: "order-42",
-  customer: { email: "awa@example.com", name: "Awa Mensah" },
-  returnUrl: "https://shop.example/thanks",
+  amount: new Money(5000, Currency.XOF),         // 5 000 CFA francs: main unit, never multiplied by 100
+  reference: "order-42",
+  customer: new Customer({ email: "awa@example.com", name: "Awa Mensah" }),
+  returnUrl: "https://example.com/thanks",
 });
 console.log(payment.checkoutUrl);
 
@@ -58,7 +60,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.9.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.10.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -69,6 +71,7 @@ in `TECHNAS_SECRET`.
 | | |
 |---|---|
 | `t.pay.payments` | `create`, `get`, `getByReference`, `cancel`, `refund`, `list` |
+| `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod` | What a payment is written with, from `"technas/pay"`: see [Payments](#payments-the-amount-and-its-currency-written-together) |
 | `t.pay.refunds` / `t.pay.balance` | `get` / `get`, `topUp` |
 | `t.pay.webhooks` | `verify`, `handle` (signed webhooks) |
 | `t.pay.client` | The whole thin `@technas/pay` client, for everything else (payout destination, card account, currency rules, ready-made app routes…) |
@@ -84,6 +87,78 @@ in `TECHNAS_SECRET`.
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
 (**Developers › Reference**).
+
+## Payments: the amount and its currency, written together
+
+A payment is written with objects, so that the line which asks for the money says how much and in
+which currency:
+
+```js
+import { Country, Currency, Customer, Money, PaymentMethod, createPay } from "technas/pay";
+
+const pay = createPay();                           // the same client as createTechnas().pay
+
+const payment = await pay.payments.create({
+  amount: new Money(5000, Currency.XOF),           // 5 000 CFA francs: the currency is written, never guessed
+  reference: "order-42",
+  customer: new Customer({ email: "awa@example.com", name: "Awa Mensah", phone: "+22890000000", country: Country.TG }),
+  returnUrl: "https://example.com/thanks",
+});
+
+// By card, in euros: the currency is required, and decimals are allowed.
+await pay.payments.create({
+  amount: new Money("12.50", Currency.EUR), method: PaymentMethod.Card, reference: "order-43",
+  customer: new Customer({ email: "awa@example.com", name: "Awa Mensah" }), returnUrl: "https://example.com/thanks",
+});
+```
+
+| | |
+|---|---|
+| `new Money(amount, currency)` | An amount and its `Currency`, frozen. `.amount`, `.currency`; `String(money)` gives `5 000 XOF` or `12.50 EUR` |
+| `Money.cfa(5000)` | CFA francs whose currency (XOF or XAF) follows the country of the customer, or is chosen by the payer. What a bare number does |
+| `Currency.XOF`, `Currency.EUR`… | The currencies the payment service knows. `.code` (ISO 4217), `.decimals` (0, 2 or 3) |
+| `Country.TG`, `Country.CM`… | The countries the payment service knows. `.code`; `.currency` is `Currency.XOF` or `Currency.XAF` in the CFA franc zone, `null` elsewhere |
+| `new Customer({ email, name, phone, country })` | The person who pays, checked when it is built: `email` and `name` required (the real ones, 1 to 120 characters for the name), `phone` is `+` then 7 to 15 digits, `country` a `Country` (or the two letters of a country that has no constant, `"FR"`) |
+| `PaymentMethod.MobileMoney`, `PaymentMethod.Card` | The `method` option. Mobile money is the default |
+
+**The amount is in the main unit of the currency and is never multiplied by 100.** `5000` is 5 000 CFA
+francs, `12.5` is 12.50 euros. JavaScript numbers are floating-point, so `Money` checks the amount
+against the decimals of its currency and rounds nothing: `new Money(12.5, Currency.EUR)` is accepted,
+`new Money(12.505, Currency.EUR)` is refused, and so is `new Money(5000.5, Currency.XOF)`, because an
+amount in CFA francs is a whole number. A computed number that does not fall exactly on the decimals
+(`0.1 + 0.2`) is refused too: round it yourself, or give a decimal string, `new Money("0.30", Currency.EUR)`.
+A refusal is a `TechnasPayError` (`invalid_amount` for a `Money`, `invalid_request` for a `Customer`),
+raised when the object is built, before any call.
+
+### Which currency applies
+
+In this order:
+
+1. **The currency you write**: `new Money(5000, Currency.XOF)`. It is sent as it is.
+2. **Otherwise the country of the customer**, when it is in the CFA franc zone: `Money.cfa(5000)` with
+   `Country.TG` is paid in XOF, with `Country.CM` in XAF. A country outside that zone gives no
+   currency: write it, or the payment is refused (`currency_conversion_unavailable`) unless paying in
+   other currencies is open on your account.
+3. **Otherwise the payer chooses**: with `Money.cfa(5000)` and no country, the payment page asks the
+   payer for their country, and the currency follows it.
+4. **By card, the currency is always written**: without it the payment is refused (`currency_required`).
+5. **The unit**: the main unit, never multiplied by 100. In CFA francs, and for every mobile money
+   payment, the amount is a whole number. Decimals are for card payments, as many as the currency
+   has (`Currency.EUR.decimals` is 2, `Currency.XOF.decimals` is 0).
+6. **XOF and XAF are the two CFA francs**: the same amount in both, one for one.
+
+Currencies: `XOF`, `XAF` (the CFA francs); `GHS`, `NGN`, `KES`, `GNF`, `CDF`, `RWF`, `UGX`, `TZS`,
+`ZMW`, `MWK`, `MZN`, `SLE` (mobile money outside the CFA franc zone); `EUR`, `USD`, `BIF`, `CLP`,
+`DJF`, `JPY`, `KMF`, `KRW`, `MGA`, `PYG`, `VND`, `VUV`, `XPF`, `BHD`, `JOD`, `KWD`, `OMR`, `TND` (card).
+Countries: `BJ`, `BF`, `CI`, `GW`, `ML`, `NE`, `SN`, `TG` (XOF); `CM`, `CF`, `CG`, `GA`, `GQ`, `TD`
+(XAF); `GH`, `NG`, `KE`, `GN`, `CD`, `RW`, `UG`, `TZ`, `ZM`, `MW`, `MZ`, `SL`.
+
+The form of before 0.10.0 is still read and sends the same request: a bare number
+(`amount: 5000`), a plain object (`customer: { email, name }`), the strings `"mobile_money"` and
+`"card"`, and `currency: "XOF"`. A currency written twice must be the same: `new Money(5000, Currency.XOF)`
+with `currency: "XAF"` is refused before any call; with a `Money`, leave `currency` out.
+`pay.balance.topUp({ amount: new Money(5000, Currency.XOF) })` takes a `Money` too. What
+`payments.create` returns has not changed, and refunds still take a number.
 
 ## WhatsApp flows
 
@@ -276,13 +351,18 @@ commented, constants instead of strings, a second file, and its tests.
 is its client, the same as `createTechnas()` on your machine:
 
 ```js
+import { Bot, Reply } from "technas/bot";
+import { Currency, Customer, Money } from "technas/pay";
+
 const bot = new Bot("boutique", { sdk: true });
 bot.onMessage(async (message, ctx) => {
+  const price = new Money(5000, Currency.XOF);     // the amount AND its currency
   const payment = await ctx.technas.pay.payments.create({
-    amount: 5000, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
-    customer: { email: "client@example.com", name: message.name }, returnUrl: "https://example.com/merci",
+    amount: price, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
+    customer: new Customer({ email: "client@example.com", name: message.name }), returnUrl: "https://example.com/merci",
   });
-  return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+  // the person reads the same object: "Votre commande : 5 000 XOF."
+  return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
 });
 ```
 

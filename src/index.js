@@ -2,7 +2,7 @@
 //
 //   import { createTechnas } from "technas";
 //   const t = createTechnas();                              // reads TECHNAS_SECRET
-//   await t.pay.payments.create({ amount: 5000, reference: "order-42", customer, returnUrl });
+//   await t.pay.payments.create({ amount: new Money(5000, Currency.XOF), reference: "order-42", customer, returnUrl });
 //   await t.accounts.users.resolve({ phone: "+22890123456", proof: "verified" });
 //   await t.whatsapp.flows.put(phoneNumberId, flow);
 //   await t.functions.deploy("./my_bot");                   // your own code behind the bot, hosted by Technas
@@ -22,7 +22,7 @@ import { createTechnasSpeech } from "./speech.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.9.0";
+export const VERSION = "0.10.0";
 export { Model, Voice } from "./names.js";
 
 /**
