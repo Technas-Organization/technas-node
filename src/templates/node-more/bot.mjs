@@ -254,6 +254,14 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // In a WhatsApp flow where our AI answers, it may call these functions to learn something. What it sends
 // arrives checked, with the right type. Give back a text, an object, a list, or a ToolResult.
 
+// What the tool gives back, as an object of your own class: the AI reads its fields, { "numero": "42", "etat": "expédiée" }.
+class OrderSummary {
+  constructor(order) {
+    this.numero = order.numero;
+    this.etat = order.etat;
+  }
+}
+
 bot.tool(Tool.OrderState, {
   description: "L'état d'une commande, par son numéro. À appeler dès qu'une personne demande où en est sa commande.",
   params: {
@@ -263,7 +271,7 @@ bot.tool(Tool.OrderState, {
 }, async ({ numero, detail }, ctx) => {
   try {
     const order = await fetchOrder(numero, ctx);
-    const content = detail === Detail.Full ? order : { numero: order.numero, etat: order.etat };
+    const content = detail === Detail.Full ? order : new OrderSummary(order);
     // A ToolResult adds links, sent to the person as buttons under the answer of the AI.
     return new ToolResult(content).link("Suivre ma commande", { button: "Ouvrir", url: order.url });
   } catch (error) {

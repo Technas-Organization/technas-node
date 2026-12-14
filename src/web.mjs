@@ -27,7 +27,7 @@
 //
 // THIS FILE TRAVELS WITH YOUR CODE, next to bot.mjs: `technas deploy` copies both into the archive,
 // because the hosted function has no SDK installed. It imports bot.mjs and nothing else. Keep it so.
-import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone } from "./bot.mjs";
+import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, plainOf } from "./bot.mjs";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
@@ -346,7 +346,9 @@ export class Request {
 /** The answer to a request: a value written as JSON, and a status. Never changes once built. */
 export class Json {
   /**
-   * @param {unknown} value an object, a list, a text, a number, true, false or null; the objects of your own classes are written with their fields
+   * @param {unknown} value an object, a list, a text, a number, true, false or null; the objects of your own classes are written
+   *   with their fields (a Date as its ISO text). The wire stays JSON: a function, a symbol, a bigint or an object that
+   *   contains itself is refused here, when the Json is built
    * @param {{ status?: number }} [options] status: a `Status` constant (default `Status.Ok`)
    */
   constructor(value, options = {}) {
@@ -354,23 +356,19 @@ export class Json {
       throw new WebError("invalid_json", `The options of a Json are { status }, e.g. new Json(value, { status: Status.Created }), received ${show(options)}.`);
     }
     const status = statusOf(options.status ?? Status.Ok, "The status of a Json");
-    let text;
-    try {
-      text = JSON.stringify(value);
-    } catch {
-      throw new WebError("invalid_json", "The value of a Json holds something that is not plain data (a loop between objects?): keep texts, numbers, booleans, lists and objects.");
-    }
-    if (text === undefined) {
-      throw new WebError("invalid_json", `The value of a Json is an object, a list, a text, a number, true, false or null, received ${show(value)}. An empty answer is new Json(null).`);
-    }
-    const size = utf8(text);
+    const none = () => new WebError("invalid_json", `The value of a Json is an object, a list, a text, a number, true, false or null, received ${show(value)}. An empty answer is new Json(null).`);
+    if (value === undefined || typeof value === "function" || typeof value === "symbol") throw none();
+    // The same converter as a tool result of technas/bot: an object of your own class is written with its fields.
+    const data = plainOf(value, "The value of a Json", (sentence) => new WebError("invalid_json", sentence));
+    if (data === undefined) throw none();
+    const size = utf8(JSON.stringify(data));
     if (size > LIMITS.responseBytes) {
       throw new WebError("invalid_json", `The answer weighs ${size} bytes as JSON, ${LIMITS.responseBytes} at most: send a page of the list, not the whole list.`);
     }
     /** A `Status` constant. */
     this.status = status;
     /** The value, as plain data: what the visitor receives. */
-    this.value = deepFreeze(JSON.parse(text));
+    this.value = deepFreeze(data);
     Object.freeze(this);
   }
 

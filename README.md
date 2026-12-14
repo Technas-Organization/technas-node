@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.11.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.12.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -323,7 +323,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `ctx.log(…)`, `ctx.remaining()` | A line in the logs; the seconds left before the fallback |
 | `ctx.technas` | The Technas SDK, already connected (below) |
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | The parameters of a tool; the arguments reach your function checked and typed |
-| `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence |
+| `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence. `content` is a text, a list or an object, and the object may be one of your own classes: `new ToolResult(new OrderSummary(order))` is written with its own fields (nested objects and lists too, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure: the conversion is one walk over its fields, far below the time of a network call. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the result is built, with the place where it sits |
 | `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testMedia("./photo.jpg", { caption })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
 | `Say`, `bot.onCallStart`, `bot.onCallSpeech`, `bot.onCallEnd` | Voice calls (below) |
 | `bot.instructions`, `bot.beforeReply`, `bot.onToolCall`, `bot.afterReply`, `bot.onUnknown` | Step in around the Technas AI (below) |
@@ -725,7 +725,7 @@ technas logs garage_api                   # the method, the route, the status, w
 |---|---|
 | `new App(name, { origins, timeout, timezone, language, network, sdk })` | The app. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (also `put`, `patch`; without `{ body }` the JSON arrives as it came). `app.testRequest(Method.Get, "/api/tarifs")` plays a request in your tests |
 | `Request` | `.id`, `.method` (a `Method` constant), `.path`, `.route` (as declared), `.params` (the parameters of the path), `.query` (read only; `request.queryAs(Type)` for a typed object), `.headers` (`accept-language`, `content-type`, `user-agent` and nothing else), `.body`, `.visitor` (an opaque id, the same for one visitor during one day, never an address), `.origin` |
-| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
+| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. The object may be one of your own classes: `new Json(new Confirmation(request.id, booking))` is written with its own fields, by the same rule as a `ToolResult` of `technas/bot` (nested objects and lists, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the `Json` is built. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
 | `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | The fields of a typed body: a class with `static fields = { … }`. A field missing, one too many or of the wrong type: 422 with `fields`, and your handler is not called |
 | `new Origin("https://example.com")` | A site whose pages may read the answers from a browser. `Origin.Any`: every site (a public API). `Origin.local(5173)`: a page served by your machine. None: no page of another site reads the answers |
 | `Status`, `Method` | Constants: `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable`; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |

@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.11.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.12.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -329,7 +329,7 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 | `ctx.log(…)`, `ctx.remaining()` | Une ligne dans les journaux ; les secondes qui restent avant le repli |
 | `ctx.technas` | Le SDK Technas, déjà connecté (plus bas) |
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | Les paramètres d'un outil ; les arguments arrivent à votre fonction vérifiés et typés |
-| `new ToolResult(content).link(text, { button, url })` | Ce qu'un outil répond, avec un lien envoyé à côté de la phrase de l'IA |
+| `new ToolResult(content).link(text, { button, url })` | Ce qu'un outil répond, avec un lien envoyé à côté de la phrase de l'IA. `content` est un texte, une liste ou un objet, et l'objet peut être celui d'une de vos classes : `new ToolResult(new OrderSummary(order))` est écrit avec ses propres champs (objets et listes imbriqués compris, une `Date` en texte ISO, un `Money` en `{ amount, currency }`, `toJSON` quand l'objet en a un). Le fil reste du JSON, et l'objet ne coûte rien de mesurable : la conversion est un seul passage sur ses champs, très en dessous du temps d'un appel réseau. Ce qui ne s'écrit pas (une fonction, un symbole, un bigint, un objet qui se contient lui-même) est refusé à la construction du résultat, avec l'endroit où il se trouve |
 | `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Jouer le bot dans vos propres essais : `{ reply, state }` et un `ToolResult` |
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Des fichiers envoyés par leur adresse https, et la réponse à un message précis (plus bas) |
 | `await bot.testMedia("./photo.jpg", { caption })` | Jouer dans vos essais un message qui porte un fichier de votre poste |
@@ -737,7 +737,7 @@ technas logs garage_api                   # la méthode, la route, le statut, ce
 |---|---|
 | `new App(name, { origins, timeout, timezone, language, network, sdk })` | L'appli. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (aussi `put`, `patch` ; sans `{ body }` le JSON arrive tel quel). `app.testRequest(Method.Get, "/api/tarifs")` joue une requête dans vos essais |
 | `Request` | `.id`, `.method` (une constante `Method`), `.path`, `.route` (telle que déclarée), `.params` (les paramètres du chemin), `.query` (en lecture seule ; `request.queryAs(Type)` pour un objet typé), `.headers` (`accept-language`, `content-type`, `user-agent` et rien d'autre), `.body`, `.visitor` (un identifiant opaque, le même pour un visiteur pendant un jour, jamais une adresse), `.origin` |
-| `new Json(value, { status: Status.Created })` | La réponse : un objet, une liste, un texte, un nombre, `true`, `false` ou `null`. `Json.error(Status.NotFound, "unknown service")` donne `{ "error": "not_found", "message": "unknown service" }`. Rendre une donnée simple répond avec `Status.Ok` |
+| `new Json(value, { status: Status.Created })` | La réponse : un objet, une liste, un texte, un nombre, `true`, `false` ou `null`. L'objet peut être celui d'une de vos classes : `new Json(new Confirmation(request.id, booking))` est écrit avec ses propres champs, par la même règle qu'un `ToolResult` de `technas/bot` (objets et listes imbriqués, une `Date` en texte ISO, un `Money` en `{ amount, currency }`, `toJSON` quand l'objet en a un). Le fil reste du JSON, et l'objet ne coûte rien de mesurable. Ce qui ne s'écrit pas (une fonction, un symbole, un bigint, un objet qui se contient lui-même) est refusé à la construction du `Json`. `Json.error(Status.NotFound, "unknown service")` donne `{ "error": "not_found", "message": "unknown service" }`. Rendre une donnée simple répond avec `Status.Ok` |
 | `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | Les champs d'un corps typé : une classe avec `static fields = { … }`. Un champ manquant, en trop ou du mauvais type : 422 avec `fields`, et votre fonction n'est pas appelée |
 | `new Origin("https://example.com")` | Un site dont les pages peuvent lire les réponses depuis un navigateur. `Origin.Any` : tous les sites (une API publique). `Origin.local(5173)` : une page servie par votre poste. Aucune : aucune page d'un autre site ne lit les réponses |
 | `Status`, `Method` | Des constantes : `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable` ; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |

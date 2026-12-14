@@ -10,10 +10,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Bot, BotError, Context, Language, Timezone } from "../src/bot.mjs";
+import { Bot, BotError, Context, Language, Timezone, ToolResult, plainOf } from "../src/bot.mjs";
 import { EVENTS, TechnasError, VERSION, WEB_EVENT, WEB_METHODS, WEB_PORT, check, createTechnasFunctions, messageEvent, pack, readManifest, responseDefects, run, serve,
   webEvent } from "../src/functions.js";
 import { GUIDE, commandHelp, guideText } from "../src/guide.js";
+import { Country, Currency, Money } from "../src/pay.js";
 import { App, Field, Json, LIMITS, Method, Origin, Request, Status, WebError } from "../src/web.mjs";
 import { SECRET, sink, technas, unzip } from "./helpers.mjs";
 import { main } from "../src/cli.js";
@@ -130,7 +131,7 @@ test("a Json is plain data and a Status constant: an object of your own class is
   refused(() => new Json("x".repeat(LIMITS.responseBytes)), "invalid_json", "65538 bytes", "65536 at most");
   const loop = {};
   loop.self = loop;
-  refused(() => new Json(loop), "invalid_json", "plain data");
+  refused(() => new Json(loop), "invalid_json", "The value of a Json holds a loop at `self`", "Give its id");
   assert.equal(Json.from(json), json);
   assert.deepEqual(Json.from({ a: 1 }).toWire(), { status: 200, json: { a: 1 } });
   refused(() => Json.from(undefined, "The handler of GET /x"), "invalid_json", "The handler of GET /x returned nothing", "new Json(");
@@ -371,7 +372,7 @@ test("a bot project is packed exactly as before: no web module, the same package
   assert.deepEqual((await readManifest(root)).evenements, ["whatsapp.message"]);
   // The bot module still loads alone: it imports nothing.
   assert.ok(!/^import /m.test(read("src/bot.mjs")));
-  assert.deepEqual(read("src/web.mjs").match(/^import .*$/gm), ['import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone } from "./bot.mjs";']);
+  assert.deepEqual(read("src/web.mjs").match(/^import .*$/gm), ['import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, plainOf } from "./bot.mjs";']);
 });
 
 test("the manifest of a web app written by hand is checked: routes, origins, and never mixed with a bot", async () => {
@@ -832,9 +833,144 @@ test("the guide, the help and the docs name every object, every command and ever
   assert.equal(WEB_PORT, 8787);
 });
 
-test("0.11.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
+// ---- 0.12.0: objects instead of dictionaries ------------------------------------------------------
+
+class Slot {
+  constructor(day, hour) {
+    this.day = day;
+    this.hour = hour;
+  }
+
+  get label() {                              // a getter of the class is not a field: it is not written
+    return `${this.day} ${this.hour}h`;
+  }
+}
+
+class Quote {
+  #margin = 0.2;                             // a private field is not written
+
+  constructor() {
+    this.service = "vidange";
+    this.price = new Money(15000, Currency.XOF);
+    this.deposit = Money.cfa(5000);
+    this.country = Country.TG;
+    this.status = Status.Created;            // a frozen constant is its value
+    this.method = Method.Post;
+    this.at = new Date("2026-12-20T09:30:00.000Z");
+    this.slots = [new Slot("2026-12-20", 10), new Slot("2026-12-21", 14)];
+    this.note = undefined;                   // left out
+  }
+
+  margin() {                                 // a method is not a field
+    return this.#margin;
+  }
+}
+
+const QUOTE = { service: "vidange", price: { amount: 15000, currency: "XOF" }, deposit: { amount: 5000, currency: null }, country: "TG", status: 201, method: "POST",
+  at: "2026-12-20T09:30:00.000Z", slots: [{ day: "2026-12-20", hour: 10 }, { day: "2026-12-21", hour: 14 }] };
+
+test("new Json(object): an object of your own class is written with its fields, nested, with Money, Date and constants", () => {
+  const json = new Json(new Quote(), { status: Status.Created });
+  assert.deepEqual(json.toWire(), { status: 201, json: QUOTE });
+  assert.deepEqual(json.value, QUOTE);
+  assert.ok(Object.isFrozen(json.value) && Object.isFrozen(json.value.slots[0]) && Object.isFrozen(json.value.price));
+  assert.deepEqual(new Json([new Slot("2026-12-20", 10)]).toWire().json, [{ day: "2026-12-20", hour: 10 }]);
+  assert.deepEqual(new Json(new Date(0)).toWire().json, "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(new Json(Currency.EUR).toWire().json, "EUR");
+  class Ticket {
+    constructor() {
+      this.number = 7;
+      this.secret = "s";
+    }
+
+    toJSON() {                               // the object says itself how it is written
+      return { number: this.number, slot: new Slot("2026-12-20", 10) };
+    }
+  }
+  assert.deepEqual(new Json({ ticket: new Ticket() }).toWire().json, { ticket: { number: 7, slot: { day: "2026-12-20", hour: 10 } } });
+  // What was given is never changed, and never frozen.
+  const quote = new Quote();
+  new Json(quote);
+  assert.ok(!Object.isFrozen(quote) && !Object.isFrozen(quote.slots) && quote.at instanceof Date);
+});
+
+test("the same object gives the same data in a Json and in a tool result: one converter", () => {
+  assert.deepEqual(new ToolResult(new Quote()).toWire(), { contenu: QUOTE });
+  assert.deepEqual(new ToolResult(new Quote()).toWire().contenu, new Json(new Quote()).toWire().json);
+  assert.deepEqual(plainOf(new Quote(), "x", (sentence) => new Error(sentence)), QUOTE);
+});
+
+test("new Json(value): what cannot be written is refused when the Json is built, with the place where it sits", () => {
+  const order = new Quote();
+  order.slots[1].confirm = () => true;
+  refused(() => new Json(order), "invalid_json", "The value of a Json holds a function at `slots[1].confirm`", "Give what it returns, or leave the field out.");
+  refused(() => new Json({ id: Symbol("a") }), "invalid_json", "The value of a Json holds a symbol at `id`", "Give a text instead");
+  refused(() => new Json({ rows: [{ total: 10n }] }), "invalid_json", "The value of a Json holds a bigint at `rows[0].total`", "Number(value) when it fits, or String(value)");
+  const parent = new Slot("2026-12-20", 10);
+  parent.children = [{ parent }];
+  refused(() => new Json({ parent }), "invalid_json", "The value of a Json holds a loop at `parent.children[0].parent`", "this object is inside itself", "Give its id");
+  refused(() => new Json([1n]), "invalid_json", "holds a bigint at `[0]`");
+  refused(() => new Json({ toJSON() { throw new Error("no"); } }), "invalid_json", "The value of a Json could not be read: a toJSON or a getter of the object failed (no).");
+  refused(() => new Json({ toJSON: () => undefined }), "invalid_json", "new Json(null)");
+  refused(() => new Json(Symbol("a")), "invalid_json", "The value of a Json is an object, a list");
+  // The same object twice is not a loop.
+  const slot = new Slot("2026-12-20", 10);
+  assert.deepEqual(new Json({ first: slot, again: slot }).toWire().json, { first: { day: "2026-12-20", hour: 10 }, again: { day: "2026-12-20", hour: 10 } });
+  // A handler that returns such an object is answered 500, as any handler that fails: nothing half written leaves.
+  const app = new App("garage_api").get("/x", () => new Json({ run() {} }));
+  return app.testRequest(Method.Get, "/x").then((answer) => assert.deepEqual(answer.toWire(), { status: 500, json: { error: "server_error" } }));
+});
+
+// What 0.11.0 answered, byte for byte, for every form it accepted. Written by hand: this test does not ask the code what is right.
+const AS_BEFORE = [
+  [{ a: [1, "two", null, true] }, '{"a":[1,"two",null,true]}'],
+  [[{ code: "vidange", price: 15000 }, { code: "pneus", price: 8000.5 }], '[{"code":"vidange","price":15000},{"code":"pneus","price":8000.5}]'],
+  ["text", '"text"'],
+  ["", '""'],
+  [42, "42"],
+  [-0, "0"],
+  [1e21, "1e+21"],
+  [true, "true"],
+  [false, "false"],
+  [null, "null"],
+  [{}, "{}"],
+  [[], "[]"],
+  [{ b: 2, a: 1, 10: "x", 2: "y" }, '{"2":"y","10":"x","b":2,"a":1}'],
+  [{ note: undefined, kept: null, n: NaN, i: -Infinity }, '{"kept":null,"n":null,"i":null}'],
+  [[undefined, , 3], "[null,null,3]"],                      // eslint-disable-line no-sparse-arrays
+  [{ at: new Date("2026-12-20T09:30:00.000Z"), never: new Date(NaN) }, '{"at":"2026-12-20T09:30:00.000Z","never":null}'],
+  [{ "é": "Lomé \u00e0 midi", quote: 'a "b" \\ c', line: "a\nb", emoji: "\ud83d\ude00" }, '{"é":"Lomé à midi","quote":"a \\"b\\" \\\\ c","line":"a\\nb","emoji":"😀"}'],
+  [{ deep: { deeper: { deepest: [[[1]]] } } }, '{"deep":{"deeper":{"deepest":[[[1]]]}}}'],
+  [{ n: new Number(3), s: new String("t"), b: new Boolean(false) }, '{"n":3,"s":"t","b":false}'],
+  [Object.assign(Object.create(null), { bare: 1 }), '{"bare":1}'],
+  [Object.assign(new Booking(), { service: "vidange", day: "2026-12-20", phone: "+22890000001" }), '{"service":"vidange","day":"2026-12-20","phone":"+22890000001"}'],
+  [{ toJSON: () => ({ said: "itself" }) }, '{"said":"itself"}'],
+  [JSON.parse('{"__proto__":{"x":1},"y":2}'), '{"__proto__":{"x":1},"y":2}'],
+  [new Map([["a", 1]]), "{}"],
+];
+
+test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json and ToolResult", () => {
+  for (const [value, wire] of AS_BEFORE) {
+    assert.equal(JSON.stringify(new Json(value).toWire()), `{"status":200,"json":${wire}}`, wire);
+    assert.equal(JSON.stringify(Json.from(value).toWire()), `{"status":200,"json":${wire}}`, wire);
+    assert.equal(JSON.stringify(new Json(value, { status: Status.Created }).toWire()), `{"status":201,"json":${wire}}`, wire);
+    // What a tool result accepted: a text, an object, a list.
+    if (typeof value === "string" || (value !== null && typeof value === "object")) {
+      assert.equal(JSON.stringify(new ToolResult(value).toWire()), `{"contenu":${wire}}`, wire);
+      assert.equal(JSON.stringify(new ToolResult(value).link("Suivre", { button: "Ouvrir", url: "https://example.com/c/42" }).toWire()),
+        `{"contenu":${wire},"liens":[{"texte":"Suivre","bouton":"Ouvrir","url":"https://example.com/c/42"}]}`, wire);
+    }
+  }
+  assert.deepEqual(Json.error(Status.NotFound, "unknown service").toWire(), { status: 404, json: { error: "not_found", message: "unknown service" } });
+  // The value kept is the data itself: a plain object, whatever was given.
+  assert.equal(Object.getPrototypeOf(new Json(Object.assign(new Booking(), { service: "vidange" })).value), Object.prototype);
+  assert.equal(new ToolResult("Prête.").content, "Prête.");
+  assert.deepEqual(new ToolResult({ etat: "prêt" }).content, { etat: "prêt" });
+});
+
+test("0.12.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.11.0", "0.11.0", "0.11.0"]);
+  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.12.0", "0.12.0", "0.12.0"]);
   assert.deepEqual(pkg.exports["./web"], { types: "./src/web.d.mts", default: "./src/web.mjs" });
   assert.deepEqual(pkg.exports["./bot"], { types: "./src/bot.d.mts", default: "./src/bot.mjs" });
   const listed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });

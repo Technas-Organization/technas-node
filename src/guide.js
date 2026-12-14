@@ -179,7 +179,8 @@ const CLASSES = [
         + "`message.media` is the file, `message.text` its caption. A file that could not come arrives in onMessage instead, with `message.mediaRefused`. May be async."),
       method("onChoice", "onChoice(id, (message, ctx) => Reply | string)", "This function answers when the person picks this choice. Without it, onMessage receives the message, with `message.choice`."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
-        "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`."),
+        "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
+        + "The object may be one of your own classes: it is written with its own fields."),
       method("onCallStart", "onCallStart((call, ctx) => Say | string)", "A person calls the number: what the voice says first, 3 to 400 characters, nothing else. "
         + "Without it, the greeting of Technas. Needs onCallSpeech."),
       method("onCallSpeech", "onCallSpeech((turn, ctx) => Say | string)", "The caller just said something (`turn.text`): what the voice answers. Return a `Say` on every path: a call is never silent."),
@@ -308,8 +309,11 @@ const CLASSES = [
     members: [attribute("id", "", "string"), attribute("title", "", "string"), method("toWire", "toWire()")] },
   { name: "Link", summary: "A button that opens a page: `new Link(\"Suivre ma commande\", { button: \"Ouvrir\", url: \"https://…\" })`.", constructor: "new Link(text, { button, url })",
     members: [attribute("text", "", "string"), attribute("button", "", "string"), attribute("url", "", "string"), method("toWire", "toWire()")] },
-  { name: "ToolResult", summary: "What a tool gives back to the AI, with links to send as buttons.", constructor: "new ToolResult(content, { links })",
-    members: [attribute("content"), attribute("links"), method("link", "link(text, { button, url })", "Add a link sent to the person as a button. 2 at most."),
+  { name: "ToolResult", summary: "What a tool gives back to the AI, with links to send as buttons. The content is a text, a list or an object; an object of your own class "
+      + "is written with its own fields (nested objects and lists too, a Date as its ISO text, a Money as { amount, currency }, toJSON when the object has one). "
+      + "The wire stays JSON, and the object costs nothing you could measure. A function, a symbol, a bigint or an object that contains itself is refused when the result is built.",
+    constructor: "new ToolResult(content, { links })",
+    members: [attribute("content", "The content as plain data: what the AI reads."), attribute("links"), method("link", "link(text, { button, url })", "Add a link sent to the person as a button. 2 at most."),
       method("from", "ToolResult.from(value)"), method("toWire", "toWire()", "The answer in the format Technas reads: `{\"contenu\": …, \"liens\": […]}`.")] },
   { name: "Say", summary: "What the voice says in one turn of a call, and what goes with it. Each call returns a new Say.", constructor: "new Say(text) or Say.text(text)",
     members: [
@@ -791,7 +795,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           attribute("body", "An object of the class the route declares, or the JSON as it came (an object, a list, or null)."),
           attribute("visitor", "An opaque id, the same for one visitor during one day. Never an address."),
           attribute("origin", "The site the request comes from when it is one of the origins of the app, else null.")] },
-      { name: "Json", summary: "The answer: a value written as JSON, and a status.", constructor: "new Json(value, { status = Status.Ok })",
+      { name: "Json", summary: "The answer: a value written as JSON, and a status. An object of your own class is written with its own fields, by the same rule as a ToolResult "
+          + "of technas/bot (nested objects and lists, a Date as its ISO text, a Money as { amount, currency }, toJSON when the object has one). The wire stays JSON, and the object "
+          + "costs nothing you could measure. A function, a symbol, a bigint or an object that contains itself is refused when the Json is built.",
+        constructor: "new Json(value, { status = Status.Ok })",
         members: [attribute("status", "A Status constant."), attribute("value", "The value as plain data: an object, a list, a text, a number, true, false or null."),
           attribute("ok", "True under 400."),
           method("error", "error(status, message)", "Json.error(Status.NotFound, \"…\"): an error said the same way everywhere: { \"error\": \"not_found\", \"message\": \"…\" }. \"error\" is the name of the status, in lowercase.")] },

@@ -1191,21 +1191,54 @@ export declare class AiReply {
   constructor(fields?: { text?: string; question?: string; tools?: readonly string[]; sender?: string });
 }
 
-/** What a tool may give back: a text, an object or a list. */
-export type ToolContent = string | Record<string, unknown> | unknown[];
+/**
+ * What a tool may give back: a text, a list, or an object. The object may be one of your own classes: it is
+ * written with its own fields, each converted in turn (see `Plain`). The wire stays JSON.
+ */
+export type ToolContent = string | object;
 
-/** What a tool gives back when it needs more than plain data: the content the AI reads, and up to 2 links. */
-export declare class ToolResult<C extends ToolContent = ToolContent> {
-  readonly content: C;
+/**
+ * A value as the plain data it is written as, by the one rule of `new ToolResult(content)` and of
+ * `new Json(value)` (technas/web): a text, a number, true, false and null stay as they are; an object with
+ * `toJSON` (a `Date` gives its ISO text, a `Currency` its code) is what `toJSON` gives; a list keeps its
+ * items; any other object, of your own class or not, keeps its own enumerable fields (a `Money` is
+ * `{ amount, currency }`): no method, nothing inherited. A function, a symbol, a bigint or an object that
+ * contains itself is refused when the result is built, with the place where it sits.
+ */
+export type Plain<T> =
+  unknown extends T ? unknown
+    : T extends string | number | boolean | null | undefined ? T
+      : T extends bigint | symbol | ((...args: never[]) => unknown) ? never
+        : T extends { toJSON(...args: never[]): infer R } ? Plain<R>
+          : T extends ReadonlyArray<infer Item> ? Array<Plain<Item>>
+            : object extends T ? Record<string, unknown> | unknown[]
+              : T extends object ? { [K in keyof T as K extends string ? (T[K] extends (...args: never[]) => unknown ? never : K) : never]: Plain<T[K]> }
+                : never;
+
+/** What a tool result holds once built: a text, an object or a list, as plain data. */
+export type PlainContent = string | Record<string, unknown> | unknown[];
+
+/**
+ * What a tool gives back when it needs more than plain data: the content the AI reads, and up to 2 links.
+ * `new ToolResult(content)`: a text, a list or an object; an object of your own class is written with its
+ * fields. What cannot be written as JSON (a function, a symbol, a bigint, an object that contains itself)
+ * is refused when the result is built, with a `ToolError` that names the place.
+ */
+export interface ToolResult<P = PlainContent> {
+  /** The content as plain data: what the AI reads. An object of your own class is here with its fields. */
+  readonly content: P;
   readonly links: readonly Link[];
-  constructor(content: C, options?: { links?: Link[] });
   /** Adds a link sent to the person as a button. Returns a NEW result. */
-  link(text: string, options: LinkOptions): ToolResult<C>;
-  link(link: Link): ToolResult<C>;
-  /** What a tool handler may return, as a ToolResult. */
-  static from(value: unknown, tool?: string): ToolResult;
-  toWire(): { contenu: C; liens?: Array<{ texte: string; bouton: string; url: string }> };
+  link(text: string, options: LinkOptions): ToolResult<P>;
+  link(link: Link): ToolResult<P>;
+  toWire(): { contenu: P; liens?: Array<{ texte: string; bouton: string; url: string }> };
 }
+export declare const ToolResult: {
+  new <C extends ToolContent>(content: C, options?: { links?: Link[] }): ToolResult<Plain<C>>;
+  readonly prototype: ToolResult;
+  /** What a tool handler may return, as a ToolResult. */
+  from(value: unknown, tool?: string): ToolResult;
+};
 
 // ---- Tool parameters -----------------------------------------------------------------------------
 
@@ -1573,7 +1606,7 @@ export declare class Bot {
   onChoice(id: string, handler: MessageHandler): this;
   /**
    * A tool the AI of a flow may call. The handler receives the arguments, checked and typed, then ctx.
-   * It returns a text, an object, a list, or a `ToolResult`. 8 tools at most.
+   * It returns a text, an object (one of your own classes is written with its fields), a list, or a `ToolResult`. 8 tools at most.
    *
    * @throws ToolError when the name, the description or a parameter is wrong
    */

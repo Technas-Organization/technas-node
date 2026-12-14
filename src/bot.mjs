@@ -210,6 +210,87 @@ const bytes = (text) => {
   return n;
 };
 
+// ---- One converter: what your code gives back, as plain data --------------------------------------
+
+const whereOf = (keys) => {
+  const path = keys.map((key, i) => (typeof key === "number" ? `[${key}]` : i ? `.${key}` : key)).join("");
+  return path ? ` at \`${path}\`` : "";
+};
+
+function plain(value, key, job, read = false) {
+  if (value === null) return null;
+  const type = typeof value;
+  if (type === "string" || type === "boolean") return value;
+  if (type === "number") return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
+  if (type === "undefined") return undefined;
+  if (type === "function") throw job.refuse(`holds a function${whereOf(job.keys)}: a function is not data. Give what it returns, or leave the field out.`);
+  if (type === "symbol") throw job.refuse(`holds a symbol${whereOf(job.keys)}: a symbol is not data. Give a text instead, or leave the field out.`);
+  // An object that says how it is written (a Date, a Money currency, your own toJSON) is asked first, as JSON does.
+  if (!read && typeof value.toJSON === "function") {
+    const given = value.toJSON(String(key));
+    return plain(given, key, job, given === value);
+  }
+  if (type === "bigint") {
+    throw job.refuse(`holds a bigint${whereOf(job.keys)}: JSON has no number that large. Give Number(value) when it fits, or String(value).`);
+  }
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) return plain(value.valueOf(), key, job, true);
+  if (job.seen.includes(value)) {
+    throw job.refuse(`holds a loop${whereOf(job.keys)}: this object is inside itself. Give its id there instead of the whole object.`);
+  }
+  job.seen.push(value);
+  let out;
+  if (Array.isArray(value)) {
+    out = new Array(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      job.keys.push(i);
+      out[i] = plain(value[i], i, job) ?? null;                // a hole or undefined in a list is null, as in JSON
+      job.keys.pop();
+    }
+  } else {
+    out = {};
+    // The fields the object holds itself: what a constructor wrote with `this.name = …`. Nothing inherited, no method.
+    for (const name of Object.keys(value)) {
+      job.keys.push(name);
+      const inner = plain(value[name], name, job);
+      job.keys.pop();
+      if (inner === undefined) continue;                       // a field left undefined is left out, as in JSON
+      if (name === "__proto__") Object.defineProperty(out, name, { value: inner, enumerable: true, writable: true, configurable: true });
+      else out[name] = inner;
+    }
+  }
+  job.seen.pop();
+  return out;
+}
+
+/**
+ * A value as plain data, ready to be written as JSON: the ONE rule of every place where your code gives a
+ * value back (`new ToolResult(content)`, `new Json(value)` of technas/web).
+ *
+ * - a text, true, false, null: as they are; a number: as it is (NaN and Infinity become null, as in JSON);
+ * - an object with `toJSON` (a Date gives its ISO text, a `Currency` its code): what `toJSON` gives, converted in turn;
+ * - a list: each item converted (an item left undefined is null);
+ * - any other object, of your own class or not: its own enumerable fields, each converted (a field left
+ *   undefined is left out); nothing inherited, no getter of the class, no private field;
+ * - a function, a symbol, a bigint, an object that contains itself: refused, with the place where it sits.
+ *
+ * Always a NEW value: what was given is never changed. `undefined` is given back as it is.
+ *
+ * @internal
+ * @param {unknown} value
+ * @param {string} what the start of the sentence of a refusal: "The content of a tool result"
+ * @param {(sentence: string) => Error} fail builds the error thrown
+ */
+export function plainOf(value, what, fail) {
+  const job = { keys: [], seen: [], refused: null, refuse: (sentence) => (job.refused = fail(`${what} ${sentence}`)) };
+  try {
+    return plain(value, "", job);
+  } catch (error) {
+    if (error === job.refused) throw error;
+    if (error instanceof RangeError) throw fail(`${what} is nested too deep to be written as JSON${whereOf(job.keys.slice(0, 5))}: flatten it.`);
+    throw fail(`${what} could not be read${whereOf(job.keys)}: a toJSON or a getter of the object failed (${error?.message ?? error}).`);
+  }
+}
+
 function textOf(Failure, what, value, most) {
   if (typeof value !== "string") throw new Failure(`${what} is a string, received ${show(value)}.`);
   if (!value.trim()) throw new Failure(`${what} is empty: write what the person will read.`);
@@ -1241,10 +1322,13 @@ export class Reply {
 /**
  * What a tool gives back to the AI when it needs more than plain data: the content the AI reads, and
  * up to 2 links sent to the person as buttons. Returning a string, an object or a list is enough otherwise.
+ * The object may be one of your own classes: `new ToolResult(new OrderState(order))`.
  */
 export class ToolResult {
   /**
-   * @param {string | object | unknown[]} content what the AI reads
+   * @param {string | object | unknown[]} content what the AI reads: a text, a list, an object; an object of your own
+   *   class is written with its fields (a Date as its ISO text). The wire stays JSON: a function, a symbol, a bigint
+   *   or an object that contains itself is refused here, when the result is built
    * @param {{ links?: Link[] }} [options]
    */
   constructor(content, { links = [] } = {}) {
@@ -1255,7 +1339,12 @@ export class ToolResult {
       throw new ToolError("The links of a tool result are Link objects: new Link(\"Suivre\", { button: \"Ouvrir\", url: \"https://...\" }), or .link(...).");
     }
     if (links.length > LIMITS.links) throw new ToolError(`A tool result has ${LIMITS.links} links at most.`);
-    this.content = content;
+    const data = typeof content === "string" ? content : plainOf(content, "The content of a tool result", (sentence) => new ToolError(sentence));
+    if (typeof data !== "string" && (data === null || typeof data !== "object")) {
+      throw new ToolError(`The content of a tool result is a text, an object or a list, received ${show(data)} from the toJSON of the object given.`);
+    }
+    /** The content as plain data: what the AI reads. An object of your own class is here with its fields. */
+    this.content = data;
     this.links = Object.freeze([...links]);
     Object.freeze(this);
   }

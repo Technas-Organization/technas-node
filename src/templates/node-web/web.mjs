@@ -29,6 +29,15 @@ export class Booking {
   };
 }
 
+// What POST /api/rendez-vous answers, as an object of your own class: Json writes its fields, { "number": …, "service": …, "day": … }.
+class Confirmation {
+  constructor(number, booking) {
+    this.number = number;
+    this.service = booking.service;
+    this.day = booking.day;
+  }
+}
+
 // "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
 // `technas invoke` and `technas logs`. Visitors never see it. Changing it then deploying creates
 // ANOTHER app: the old one stays in service, at its own address.
@@ -60,7 +69,7 @@ app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;                             // a Booking
   if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NotFound, "unknown service");
   ctx.log("booking", booking.service, booking.day);         // shown by `technas logs`: never log a phone number
-  return new Json({ number: request.id, service: booking.service, day: booking.day }, { status: Status.Created });
+  return new Json(new Confirmation(request.id, booking), { status: Status.Created });
 });
 
 // The one line Technas looks for. Keep it last.

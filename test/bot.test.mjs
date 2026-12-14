@@ -464,6 +464,53 @@ test("ToolResult: text, object, list, links, and what a handler may return", asy
   await rejected(returns(null), ToolError, "returned null");
 });
 
+test("ToolResult: an object of your own class is written with its fields, and what cannot be written is refused when it is built", async () => {
+  class Line {
+    constructor(name, quantity) {
+      this.name = name;
+      this.quantity = quantity;
+    }
+  }
+  class Order {
+    #key = "k";                                             // a private field is not written
+
+    constructor() {
+      this.numero = "42";
+      this.etat = "expédiée";
+      this.le = new Date("2026-12-14T08:00:00.000Z");
+      this.lignes = [new Line("pagne", 2)];
+      this.note = undefined;
+    }
+
+    get titre() {                                           // a getter of the class is not a field
+      return `Commande ${this.numero}${this.#key}`;
+    }
+  }
+  const plain = { numero: "42", etat: "expédiée", le: "2026-12-14T08:00:00.000Z", lignes: [{ name: "pagne", quantity: 2 }] };
+  const result = new ToolResult(new Order()).link("Suivre", LINK);
+  assert.deepEqual(result.toWire(), { contenu: plain, liens: [{ texte: "Suivre", bouton: "Ouvrir", url: LINK.url }] });
+  assert.deepEqual(result.content, plain);                  // the content is the data the AI reads
+  assert.deepEqual(responseDefects("connector.tool", result.toWire()), []);
+  assert.deepEqual(new ToolResult([new Line("pagne", 2)]).toWire(), { contenu: [{ name: "pagne", quantity: 2 }] });
+  assert.deepEqual(new ToolResult(new Date(0)).toWire(), { contenu: "1970-01-01T00:00:00.000Z" });
+  // A tool that returns the object itself: the same rule.
+  const bot = new Bot("retour").tool("outil", { description: "Rend une commande." }, () => new Order());
+  assert.deepEqual((await bot.testTool("outil")).toWire(), { contenu: plain });
+  assert.deepEqual(await bot.handle({ type: "connector.tool", outil: "outil", arguments: {} }, {}), { contenu: plain });
+
+  const order = new Order();
+  order.lignes[0].remove = () => {};
+  refused(() => new ToolResult(order), ToolError, "The content of a tool result holds a function at `lignes[0].remove`", "Give what it returns, or leave the field out.");
+  refused(() => new ToolResult({ id: Symbol("a") }), ToolError, "The content of a tool result holds a symbol at `id`");
+  refused(() => new ToolResult({ total: 10n }), ToolError, "The content of a tool result holds a bigint at `total`", "Number(value) when it fits, or String(value)");
+  const loop = new Order();
+  loop.lignes[0].order = loop;
+  refused(() => new ToolResult(loop), ToolError, "The content of a tool result holds a loop at `lignes[0].order`", "Give its id");
+  refused(() => new ToolResult({ toJSON: () => 5 }), ToolError, "The content of a tool result is a text, an object or a list, received 5");
+  refused(() => new ToolResult({ get prix() { throw new Error("no"); } }), ToolError, "could not be read at `prix`", "(no)");
+  await rejected(new Bot("retour").tool("outil", { description: "Rend une boucle." }, () => loop).testTool("outil"), ToolError, "holds a loop");
+});
+
 // ---- Le SDK dans le bot ---------------------------------------------------------------------------
 
 test("ctx.technas: off by default, a fake client in a test, and the real SDK with { sdk: true }", async () => {

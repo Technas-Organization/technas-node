@@ -153,12 +153,16 @@ export declare class Request<Body = unknown> {
 export declare class Json {
   /** A `Status` constant. */
   readonly status: StatusCode;
-  /** The value, as plain data: what the visitor receives. */
+  /** The value, as plain data: what the visitor receives. An object of your own class is here with its fields. */
   readonly value: unknown;
   /** True under 400. */
   readonly ok: boolean;
   /**
-   * @param value an object, a list, a text, a number, true, false or null (64 KB at most as JSON)
+   * @param value an object, a list, a text, a number, true, false or null (64 KB at most as JSON). An object of
+   *   your own class is written with its own fields, each converted in turn: a `Date` gives its ISO text, an
+   *   object with `toJSON` what it gives, a `Money` `{ amount, currency }` (the `Plain` type of technas/bot: one
+   *   rule for a Json and for a tool result). The wire stays JSON: a function, a symbol, a bigint or an object
+   *   that contains itself is refused here, with a `WebError` "invalid_json" that names the place
    * @param options status: a `Status` constant (default `Status.Ok`)
    */
   constructor(value: unknown, options?: { status?: StatusCode });
