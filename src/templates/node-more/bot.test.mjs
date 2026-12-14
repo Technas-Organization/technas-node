@@ -69,7 +69,7 @@ test("the Technas SDK inside the bot: a payment link, and an answer of the AI", 
   };
   const paid = await bot.testMessage("payer", { technas, name: "Awa" });
   assert.equal(paid.reply.links[0].url, "https://pay.example.com/p/1");
-  assert.equal(paid.reply.texts[0], "Votre commande : 5 000 FCFA.");   // the sentence and the payment read the same Money
+  assert.equal(paid.reply.texts[0], "Votre commande : 5 000 FCFA.");  // the sentence and the payment read the same Money
   assert.deepEqual([String(asked[0].amount), asked[0].customer.name, asked[0].customer.phone], ["5 000 FCFA", "Awa", "+22890000000"]);
 
   const answered = await bot.testMessage("question Livrez-vous à Kpalimé ?", { technas });
