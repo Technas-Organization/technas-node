@@ -1,4 +1,4 @@
-// `technas/bot`: write the code of your WhatsApp bot with objects. No JSON, no magic string.
+// `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
 //   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 //
@@ -28,10 +28,19 @@
 //   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
 //   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
 //
+// It reads the files people send, and sends files back, answering one message in particular:
+//
+//   bot.onMedia(async (message, ctx) => {
+//     const data = await message.media.download();                  // the bytes of the photo, the voice note, the document
+//     return Reply.text("Bien reçu.").quote(message);               // shown as an answer to that message
+//   });
+//   Reply.image("https://exemple.com/menu.jpg", { caption: "Le menu" }).document("https://exemple.com/facture.pdf", { name: "facture.pdf" });
+//
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
-// function has no SDK installed. It is one file and imports nothing, not even from Node. Keep it so.
-// The one exception is asked for: `new Bot(name, { sdk: true })` loads the whole SDK, which then
-// travels too, and `ctx.technas` is its client (payments, AI, WhatsApp…), already connected.
+// function has no SDK installed. It is one file and imports nothing when it loads. Keep it so.
+// Two things are loaded later, only when asked for: `new Bot(name, { sdk: true })` loads the whole SDK,
+// which then travels too, and `ctx.technas` is its client (payments, AI, WhatsApp…), already connected;
+// and a file of THIS machine (a local try, `Media.fromFile`) is read with the file module of Node.
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const PARAM_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -40,6 +49,9 @@ const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)
 const LANGUAGE_RE = /^[a-z]{2}(-[A-Z]{2})?$/;
 const SDK_SECRET = "TECHNAS_SECRET";
 const MESSAGE = "whatsapp.message";
+// Every channel sends its messages under its own name: "whatsapp.message" today, others tomorrow.
+const MESSAGE_SUFFIX = ".message";
+const isMessageType = (type) => typeof type === "string" && type.length > MESSAGE_SUFFIX.length && type.endsWith(MESSAGE_SUFFIX);
 const TOOL = "connector.tool";
 const CALL_START = "call.start";
 const CALL_SPEECH = "call.speech";
@@ -97,6 +109,22 @@ export const LIMITS = Object.freeze({
   instructionsLength: 2000,
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI. */
   hooksTimeoutMax: 6,
+  /** Files (image, audio, video, document) sent in one reply. Each one counts among the actions. */
+  attachments: 3,
+  /** Characters of the caption under an image, a video or a document. */
+  captionLength: 1000,
+  /** Characters of the https address of a file the bot sends. */
+  mediaUrlLength: 2000,
+  /** Characters of the name of a document the bot sends. */
+  mediaNameLength: 200,
+  /** Characters of the id of the message a reply quotes. */
+  quoteLength: 200,
+  /** Bytes of a file a person sends: a heavier one does not reach the bot (`message.mediaRefused`). */
+  mediaBytes: 16 * 1024 * 1024,
+  /** Seconds the link of a received file lives (`media.expiresAt`). */
+  mediaLinkMinutes: 15,
+  /** Hours a received file is kept by Technas, then erased. */
+  mediaKeptHours: 24,
 });
 
 // ---- Errors: what is wrong, then what to do ------------------------------------------------------
@@ -130,6 +158,15 @@ export class StateError extends BotError {
     super("invalid_state", message);
   }
 }
+
+/**
+ * A file a person sent cannot be read. `code` says why: "media_expired" (the link lived its 15 minutes:
+ * download the file as soon as the message arrives) or "media_unavailable" (the file could not be reached).
+ */
+export class MediaError extends BotError {}
+
+/** The name `media.download()` gives when it reads a file: the host of the files refuses a reader without a name. */
+export const MEDIA_USER_AGENT = "technas-bot";
 
 /** `ctx.secret(name)` found nothing. `secret` is the name asked, `command` what to run to set it. */
 export class MissingSecret extends BotError {
@@ -346,24 +383,208 @@ function languageOf(value) {
     + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write language: ${meant}.` : " Write language: Language.Fr."}`);
 }
 
+// ---- Constants instead of strings: where a message comes from, what kind of file it carries -------
+
+/** Where a message comes from: `message.channel === Channel.WhatsApp`. Other channels will be added here. */
+export const Channel = Object.freeze({ WhatsApp: "whatsapp" });
+
+/**
+ * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
+ * an audio, a video or a document (a sticker is received only).
+ */
+export const MediaKind = Object.freeze({ Image: "image", Audio: "audio", Video: "video", Document: "document", Sticker: "sticker" });
+
+/**
+ * Why a file a person sent did not reach the bot: what `message.mediaRefused` holds. `TooLarge`: more than
+ * 16 MB. `Unavailable`: it could not be read or stored.
+ */
+export const MediaRefused = Object.freeze({ TooLarge: "too_large", Unavailable: "unavailable" });
+
+// What a file is, read from the end of its name: [kind, MIME type]. Used for a file of this machine only.
+const FILE_TYPES = Object.freeze({
+  jpg: [MediaKind.Image, "image/jpeg"], jpeg: [MediaKind.Image, "image/jpeg"], png: [MediaKind.Image, "image/png"], webp: [MediaKind.Image, "image/webp"],
+  gif: [MediaKind.Image, "image/gif"], mp3: [MediaKind.Audio, "audio/mpeg"], ogg: [MediaKind.Audio, "audio/ogg"], opus: [MediaKind.Audio, "audio/ogg"],
+  m4a: [MediaKind.Audio, "audio/mp4"], aac: [MediaKind.Audio, "audio/aac"], amr: [MediaKind.Audio, "audio/amr"], wav: [MediaKind.Audio, "audio/wav"],
+  mp4: [MediaKind.Video, "video/mp4"], "3gp": [MediaKind.Video, "video/3gpp"], mov: [MediaKind.Video, "video/quicktime"],
+  pdf: [MediaKind.Document, "application/pdf"], txt: [MediaKind.Document, "text/plain"], csv: [MediaKind.Document, "text/csv"],
+  doc: [MediaKind.Document, "application/msword"], docx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  xls: [MediaKind.Document, "application/vnd.ms-excel"], xlsx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ppt: [MediaKind.Document, "application/vnd.ms-powerpoint"], pptx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+});
+const UNKNOWN_FILE = Object.freeze([MediaKind.Document, "application/octet-stream"]);
+
+/** [kind, MIME type] of a file, read from the end of its name: "photo.JPG" is an image. Unknown: a document. */
+function fileType(name) {
+  const ending = /\.([A-Za-z0-9]+)$/.exec(String(name ?? ""))?.[1].toLowerCase();
+  return FILE_TYPES[ending] ?? UNKNOWN_FILE;
+}
+
 // ---- What your code receives ---------------------------------------------------------------------
+
+/**
+ * A file a person sent: a photo, a voice note, a video, a document, a sticker. Read only.
+ * `message.media` holds one. Read its bytes with `await media.download()` while its link lives (15
+ * minutes); Technas keeps the file 24 hours, then erases it. Never write `media.url` in the journal.
+ */
+export class Media {
+  /**
+   * @param {{ kind?: string, mime?: string, size?: number, name?: string | null, url?: string, expires?: number | null,
+   *   expiresAt?: Date | null }} [fields] expires: seconds since 1970, as Technas sends it
+   */
+  constructor({ kind = MediaKind.Document, mime = "", size = 0, name = null, url = "", expires = null, expiresAt = null } = {}) {
+    /** What kind of file: a `MediaKind` constant. */
+    this.kind = String(kind ?? MediaKind.Document);
+    /** Its MIME type: "image/jpeg", "audio/ogg", "application/pdf"… */
+    this.mime = String(mime ?? "");
+    /** Its weight, in bytes. */
+    this.size = Number(size) || 0;
+    /** The name the person's phone gave to the file ("facture.pdf"), or null: a photo has none. */
+    this.name = name ?? null;
+    /** Where the file is read: a signed link, for your code only. `download()` reads it for you. */
+    this.url = String(url ?? "");
+    /** When the link stops working (15 minutes after the message), or null when unknown. */
+    this.expiresAt = expiresAt instanceof Date ? expiresAt : typeof expires === "number" ? new Date(expires * 1000) : null;
+    Object.freeze(this);
+  }
+
+  /** True once the link of the file has stopped working: `download()` would then throw MediaError ("media_expired"). */
+  get expired() {
+    return this.expiresAt !== null && this.expiresAt.getTime() <= Date.now();
+  }
+
+  /**
+   * The bytes of the file. Call it while the link lives: past `expiresAt`, it throws MediaError
+   * ("media_expired"). On this machine (`technas run --media`, `bot.testMedia`) it reads the file itself.
+   *
+   * @returns {Promise<Uint8Array>}
+   */
+  async download() {
+    const expired = () => new MediaError("media_expired", `The link of this file has expired: it lives ${LIMITS.mediaLinkMinutes} minutes after the message. `
+      + "Call `await message.media.download()` as soon as the message arrives, in bot.onMedia, and keep what you need.");
+    if (this.expired) throw expired();
+    if (this.url.startsWith("file://")) {
+      try {
+        const { readFile } = await import("node:fs/promises");
+        return new Uint8Array(await readFile(new URL(this.url)));
+      } catch {
+        throw new MediaError("media_unavailable", "This file of your machine can no longer be read: was it moved or deleted since the message was played?");
+      }
+    }
+    // The address itself is never written in an error: it is signed, and an error ends up in the journal.
+    if (!this.url.startsWith("https://")) throw new MediaError("media_unavailable", "This file has no address to read it from.");
+    let response;
+    try {
+      response = await fetch(this.url, { headers: { "User-Agent": MEDIA_USER_AGENT } });
+    } catch {
+      throw new MediaError("media_unavailable", "The file could not be reached. Try once more; if it lasts, tell the person to send it again.");
+    }
+    if ([401, 403, 404, 410].includes(response.status)) throw expired();
+    if (!response.ok) throw new MediaError("media_unavailable", `The file could not be read (HTTP ${response.status}). Try once more; if it lasts, tell the person to send it again.`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /**
+   * A file of THIS machine as a Media, to try a bot: its kind and its type are read from the end of its
+   * name ("photo.jpg" is an image), its link is the file itself. `bot.testMedia(path)` calls it for you.
+   *
+   * @param {string} path e.g. "./photo.jpg"
+   * @param {{ kind?: string, mime?: string, name?: string }} [options] to say it yourself: { kind: MediaKind.Sticker }
+   * @returns {Promise<Media>}
+   */
+  static async fromFile(path, options = {}) {
+    if (typeof path !== "string" || !path) throw new BotError("invalid_event", `Media.fromFile takes the path of a file, e.g. Media.fromFile("./photo.jpg"), received ${show(path)}.`);
+    if (!isObject(options)) throw new BotError("invalid_event", `The options of Media.fromFile are an object, e.g. { kind: MediaKind.Sticker }, received ${show(options)}.`);
+    if (options.kind !== undefined && !Object.values(MediaKind).includes(options.kind)) {
+      throw new BotError("invalid_event", `\`kind\` is a MediaKind constant (${Object.keys(MediaKind).map((key) => `MediaKind.${key}`).join(", ")}), received ${show(options.kind)}.`);
+    }
+    const { stat } = await import("node:fs/promises");
+    const { basename, resolve } = await import("node:path");
+    const { pathToFileURL } = await import("node:url");
+    const found = await stat(path).catch(() => null);
+    if (!found?.isFile()) throw new BotError("invalid_event", `There is no file at ${path}: give the path of a photo, a voice note, a video or a document of this machine.`);
+    const name = options.name ?? basename(path);
+    const [kind, mime] = fileType(name);
+    return new Media({ kind: options.kind ?? kind, mime: options.mime ?? mime, size: found.size, name, url: pathToFileURL(resolve(path)).href,
+      expires: Math.floor(Date.now() / 1000) + LIMITS.mediaLinkMinutes * 60 });
+  }
+
+  /**
+   * What the end of a file name tells: `Media.typeOf("photo.JPG")` is `{ kind: MediaKind.Image, mime: "image/jpeg" }`.
+   * An ending it does not know is a document.
+   *
+   * @param {string | null} name
+   * @returns {{ kind: string, mime: string }}
+   */
+  static typeOf(name) {
+    const [kind, mime] = fileType(name);
+    return { kind, mime };
+  }
+
+  /** The file as Technas sends it. You never need to call it. */
+  toWire() {
+    return { kind: this.kind, mime: this.mime, size: this.size, name: this.name, url: this.url,
+      expires: this.expiresAt ? Math.floor(this.expiresAt.getTime() / 1000) : null };
+  }
+}
+
+/** A place a person shared. Read only. `message.location` holds one. */
+export class Location {
+  /** @param {{ latitude?: number, longitude?: number }} [fields] */
+  constructor({ latitude = 0, longitude = 0 } = {}) {
+    /** Degrees north of the equator (south: negative). */
+    this.latitude = Number(latitude) || 0;
+    /** Degrees east of Greenwich (west: negative). */
+    this.longitude = Number(longitude) || 0;
+    Object.freeze(this);
+  }
+}
+
+/** The message a person answers, when they answer one in particular. Read only. `message.replyTo` holds one. */
+export class Quoted {
+  /** @param {string} id */
+  constructor(id) {
+    /** The id of the message the person answers: the `id` of an earlier message. */
+    this.id = String(id ?? "");
+    Object.freeze(this);
+  }
+}
 
 /** What a person wrote to the bot. Read only. */
 export class Message {
   /**
    * @param {{ text?: string, sender?: string, name?: string, id?: string | null, choice?: string | null,
-   *   country?: string | null, language?: string | null, reason?: string | null }} [fields]
+   *   country?: string | null, language?: string | null, reason?: string | null, channel?: string, media?: Media | object | null,
+   *   mediaRefused?: string | null, replyTo?: Quoted | { id: string } | string | null,
+   *   location?: Location | { latitude: number, longitude: number } | null }} [fields]
    */
-  constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null } = {}) {
-    /** The id WhatsApp gave to this message, or null. */
+  constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
+    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null } = {}) {
+    /** The id the channel gave to this message, or null. Give the message to `.quote(...)` to answer it in particular. */
     this.id = id ?? null;
-    /** What the person wrote. With a choice: the title of the button. */
+    /** Where the message comes from: a `Channel` constant. */
+    this.channel = String(channel ?? Channel.WhatsApp);
+    /** What the person wrote. With a choice: the title of the button. With a file: its caption, or "". */
     this.text = String(text ?? "");
+    /**
+     * The file the person sent (a `Media`), or null. Files reach a bot that has `bot.onMedia(...)`, or
+     * that is built with `{ media: true }`; no other bot receives them.
+     */
+    this.media = media instanceof Media ? media : isObject(media) ? new Media(media) : null;
+    /**
+     * Why the file the person sent is not in `media`: a `MediaRefused` constant (more than 16 MB, or it
+     * could not be read). Null when there was no file, or when it is in `media`.
+     */
+    this.mediaRefused = mediaRefused ?? null;
+    /** The message the person answers (`.id`), when they answer one in particular. Null otherwise. */
+    this.replyTo = replyTo instanceof Quoted ? replyTo : typeof replyTo === "string" && replyTo ? new Quoted(replyTo)
+      : isObject(replyTo) && typeof replyTo.id === "string" && replyTo.id ? new Quoted(replyTo.id) : null;
+    /** The place the person shared (`.latitude`, `.longitude`), or null. */
+    this.location = location instanceof Location ? location : isObject(location) ? new Location(location) : null;
     /** The id of the choice the person picked (see `Reply.choices`), or null. */
     this.choice = choice ?? null;
     /** The person's number, digits only: "22890000000". */
     this.sender = String(sender ?? "");
-    /** The person's first name on WhatsApp, or "". */
+    /** The person's first name on the channel, or "". */
     this.name = String(name ?? "");
     /** The country of the number, two letters ("TG"), or null when unknown. */
     this.country = country ?? null;
@@ -688,17 +909,88 @@ export class Choice {
 
 const BUILD = Symbol("build");
 
+// The kinds of file a bot sends, with what each one takes besides its address.
+const SENT = Object.freeze({
+  [MediaKind.Image]: { options: ["caption"], example: '.image("https://exemple.com/menu.jpg", { caption: "Le menu" })' },
+  [MediaKind.Document]: { options: ["name", "caption"], example: '.document("https://exemple.com/facture.pdf", { name: "facture.pdf" })' },
+  [MediaKind.Audio]: { options: [], example: '.audio("https://exemple.com/note.mp3")' },
+  [MediaKind.Video]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
+});
+const isSent = (action) => action.kind in SENT;
+const article = (kind) => (/^[aeiou]/.test(kind) ? "an" : "a");
+
+// One file to send, checked: its https address, its caption, its name. Returns the action kept by a Reply or a Say.
+function sentFile(kind, url, options) {
+  const { options: allowed, example } = SENT[kind];
+  if (typeof url !== "string" || /\s/.test(url) || !url.startsWith("https://") || !URL.canParse(url)) {
+    throw new ReplyError(`The address of ${article(kind)} ${kind} starts with https://, e.g. ${example}, received ${show(url)}. `
+      + "Technas sends the file the address gives: put it online first (a file of your machine cannot be sent).");
+  }
+  if (url.length > LIMITS.mediaUrlLength) {
+    throw new ReplyError(`The address of the ${kind} has ${url.length} characters, ${LIMITS.mediaUrlLength} at most: give a shorter address.`);
+  }
+  if (!isObject(options)) {
+    throw new ReplyError(allowed.length
+      ? `.${kind} takes the address, then { ${allowed.join(", ")} }, e.g. ${example}, received ${show(options)}.`
+      : `.${kind} takes the address only, e.g. ${example}, received ${show(options)} after it. An audio has no caption: send the sentence with .text("...").`);
+  }
+  const unknown = Object.keys(options).find((key) => !allowed.includes(key));
+  if (unknown === "caption") throw new ReplyError(`An audio has no caption: send the sentence as a message, with .text("...") before ${example}.`);
+  if (unknown === "name") throw new ReplyError(`Only a document has a name: write ${SENT[MediaKind.Document].example}, and say the rest in a caption.`);
+  if (unknown) throw new ReplyError(`Unknown option \`${unknown}\` for .${kind}: ${allowed.length ? `it takes ${allowed.join(" and ")}` : "it takes the address only"}, e.g. ${example}.`);
+  const { caption, name } = options;
+  if (caption !== undefined) textOf(ReplyError, `The caption of the ${kind}`, caption, LIMITS.captionLength);
+  if (name !== undefined) {
+    textOf(ReplyError, "The name of the document", name, LIMITS.mediaNameLength);
+    if (/[\\/]/.test(name)) throw new ReplyError(`The name of the document is a file name, e.g. "facture.pdf", not a path, received ${show(name)}.`);
+  }
+  return { kind, url, caption: caption ?? null, name: name ?? null };
+}
+
+function fileWire(action) {
+  return { type: "media", genre: action.kind, url: action.url, ...(action.caption === null ? {} : { legende: action.caption }),
+    ...(action.name === null ? {} : { nom: action.name }) };
+}
+
+// The id of the message to quote: a Message (its id; null when it has none), what `message.replyTo` holds, or the id itself.
+function quotedOf(value) {
+  if (value instanceof Message || value instanceof Quoted) return value.id || null;
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ReplyError(`.quote takes the message to answer, or its id, e.g. Reply.text("Bien reçu.").quote(message), received ${show(value)}.`);
+  }
+  if (value.length > LIMITS.quoteLength) {
+    throw new ReplyError(`The id given to .quote has ${value.length} characters, ${LIMITS.quoteLength} at most: give message.id, or the message itself.`);
+  }
+  return value;
+}
+
+/** One file a reply sends: its kind (a `MediaKind` constant), its https address, its caption and its name (or null). */
+export class Attachment {
+  /** @internal */
+  constructor(token, { kind, url, caption, name }) {
+    if (token !== BUILD) throw new ReplyError("A file is sent with Reply.image(...), Reply.document(...), Reply.audio(...) or Reply.video(...).");
+    this.kind = kind;
+    this.url = url;
+    this.caption = caption;
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
 /**
- * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.handoff(...)` or
- * `Reply.choices(...)`, then chain. Each call returns a NEW reply and checks the limits at once.
+ * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.image(...)`, `Reply.handoff(...)`
+ * or `Reply.choices(...)`, then chain. Each call returns a NEW reply and checks the limits at once.
  */
 export class Reply {
   #actions;
+  #quoted;
 
-  /** @internal Use Reply.text(...), Reply.handoff(...) or Reply.choices(...). */
-  constructor(token, actions) {
-    if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
+  /** @internal Use Reply.text(...), Reply.image(...), Reply.handoff(...) or Reply.choices(...). */
+  constructor(token, actions, quoted = undefined) {
+    if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.image(\"https://...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
     this.#actions = Object.freeze(actions);
+    // undefined: .quote was not called. null: it was, with a message that has no id (nothing is quoted).
+    this.#quoted = quoted;
     Object.freeze(this);
   }
 
@@ -722,6 +1014,31 @@ export class Reply {
     return new Reply(BUILD, []).link(text, options);
   }
 
+  /** An image. See the instance method. */
+  static image(url, options) {
+    return new Reply(BUILD, []).image(url, options);
+  }
+
+  /** A document. See the instance method. */
+  static document(url, options) {
+    return new Reply(BUILD, []).document(url, options);
+  }
+
+  /** A sound. See the instance method. */
+  static audio(url, ...rest) {
+    return new Reply(BUILD, []).audio(url, ...rest);
+  }
+
+  /** A video. See the instance method. */
+  static video(url, options) {
+    return new Reply(BUILD, []).video(url, options);
+  }
+
+  /** A reply shown as the answer to one message in particular. Then chain: `Reply.quote(message).text("...")`. See the instance method. */
+  static quote(messageOrId) {
+    return new Reply(BUILD, []).quote(messageOrId);
+  }
+
   /**
    * What a handler may return, as a Reply: a Reply, or a string (the same as `Reply.text(string)`).
    *
@@ -742,7 +1059,66 @@ export class Reply {
     if (this.#actions.length >= LIMITS.actions) {
       throw new ReplyError(`A reply has ${LIMITS.actions} actions at most: join two texts in one message.`);
     }
-    return new Reply(BUILD, [...this.#actions, Object.freeze(action)]);
+    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted);
+  }
+
+  #file(kind, url, options = {}) {
+    const action = sentFile(kind, url, options);
+    if (this.#actions.filter(isSent).length >= LIMITS.attachments) {
+      throw new ReplyError(`A reply sends ${LIMITS.attachments} files at most (images, documents, sounds and videos together): send the others in the next reply, or give their address in a text.`);
+    }
+    return this.#add(action);
+  }
+
+  /**
+   * Adds an image, sent as a photo. 3 files at most per reply.
+   *
+   * @param {string} url the https address of the image
+   * @param {{ caption?: string }} [options] caption: the text under the image, 1,000 characters at most
+   */
+  image(url, options) {
+    return this.#file(MediaKind.Image, url, options);
+  }
+
+  /**
+   * Adds a document: a PDF, a spreadsheet, any file the person opens. 3 files at most per reply.
+   *
+   * @param {string} url the https address of the file
+   * @param {{ name?: string, caption?: string }} [options] name: the file name the person sees ("facture.pdf")
+   */
+  document(url, options) {
+    return this.#file(MediaKind.Document, url, options);
+  }
+
+  /**
+   * Adds a sound, played in the conversation. It has no caption. 3 files at most per reply.
+   *
+   * @param {string} url the https address of the sound
+   */
+  audio(url, ...rest) {
+    return this.#file(MediaKind.Audio, url, rest.length ? rest[0] ?? null : {});
+  }
+
+  /**
+   * Adds a video. 3 files at most per reply.
+   *
+   * @param {string} url the https address of the video
+   * @param {{ caption?: string }} [options] caption: the text under the video, 1,000 characters at most
+   */
+  video(url, options) {
+    return this.#file(MediaKind.Video, url, options);
+  }
+
+  /**
+   * Shows the reply as the answer to one message in particular: its FIRST message quotes that one.
+   * Give the message itself (`.quote(message)`), or an id (`message.id`, `message.replyTo.id`). Once per
+   * reply. A message without an id (some tests) is not quoted, and nothing fails.
+   *
+   * @param {Message | Quoted | string} messageOrId
+   */
+  quote(messageOrId) {
+    if (this.#quoted !== undefined) throw new ReplyError("A reply quotes one message: .quote(...) is already set. Keep one of the two.");
+    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId));
   }
 
   /** Adds a message. @param {string} text 3,500 characters at most */
@@ -792,19 +1168,29 @@ export class Reply {
     return this.#add({ kind: "choices", text, choices: Object.freeze(list) });
   }
 
-  /** The actions, in order. Each has a `kind`: "text", "link", "handoff" or "choices". */
+  /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", or a `MediaKind` for a file. */
   get actions() {
     return this.#actions;
   }
 
-  /** The texts the person reads, in order (messages, link texts, the handoff sentence, the question). */
+  /** The texts the person reads, in order (messages, link texts, captions, the handoff sentence, the question). */
   get texts() {
-    return this.#actions.map((action) => action.text);
+    return this.#actions.flatMap((action) => (!isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
   }
 
   /** The links of the reply. */
   get links() {
     return this.#actions.filter((action) => action.kind === "link").map(({ text, button, url }) => new Link(text, { button, url }));
+  }
+
+  /** The files the reply sends, in order: `Attachment` objects (`.kind`, `.url`, `.caption`, `.name`). */
+  get attachments() {
+    return this.#actions.filter(isSent).map((action) => new Attachment(BUILD, action));
+  }
+
+  /** The id of the message the reply quotes, or null. */
+  get quoted() {
+    return this.#quoted ?? null;
   }
 
   /** The choices offered, or an empty list. */
@@ -820,14 +1206,15 @@ export class Reply {
   /** The reply as Technas receives it: `{ actions: [...] }`. You never need to call it. */
   toWire() {
     if (!this.#actions.some((action) => action.kind !== "link")) {
-      throw new ReplyError("A reply needs at least one text, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
+      throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
     }
     return { actions: this.#actions.map((action) => {
       if (action.kind === "text") return { type: "texte", texte: action.text };
       if (action.kind === "link") return { type: "lien", texte: action.text, bouton: action.button, url: action.url };
       if (action.kind === "handoff") return { type: "humain", texte: action.text };
+      if (isSent(action)) return fileWire(action);
       return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()) };
-    }) };
+    }), ...(this.#quoted ? { citer: this.#quoted } : {}) };
   }
 }
 
@@ -892,8 +1279,8 @@ function spokenOf(what, value, most) {
 
 /**
  * What the voice says in one turn of a call: `new Say("Votre commande part demain.")`, or `Say.text("...")`.
- * Then chain: `.text(...)` and `.link(...)` send WhatsApp messages to the caller during the call (3 at most),
- * `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
+ * Then chain: `.text(...)`, `.link(...)`, `.image(...)`, `.document(...)`, `.audio(...)` and `.video(...)` send
+ * written messages to the caller during the call (3 at most), `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
  * Each call returns a NEW Say and checks the limits at once.
  */
 export class Say {
@@ -933,10 +1320,10 @@ export class Say {
 
   #add(action) {
     if (this.ending) {
-      throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .text(...) and .link(...) before it.`);
+      throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .text(...), .link(...) and the files before it.`);
     }
     if (this.#actions.length >= LIMITS.callActions) {
-      throw new ReplyError(`A call turn sends ${LIMITS.callActions} WhatsApp messages at most: join two texts in one message.`);
+      throw new ReplyError(`A call turn sends ${LIMITS.callActions} written messages at most (texts, links and files together): join two texts in one message.`);
     }
     return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)] });
   }
@@ -946,13 +1333,13 @@ export class Say {
     return new Say(this.sentence, BUILD, { ending, actions: this.#actions });
   }
 
-  /** Sends a WhatsApp message to the caller during the call. @param {string} text 3,500 characters at most */
+  /** Sends a written message to the caller during the call. @param {string} text 3,500 characters at most */
   text(text) {
     return this.#add({ kind: "text", text: textOf(ReplyError, "The text sent during a call", text, LIMITS.textLength) });
   }
 
   /**
-   * Sends a link to the caller on WhatsApp during the call, as a button. 2 links at most.
+   * Sends a link to the caller during the call, as a button. 2 links at most.
    *
    * @param {string} text what the person reads above the button
    * @param {{ button: string, url: string }} options the button (20 characters at most) and an https address
@@ -961,6 +1348,45 @@ export class Say {
     const link = text instanceof Link ? text : new Link(text, options);
     if (this.links.length >= LIMITS.links) throw new ReplyError(`A call turn sends ${LIMITS.links} links at most: put the other address in a text.`);
     return this.#add({ kind: "link", text: link.text, button: link.button, url: link.url });
+  }
+
+  #file(kind, url, options = {}) {
+    return this.#add(sentFile(kind, url, options));
+  }
+
+  /**
+   * Sends an image to the caller during the call.
+   *
+   * @param {string} url the https address of the image
+   * @param {{ caption?: string }} [options]
+   */
+  image(url, options) {
+    return this.#file(MediaKind.Image, url, options);
+  }
+
+  /**
+   * Sends a document to the caller during the call.
+   *
+   * @param {string} url the https address of the file
+   * @param {{ name?: string, caption?: string }} [options]
+   */
+  document(url, options) {
+    return this.#file(MediaKind.Document, url, options);
+  }
+
+  /** Sends a sound to the caller during the call. It has no caption. @param {string} url its https address */
+  audio(url, ...rest) {
+    return this.#file(MediaKind.Audio, url, rest.length ? rest[0] ?? null : {});
+  }
+
+  /**
+   * Sends a video to the caller during the call.
+   *
+   * @param {string} url the https address of the video
+   * @param {{ caption?: string }} [options]
+   */
+  video(url, options) {
+    return this.#file(MediaKind.Video, url, options);
   }
 
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
@@ -981,14 +1407,19 @@ export class Say {
     return this.#end("handoff");
   }
 
-  /** The WhatsApp messages sent during the call, in order. Each has a `kind`: "text" or "link". */
+  /** The written messages sent during the call, in order. Each has a `kind`: "text", "link", or a `MediaKind` for a file. */
   get actions() {
     return this.#actions;
   }
 
-  /** The texts of the WhatsApp messages sent during the call, in order. */
+  /** The texts of the written messages sent during the call, in order (captions included). */
   get texts() {
-    return this.#actions.map((action) => action.text);
+    return this.#actions.flatMap((action) => (!isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
+  }
+
+  /** The files sent during the call, in order: `Attachment` objects (`.kind`, `.url`, `.caption`, `.name`). */
+  get attachments() {
+    return this.#actions.filter(isSent).map((action) => new Attachment(BUILD, action));
   }
 
   /** The links sent during the call. */
@@ -1012,7 +1443,7 @@ export class Say {
       dire: this.sentence,
       ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
-        : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
+        : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
     };
   }
 }
@@ -1326,11 +1757,12 @@ const HOOKS = Object.freeze({
 
 // What a Reply may hold when it is not the answer to a written message.
 function afterCallWire(reply) {
-  const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link");
+  const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link" && !isSent(action));
   if (other) {
-    throw new ReplyError(`After a call the bot sends texts and links only: ${other.kind === "choices" ? "no choices" : "no handoff"}. `
+    throw new ReplyError(`After a call the bot sends texts, links and files only: ${other.kind === "choices" ? "no choices" : "no handoff"}. `
       + (other.kind === "handoff" ? "To hand over, end the call with new Say(\"...\").handoff()." : "Ask the question as a text."));
   }
+  if (reply.quoted !== null) throw new ReplyError("After a call there is no message to quote: remove .quote(...) from the reply of bot.onCallEnd.");
   if (reply.actions.length > LIMITS.callActions) {
     throw new ReplyError(`After a call the bot sends ${LIMITS.callActions} messages at most, this reply has ${reply.actions.length}: join two texts in one message.`);
   }
@@ -1339,7 +1771,7 @@ function afterCallWire(reply) {
 
 function hookWire(reply, method) {
   if (reply.actions.some((action) => action.kind === "choices")) {
-    throw new ReplyError(`The reply of bot.${method} takes texts, links and a handoff, not choices: ask the question as a text.`);
+    throw new ReplyError(`The reply of bot.${method} takes texts, links, files and a handoff, not choices: ask the question as a text.`);
   }
   return reply.toWire();
 }
@@ -1375,11 +1807,12 @@ function stateOf(state) {
 }
 
 /**
- * The code of a WhatsApp bot hosted by Technas. Declare what it does with `onMessage`, `onChoice`
+ * The code of a bot hosted by Technas. Declare what it does with `onMessage`, `onMedia`, `onChoice`
  * and `tool`, then end the file with `export const handle = bot.handle;`.
  */
 export class Bot {
   #onMessage = null;
+  #onMedia = null;
   #onChoice = new Map();
   #tools = new Map();
   #hooks = new Map();
@@ -1390,20 +1823,25 @@ export class Bot {
    *   digits or underscores. It is the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names;
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
-   * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean }} [options]
+   * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
+   *   media?: boolean }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
-   *   timezone: a `Timezone` constant; language: a `Language` constant
+   *   timezone: a `Timezone` constant; language: a `Language` constant;
+   *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway)
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false } = options;
     if (typeof withSdk !== "boolean") throw new BotError("invalid_bot", `\`sdk\` is true or false, received ${show(withSdk)}.`);
+    if (typeof media !== "boolean") {
+      throw new BotError("invalid_bot", `\`media\` is true or false: write media: true to receive the files people send, received ${show(media)}.`);
+    }
     if (fallback !== undefined) {
       try {
         textOf(ReplyError, "The fallback", fallback, LIMITS.fallbackLength);
@@ -1434,6 +1872,8 @@ export class Bot {
     this.network = Object.freeze([...network]);
     /** True when the whole SDK travels with the code and `ctx.technas` is there. */
     this.sdk = withSdk;
+    /** True when the bot was built with `{ media: true }`. See `receivesMedia`. */
+    this.media = media;
     /**
      * The function Technas calls for each event. Already bound: export it as is.
      *
@@ -1456,6 +1896,27 @@ export class Bot {
     if (this.#onMessage) throw new BotError("invalid_bot", "bot.onMessage is already set: a bot has one message handler. Route inside it, or use bot.onChoice.");
     this.#onMessage = handler;
     return this;
+  }
+
+  /**
+   * What the bot does when a person sends a file: a photo, a voice note, a video, a document, a sticker.
+   * One handler per bot. `message.media` is the file (`await message.media.download()` gives its bytes),
+   * `message.text` its caption. A file that could not reach the bot is a message without a file: it arrives
+   * in `onMessage`, with `message.mediaRefused` saying why. Declaring this handler is what makes Technas keep the files
+   * people send to this bot (24 hours) and hand them to it. Return a Reply, or a string.
+   *
+   * @param {(message: Message, ctx: Context) => Reply | string | Promise<Reply | string>} handler
+   */
+  onMedia(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onMedia takes a function (message, ctx) => Reply, received ${show(handler)}.`);
+    if (this.#onMedia) throw new BotError("invalid_bot", "bot.onMedia is already set: a bot has one media handler. Route inside it, on message.media.kind.");
+    this.#onMedia = handler;
+    return this;
+  }
+
+  /** True when the files people send reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
+  get receivesMedia() {
+    return this.media || this.#onMedia !== null;
   }
 
   /**
@@ -1642,10 +2103,14 @@ export class Bot {
    * time zone, language, hosts, fallback. Built from this object: you write none of it by hand.
    */
   manifest() {
-    const hears = this.#onMessage !== null || this.#onChoice.size > 0;
+    const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
     if (!hears && !this.#tools.size && !this.#hooks.size) {
-      throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.tool(...), `
+      throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.onMedia(...), bot.tool(...), `
         + "bot.onCallSpeech(...) or bot.beforeReply(...).");
+    }
+    if (this.media && this.#onMessage === null && this.#onMedia === null) {
+      throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
+        + "or bot.onMessage(...) and read message.media in it.");
     }
     const alone = [CALL_START, CALL_END].find((event) => this.#hooks.has(event));
     if (alone && !this.#hooks.has(CALL_SPEECH)) {
@@ -1662,6 +2127,8 @@ export class Bot {
       reseau: [...this.network],
       ...(this.fallback === undefined ? {} : { repli: this.fallback }),
       ...(this.#instructions === null ? {} : { consignes: this.#instructions }),
+      // Only a bot that reads files asks for them: Technas keeps no file for the others.
+      ...(this.receivesMedia ? { medias: true } : {}),
     };
   }
 
@@ -1671,19 +2138,29 @@ export class Bot {
     return this.sdk ? { connect: await sdk(this.name) } : {};
   }
 
+  // The message an event carries, whatever its channel: "whatsapp.message" comes from WhatsApp.
+  #message(event, language, reason = null) {
+    const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WhatsApp);
+    return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
+      channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location });
+  }
+
   async #answerMessage(event, raw) {
-    const message = new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice,
-      country: event.country, language: event.language ?? this.language });
+    const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
-    const handler = (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
+    // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
+    // come (message.mediaRefused) is a message without a file: it goes to onMessage.
+    const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
     if (!handler) {
       throw new BotError("no_handler", message.choice !== null
         ? `The bot ${this.name} has no handler for the choice "${message.choice}": add bot.onChoice("${message.choice}", ...) or bot.onMessage(...).`
-        : `The bot ${this.name} has no message handler: add bot.onMessage((message, ctx) => Reply.text("...")).`);
+        : message.mediaRefused !== null
+          ? `The bot ${this.name} has no message handler: a file that could not come (message.mediaRefused) arrives in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text("...")).`
+          : `The bot ${this.name} has no message handler: add bot.onMessage((message, ctx) => Reply.text("...")).`);
     }
-    const where = handler === this.#onMessage ? "The onMessage handler" : `The onChoice("${message.choice}") handler`;
+    const where = handler === this.#onMessage ? "The onMessage handler" : handler === this.#onMedia ? "The onMedia handler" : `The onChoice("${message.choice}") handler`;
     const reply = Reply.from(await handler(message, ctx), where);
     return { reply, wire: reply.toWire(), state: stateOf(ctx.state) };
   }
@@ -1762,8 +2239,7 @@ export class Bot {
       return done(decision.toWire(), { decision });
     }
     const received = event.type === AFTER_REPLY ? new AiReply({ text: event.reply, question: event.text, tools: event.tools, sender: event.from })
-      : new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, country: event.country, language,
-        reason: event.type === UNKNOWN ? event.reason ?? "unknown" : null });
+      : this.#message({ ...event, choice: null }, language, event.type === UNKNOWN ? event.reason ?? "unknown" : null);
     const returned = await handler(received, ctx);
     if (returned === undefined || returned === null) return done({ passer: true }, { reply: null });
     const reply = Reply.from(returned, where);
@@ -1773,8 +2249,9 @@ export class Bot {
   async #handle(event, raw) {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
-    if (event.type === MESSAGE || event.type in HOOKS) {
-      const { wire, state } = await (event.type === MESSAGE ? this.#answerMessage(event, raw) : this.#answerHook(event, raw));
+    // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
+    if (isMessageType(event.type) || event.type in HOOKS) {
+      const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       if (Object.keys(state).length) return { ...wire, etat: state };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
@@ -1783,22 +2260,62 @@ export class Bot {
   }
 
   /**
-   * Plays a message on this machine, as WhatsApp would: no network, no key, nothing sent.
+   * Plays a message on this machine, as the channel would: no network, no key, nothing sent.
    * Gives the reply and the memory after it; pass that memory back as `state` to play the next turn.
    * `technas`: what `ctx.technas` is during the test, e.g. a fake client, so that nothing is called.
+   * `replyTo`: the id of the message the person answers. `location`: the place the person shares.
+   * `id`: the id of this message (what `.quote(message)` quotes). For a file, see `testMedia`.
    *
    * @param {string} text what the person writes
    * @param {{ state?: Record<string, unknown>, choice?: string, sender?: string, name?: string, country?: string,
-   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, id?: string | null, replyTo?: string,
+   *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string }} [options]
    * @returns {Promise<MessageResult>}
    */
   async testMessage(text = "", options = {}) {
-    const { state = {}, choice = null, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas } = options;
+    const { state = {}, choice = null, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp } = options;
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
-    const event = { type: MESSAGE, id: null, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state };
+    if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {
+      throw new BotError("invalid_event", `testMessage: \`replyTo\` is the id of the message the person answers, e.g. { replyTo: "wamid.1" }, received ${show(replyTo)}.`);
+    }
+    if (location !== null && !(isObject(location) && [[location.latitude, 90], [location.longitude, 180]].every(([degrees, most]) => typeof degrees === "number" && Math.abs(degrees) <= most))) {
+      throw new BotError("invalid_event", `testMessage: \`location\` is a place, e.g. { location: { latitude: 6.13, longitude: 1.22 } }, received ${show(location)}.`);
+    }
+    if (media !== null && !(media instanceof Media)) {
+      throw new BotError("invalid_event", `testMessage: \`media\` is a Media: play a file of this machine with bot.testMedia("./photo.jpg"), received ${show(media)}.`);
+    }
+    if (mediaRefused !== null && !Object.values(MediaRefused).includes(mediaRefused)) {
+      throw new BotError("invalid_event", `testMessage: \`mediaRefused\` is a MediaRefused constant (MediaRefused.TooLarge, MediaRefused.Unavailable), received ${show(mediaRefused)}.`);
+    }
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, media: media ? media.toWire() : null,
+      media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
+      location: location === null ? null : { latitude: location.latitude, longitude: location.longitude } };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
     return new MessageResult(answer.reply, answer.state);
+  }
+
+  /**
+   * Plays a message that carries a file of this machine: a photo, a voice note, a document… No network,
+   * nothing sent: `message.media.download()` reads the file itself. The kind of the file is read from the
+   * end of its name ("photo.jpg" is an image).
+   *
+   *   const { reply } = await bot.testMedia("./photo.jpg", { caption: "Ma facture" });
+   *
+   * @param {string} path the file, e.g. "./photo.jpg"
+   * @param {{ caption?: string, kind?: string, mime?: string, fileName?: string, state?: Record<string, unknown>, sender?: string,
+   *   name?: string, country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object,
+   *   id?: string | null, replyTo?: string, channel?: string }} [options]
+   *   caption: what the person wrote under the file; kind: a MediaKind, to say it yourself; name: the person's first name
+   * @returns {Promise<MessageResult>}
+   */
+  async testMedia(path, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testMedia: the options are an object, e.g. { caption: "Ma facture" }, received ${show(options)}.`);
+    const { caption = "", kind, mime, fileName, ...rest } = options;
+    if (typeof caption !== "string") throw new BotError("invalid_event", `testMedia: \`caption\` is what the person wrote under the file, received ${show(caption)}.`);
+    const media = await Media.fromFile(path, { ...(kind === undefined ? {} : { kind }), ...(mime === undefined ? {} : { mime }), ...(fileName === undefined ? {} : { name: fileName }) });
+    return this.testMessage(caption, { ...rest, media });
   }
 
   /**

@@ -1,10 +1,12 @@
-// `technas/bot`: write the code of your WhatsApp bot with objects. No JSON, no magic string.
+// `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
 //   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 //   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", timezone: Timezone.AfricaLome, language: Language.Fr });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
 //
+// Files people send: bot.onMedia, with message.media. Files sent: Reply.image, Reply.document, Reply.audio, Reply.video.
+// One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallEnd, with Say.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
@@ -46,7 +48,7 @@ export declare const LIMITS: Readonly<{
   /** Characters of the greeting of a call: 3 to 400. */
   greetingMin: number;
   greetingLength: number;
-  /** WhatsApp messages (texts and links) sent during a call turn, or after the call: 3. */
+  /** Written messages (texts, links and files) sent during a call turn, or after the call: 3. */
   callActions: number;
   /** Characters of the reason given to the AI when a tool call is denied: 300. */
   denyLength: number;
@@ -54,7 +56,54 @@ export declare const LIMITS: Readonly<{
   instructionsLength: number;
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI: 6. */
   hooksTimeoutMax: number;
+  /** Files (image, audio, video, document) sent in one reply: 3. */
+  attachments: number;
+  /** Characters of the caption of an image, a video or a document: 1,000. */
+  captionLength: number;
+  /** Characters of the https address of a file sent: 2,000. */
+  mediaUrlLength: number;
+  /** Characters of the name of a document sent: 200. */
+  mediaNameLength: number;
+  /** Characters of the id given to `.quote`: 200. */
+  quoteLength: number;
+  /** Bytes of a file a person sends: 16 MB. A heavier one does not reach the bot. */
+  mediaBytes: number;
+  /** Minutes the link of a received file lives: 15. */
+  mediaLinkMinutes: number;
+  /** Hours Technas keeps a received file: 24. */
+  mediaKeptHours: number;
 }>;
+
+/** The name `media.download()` gives when it reads a file: the host of the files refuses a reader without a name. */
+export declare const MEDIA_USER_AGENT: "technas-bot";
+
+/** Where a message comes from. `message.channel === Channel.WhatsApp`. Other channels will be added here. */
+export declare const Channel: {
+  readonly WhatsApp: "whatsapp";
+};
+/** A channel known today, or one added since this version. */
+export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
+
+/** The kinds of file. `media.kind === MediaKind.Image`. A sticker is received, never sent. */
+export declare const MediaKind: {
+  readonly Image: "image";
+  readonly Audio: "audio";
+  readonly Video: "video";
+  readonly Document: "document";
+  readonly Sticker: "sticker";
+};
+export type MediaKindName = (typeof MediaKind)[keyof typeof MediaKind];
+/** The kinds a bot sends: every kind but the sticker. */
+export type AttachmentKind = Exclude<MediaKindName, "sticker">;
+
+/** Why a file a person sent did not reach the bot: what `message.mediaRefused` holds. */
+export declare const MediaRefused: {
+  /** More than 16 MB. */
+  readonly TooLarge: "too_large";
+  /** The file could not be read or stored. */
+  readonly Unavailable: "unavailable";
+};
+export type MediaRefusedReason = (typeof MediaRefused)[keyof typeof MediaRefused];
 
 // ---- Constants instead of strings ----------------------------------------------------------------
 
@@ -597,7 +646,7 @@ export declare const Model: {
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing";
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable";
 
 /** The parent of every error of this module. `code` is stable: test it, not the message. */
 export declare class BotError extends Error {
@@ -623,6 +672,15 @@ export declare class StateError extends BotError {
   constructor(message: string);
 }
 
+/**
+ * A file a person sent cannot be read. "media_expired": its link lived its 15 minutes, download the file as
+ * soon as the message arrives. "media_unavailable": the file could not be reached.
+ */
+export declare class MediaError extends BotError {
+  readonly code: "media_expired" | "media_unavailable";
+  constructor(code: "media_expired" | "media_unavailable", message: string);
+}
+
 /** `ctx.secret(name)` found nothing. */
 export declare class MissingSecret extends BotError {
   readonly code: "missing_secret";
@@ -635,12 +693,74 @@ export declare class MissingSecret extends BotError {
 
 // ---- What your code receives ---------------------------------------------------------------------
 
-/** What a person wrote to the bot. Read only. */
+/**
+ * A file a person sent: a photo, a voice note, a video, a document, a sticker. Read its bytes with
+ * `await media.download()` while its link lives (15 minutes after the message). Technas keeps the file
+ * 24 hours, then erases it. Never write `media.url` in the journal: it is signed.
+ */
+export declare class Media {
+  /** What kind of file: a `MediaKind` constant. */
+  readonly kind: MediaKindName;
+  /** Its MIME type: "image/jpeg", "audio/ogg", "application/pdf"… */
+  readonly mime: string;
+  /** Its weight, in bytes. */
+  readonly size: number;
+  /** The name of the file ("facture.pdf"), or null: a photo has none. */
+  readonly name: string | null;
+  /** Where the file is read: a signed link, for your code only. `download()` reads it for you. */
+  readonly url: string;
+  /** When the link stops working, or null when unknown. */
+  readonly expiresAt: Date | null;
+  /** True once the link has stopped working: `download()` would throw. */
+  readonly expired: boolean;
+  /** @param fields `expires`: seconds since 1970, as Technas sends it */
+  constructor(fields?: { kind?: MediaKindName; mime?: string; size?: number; name?: string | null; url?: string; expires?: number | null; expiresAt?: Date | null });
+  /**
+   * The bytes of the file.
+   *
+   * @throws MediaError "media_expired" past `expiresAt`, "media_unavailable" when the file cannot be reached
+   */
+  download(): Promise<Uint8Array>;
+  /** A file of THIS machine as a Media, to try a bot. `bot.testMedia(path)` calls it for you. */
+  static fromFile(path: string, options?: { kind?: MediaKindName; mime?: string; name?: string }): Promise<Media>;
+  /** What the end of a file name tells: `Media.typeOf("photo.JPG")` is `{ kind: "image", mime: "image/jpeg" }`. */
+  static typeOf(name: string | null): { kind: MediaKindName; mime: string };
+  /** The file as Technas sends it. You never need to call it. */
+  toWire(): { kind: MediaKindName; mime: string; size: number; name: string | null; url: string; expires: number | null };
+}
+
+/** A place a person shared. */
+export declare class Location {
+  /** Degrees north of the equator (south: negative). */
+  readonly latitude: number;
+  /** Degrees east of Greenwich (west: negative). */
+  readonly longitude: number;
+  constructor(fields?: { latitude?: number; longitude?: number });
+}
+
+/** The message a person answers, when they answer one in particular. */
+export declare class Quoted {
+  /** The id of the message answered: the `id` of an earlier message. */
+  readonly id: string;
+  constructor(id: string);
+}
+
+/** What a person sent to the bot. Read only. */
 export declare class Message {
-  /** The id WhatsApp gave to this message, or null. */
+  /** The id of this message, or null. Give the message to `.quote(…)` to answer it in particular. */
   readonly id: string | null;
-  /** What the person wrote. With a choice: the title of the button. */
+  /** What the person wrote. With a choice: the title of the button. With a file: its caption, or "". */
   readonly text: string;
+  /** Where the message comes from: a `Channel` constant. */
+  readonly channel: ChannelName;
+  /** The file the person sent, or null. Only for a bot with `onMedia`, or built with `{ media: true }`. */
+  readonly media: Media | null;
+  /** Why the file is not in `media`: a `MediaRefused` constant. Null when there was no file, or when it came. */
+  readonly mediaRefused: MediaRefusedReason | null;
+  /** The message the person answers, when they answer one in particular. Null otherwise. */
+  readonly replyTo: Quoted | null;
+  /** The place the person shared, or null. */
+  readonly location: Location | null;
   /** The id of the choice the person picked (see `Reply.choices`), or null. */
   readonly choice: string | null;
   /** The person's number, digits only: "22890000000". */
@@ -657,7 +777,8 @@ export declare class Message {
    */
   readonly reason: UnknownReason | null;
   constructor(fields?: { text?: string; sender?: string; name?: string; id?: string | null; choice?: string | null;
-    country?: string | null; language?: string | null; reason?: UnknownReason | null });
+    country?: string | null; language?: string | null; reason?: UnknownReason | null; channel?: ChannelName; media?: Media | null;
+    mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null });
 }
 
 /** Why the Technas AI did not answer (`message.reason` in `bot.onUnknown`). */
@@ -823,15 +944,39 @@ export declare class Choice {
   toWire(): { id: string; titre: string };
 }
 
+/** What a file sent may carry. `caption`: the text under it, 1,000 characters at most. */
+export interface CaptionOptions {
+  caption?: string;
+}
+/** `name`: the file name the person sees ("facture.pdf"), 200 characters at most. */
+export interface DocumentOptions extends CaptionOptions {
+  name?: string;
+}
+
+/** One file a reply sends: what `reply.attachments` lists. */
+export declare class Attachment {
+  private constructor();
+  readonly kind: AttachmentKind;
+  readonly url: string;
+  readonly caption: string | null;
+  readonly name: string | null;
+}
+
+export type MediaAction = { readonly kind: AttachmentKind; readonly url: string; readonly caption: string | null; readonly name: string | null };
+/** A file as Technas receives it. `legende`: not for an audio. `nom`: for a document. */
+export type WireMedia = { type: "media"; genre: AttachmentKind; url: string; legende?: string; nom?: string };
+
 export type ReplyAction =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string }
+  | MediaAction
   | { readonly kind: "handoff"; readonly text: string }
   | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[] };
 
 export type WireAction =
   | { type: "texte"; texte: string }
   | { type: "lien"; texte: string; bouton: string; url: string }
+  | WireMedia
   | { type: "humain"; texte: string }
   | { type: "choix"; texte: string; options: Array<{ id: string; titre: string }> };
 
@@ -839,7 +984,7 @@ export type WireAction =
 export type Choices = Choice | Readonly<Record<string, string>>;
 
 /**
- * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.handoff(...)` or
+ * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.image(...)`, `Reply.handoff(...)` or
  * `Reply.choices(...)`, then chain. Each call returns a NEW reply and checks the limits at once
  * (throws `ReplyError`).
  */
@@ -854,6 +999,19 @@ export declare class Reply {
   static handoff(text: string): Reply;
   /** A question (1,000 characters at most) and 1 to 3 buttons. Ends the reply. */
   static choices(text: string, ...choices: Choices[]): Reply;
+  /** An image, by its https address. `caption`: the text under it. 3 files at most per reply. */
+  static image(url: string, options?: CaptionOptions): Reply;
+  /** A document (a PDF, any file), by its https address. `name`: the file name the person sees. */
+  static document(url: string, options?: DocumentOptions): Reply;
+  /** A sound, by its https address. It has no caption. */
+  static audio(url: string): Reply;
+  /** A video, by its https address. */
+  static video(url: string, options?: CaptionOptions): Reply;
+  /**
+   * A reply shown as the answer to one message in particular: its first message quotes that one.
+   * Give the message itself, or an id (`message.id`, `message.replyTo.id`). Then chain: `Reply.quote(message).text("Reçu.")`.
+   */
+  static quote(message: Message | Quoted | string): Reply;
   /** What a handler may return, as a Reply: a Reply, or a string. */
   static from(value: unknown, where?: string): Reply;
 
@@ -862,6 +1020,16 @@ export declare class Reply {
   /** Adds a link, sent as a button. 2 links at most per reply. */
   link(text: string, options: LinkOptions): Reply;
   link(link: Link): Reply;
+  /** Adds an image, by its https address. 3 files at most per reply, each one a separate message. */
+  image(url: string, options?: CaptionOptions): Reply;
+  /** Adds a document, by its https address. */
+  document(url: string, options?: DocumentOptions): Reply;
+  /** Adds a sound, by its https address. It has no caption. */
+  audio(url: string): Reply;
+  /** Adds a video, by its https address. */
+  video(url: string, options?: CaptionOptions): Reply;
+  /** The first message of the reply quotes this message. Once per reply. A message without an id quotes nothing. */
+  quote(message: Message | Quoted | string): Reply;
   /** Hands the conversation to a person of your team. Ends the reply: nothing can follow. */
   handoff(text: string): Reply;
   /**
@@ -872,34 +1040,39 @@ export declare class Reply {
 
   /** The actions, in order. */
   readonly actions: readonly ReplyAction[];
-  /** The texts the person reads, in order. */
+  /** The texts the person reads, in order (captions included). */
   readonly texts: string[];
   /** The links of the reply. */
   readonly links: Link[];
+  /** The files the reply sends, in order. */
+  readonly attachments: Attachment[];
+  /** The id of the message the reply quotes, or null. */
+  readonly quoted: string | null;
   /** The choices offered, or an empty list. */
   readonly options: readonly Choice[];
   /** True when the reply hands the conversation to a person. */
   readonly handsOff: boolean;
   /** The reply as Technas receives it. You never need to call it. */
-  toWire(): { actions: WireAction[] };
+  toWire(): { actions: WireAction[]; citer?: string };
 }
 
 // ---- Voice calls ---------------------------------------------------------------------------------
 
 export type SayAction =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string };
+  | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string }
+  | MediaAction;
 
 /** A call turn as Technas receives it. */
 export interface SayWire {
   dire: string;
   fin?: "raccrocher" | "humain";
-  actions?: Array<Extract<WireAction, { type: "texte" | "lien" }>>;
+  actions?: Array<Extract<WireAction, { type: "texte" | "lien" | "media" }>>;
 }
 
 /**
  * What the voice says in one turn of a call: `new Say("Votre commande part demain.")` or `Say.text("...")`.
- * Chain `.text(...)` and `.link(...)` to send WhatsApp messages to the caller during the call (3 at most,
+ * Chain `.text(...)`, `.link(...)` and `.image(...)` to send written messages to the caller during the call (3 at most,
  * 2 links at most), `.hangup()` or `.handoff()` to end it. Each call returns a NEW Say and checks the
  * limits at once (throws `ReplyError`). The voice is a model that says what you return: it may rephrase a word.
  */
@@ -915,22 +1088,32 @@ export declare class Say {
   readonly sentence: string;
   /** How the turn ends: "hangup", "handoff", or null when the call goes on. */
   readonly ending: "hangup" | "handoff" | null;
-  /** The WhatsApp messages sent during the call, in order. */
+  /** The written messages sent during the call, in order. */
   readonly actions: readonly SayAction[];
-  /** The texts of the WhatsApp messages sent during the call, in order. */
+  /** The texts of the written messages sent during the call, in order. */
   readonly texts: string[];
   /** The links sent during the call. */
   readonly links: Link[];
+  /** The files sent during the call, in order. */
+  readonly attachments: Attachment[];
   /** True when the voice hangs up after the sentence. */
   readonly hangsUp: boolean;
   /** True when the call ends and your team is told. */
   readonly handsOff: boolean;
 
-  /** Sends a WhatsApp message to the caller during the call, 3,500 characters at most. */
+  /** Sends a written message to the caller during the call, 3,500 characters at most. */
   text(text: string): Say;
-  /** Sends a link to the caller on WhatsApp during the call, as a button. 2 links at most. */
+  /** Sends a link to the caller during the call, as a button. 2 links at most. */
   link(text: string, options: LinkOptions): Say;
   link(link: Link): Say;
+  /** Sends an image to the caller during the call. Each file counts among the 3 messages of the turn. */
+  image(url: string, options?: CaptionOptions): Say;
+  /** Sends a document to the caller during the call. */
+  document(url: string, options?: DocumentOptions): Say;
+  /** Sends a sound to the caller during the call. */
+  audio(url: string): Say;
+  /** Sends a video to the caller during the call. */
+  video(url: string, options?: CaptionOptions): Say;
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
   hangup(): Say;
   /**
@@ -1073,6 +1256,11 @@ export interface BotOptions {
    * Default false: only this light module travels.
    */
   sdk?: boolean;
+  /**
+   * `true`: the files people send reach `onMessage`, in `message.media`. Not needed with `bot.onMedia`,
+   * which asks for them by itself. Default false: no file reaches the bot, and Technas keeps none for it.
+   */
+  media?: boolean;
 }
 
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
@@ -1083,16 +1271,16 @@ type MaybePromise<T> = T | Promise<T>;
 /** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */
 export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string>;
 export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string>;
-/** Returns up to 3 texts and links sent on WhatsApp after the call, or nothing. */
+/** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
-/** Returns the reply of the bot (texts, links, handoff; no choices), or nothing to let Technas go on. */
+/** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
 export type BeforeReplyHandler = (message: Message, ctx: Context) => MaybePromise<Reply | string | void | null>;
 export type AfterReplyHandler = (reply: AiReply, ctx: Context) => MaybePromise<Reply | string | void | null>;
 export type UnknownHandler = (message: Message & { readonly reason: UnknownReason }, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns `call.allow()`, `call.deny("...")` or `call.replace({ ... })`. Nothing: the tool is called as asked. */
 export type ToolCallHandler = (call: ToolCall, ctx: Context) => MaybePromise<Decision | void | null>;
 
-/** An event Technas sends to a bot. `manifest().evenements` lists the ones this bot declared. */
+/** An event Technas sends to a bot. `manifest().evenements` lists the ones this bot declared. Any other type that ends with ".message" is handled as a message. */
 export type BotEvent = "whatsapp.message" | "connector.tool" | "call.start" | "call.speech" | "call.end"
   | "ai.before_reply" | "ai.tool_call" | "ai.after_reply" | "ai.unknown";
 
@@ -1115,6 +1303,8 @@ export interface BotManifest {
   repli?: string;
   /** What `bot.instructions(...)` set: added after the rules of the Technas AI. */
   consignes?: string;
+  /** True when the bot reads the files people send (`bot.onMedia`, or `{ media: true }`). Absent otherwise. */
+  medias?: true;
 }
 
 /** What `bot.testMessage` gives back. */
@@ -1145,6 +1335,30 @@ export interface TestMessageOptions {
   log?: (...values: unknown[]) => void;
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
+  /** The id of this message: what `.quote(message)` quotes. Default null. */
+  id?: string | null;
+  /** The id of the message the person answers: read in `message.replyTo.id`. */
+  replyTo?: string;
+  /** The place the person shares: read in `message.location`. */
+  location?: { latitude: number; longitude: number };
+  /** A file that could not come: `message.media` is null and `message.mediaRefused` holds this. */
+  mediaRefused?: MediaRefusedReason;
+  /** The file the person sends, as a Media. For a file of this machine, `bot.testMedia(path)` is shorter. */
+  media?: Media;
+  /** Where the message comes from. Default `Channel.WhatsApp`. */
+  channel?: ChannelName;
+}
+
+/** What `bot.testMedia` accepts: the options of `testMessage` (but `media`), and what to say about the file. */
+export interface TestMediaOptions extends Omit<TestMessageOptions, "media" | "mediaRefused" | "choice"> {
+  /** What the person wrote under the file: read in `message.text`. Default "". */
+  caption?: string;
+  /** The kind of the file, to say it yourself: `MediaKind.Sticker`. Default: read from the end of its name. */
+  kind?: MediaKindName;
+  /** Its MIME type, to say it yourself. */
+  mime?: string;
+  /** The name the bot reads in `media.name`. Default: the name of the file. */
+  fileName?: string;
 }
 
 /** What `bot.testCallStart` and `bot.testCallSpeech` give back. */
@@ -1264,7 +1478,7 @@ export interface Handle {
 }
 
 /**
- * The code of a WhatsApp bot hosted by Technas. Declare what it does with `onMessage`, `onChoice` and
+ * The code of a bot hosted by Technas. Declare what it does with `onMessage`, `onMedia`, `onChoice` and
  * `tool`, voice calls with `onCallStart`, `onCallSpeech` and `onCallEnd`, the steps around the Technas AI
  * with `beforeReply`, `onToolCall`, `afterReply`, `onUnknown` and `instructions`, then end the file with
  * `export const handle = bot.handle;`.
@@ -1281,6 +1495,10 @@ export declare class Bot {
   readonly sdk: boolean;
   /** The function Technas calls for each event. Already bound: `export const handle = bot.handle;`. */
   readonly handle: Handle;
+  /** True when the bot was built with `{ media: true }`. */
+  readonly media: boolean;
+  /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
+  readonly receivesMedia: boolean;
   /** The names of the tools declared, in order. */
   readonly tools: string[];
   /** True when `bot.instructions(...)` was called. */
@@ -1297,6 +1515,13 @@ export declare class Bot {
 
   /** What the bot does when a person writes. One handler per bot. */
   onMessage(handler: MessageHandler): this;
+  /**
+   * What the bot does when a person sends a file: a photo, a voice note, a video, a document, a sticker.
+   * `message.media` is the file, `message.text` its caption. A file that could not come arrives in
+   * `onMessage`: `message.media` is null and `message.mediaRefused` says why. Without it, a file reaches `onMessage`
+   * only when the bot is built with `{ media: true }`.
+   */
+  onMedia(handler: MessageHandler): this;
   /** What the bot does when the person picks this choice. A choice without a handler reaches `onMessage`. */
   onChoice(id: string, handler: MessageHandler): this;
   /**
@@ -1358,8 +1583,13 @@ export declare class Bot {
    * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart` or `onCallEnd` without `onCallSpeech`
    */
   manifest(): BotManifest;
-  /** Plays a message on this machine, as WhatsApp would: no network, no key, nothing sent. */
+  /** Plays a message on this machine, as the channel would: no network, no key, nothing sent. */
   testMessage(text?: string, options?: TestMessageOptions): Promise<MessageResult>;
+  /**
+   * Plays a message that carries a file of this machine: `await bot.testMedia("./photo.jpg", { caption: "Ma facture" })`.
+   * Nothing is downloaded: `message.media.download()` reads the file itself.
+   */
+  testMedia(path: string, options?: TestMediaOptions): Promise<MessageResult>;
   /** Calls a tool on this machine, as the AI would. Wrong arguments throw `ToolError`. */
   testTool(name: string, args?: Record<string, unknown>, options?: TestToolOptions): Promise<ToolResult>;
   /** Plays the start of a call on this machine: no network, no key, no call. `.say` is the greeting. */

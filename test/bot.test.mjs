@@ -43,8 +43,8 @@ function orderBot() {
 test("the module is one file that imports nothing: it is copied as is into the archive", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.ok(!/^\s*import\s/m.test(source) && !/\brequire\(/.test(source));
-  // Une seule porte, demandée : { sdk: true } charge le SDK posé à côté.
-  assert.deepEqual(source.match(/\bimport\([^)]*\)/g), ['import("./index.js")']);
+  // Deux portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, et { sdk: true } qui charge le SDK posé à côté.
+  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("./index.js")']);
   assert.ok(!/\bprocess\.|\bBuffer\b/.test(source), "nothing of Node either");
 });
 
@@ -249,7 +249,7 @@ test("handle is bound: exported as is, it still knows its bot", async () => {
 
 test("handle: an unknown event, an unknown tool and a wrong return are said clearly", async () => {
   const bot = orderBot();
-  await rejected(bot.handle({ type: "sms.message" }, {}), BotError, "Unknown event type", "whatsapp.message");
+  await rejected(bot.handle({ type: "sms.received" }, {}), BotError, "Unknown event type", "whatsapp.message");
   await rejected(bot.handle(null, {}), BotError, "event object");
   await rejected(bot.handle({ type: "connector.tool", outil: "inconnu", arguments: {} }, {}), ToolError, "no tool \"inconnu\"", "etat_commande");
   await rejected(new Bot("outils").tool("ping", { description: "Dit si ça répond." }, () => "pong").handle({ type: "whatsapp.message", text: "a" }, {}),
@@ -277,9 +277,11 @@ test("Message: every field of the event, read only", async () => {
   await bot.handle({ type: "whatsapp.message", id: "wamid.1", text: "Oui", choice: "oui", from: "22890000000", name: "Awa", country: "TG",
     language: "fr-FR", timezone: "Africa/Lome", now: 1797000000, state: {} }, {});
   assert.ok(seen instanceof Message && Object.isFrozen(seen));
-  assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR", reason: null });
+  assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR", reason: null,
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
   await bot.handle({ type: "whatsapp.message", text: "a", from: "228" }, {});
-  assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR", reason: null });
+  assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR", reason: null,
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
 });
 
 test("Context.secret: the value, or MissingSecret with the command to run", async () => {
@@ -516,7 +518,8 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, hosts: 20, stateBytes: 4096,
-    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6 });
+    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6,
+    attachments: 3, captionLength: 1000, mediaUrlLength: 2000, mediaNameLength: 200, quoteLength: 200, mediaBytes: 16 * 1024 * 1024, mediaLinkMinutes: 15, mediaKeptHours: 24 });
 });
 
 // ---- 0.7.0 : les appels vocaux --------------------------------------------------------------------
@@ -572,8 +575,8 @@ test("Say: every limit is checked where it is built, and the message says what t
   refused(() => Say.text("x".repeat(LIMITS.sayLength + 1)), ReplyError, "601 characters", "600 at most", ".text(");
   assert.equal(new Say("x".repeat(600)).sentence.length, 600);
   const three = new Say("a").text("1").text("2").text("3");
-  refused(() => three.text("4"), ReplyError, "3 WhatsApp messages at most");
-  refused(() => three.link("4", LINK), ReplyError, "3 WhatsApp messages at most");
+  refused(() => three.text("4"), ReplyError, "3 written messages at most");
+  refused(() => three.link("4", LINK), ReplyError, "3 written messages at most");
   refused(() => new Say("a").link("1", LINK).link("2", LINK).link("3", LINK), ReplyError, "2 links at most");
   refused(() => new Say("a").link("1", { button: "Ouvrir", url: "http://exemple.com" }), ReplyError, "https://");
   refused(() => new Say("a").text(""), ReplyError, "empty");
@@ -657,7 +660,7 @@ test("handle call.end: messages after the call, or an empty object; no choices, 
   assert.deepEqual(await after(Reply.text("1").text("2").link("3", LINK)), { actions: [{ type: "texte", texte: "1" }, { type: "texte", texte: "2" },
     { type: "lien", texte: "3", bouton: "Ouvrir", url: "https://exemple.com/c/42" }] });
   await rejected(after(Reply.text("1").text("2").text("3").text("4")), ReplyError, "3 messages at most", "has 4");
-  await rejected(after(Reply.choices("On vous rappelle ?", { oui: "Oui" })), ReplyError, "texts and links only", "no choices");
+  await rejected(after(Reply.choices("On vous rappelle ?", { oui: "Oui" })), ReplyError, "texts, links and files only", "no choices");
   await rejected(after(Reply.handoff("Un conseiller.")), ReplyError, "no handoff", ".handoff()");
   await rejected(after(new Say("Merci.")), ReplyError, "The onCallEnd handler returned", "Reply");
 });
@@ -688,7 +691,8 @@ test("handle ai.before_reply: the bot answers, or lets the AI answer", async () 
   const reader = new Bot("lecture").beforeReply((message, ctx) => { seen = message; ctx.state.asked = true; return null; });
   assert.deepEqual(await reader.handle({ type: "ai.before_reply", text: "Bonjour", name: "Awa", ...PERSON, state: {} }, {}), { passer: true, etat: { asked: true } });
   assert.ok(seen instanceof Message);
-  assert.deepEqual({ ...seen }, { id: null, text: "Bonjour", choice: null, sender: "22890000000", name: "Awa", country: "TG", language: "fr", reason: null });
+  assert.deepEqual({ ...seen }, { id: null, text: "Bonjour", choice: null, sender: "22890000000", name: "Awa", country: "TG", language: "fr", reason: null,
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
 
   const answers = (returned) => new Bot("avant").beforeReply(() => returned).handle({ type: "ai.before_reply", text: "a" }, {});
   assert.deepEqual(await answers("Bonjour !"), { actions: [{ type: "texte", texte: "Bonjour !" }] }, "a string is Reply.text");
@@ -872,7 +876,7 @@ test("the local tries: what was decided (.say, .reply, .decision, .passed) and .
 });
 
 test("an unknown event names the nine a bot receives", async () => {
-  const error = await rejected(shopBot().handle({ type: "sms.message" }, {}), BotError, "Unknown event type");
+  const error = await rejected(shopBot().handle({ type: "sms.received" }, {}), BotError, "Unknown event type");
   for (const type of ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
     assert.ok(error.message.includes(`"${type}"`), type);
   }
@@ -954,7 +958,8 @@ test("the types list the same constants as the code, as literals: a typo does no
 test("technas/bot still travels alone: one file, no import, with its zones written in it", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^\s*import\s[^(]/gm), null, "no static import");
-  assert.deepEqual([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what), ['"./index.js"'], "the SDK, only when asked for");
+  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"./index.js"'],
+    "a file of this machine and the SDK, only when asked for");
   assert.ok(source.includes("Lome") && source.includes("Buenos_Aires") && !source.includes("supportedValuesOf"), "nothing is read when it runs");
 });
 
