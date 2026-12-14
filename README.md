@@ -47,7 +47,7 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.6.0
+npm install github:Technas-Organization/technas-node#v0.7.0
 ```
 
 Node 18.19+. Types included.
@@ -213,7 +213,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 
 | Object | What it gives |
 |---|---|
-| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `fallback`: what the person reads when the code fails. `timeout`: 1 to 30 seconds (3), 6 at most when the bot has tools. `timezone`: IANA name (`"Africa/Lome"`). `language`: `"fr"`. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `fallback`: what the person reads when the code fails. `timeout`: 1 to 30 seconds (3), 6 at most when the bot has tools, answers calls or steps in around the AI. `timezone`: IANA name (`"Africa/Lome"`). `language`: `"fr"`. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
 | `bot.onChoice("oui", (message, ctx) => …)` | Answers the person who picked the choice `oui` |
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
@@ -228,6 +228,8 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | The parameters of a tool; the arguments reach your function checked and typed |
 | `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence |
 | `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
+| `Say`, `bot.onCallStart`, `bot.onCallSpeech`, `bot.onCallEnd` | Voice calls (below) |
+| `bot.instructions`, `bot.beforeReply`, `bot.onToolCall`, `bot.afterReply`, `bot.onUnknown` | Step in around the Technas AI (below) |
 
 A conversation in two turns, with memory and choices:
 
@@ -263,6 +265,138 @@ a fake client: `bot.testMessage("payer", { technas: fake })`. Each call to Techn
 as a call of your account (same quotas, same credits), stops when the run does, and the bot still
 has its `timeout`.
 
+### Voice calls
+
+> Voice calls are opened account by account by Technas. Until yours is open, no call reaches your
+> code. Everything below already runs on your machine (`technas run`) and on the hosted version
+> (`technas invoke`).
+
+The same bot answers when a person CALLS the WhatsApp number. The voice says what your code
+returns, turn by turn. `ctx.state` is the same memory as the written messages of that person.
+
+```js
+import { Bot, Reply, Say } from "technas/bot";
+
+const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Je vous écoute."));
+
+bot.onCallSpeech((turn, ctx) => {
+  const said = turn.text.toLowerCase();
+  if (said.includes("conseiller")) return new Say("Je préviens l'équipe, on vous rappelle.").handoff();
+  if (said.includes("au revoir")) return new Say("Merci, à bientôt.").hangup();
+  return new Say("Votre commande part demain.")
+    .text("Le suivi de votre commande :")                                   // sent on WhatsApp during the call
+    .link("Suivre", { button: "Ouvrir", url: "https://example.com/c/42" });
+});
+
+bot.onCallEnd((call, ctx) => Reply.text(`Merci pour votre appel (${call.duration} s).`));
+
+export const handle = bot.handle;
+```
+
+| Object | What it gives |
+|---|---|
+| `bot.onCallStart((call, ctx) => …)` | The greeting. Return a `Say` or a string: one sentence of 3 to 400 characters, nothing else. Without it, the voice says the greeting of Technas. `call`: `.id`, `.sender`, `.country`, `.language` |
+| `bot.onCallSpeech((turn, ctx) => …)` | One turn. Return a `Say` or a string on every path: a call is never silent. `turn`: `.text` (what the caller said), `.turn`, `.elapsed` (seconds), `.id`, `.sender`, `.country`, `.language` |
+| `bot.onCallEnd((call, ctx) => …)` | The call is over. Return a `Reply` or a string (3 texts and links at most, sent on WhatsApp), or nothing. `call`: `.reason` (`"hangup"`, `"silence"`, `"bot"`, `"handoff"`, `"limit"`, `"error"`), `.duration`, `.turns`, `.transcript` (the last 40 lines: `.who`, `.text`), `.id`, `.sender` |
+| `new Say("…")` or `Say.text("…")` | What the voice says: 1 to 600 characters |
+| `.text("…")`, `.link(text, { button, url })` | A WhatsApp message sent to the caller during the call: 3 at most per turn, 2 links |
+| `.hangup()` | The voice says the sentence, then hangs up. Nothing follows it |
+| `.handoff()` | The voice says the sentence, the call ends, and your team is told as for a written hand-over. Nothing follows it |
+| `await bot.testCallStart()`, `await bot.testCallSpeech("…", { turn, elapsed, state })`, `await bot.testCallEnd({ reason, duration, turns, transcript })` | Play a call in your own tests: `{ say, state }`, then `{ reply, passed, state }` for the end |
+
+```bash
+npx technas run . --call-start
+npx technas run . --call-speech "Où est ma commande ?"
+npx technas run . --call-end --reason silence
+```
+
+To know before you build on it:
+
+- The voice is a model that says what your code returns. It may rephrase a word: do not count on a
+  word-for-word reading.
+- A call is not transferred to a phone. `.handoff()` ends the call and tells your team.
+- Silence is not an event during the call. A long silence ends the call, and `onCallEnd` receives it
+  with the reason `"silence"`.
+- `onCallStart` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller.
+  One bot per account answers the calls. Its `timeout` is 6 seconds at most.
+
+When your code is slow or crashes, Technas decides, and the caller never hears silence:
+
+| What fails | What happens |
+|---|---|
+| `onCallStart` | The voice says the greeting of Technas (« Bonjour, je vous écoute. », or in English by the country of the number) |
+| `onCallSpeech` | The voice says the `fallback` of the bot, and the call goes on |
+| `onCallSpeech`, twice in a row | The voice says the `fallback` and hangs up; `onCallEnd` receives the reason `"error"` |
+| `onCallEnd` | Nothing is sent: the call is already over |
+
+### Step in around the Technas AI
+
+In a step that uses `aiWithFunctions(bot)`, the Technas AI answers. Your bot can step in at four
+moments, and add its instructions. The bot that steps in is the first of the list that declares one
+of these handlers; it needs no tool of its own.
+
+```js
+import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("boutique", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
+
+bot.beforeReply((message, ctx) => {                        // nothing returned: the AI answers
+  if (message.text.trim().toLowerCase() === "horaires") return Reply.text("Ouvert de 8 h à 18 h.");
+});
+
+bot.onToolCall((call, ctx) => {
+  if (call.tool === "rembourser" && call.arguments.montant > 100) {
+    return call.deny("Un remboursement de plus de 100 est fait par une personne.");
+  }
+  return call.allow();                                     // or call.replace({ montant: 50 })
+});
+
+bot.afterReply((reply, ctx) => `${reply.text}\n\nBoutique Awa`);      // nothing returned: unchanged
+
+bot.onUnknown((message, ctx) => Reply.text("Je note votre question.").handoff("Un conseiller vous écrit."));
+
+export const handle = bot.handle;
+```
+
+| Object | What it gives |
+|---|---|
+| `bot.instructions("…")` | Your instructions for the AI, **added** after the rules of Technas, never in their place. Once per bot, 1 to 2,000 characters |
+| `bot.beforeReply((message, ctx) => …)` | Before the AI answers. Return a `Reply` or a string: the bot answers, the AI is not called, no AI credit is spent. Return nothing: the AI answers |
+| `bot.onToolCall((call, ctx) => …)` | The AI is about to call a tool, yours or one of a Technas connector. `call`: `.tool`, `.arguments` (read only), `.text` (the question), `.sender`. Return `call.allow()`, `call.deny("…")` (the AI reads the reason, 300 characters at most) or `call.replace({ … })` (your arguments replace those of the same name). Return nothing: allowed |
+| `bot.afterReply((reply, ctx) => …)` | The AI wrote its answer. `reply`: `.text`, `.question`, `.tools`, `.sender`. Return a `Reply` or a string to send in its place; nothing leaves it as it is |
+| `bot.onUnknown((message, ctx) => …)` | The AI does not answer. `message.reason`: `"unknown"`, `"unavailable"`, `"no_credits"` or `"off"`. Return a `Reply` or a string: the bot takes over. Return nothing: the hand-over of Technas is sent |
+| `await bot.testBeforeReply("…")`, `await bot.testAfterReply("…", { question, tools })`, `await bot.testUnknown("…", { reason })` | Play a step in your own tests: `{ reply, passed, state }`. `passed` is true when the handler returned nothing |
+| `await bot.testToolCall("rembourser", { montant: 150 })` | `{ decision, reason, arguments, passed, state }`, with `decision` among `"allow"`, `"deny"`, `"replace"` |
+
+```bash
+npx technas run . --before-reply "horaires"
+npx technas run . --tool-call rembourser --arg montant=150
+npx technas run . --after-reply "Votre commande part demain." --message "Où est ma commande ?"
+npx technas run . --unknown "Vous livrez sur Mars ?"
+```
+
+To know before you build on it:
+
+- `bot.instructions` adds. The rules of Technas stay first, are not shown and cannot be changed.
+  Your instructions are kept secret like ours: an answer that repeats them is held back.
+- The reply of a step takes texts, links and a hand-over (5 actions at most). No choices in this version.
+- Each step is one run of your bot: it counts in the call limits of the account. No step spends AI
+  credit by itself. The `timeout` of the bot is 6 seconds at most.
+- `ctx.state`, `ctx.secret`, `ctx.now()` and `ctx.technas` work in every one of these handlers.
+
+When your code is slow or crashes:
+
+| What fails | What happens |
+|---|---|
+| `beforeReply` | The AI answers |
+| `afterReply` | The answer of the AI leaves as it is |
+| `onUnknown` | The hand-over of Technas is sent |
+| `onToolCall` | The tool is **not** called, and the AI is told the service does not answer. A guard that falls lets nothing through |
+
 ### Where your code runs, and packages
 
 Node 22 (or Python 3.13), 128 MB, the standard library. Packages named in the `dependencies` of
@@ -282,7 +416,8 @@ packages installed on your machine. `technas/bot` itself travels in the archive:
 
 If the code crashes, takes too long or returns something Technas refuses, the person receives the
 `fallback` of the bot, and the run shows in `logs` with its outcome (`crash`, `timeout`, `memory`,
-`invalid_response`). The bot does not stay mute.
+`invalid_response`). The bot does not stay mute. A voice call and the steps around the AI have their
+own fallbacks: see the two tables above.
 
 ### Limits
 
@@ -291,7 +426,11 @@ If the code crashes, takes too long or returns something Technas refuses, the pe
   `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` and links.
   A `node_modules` folder is **included** when `package.json` names no dependency.
 - 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
-- A run: 30 seconds at most (3 by default), and 6 at most for a bot that has tools; 128 MB, an answer of 64 KB at most.
+- A run: 30 seconds at most (3 by default), and 6 at most for a bot that has tools, answers calls or
+  steps in around the AI; 128 MB, an answer of 64 KB at most.
+- A call: the voice says 1 to 600 characters per turn (3 to 400 for the greeting), with 3 WhatsApp
+  messages at most; one bot per account answers the calls.
+- Around the AI: instructions of 2,000 characters at most, a reason of 300 characters for `call.deny`, no choices in the reply of a step.
 - From code: text, link, choices and hand-over. No media yet: keep those in the flow.
 - Outbound network is open, declare your hosts in `reseau` (the `network` option of the `Bot`).
 
@@ -301,14 +440,16 @@ If the code crashes, takes too long or returns something Technas refuses, the pe
 
 ```js
 import { createTechnas } from "technas";
-import { TechnasError, check, messageEvent, run, toolEvent } from "technas/functions";
+import { TechnasError, callSpeechEvent, check, messageEvent, run, toolCallEvent, toolEvent } from "technas/functions";
 
 const t = createTechnas();
 await check("./suivi_commande");                         // what deploy checks; nothing is sent
 await run("./suivi_commande", messageEvent("42"));       // on this machine: { ok, outcome, ms, response, logs, state }
+await run("./accueil", callSpeechEvent("Où est ma commande ?"));                 // one turn of a voice call
+await run("./accueil", toolCallEvent("rembourser", { montant: 150 }));           // the AI is about to call a tool
 let fn;
 try {
-  fn = await t.functions.deploy("./suivi_commande");     // { name, version, events, tools, versions, secrets, … }
+  fn = await t.functions.deploy("./suivi_commande");     // { name, version, events, tools, instructions, versions, secrets, … }
 } catch (e) {
   if (e instanceof TechnasError) console.error(e.code, e.defects);   // invalid_function: what to fix, one sentence each
   throw e;
@@ -320,11 +461,15 @@ await t.functions.rollback(fn.name);                     // or rollback(fn.name,
 await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
 ```
 
+One builder per event, for `run` and `invoke`: `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`,
+`callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`. A function
+carries `instructions: true` when its bot adds instructions to the AI; the text itself never comes back.
+
 | Command | What it does |
 |---|---|
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
-| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: a complete bot (state, choices, tools, secret, SDK) with its tests. Never replaces a file. `--name` sets the name (default: the folder's) |
-| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. The memory of the conversation is kept in `.technas/state.json` |
+| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: a complete bot (state, choices, tools, secret, SDK, a voice call, the steps around the AI) with its tests. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A voice call: `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. The memory of the conversation is kept in `.technas/state.json` |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
@@ -333,7 +478,7 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
-| `technas invoke <name> --message "42"` | Runs the hosted version once. Also `--choice`, `--tool … --arg …`, or the event as `'<json>'`. Sends nothing to anyone |
+| `technas invoke <name> --message "42"` | Runs the hosted version once. Also `--choice`, `--tool … --arg …`, the same `--call-*` and AI options as `run`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |
 
@@ -362,9 +507,16 @@ a bot (a bare `handle(event, ctx)` with a complete `technas.json`) still deploys
 |---|---|---|
 | `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 to 5], "etat"? }` (`etat`: an object replaces the memory, `null` erases it, absent leaves it) with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
 | `connector.tool` | `{ type, outil, arguments, from }` | `{ "contenu": text, object or list, "liens"?: [2 at most] }` |
+| `call.start` | `{ type, call, from, country, language, timezone, now, state }` | `{ "dire": 3 to 400 characters, "etat"? }` |
+| `call.speech` | the same, with `text`, `turn`, `elapsed` | `{ "dire": 1 to 600 characters, "fin"?: "raccrocher" or "humain", "actions"?: [3 `texte` or `lien` at most], "etat"? }` |
+| `call.end` | the same, with `reason`, `duration`, `turns`, `transcript: [{ who, text }]` | `{ "actions"?: [3 `texte` or `lien` at most], "etat"? }` (an empty object is fine) |
+| `ai.before_reply` | `{ type, text, from, …, state }` | `{ "passer": true, "etat"? }` (the AI answers) or `{ "actions": [1 to 5 `texte`, `lien`, `humain`], "etat"? }` |
+| `ai.tool_call` | the same, with `tool`, `arguments` | `{ "decision": "permettre" }`, `{ "decision": "refuser", "raison": 300 characters at most }` or `{ "decision": "modifier", "arguments": {…} }`, each with `"etat"?` |
+| `ai.after_reply` | the same, with `reply`, `tools` | `{ "passer": true }` (unchanged) or `{ "actions": […] }` (replaces the answer) |
+| `ai.unknown` | the same, with `reason` | `{ "passer": true }` (the hand-over of Technas) or `{ "actions": […] }` (the bot takes over) |
 
 `technas.json` then holds everything: `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,
-`fuseau`, `langue`, `reseau`, `repli`. With a `Bot`, it holds `runtime` and `entree` only: the rest
+`fuseau`, `langue`, `reseau`, `repli`, `consignes`. With a `Bot`, it holds `runtime` and `entree` only: the rest
 is read from the object.
 
 ## AI (`llm`)
