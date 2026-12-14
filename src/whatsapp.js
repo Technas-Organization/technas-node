@@ -118,7 +118,12 @@ export function salonFlow({ salonName, welcome, instruction, handoff, homeWord =
  * event and returns the actions to send. No model is called, no AI credit is spent.
  */
 export function replyWithFunction(name) {
-  return { type: "ia", fonction: name };
+  return { type: "ia", fonction: functionName(name) };
+}
+
+// A name, or a Bot object of `technas/bot` (anything with a `name`).
+function functionName(value) {
+  return value !== null && typeof value === "object" && typeof value.name === "string" ? value.name : value;
 }
 
 /**
@@ -126,7 +131,7 @@ export function replyWithFunction(name) {
  * `{ type: "ia", fonctions: [names] }`. Each tool reaches your code as a `connector.tool` event.
  */
 export function aiWithFunctions(...names) {
-  return { type: "ia", fonctions: names.flat() };
+  return { type: "ia", fonctions: names.flat().map(functionName) };
 }
 
 function stringList(value) {

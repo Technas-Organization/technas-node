@@ -1,96 +1,45 @@
 // The `technas` command: host the code of your WhatsApp bot from a terminal.
 //
-//   technas init my_bot --runtime node       # technas.json and an example bot (never replaces a file)
+//   technas guide                            # everything, offline: steps, classes, commands, limits, errors
+//   technas init my_bot                      # technas.json and a bot written with objects (never replaces a file)
+//   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
+//   technas check my_bot                     # everything deploy checks, nothing sent
 //   technas deploy my_bot                    # a new version in service
 //   technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
-//   technas invoke my_bot --message "42"     # run it once, as WhatsApp would
+//   technas invoke my_bot --message "42"     # run the hosted version once, as WhatsApp would
 //   technas logs my_bot -n 20
 //   technas rollback my_bot
 //
-// The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints what the API returned,
-// for a program. Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your
-// Technas secret nor the value of a function secret is ever printed.
-import { EVENTS, MANIFEST, RUNTIMES, VERSION, TechnasError, createTechnasFunctions, messageEvent } from "./functions.js";
+// The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints data, for a program.
+// Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
+// nor the value of a function secret is ever printed.
+import { MANIFEST, RUNTIMES, VERSION, TechnasError, check, createTechnasFunctions, messageEvent, run, toolEvent } from "./functions.js";
+import { GUIDE, commandHelp, guideText } from "./guide.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
-const FALLBACK = "Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant.";
-const TOOL = {
-  nom: "etat_commande",
-  description: "Donne l'état d'une commande à partir de son numéro.",
-  parametres: { type: "object", properties: { numero: { type: "string", description: "Le numéro de la commande" } },
-    required: ["numero"] },
+const ENTRIES = { node: "bot.mjs", python: "bot.py" };
+// What `init` writes, by runtime and by model: [template, file created].
+const TEMPLATES = {
+  node: [["node/bot.mjs", "bot.mjs"]],
+  python: [["python/bot.py", "bot.py"]],
+  "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
 };
 
-const BOT_NODE = `// The code of your WhatsApp bot, hosted by Technas. Put it in service: technas deploy
-//
-// Technas calls handle(event, ctx) for each event named in technas.json.
-// ctx.secrets: what \`technas secrets set\` stored. ctx.log(...): what \`technas logs\` shows.
-
-export async function handle(event, ctx) {
-  if (event.type === "whatsapp.message") {
-    // A person wrote to the bot: answer with 1 to 5 actions.
-    const text = (event.text ?? "").trim();
-    ctx.log("message", text);
-    if (!/^[0-9]+$/.test(text)) {
-      return { actions: [{ type: "texte", texte: "Bonjour ! Écrivez votre numéro de commande." }] };
-    }
-    return { actions: [{ type: "texte", texte: \`Commande \${text} : \${orderState(text)}.\` }] };
-  }
-
-  if (event.type === "connector.tool" && event.outil === "etat_commande") {
-    // The AI of the flow calls one of the tools declared in technas.json.
-    const number = String(event.arguments?.numero ?? "");
-    return { contenu: { numero: number, etat: orderState(number) } };
-  }
-
-  return { actions: [{ type: "humain", texte: "Je préviens l'équipe." }] };
-}
-
-function orderState(number) {
-  // Replace with your own logic: a call to your API (declare its host in \`reseau\`), a computation…
-  return "en préparation";
-}
-`;
-
-const BOT_PYTHON = `"""The code of your WhatsApp bot, hosted by Technas. Put it in service: technas deploy
-
-Technas calls handle(event, ctx) for each event named in technas.json.
-ctx.secrets: what \`technas secrets set\` stored. ctx.log(...): what \`technas logs\` shows.
-"""
-
-
-def handle(event, ctx):
-    if event["type"] == "whatsapp.message":
-        # A person wrote to the bot: answer with 1 to 5 actions.
-        text = (event.get("text") or "").strip()
-        ctx.log("message", text)
-        if not text.isdigit():
-            return {"actions": [{"type": "texte", "texte": "Bonjour ! Écrivez votre numéro de commande."}]}
-        return {"actions": [{"type": "texte", "texte": f"Commande {text} : {order_state(text)}."}]}
-
-    if event["type"] == "connector.tool" and event["outil"] == "etat_commande":
-        # The AI of the flow calls one of the tools declared in technas.json.
-        number = str(event["arguments"].get("numero", ""))
-        return {"contenu": {"numero": number, "etat": order_state(number)}}
-
-    return {"actions": [{"type": "humain", "texte": "Je préviens l'équipe."}]}
-
-
-def order_state(number):
-    # Replace with your own logic: a call to your API (declare its host in \`reseau\`), a computation…
-    return "en préparation"
-`;
-
-const ENTRIES = { node: ["bot.mjs", BOT_NODE], python: ["bot.py", BOT_PYTHON] };
-
 const HELP = `usage: technas [--json] <command>
+
+New here? Run: technas guide   (everything, offline; \`technas guide --json\` for a program or a coding agent)
 
 Host the code of your WhatsApp bot at Technas. The secret is read from TECHNAS_SECRET.
 Pilot: access opens on request.
 
-commands:
-  init [directory] [--runtime node|python] [--name NAME]
-                                  create technas.json and an example bot (never replaces a file)
+on this machine (no secret, nothing sent):
+  guide                           the whole guide: steps, classes, commands, limits, errors
+  init [directory] [--runtime node|python] [--name NAME] [--more]
+                                  create technas.json and a bot (never replaces a file); --more: every case, commented
+  run [directory] --message "42"  play the bot once here (also --choice ID, --tool NAME --arg KEY=VALUE)
+  check [directory]               everything deploy checks, without sending
+
+at Technas:
   deploy [directory]              put the code of a folder in service, as a new version
   list                            your functions
   versions <name>                 the versions kept for a function
@@ -99,34 +48,37 @@ commands:
   secrets unset <name> <KEY>      remove a secret
   secrets list <name>             the names of the secrets (never their values)
   logs <name> [-n 20]             the last runs of a function
-  invoke <name> '<json>'          run a function once with an event, and print its answer
-  invoke <name> --message "42"    the same, with a whatsapp.message event
+  invoke <name> --message "42"    run the hosted function once (also --choice ID, --tool NAME --arg KEY=VALUE, or '<json>')
   remove <name>                   delete a function, its versions and its secrets
 
 options:
-  --json       print what the API returned, as JSON
+  --json       print data as JSON (errors too)
   --version    print the version
-  -h, --help   print this help
+  -h, --help   print this help; after a command, its options and examples: technas run --help
 `;
 
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { init: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2], logs: [1, 1],
-  invoke: [1, 2], remove: [1, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1] };
-const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n" };
+const ARITY = { guide: [0, 0], init: [0, 1], run: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+  logs: [1, 1], invoke: [1, 2], remove: [1, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1] };
+// Commands that work on this machine, without a secret.
+const LOCAL = new Set(["guide", "init", "run", "check"]);
+const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
+  "--state": "state", "--from": "from" };
+const REPEATED = { "--arg": "args", "--secret": "secrets" };
+const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey" };
 
 function parse(argv) {
-  const flags = {};
+  const flags = { args: [], secrets: [] };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--json") flags.json = true;
-    else if (arg === "--help" || arg === "-h") flags.help = true;
-    else if (arg === "--version") flags.version = true;
-    else if (arg in VALUED) {
+    if (arg in SWITCHES) flags[SWITCHES[arg]] = true;
+    else if (arg in VALUED || arg in REPEATED) {
       if (i + 1 >= argv.length) throw new Usage(`${arg} needs a value`);
-      flags[VALUED[arg]] = argv[++i];
+      if (arg in VALUED) flags[VALUED[arg]] = argv[++i];
+      else flags[REPEATED[arg]].push(argv[++i]);
     } else if (/^--?[a-z]/i.test(arg)) {
       // Not echoed: it may be the value of a secret typed as an argument by mistake.
       throw new Usage("unknown option. Try: technas --help");
@@ -137,6 +89,47 @@ function parse(argv) {
   return { flags, command, args: rest };
 }
 
+// KEY=VALUE pairs, as an object. The value is everything after the first "=".
+function pairs(list, option) {
+  const found = {};
+  for (const item of list) {
+    const at = item.indexOf("=");
+    // Not echoed: with --secret, the item holds a value.
+    if (at < 1) throw new Usage(`${option} takes KEY=VALUE, e.g. ${option} ${option === "--secret" ? "CLE_API=test" : "numero=42"}`);
+    found[item.slice(0, at)] = item.slice(at + 1);
+  }
+  return found;
+}
+
+// The event the options describe: a message, a choice, a tool call, or the raw JSON.
+function eventOf(flags, json, command) {
+  const given = [flags.message !== undefined || flags.choice !== undefined, flags.tool !== undefined, json !== undefined].filter(Boolean).length;
+  if (given !== 1) {
+    throw new Usage(`give one event: --message "text", --choice ID, --tool NAME [--arg KEY=VALUE]${command === "invoke" ? ", or the event as JSON" : ""}. Try: technas ${command} --help`);
+  }
+  if (flags.args.length && flags.tool === undefined) throw new Usage("--arg goes with --tool NAME");
+  let state;
+  if (flags.state !== undefined) {
+    if (flags.tool !== undefined) throw new Usage("--state goes with --message or --choice: a tool has no conversation memory");
+    try {
+      state = JSON.parse(flags.state);
+    } catch { /* said below */ }
+    if (state === null || typeof state !== "object" || Array.isArray(state)) throw new Usage("--state is a JSON object, e.g. --state '{\"step\": \"waiting_number\"}' ('{}' forgets the memory)");
+  }
+  const from = flags.from === undefined ? {} : { from: flags.from };
+  if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--from is a number with its country code, digits only, e.g. 22890000000");
+  if (flags.tool !== undefined) return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
+  if (json === undefined) return messageEvent(flags.message ?? "", { ...from, choice: flags.choice, state });
+  let event;
+  try {
+    event = JSON.parse(json);
+  } catch {
+    throw new Usage("the event is not valid JSON. Simpler: --message \"42\", or --tool NAME --arg KEY=VALUE");
+  }
+  if (event === null || typeof event !== "object" || Array.isArray(event)) throw new Usage("the event is a JSON object");
+  return event;
+}
+
 function output(io, asJson) {
   const hidden = [];
   const clean = (text) => hidden.reduce((t, value) => t.split(value).join("***"), text);
@@ -144,7 +137,8 @@ function output(io, asJson) {
     asJson,
     /** A value given here never leaves, whatever the server answers. */
     hide(value) {
-      if (value) hidden.push(value);
+      // Shorter than 4 characters, it is no secret, and hiding it would eat the output.
+      if (typeof value === "string" && value.length >= 4) hidden.push(value);
       hidden.sort((a, b) => b.length - a.length);
     },
     /** Human lines, or the data as JSON with --json. */
@@ -174,18 +168,24 @@ async function init(flags, [directory = "."], out) {
   const path = await import("node:path");
   const runtime = flags.runtime ?? "node";
   if (!RUNTIMES.includes(runtime)) throw new Usage("--runtime is node or python");
+  if (flags.more && runtime !== "node") {
+    throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.0\", then technas init --more");
+  }
   let name = flags.name ?? path.basename(path.resolve(directory)).toLowerCase().replace(/[^a-z0-9_]/g, "_");
   if (!NAME_RE.test(name)) {
     if (flags.name !== undefined) throw new Usage("--name is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores");
     name = "my_bot";
   }
-  const [entry, code] = ENTRIES[runtime];
-  const manifest = { nom: name, runtime, entree: entry, evenements: [...EVENTS], outils: [TOOL], delai_s: 3, memoire_mo: 128,
-    reseau: [], repli: FALLBACK };
+  const read = (template) => fs.readFileSync(new URL(`./templates/${template}`, import.meta.url), "utf8").replaceAll("__NAME__", name);
+  // The manifest holds only what the code cannot say: everything else is read from the Bot object.
+  const files = [[MANIFEST, `${JSON.stringify({ runtime, entree: ENTRIES[runtime] }, null, 2)}\n`],
+    ...TEMPLATES[flags.more ? `${runtime} more` : runtime].map(([template, file]) => [file, read(template)])];
+  // Where the packages of the bot are listed: deploy installs its `dependencies` in the archive.
+  if (flags.more) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
   fs.mkdirSync(directory, { recursive: true });
   const created = [];
   const kept = [];
-  for (const [file, content] of [[MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`], [entry, code]]) {
+  for (const [file, content] of files) {
     try {
       // "wx": the file is created only if it does not exist. An existing file is never replaced.
       fs.writeFileSync(path.join(directory, file), content, { flag: "wx" });
@@ -197,10 +197,50 @@ async function init(flags, [directory = "."], out) {
   }
   const lines = [...created.map((f) => `created ${path.join(directory, f)}`),
     ...kept.map((f) => `kept ${path.join(directory, f)} (already there)`)];
-  if (created.length) lines.push(`Next: technas deploy ${directory}`);
-  out.say(lines.join("\n"), { directory, name, created, kept });
+  if (created.length) {
+    lines.push(`Try it here: technas run ${directory} --message "42"`, `Put it in service: technas deploy ${directory}`,
+      flags.more ? "Its tests: node --test (in the folder, with technas installed in the project)" : "Every case, commented: technas init <directory> --more. The whole guide: technas guide");
+  }
+  out.say(lines.join("\n"), { directory, name, runtime, created, kept });
   return 0;
 }
+
+function showRun(result, where, out) {
+  const lines = [`${result.outcome ?? (result.ok ? "ok" : "failed")}  ${where}  ${result.ms ?? "-"} ms`, JSON.stringify(result.response, null, 2)];
+  if (result.logs) lines.push("logs:", ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => `  ${line}`));
+  out.say(lines.join("\n"), result);
+  return result.ok ? 0 : 1;
+}
+
+// The commands that need neither a secret nor Technas.
+const LOCAL_COMMANDS = {
+  async guide(flags, args, out) {
+    out.say(guideText(), GUIDE);
+    return 0;
+  },
+  init,
+  async run(flags, [directory = "."], out, io) {
+    const event = eventOf(flags, undefined, "run");
+    const secrets = pairs(flags.secrets, "--secret");
+    for (const value of Object.values(secrets)) out.hide(value);
+    // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
+    return showRun(await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined }), "local", out);
+  },
+  async check(flags, [directory = "."], out) {
+    const found = await check(directory, { cache: !flags.noCache });
+    const { manifest } = found;
+    const tools = (manifest.outils ?? []).map((tool) => tool.nom);
+    out.say([`${manifest.nom} is ready to deploy. Nothing was sent.`,
+      `  runtime: ${manifest.runtime}  entry: ${manifest.entree}  ${found.bot ? "written with a Bot object" : "bare handle(event, ctx)"}${found.sdk ? ", with the SDK (ctx.technas)" : ""}`,
+      `  events: ${(manifest.evenements ?? ["whatsapp.message"]).join(", ")}`,
+      `  tools: ${tools.join(", ") || "none"}`,
+      `  timeout: ${manifest.delai_s ?? 3} s${manifest.fuseau ? `  time zone: ${manifest.fuseau}` : ""}${manifest.langue ? `  language: ${manifest.langue}` : ""}`,
+      `  archive: ${found.files.length} files, ${(found.bytes / 1024).toFixed(1)} KB zipped (10 MB and 5,000 files at most)`,
+      `Next: technas deploy ${directory}`].join("\n"),
+    { ok: true, manifest, bot: found.bot, sdk: found.sdk, files: found.files, bytes: found.bytes, unpackedBytes: found.unpackedBytes });
+    return 0;
+  },
+};
 
 async function readAll(stdin) {
   let text = "";
@@ -244,8 +284,10 @@ function askHidden(prompt, io) {
 
 const COMMANDS = {
   async deploy(functions, flags, [directory = "."], out) {
-    const fn = await functions.deploy(directory);
-    out.say(`Deployed ${summary(fn)}\nTry it: technas invoke ${fn.name} --message "42"`, fn);
+    const fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey });
+    out.say([`Deployed ${summary(fn)}`,
+      ...(fn.keyStored ? ["TECHNAS_SECRET stored as a secret of this bot, so ctx.technas works"] : []),
+      `Try it: technas invoke ${fn.name} --message "42"`].join("\n"), fn);
     return 0;
   },
   async list(functions, flags, args, out) {
@@ -297,22 +339,8 @@ const COMMANDS = {
     return 0;
   },
   async invoke(functions, flags, [name, json], out) {
-    if ((json === undefined) === (flags.message === undefined)) throw new Usage("give the event as JSON, or --message \"text\" (one of the two)");
-    let event;
-    if (flags.message !== undefined) event = messageEvent(flags.message);
-    else {
-      try {
-        event = JSON.parse(json);
-      } catch {
-        throw new Usage("the event is not valid JSON, e.g. '{\"type\": \"whatsapp.message\", \"text\": \"42\"}'");
-      }
-      if (event === null || typeof event !== "object" || Array.isArray(event)) throw new Usage("the event is a JSON object");
-    }
-    const run = await functions.invoke(name, event);
-    const lines = [`${run.outcome ?? (run.ok ? "ok" : "failed")}  v${run.version}  ${run.ms ?? "-"} ms`, JSON.stringify(run.response, null, 2)];
-    if (run.logs) lines.push("logs:", ...run.logs.split(/\r?\n/).filter(Boolean).map((line) => `  ${line}`));
-    out.say(lines.join("\n"), run);
-    return run.ok ? 0 : 1;
+    const result = await functions.invoke(name, eventOf(flags, json, "invoke"));
+    return showRun(result, `v${result.version}`, out);
   },
 };
 
@@ -334,18 +362,22 @@ export async function main(argv, io = {}) {
       return 0;
     }
     if (flags.help) {
-      io.stdout.write(HELP);
+      io.stdout.write(commandHelp(command) ?? HELP);
       return 0;
     }
-    if (command === undefined || command === "secrets") throw new Usage("a command is missing. Try: technas --help");
+    if (command === "mcp") {
+      return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command in 0.6.0: pip install \"technas>=0.6.0\", "
+        + "then `technas mcp`. Here, `technas guide --json` gives an agent the same knowledge as data.");
+    }
+    if (command === undefined || command === "secrets") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
     if (!(command in ARITY)) throw new Usage("unknown command. Try: technas --help");
     const [least, most] = ARITY[command];
-    if (args.length < least) throw new Usage(`\`technas ${command}\` needs ${least === 2 ? "a name and a key" : "a name"}. Try: technas --help`);
+    if (args.length < least) throw new Usage(`\`technas ${command}\` needs ${least === 2 ? "a name and a key" : "a name"}. Try: technas ${command} --help`);
     if (args.length > most) {
       // Not echoed: it may be the value of a secret typed as an argument by mistake.
       throw new Usage("too many arguments (the value of a secret is never an argument: it is read on standard input)");
     }
-    if (command === "init") return await init(flags, args, out);
+    if (LOCAL.has(command)) return await LOCAL_COMMANDS[command](flags, args, out, io);
     const functions = io.functions ?? createTechnasFunctions({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });
     return await COMMANDS[command](functions, flags, args, out, io);
   } catch (error) {

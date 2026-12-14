@@ -11,7 +11,8 @@
 //
 // The FULL package: it depends on the thin ones (@technas/pay, @technas/accounts) and adds only
 // this entry point. Want one product in your bundle? Import "technas/pay", "technas/accounts" or
-// "technas/whatsapp", "technas/functions", "technas/llm" or "technas/speech".
+// "technas/whatsapp", "technas/functions", "technas/llm" or "technas/speech". The code of a hosted bot
+// is written with "technas/bot" (Bot, Reply, t…): one file, which travels with the code you deploy.
 import { createTechnasAccounts } from "@technas/accounts";
 
 import { createPay } from "./pay.js";
@@ -21,7 +22,7 @@ import { createTechnasSpeech } from "./speech.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 export { Model, Voice } from "./names.js";
 
 /**

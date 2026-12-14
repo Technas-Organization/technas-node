@@ -15,9 +15,10 @@ const ENTRIES = Object.keys(pkg.exports).filter((k) => k !== ".").map((k) => k.s
 const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ secret: "tps_test_pk_x.whsec_y" }))).sort();
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
-test("the guard sees the six modules and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "functions", "llm", "pay", "speech", "whatsapp"]);
-  assert.deepEqual(PRODUCTS, ENTRIES);
+test("the guard sees the six modules, the bot entry and the constants", () => {
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "llm", "pay", "speech", "whatsapp"]);
+  // `technas/bot` est une entrée du paquet, pas un produit du client : c'est ce avec quoi on écrit le code hébergé.
+  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot"));
   assert.deepEqual(CONSTANTS, ["Model", "Voice"]);
 });
 

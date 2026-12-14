@@ -103,10 +103,10 @@ export interface AiAction {
   fonctions?: string[];
 }
 
-/** `{ type: "ia", fonction: name }`: your hosted code answers the person's message. No model, no AI credit. */
-export declare function replyWithFunction(name: string): AiAction;
+/** `{ type: "ia", fonction: name }` (a name, or the Bot object of `technas/bot`): your hosted code answers the person's message. No model, no AI credit. */
+export declare function replyWithFunction(name: string | { readonly name: string }): AiAction;
 /** `{ type: "ia", fonctions: [names] }`: the AI answers and may call the tools of these hosted functions. */
-export declare function aiWithFunctions(...names: Array<string | string[]>): AiAction;
+export declare function aiWithFunctions(...names: Array<string | { readonly name: string } | Array<string | { readonly name: string }>>): AiAction;
 
 export type FlowAction = TextAction | ChoiceAction | MediaAction | LinkAction | PaymentAction | HumanAction | AiAction;
 

@@ -9,8 +9,9 @@
 //   await functions.logs(fn.name);                           // the last runs
 //   await functions.rollback(fn.name);                       // back to the previous version
 //
-// A function is a folder: technas.json (the manifest, keys in French like the flows) and your code,
-// which exports handle(event, ctx). The same from a terminal: the `technas` command.
+// A function is a folder: technas.json ({ "runtime": "node", "entree": "bot.mjs" }) and your code, written
+// with the objects of `technas/bot`. Everything else (name, tools, timeout…) is read from the Bot object.
+// The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
 import { resolveSecret } from "./secret.js";
@@ -19,24 +20,49 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
-export const MAX_ARCHIVE_BYTES = 1024 * 1024;
-export const MAX_FILES = 200;
+export const MAX_ARCHIVE_BYTES = 10 * 1024 * 1024;
+export const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
+export const MAX_FILES = 5000;
+/** Loading a bot to read its manifest, or one local run, is cut after this long (milliseconds). */
+export const LOAD_TIMEOUT_MS = 15_000;
+/** Installing the dependencies of package.json is cut after this long (milliseconds). */
+export const INSTALL_TIMEOUT_MS = 180_000;
+/** Where `run` keeps the memory of local conversations, and where installed dependencies are cached. Never in the archive. */
+export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool"];
 /** Putting a version in service can take a while: the deploy call waits this long (milliseconds). */
 export const DEPLOY_TIMEOUT_MS = 60_000;
 
-const MAX_TIMEOUT_S = 6;
+const MIN_TIMEOUT_S = 1;
+const MAX_TIMEOUT_S = 30;
+/** With tools, the AI waits for the answer: 6 seconds at most. */
+const MAX_TOOLS_TIMEOUT_S = 6;
 const MAX_MEMORY_MB = 128;
+const MAX_TOOLS = 8;
+const MAX_FALLBACK = 300;
+const MAX_HOSTS = 20;
+const MAX_ACTIONS = 5;
+const MAX_TEXT = 3500;
+const MAX_LINKS = 2;
+const MAX_BUTTON = 20;
+const MAX_CHOICES = 3;
+const MAX_CHOICES_TEXT = 1000;
+const MAX_STATE_BYTES = 4096;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+const EXTENSIONS = { node: ".mjs", python: ".py" };
+const CHOICE_RE = /^[a-z0-9_]{1,40}$/;
+/** The secret of a bot that `ctx.technas` connects with. */
+const SDK_SECRET = "TECHNAS_SECRET";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 // Never in the archive. node_modules is NOT here: your dependencies leave with your code.
-const EXCLUDED_DIRS = new Set([".git", "__pycache__", ".venv", "venv"]);
-const excludedFile = (name) => name.startsWith(".env") || name.endsWith(".pyc") || name === ".DS_Store";
+const EXCLUDED_DIRS = new Set([".git", "__pycache__", ".venv", "venv", LOCAL_DIRECTORY]);
+const excludedFile = (name) => name.startsWith(".env") || name === ".npmrc" || name.endsWith(".pyc") || name === ".DS_Store";
 const excludedDir = (name) => EXCLUDED_DIRS.has(name) || name.startsWith(".env");
 
 function parseSecret(secret) {
@@ -72,17 +98,20 @@ function hostedFunction(d) {
 // ---- The folder you deploy: its manifest, its archive ---------------------------------------------
 
 function manifestDefects(m) {
-  if (!isObject(m)) return [`${MANIFEST} is a JSON object: { "nom": …, "runtime": …, "entree": … }`];
+  if (!isObject(m)) return [`${MANIFEST} is a JSON object: { "runtime": "node", "entree": "bot.mjs" }`];
   const defects = [];
   const number = (v) => typeof v === "number" && Number.isFinite(v);
   if (typeof m.nom !== "string" || !NAME_RE.test(m.nom)) {
-    defects.push("`nom` is required: a lowercase letter, then 1 to 31 lowercase letters, digits or underscores");
+    defects.push("`nom` is required: a lowercase letter, then 1 to 31 lowercase letters, digits or underscores. "
+      + "With a Bot object it is the name given to `new Bot(name)`: end the entry file with `export const handle = bot.handle;`");
   }
   if (!RUNTIMES.includes(m.runtime)) defects.push("`runtime` is required: \"python\" or \"node\"");
   if (typeof m.entree !== "string" || !m.entree.trim()) {
     defects.push("`entree` is required: the file that exports handle(event, ctx), e.g. \"bot.py\" or \"bot.mjs\"");
-  } else if (/^[\\/]/.test(m.entree) || m.entree.split(/[\\/]/).includes("..")) {
-    defects.push("`entree` is a path inside the folder");
+  } else if (/[\\/]/.test(m.entree) || m.entree.startsWith(".")) {
+    defects.push("`entree` is a file at the root of the folder, e.g. \"bot.mjs\": move the entry file there");
+  } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
+    defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e)))) {
     defects.push("`evenements` is a list among \"whatsapp.message\" and \"connector.tool\"");
@@ -90,29 +119,55 @@ function manifestDefects(m) {
   if ("outils" in m) {
     if (!Array.isArray(m.outils)) defects.push("`outils` is a list of { \"nom\", \"description\", \"parametres\" }");
     else {
+      if (m.outils.length > MAX_TOOLS) defects.push(`\`outils\`: ${m.outils.length} tools, ${MAX_TOOLS} at most`);
       m.outils.forEach((tool, i) => {
         if (!isObject(tool) || typeof tool.nom !== "string" || !NAME_RE.test(tool.nom)) {
           defects.push(`\`outils[${i}].nom\` is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores`);
           return;
         }
-        if (typeof tool.description !== "string" || !tool.description.trim()) {
-          defects.push(`\`outils[${i}].description\` is required: the AI reads it to know when to call the tool`);
+        const length = typeof tool.description === "string" ? tool.description.trim().length : 0;
+        if (length < 10 || length > 600) {
+          defects.push(`\`outils[${i}].description\` is required, 10 to 600 characters: the AI reads it to know when to call the tool`);
         }
-        if ("parametres" in tool && !isObject(tool.parametres)) defects.push(`\`outils[${i}].parametres\` is a JSON Schema object`);
+        if ("parametres" in tool && (!isObject(tool.parametres) || tool.parametres.type !== "object")) {
+          defects.push(`\`outils[${i}].parametres\` is a JSON Schema object: { "type": "object", "properties": { … } }`);
+        }
       });
+      if (m.outils.length && Array.isArray(m.evenements ?? ["whatsapp.message"]) && !(m.evenements ?? ["whatsapp.message"]).includes("connector.tool")) {
+        defects.push("`evenements`: add \"connector.tool\", the event a tool is called with");
+      }
     }
   }
-  if ("delai_s" in m && !(number(m.delai_s) && m.delai_s > 0 && m.delai_s <= MAX_TIMEOUT_S)) {
-    defects.push(`\`delai_s\` is a number of seconds, ${MAX_TIMEOUT_S} at most`);
+  if ("delai_s" in m && !(number(m.delai_s) && m.delai_s >= MIN_TIMEOUT_S && m.delai_s <= MAX_TIMEOUT_S)) {
+    defects.push(`\`delai_s\` is a number of seconds, from ${MIN_TIMEOUT_S} to ${MAX_TIMEOUT_S}`);
+  } else if (m.delai_s > MAX_TOOLS_TIMEOUT_S && Array.isArray(m.outils) && m.outils.length) {
+    defects.push(`\`delai_s\` is ${m.delai_s}: a bot with tools has ${MAX_TOOLS_TIMEOUT_S} seconds at most. Lower it, or put the tools in a second bot`);
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
-    defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most`);
+    defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most (memory is fixed at ${MAX_MEMORY_MB} MB: leave the key out)`);
   }
-  if ("reseau" in m && (!Array.isArray(m.reseau) || m.reseau.some((h) => typeof h !== "string" || !h.trim() || h.includes("/")))) {
-    defects.push("`reseau` is a list of host names, e.g. [\"api.example.com\"]");
+  if ("reseau" in m && (!Array.isArray(m.reseau) || m.reseau.length > MAX_HOSTS || m.reseau.some((h) => typeof h !== "string" || !h.trim() || h.includes("/")))) {
+    defects.push(`\`reseau\` is a list of host names, ${MAX_HOSTS} at most, e.g. ["api.example.com"]`);
   }
-  if ("repli" in m && typeof m.repli !== "string") defects.push("`repli` is a sentence: what the person receives when the code fails");
+  if ("repli" in m && (typeof m.repli !== "string" || !m.repli.trim() || m.repli.length > MAX_FALLBACK)) {
+    defects.push(`\`repli\` is a sentence of ${MAX_FALLBACK} characters at most: what the person receives when the code fails`);
+  }
+  if ("fuseau" in m && m.fuseau != null && !validTimezone(m.fuseau)) {
+    defects.push("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"");
+  }
+  if ("langue" in m && m.langue != null && !(typeof m.langue === "string" && /^[a-z]{2}(-[A-Z]{2})?$/.test(m.langue))) {
+    defects.push("`langue` is two letters (\"fr\", \"en\", \"pt\"), or \"fr-FR\"");
+  }
   return defects;
+}
+
+function validTimezone(name) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+    return typeof name === "string" && (name.includes("/") || name === "UTC");
+  } catch {
+    return false;
+  }
 }
 
 function isExcluded(relative) {
@@ -120,11 +175,176 @@ function isExcluded(relative) {
   return parts.slice(0, -1).some(excludedDir) || excludedFile(parts[parts.length - 1]);
 }
 
-/**
- * Reads and checks technas.json in this folder. No network call. A missing or wrong manifest throws
- * TechnasError `invalid_function` with its `defects`.
- */
-export async function readManifest(directory = ".") {
+// ---- Running the developer's own tools: the runtime of the bot, and npm ---------------------------
+
+const tail = (text, lines = 6) => String(text ?? "").trim().split(/\r?\n/).filter((line) => line.trim()).slice(-lines).join(" | ");
+const megabytes = (n) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+
+async function execute(command, args, { cwd, input = "", timeoutMs }) {
+  const { spawn } = await import("node:child_process");
+  // The code of a bot never needs the secret of the account: it is not handed to it.
+  const { TECHNAS_SECRET, TECHNAS_PAY_SECRET, NODE_TEST_CONTEXT, ...env } = process.env;
+  return new Promise((resolve) => {
+    let output = "";
+    let timedOut = false;
+    const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], shell: process.platform === "win32" && /\.cmd$/i.test(command) });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    const done = (result) => {
+      clearTimeout(timer);
+      resolve({ output, timedOut, ...result });
+    };
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    child.on("error", (error) => done({ missing: error?.code === "ENOENT", code: null }));
+    child.on("close", (code) => done({ missing: false, code }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+// Plays the entry file in the runtime of the bot, in its own folder: reads the manifest of its Bot
+// object, or runs handle(event, ctx) once with a context like the hosted one. The answer comes back
+// in a file, so that what the code prints stays what it is: the journal of the run.
+const NODE_RUNNER = `
+import { readFileSync, writeFileSync } from "node:fs";
+import * as nodeModule from "node:module";
+import { pathToFileURL } from "node:url";
+const input = JSON.parse(readFileSync(0, "utf8"));
+const out = {};
+try {
+  if (typeof nodeModule.register === "function") {
+    nodeModule.register("data:text/javascript," + encodeURIComponent("export async function resolve(s, c, n) { return s === 'technas/bot' ? { url: " + JSON.stringify(input.bot) + ", shortCircuit: true } : n(s, c); }"));
+  }
+  const loaded = await import(pathToFileURL(input.entry).href);
+  const handle = loaded.handle ?? loaded.default;
+  out.handle = typeof handle === "function";
+  const bot = out.handle && handle.bot && typeof handle.bot.manifest === "function" ? handle.bot : null;
+  out.sdk = Boolean(bot?.sdk);
+  if (input.mode === "manifest") out.manifest = bot ? bot.manifest() : null;
+  else {
+    if (!out.handle) throw new Error("the entry file does not export handle(event, ctx)");
+    const ctx = { function: input.function, version: 0, secrets: { ...input.secrets }, deadline: Date.now() + input.timeout * 1000,
+      log: (...parts) => console.log(...parts) };
+    Object.defineProperty(ctx, "secrets", { enumerable: false });
+    const start = performance.now();
+    out.response = (await handle(input.event, ctx)) ?? {};
+    out.ms = Math.round(performance.now() - start);
+  }
+} catch (error) {
+  out.error = { name: String(error?.name ?? "Error"), message: String(error?.message ?? error) };
+  if (input.mode === "run") console.error(error?.stack ?? String(error));
+}
+writeFileSync(input.result, JSON.stringify(out));
+process.exit(0);
+`;
+
+const PYTHON_RUNNER = `
+import importlib.util, inspect, json, os, sys, time, traceback
+payload = json.loads(sys.stdin.read())
+out = {}
+try:
+    sys.path.insert(0, os.path.dirname(payload["entry"]))
+    spec = importlib.util.spec_from_file_location("bot", payload["entry"])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    handle = getattr(module, "handle", None)
+    out["handle"] = callable(handle)
+    bot = getattr(handle, "__self__", None)
+    if not callable(getattr(bot, "manifest", None)):
+        bot = None
+    out["sdk"] = bool(getattr(bot, "sdk", False))
+    if payload["mode"] == "manifest":
+        out["manifest"] = bot.manifest() if bot else None
+    else:
+        if not out["handle"]:
+            raise RuntimeError("the entry file does not define handle(event, ctx)")
+        class Context:
+            function = payload["function"]
+            version = 0
+            secrets = dict(payload["secrets"])
+            deadline = time.time() + float(payload["timeout"])
+            def log(self, *parts):
+                print(*parts, flush=True)
+            def __repr__(self):
+                return "Context(function=%r, version=0, secrets=<hidden>)" % self.function
+        start = time.perf_counter()
+        response = handle(payload["event"], Context())
+        if inspect.isawaitable(response):
+            import asyncio
+            response = asyncio.run(response)
+        out["response"] = response or {}
+        out["ms"] = round((time.perf_counter() - start) * 1000)
+except BaseException as error:
+    out["error"] = {"name": type(error).__name__, "message": str(error)}
+    if payload["mode"] == "run":
+        traceback.print_exc()
+with open(payload["result"], "w", encoding="utf-8") as f:
+    json.dump(out, f)
+`;
+
+const pythonCommand = () => process.env.TECHNAS_PYTHON || "python3";
+const npmCommand = () => process.env.TECHNAS_NPM || (process.platform === "win32" ? "npm.cmd" : "npm");
+
+function missingRuntime(runtime) {
+  return runtime === "python"
+    ? new TechnasError("runtime_missing", "Python 3 was not found on this machine, and this bot runs on python: its code is loaded here to read "
+      + "its Bot object. Install Python 3 (https://www.python.org/downloads/) and `pip install \"technas>=0.6.0\"`, or run this command where python is.")
+    : new TechnasError("runtime_missing", "Node.js was not found on this machine, and this bot runs on node. Install Node.js 18.19 or later (https://nodejs.org).");
+}
+
+function loadHint(runtime, message) {
+  if (runtime === "node" && /Cannot find (package|module)/.test(message)) {
+    return /['"]technas['"/]/.test(message)
+      ? " Node 18.19 or later resolves `technas/bot` by itself: upgrade Node, or install `technas` in the project."
+      : " Run `npm install` in the folder: the bot is loaded here with the packages of this machine.";
+  }
+  if (runtime === "python" && /No module named/.test(message)) {
+    return /technas/.test(message) ? " Run `pip install \"technas>=0.6.0\"`: the bot is loaded here to read its Bot object."
+      : " Install it for the python of this machine: the bot is loaded here with its packages.";
+  }
+  return "";
+}
+
+/** @returns {Promise<{ out: any, output: string, timedOut: boolean }>} */
+async function play(root, manifest, mode, more = {}) {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const box = fs.mkdtempSync(path.join(os.tmpdir(), "technas-run-"));
+  const result = path.join(box, "result.json");
+  try {
+    const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href, ...more });
+    const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
+      : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
+    const run = await execute(command, args, { cwd: path.resolve(root), input,
+      timeoutMs: mode === "run" ? Math.max(LOAD_TIMEOUT_MS, ((more.timeout ?? 3) + 10) * 1000) : LOAD_TIMEOUT_MS });
+    if (run.missing) throw missingRuntime(manifest.runtime);
+    let out = null;
+    try {
+      out = JSON.parse(fs.readFileSync(result, "utf8"));
+    } catch { /* the code stopped the process itself, or was cut: said by the caller */ }
+    return { out, output: run.output, timedOut: run.timedOut };
+  } finally {
+    fs.rmSync(box, { recursive: true, force: true });
+  }
+}
+
+// ---- The folder you deploy: its manifest ---------------------------------------------------------
+
+const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/bot["']/], python: [/\.py$/, /\btechnas\.bot\b|from\s+technas\s+import\s+[^\n]*\bbot\b/] };
+
+/** True when the code at the root of the folder is written with the Bot objects of this runtime; false for a bare handle. */
+function usesBot(fs, path, root, runtime) {
+  if (!(runtime in SOURCES)) return false;
+  const [extension, mark] = SOURCES[runtime];
+  return fs.readdirSync(root, { withFileTypes: true })
+    .some((entry) => entry.isFile() && extension.test(entry.name) && mark.test(fs.readFileSync(path.join(root, entry.name), "utf8")));
+}
+
+async function load(directory) {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const root = String(directory);
@@ -132,20 +352,50 @@ export async function readManifest(directory = ".") {
   if (!(fs.statSync(root, { throwIfNoEntry: false })?.isDirectory())) throw invalid([`${root} is not a folder`]);
   const file = path.join(root, MANIFEST);
   if (!isFile(file)) throw invalid([`${MANIFEST} is missing in ${root}: run \`technas init\` to create it`]);
-  let manifest;
+  let written;
   try {
-    manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    written = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
     throw invalid([`${MANIFEST} is not valid JSON`]);
   }
-  const defects = manifestDefects(manifest);
-  if (!defects.length && !isFile(path.join(root, manifest.entree))) defects.push(`\`entree\`: ${manifest.entree} is not in the folder`);
-  if (!defects.length && isExcluded(manifest.entree.replace(/\\/g, "/"))) {
-    defects.push(`\`entree\`: ${manifest.entree} is in a place the archive leaves out`);
-  }
+  if (!isObject(written)) throw invalid(manifestDefects(written));
+  const uses = usesBot(fs, path, root, written.runtime);
+  // What the file alone gets wrong is said first, all at once: the code cannot be loaded without a runtime and an entry.
+  const defects = manifestDefects(uses && !("nom" in written) ? { nom: "read_from_the_bot", ...written } : written);
+  if (!defects.length && !isFile(path.join(root, written.entree))) defects.push(`\`entree\`: ${written.entree} is not in the folder`);
+  if (!defects.length && isExcluded(written.entree)) defects.push(`\`entree\`: ${written.entree} is in a place the archive leaves out`);
   if (defects.length) throw invalid(defects);
-  return manifest;
+  if (!uses) return { manifest: written, bot: false, sdk: false };
+
+  const { out, output, timedOut } = await play(root, written, "manifest");
+  if (timedOut) {
+    throw invalid([`${written.entree} took more than ${LOAD_TIMEOUT_MS / 1000} s to load: move network calls and long work inside the handlers, not at the top of the file`]);
+  }
+  if (!out) throw invalid([`${written.entree} stopped before its Bot object could be read: ${tail(output) || "no output"}`]);
+  if (out.error) throw invalid([`${written.entree} could not be loaded: ${out.error.name}: ${out.error.message}.${loadHint(written.runtime, out.error.message)}`]);
+  if (!out.manifest) {
+    const line = written.runtime === "python" ? "handle = bot.handle" : "export const handle = bot.handle;";
+    throw invalid([`${written.entree} builds a Bot but does not export its handle: end the file with \`${line}\``]);
+  }
+  const manifest = { ...written, ...out.manifest };
+  const merged = manifestDefects(manifest);
+  if (merged.length) throw invalid(merged);
+  if (out.sdk && written.runtime === "python") {
+    throw invalid(["this python bot is built with sdk=True: the python command packs the python SDK with it. Deploy it with that command: `pip install \"technas>=0.6.0\"`, then `technas deploy`"]);
+  }
+  return { manifest, bot: true, sdk: Boolean(out.sdk) };
 }
+
+/**
+ * The manifest `deploy` sends: technas.json, completed by the Bot object of the entry file (the code
+ * wins). The entry file is loaded in its runtime to read it; a bare handle is not loaded. No network
+ * call. A missing or wrong manifest throws TechnasError `invalid_function` with its `defects`.
+ */
+export async function readManifest(directory = ".") {
+  return (await load(directory)).manifest;
+}
+
+// ---- The folder you deploy: its archive ----------------------------------------------------------
 
 let crcTable;
 function crc32(bytes) {
@@ -208,42 +458,333 @@ function zip(files, deflateRawSync) {
   return Buffer.concat([...local, directory, end]);
 }
 
-/**
- * The zip archive `deploy` sends: the folder without .git, __pycache__, .venv, venv, .env*, *.pyc and
- * .DS_Store. node_modules is kept: dependencies leave with the code. Links are left out. More than
- * 200 files or more than 1 MB throws TechnasError `invalid_function` before any call.
- *
- * @returns {Promise<Buffer>}
- */
-export async function pack(directory = ".") {
+/** The dependencies of package.json, installed for the hosted machine (Linux, x64) outside the folder. Returns their node_modules. */
+async function installDependencies(root, useCache) {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const carried = ["package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"].filter((name) => fs.existsSync(path.join(root, name)));
+  const hash = createHash("sha256").update("linux-x64\0");
+  for (const name of carried) hash.update(name).update("\0").update(fs.readFileSync(path.join(root, name))).update("\0");
+  const home = path.join(root, LOCAL_DIRECTORY, "deps", hash.digest("hex").slice(0, 24));
+  const installed = path.join(home, "node_modules");
+  if (useCache && fs.existsSync(installed)) return installed;
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "technas-deps-"));
+  try {
+    for (const name of carried) fs.copyFileSync(path.join(root, name), path.join(work, name));
+    const run = await execute(npmCommand(), ["install", "--omit=dev", "--ignore-scripts", "--os=linux", "--cpu=x64", "--no-audit", "--no-fund"],
+      { cwd: work, timeoutMs: INSTALL_TIMEOUT_MS });
+    if (run.missing) {
+      throw new TechnasError("runtime_missing", "npm was not found on this machine, and package.json lists dependencies: the deploy installs them "
+        + "in the archive. Install Node.js with npm (https://nodejs.org), or remove the `dependencies` of package.json.");
+    }
+    if (run.timedOut) throw invalid([`npm install took more than ${INSTALL_TIMEOUT_MS / 1000} s for the dependencies of package.json: check the network, then run the command again`]);
+    if (run.code !== 0) throw invalid([`npm install failed for the dependencies of package.json: ${tail(run.output) || `exit code ${run.code}`}. Fix package.json, then run the command again`]);
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.mkdirSync(home, { recursive: true });
+    const ignore = path.join(root, LOCAL_DIRECTORY, ".gitignore");
+    if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
+    if (fs.existsSync(path.join(work, "node_modules"))) fs.cpSync(path.join(work, "node_modules"), installed, { recursive: true, verbatimSymlinks: true });
+    else fs.mkdirSync(installed);
+    return installed;
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+async function pythonBotModule() {
+  const os = await import("node:os");
+  const run = await execute(pythonCommand(), ["-c", "import technas.bot as b; print(b.__file__)"], { cwd: os.tmpdir(), timeoutMs: LOAD_TIMEOUT_MS });
+  if (run.missing) throw missingRuntime("python");
+  const file = run.code === 0 ? run.output.trim().split(/\r?\n/).pop() : "";
+  if (!file) {
+    throw invalid(["this python bot imports `technas.bot`, which is not installed for the python of this machine: run `pip install \"technas>=0.6.0\"`, or deploy with the python command"]);
+  }
+  return file;
+}
+
+// The whole SDK as it sits in node_modules: this package and what it depends on, without docs, types and tests.
+function sdkFiles(fs, path, fileURLToPath) {
+  const found = new Map();
+  const home = fileURLToPath(new URL("../", import.meta.url));
+  const own = JSON.parse(fs.readFileSync(path.join(home, "package.json"), "utf8"));
+  found.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: own.name, version: own.version, license: own.license,
+    type: own.type, main: own.main, exports: own.exports, dependencies: own.dependencies }, null, 2)}\n`));
+  for (const name of fs.readdirSync(path.join(home, "src"))) {
+    if (/\.m?js$/.test(name) && name !== "cli.js" && name !== "guide.js") found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
+  }
+  const skipped = (name) => /\.(md|map)$|\.d\.m?ts$/.test(name) || name === "llms.txt";
+  const add = (name, from) => {
+    if (found.has(`node_modules/${name}/package.json`)) return;
+    let directory = null;
+    for (let at = from; ; at = path.dirname(at)) {
+      const candidate = path.join(at, "node_modules", name);
+      if (fs.existsSync(path.join(candidate, "package.json"))) {
+        directory = candidate;
+        break;
+      }
+      if (path.dirname(at) === at) break;
+    }
+    if (!directory) {
+      throw invalid([`the bot is built with { sdk: true }, but ${name}, a part of the Technas SDK, is not installed next to it on this machine: run \`npm install\` where technas is installed`]);
+    }
+    const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+    const built = typeof pkg.main === "string" && /^(\.\/)?dist\//.test(pkg.main);
+    const walk = (dir, prefix) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          const top = prefix === `node_modules/${name}/`;
+          if (entry.name === "node_modules" || (top && ["contract", "test", "tests"].includes(entry.name)) || (top && built && entry.name === "src")) continue;
+          walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+        } else if (entry.isFile() && !skipped(entry.name)) found.set(prefix + entry.name, path.join(dir, entry.name));
+      }
+    };
+    walk(directory, `node_modules/${name}/`);
+    for (const dependency of Object.keys(pkg.dependencies ?? {})) add(dependency, directory);
+  };
+  for (const dependency of Object.keys(own.dependencies ?? {})) add(dependency, home);
+  return found;
+}
+
+/** The files of the archive, in order: [{ name, data }]. `sdk`: the whole SDK instead of the bot module alone. */
+async function collect(directory, { cache = true, sdk = false } = {}) {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const { deflateRawSync } = await import("node:zlib");
   const root = String(directory);
-  const found = [];
-  const walk = (dir, prefix) => {
+  const files = new Map();
+  const walk = (dir, prefix, skip = () => false) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const relative = prefix + entry.name;
+      if (skip(relative)) continue;
       if (entry.isDirectory()) {
-        if (!excludedDir(entry.name)) walk(path.join(dir, entry.name), `${relative}/`);
+        if (!excludedDir(entry.name)) walk(path.join(dir, entry.name), `${relative}/`, skip);
       } else if (entry.isFile() && !excludedFile(entry.name)) {
-        found.push(relative);
+        files.set(relative, path.join(dir, entry.name));
       }
     }
   };
-  walk(root, "");
-  found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (found.length > MAX_FILES) throw invalid([`the folder has ${found.length} files, ${MAX_FILES} at most (node_modules included)`]);
-  const archive = zip(found.map((name) => ({ name, data: fs.readFileSync(path.join(root, name)) })), deflateRawSync);
-  if (archive.length > MAX_ARCHIVE_BYTES) {
-    throw invalid([`the archive weighs ${archive.length} bytes, ${MAX_ARCHIVE_BYTES} at most (1 MB): remove what the code does not need`]);
+  let pkg = null;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  } catch { /* no package.json, or not ours to judge */ }
+  const dependencies = isObject(pkg?.dependencies) && Object.keys(pkg.dependencies).length > 0;
+  // With dependencies, node_modules is the one installed for the hosted machine, not the one of this machine.
+  walk(root, "", dependencies ? (relative) => relative === "node_modules" : undefined);
+  if (dependencies) walk(await installDependencies(root, cache), "node_modules/");
+
+  let declared = null;
+  try {
+    declared = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), "utf8"))?.runtime ?? null;
+  } catch { /* said by readManifest */ }
+  const uses = (RUNTIMES.includes(declared) ? [declared] : ["node", "python"]).find((runtime) => usesBot(fs, path, root, runtime)) ?? null;
+  if (fs.existsSync(path.join(root, "requirements.txt")) && (declared === "python" || uses === "python")) {
+    throw invalid(["requirements.txt: python packages are installed in the archive by the python command. Deploy this bot with it: `pip install \"technas>=0.6.0\"`, then `technas deploy`"]);
   }
-  return archive;
+  // The bot module is written LAST: the hosted function has no SDK, and a package named technas must not hide it.
+  if (uses === "node") {
+    for (const name of [...files.keys()]) if (name.startsWith("node_modules/technas/")) files.delete(name);
+    if (sdk) {
+      const { fileURLToPath } = await import("node:url");
+      for (const [name, source] of sdkFiles(fs, path, fileURLToPath)) files.set(name, source);
+    } else files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
+      exports: { "./bot": "./bot.mjs" } }, null, 2)}\n`));
+    if (!sdk) files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
+  } else if (uses === "python") {
+    if ([...files.keys()].some((name) => name.startsWith("technas/") || name === "technas.py")) {
+      throw invalid(["the folder has its own `technas` module (technas/ or technas.py): rename it. The archive carries `technas.bot` under that name"]);
+    }
+    files.set("technas/__init__.py", Buffer.alloc(0));
+    files.set("technas/bot.py", fs.readFileSync(await pythonBotModule()));
+  }
+  return [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, source]) => ({ name, data: Buffer.isBuffer(source) ? source : fs.readFileSync(source) }));
+}
+
+// Who weighs what: the five heaviest packages, and the code itself.
+function heaviest(files) {
+  const weights = new Map();
+  for (const { name, data } of files) {
+    const parts = name.split("/");
+    const owner = parts[0] !== "node_modules" ? "your own files" : parts[1]?.startsWith("@") ? `${parts[1]}/${parts[2]}` : parts[1];
+    weights.set(owner, (weights.get(owner) ?? 0) + data.length);
+  }
+  return [...weights].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([owner, weight]) => `${owner} ${megabytes(weight)}`).join(", ");
+}
+
+async function archiveOf(files) {
+  const { deflateRawSync } = await import("node:zlib");
+  const unpacked = files.reduce((sum, file) => sum + file.data.length, 0);
+  const advice = (what) => `${what}. Heaviest: ${heaviest(files)}. Remove what the code does not need`;
+  if (files.length > MAX_FILES) throw invalid([advice(`the archive has ${files.length} files, ${MAX_FILES} at most (node_modules included)`)]);
+  if (unpacked > MAX_UNPACKED_BYTES) throw invalid([advice(`the archive weighs ${megabytes(unpacked)} unpacked, ${megabytes(MAX_UNPACKED_BYTES)} at most`)]);
+  const archive = zip(files, deflateRawSync);
+  if (archive.length > MAX_ARCHIVE_BYTES) throw invalid([advice(`the archive weighs ${megabytes(archive.length)}, ${megabytes(MAX_ARCHIVE_BYTES)} at most`)]);
+  return { archive, unpacked };
+}
+
+/**
+ * The zip archive `deploy` sends: the folder without .git, __pycache__, .venv, venv, .technas, .env*,
+ * .npmrc, *.pyc and .DS_Store; links are left out. When package.json lists `dependencies`, they are
+ * installed for the hosted machine (npm, outside the folder, cached in .technas/deps) and node_modules
+ * is that install; otherwise the node_modules of the folder leaves as it is. A bot written with
+ * `technas/bot` carries that module, or the whole SDK when it is built with `{ sdk: true }` (the
+ * entry file is then loaded to know). More than 5,000 files, 50 MB unpacked or 10 MB zipped throws
+ * TechnasError `invalid_function` before any call.
+ *
+ * @param {string} [directory]
+ * @param {{ cache?: boolean, sdk?: boolean }} [options] cache: false installs the dependencies again
+ * @returns {Promise<Buffer>}
+ */
+export async function pack(directory = ".", options = {}) {
+  const sdk = options.sdk ?? await wantsSdk(directory);
+  return (await archiveOf(await collect(directory, { ...options, sdk }))).archive;
+}
+
+// Only the Bot object knows whether it wants the SDK: a folder written with one is loaded to ask it.
+async function wantsSdk(directory) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const root = String(directory);
+  let runtime = null;
+  try {
+    runtime = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), "utf8"))?.runtime ?? null;
+  } catch { /* no manifest: nothing to load */ }
+  return usesBot(fs, path, root, runtime) ? (await load(root)).sdk : false;
+}
+
+/**
+ * Everything `deploy` does, except sending: reads the manifest (technas.json and the Bot object),
+ * builds the archive, checks every limit. No network call to Technas. Throws TechnasError
+ * `invalid_function` with `defects`.
+ *
+ * @param {string} [directory]
+ * @param {{ cache?: boolean }} [options]
+ */
+export async function check(directory = ".", options = {}) {
+  const { manifest, bot, sdk } = await load(directory);
+  const files = await collect(directory, { ...options, sdk });
+  const { archive, unpacked } = await archiveOf(files);
+  return { manifest, bot, sdk, files: files.map((file) => file.name), bytes: archive.length, unpackedBytes: unpacked, archive };
+}
+
+// ---- A local run: the bot on this machine, no key, nothing sent ----------------------------------
+
+const httpsLink = (l) => isObject(l) && typeof l.texte === "string" && Boolean(l.texte.trim()) && typeof l.bouton === "string"
+  && l.bouton.length > 0 && l.bouton.length <= MAX_BUTTON && typeof l.url === "string" && /^https:\/\/\S+$/.test(l.url);
+
+/** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
+export function responseDefects(eventType, response) {
+  if (!isObject(response)) return ["the answer is an object"];
+  if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
+  if (eventType !== "whatsapp.message") {
+    if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
+      return ["`contenu` is a text, an object or a list: what the AI reads"];
+    }
+    const links = response.liens ?? [];
+    return Array.isArray(links) && links.length <= MAX_LINKS && links.every(httpsLink) ? []
+      : [`\`liens\`: ${MAX_LINKS} at most, each { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`];
+  }
+  const { actions } = response;
+  if (!Array.isArray(actions) || actions.length < 1 || actions.length > MAX_ACTIONS) return [`\`actions\`: 1 to ${MAX_ACTIONS} actions`];
+  if (response.etat != null && (!isObject(response.etat) || Buffer.byteLength(JSON.stringify(response.etat), "utf8") > MAX_STATE_BYTES)) {
+    return [`\`etat\` is an object of ${MAX_STATE_BYTES} bytes at most as JSON (the memory of the conversation)`];
+  }
+  let speaks = false;
+  for (const [i, action] of actions.entries()) {
+    if (!isObject(action) || !["texte", "lien", "humain", "choix"].includes(action.type)) return ["each action has a type among texte, lien, humain, choix"];
+    if (action.type === "choix") {
+      const options = action.options;
+      const fine = i === actions.length - 1 && typeof action.texte === "string" && action.texte.trim() && action.texte.length <= MAX_CHOICES_TEXT
+        && Array.isArray(options) && options.length >= 1 && options.length <= MAX_CHOICES
+        && options.every((o) => isObject(o) && typeof o.id === "string" && CHOICE_RE.test(o.id) && typeof o.titre === "string"
+          && o.titre.trim().length > 0 && o.titre.trim().length <= MAX_BUTTON)
+        && new Set(options.map((o) => o.id)).size === options.length;
+      if (!fine) return [`choix: the LAST action, { texte, options: 1 to ${MAX_CHOICES} of { id in lowercase, titre of ${MAX_BUTTON} characters at most } }`];
+      speaks = true;
+    } else if (action.type === "lien") {
+      if (!httpsLink(action)) return [`lien: { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`];
+    } else if (typeof action.texte !== "string" || !action.texte.trim() || action.texte.length > MAX_TEXT) {
+      return [`${action.type}: a \`texte\` that is not empty, ${MAX_TEXT} characters at most`];
+    } else speaks = true;
+  }
+  if (actions.filter((action) => action.type === "lien").length > MAX_LINKS) return [`${MAX_LINKS} links at most`];
+  return speaks ? [] : ["at least one texte, humain or choix action: the person reads an answer"];
+}
+
+/**
+ * Plays the bot of this folder once ON THIS MACHINE, with this event: no key, no deploy, nothing sent
+ * to anyone. The code runs in its runtime with the packages of this machine. For a message, the
+ * memory of the conversation (`ctx.state`) is kept between two runs in `.technas/state.json`, per
+ * sender, unless the event carries its own `state`. A code that crashes does not throw: read `ok`.
+ *
+ * @param {string} directory
+ * @param {Record<string, unknown>} event see `messageEvent` and `toolEvent`
+ * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string }} [options] key: the Technas secret
+ *   `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice)
+ */
+export async function run(directory, event, { secrets = {}, remember = true, key } = {}) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  if (!isObject(event) || typeof event.type !== "string") {
+    throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\") or toolEvent(\"etat_commande\", { numero: \"42\" })");
+  }
+  const { manifest, sdk } = await load(directory);
+  if (sdk && key && !("TECHNAS_SECRET" in secrets)) secrets = { ...secrets, TECHNAS_SECRET: key };
+  const isMessage = event.type === "whatsapp.message";
+  const memory = path.join(String(directory), LOCAL_DIRECTORY, "state.json");
+  let kept = {};
+  try {
+    kept = JSON.parse(fs.readFileSync(memory, "utf8"));
+  } catch { /* no memory yet */ }
+  if (!isObject(kept)) kept = {};
+  const sender = String(event.from ?? "22890000000");
+  // As the hosted bot receives it. The country is read from the number by Technas only: null here.
+  const played = !isMessage ? event : { type: event.type, id: event.id ?? null, text: String(event.text ?? ""), choice: event.choice ?? null,
+    from: sender, name: event.name ?? "Test", country: event.country ?? null, language: manifest.langue ?? null,
+    timezone: manifest.fuseau ?? "UTC", now: Math.floor(Date.now() / 1000),
+    state: isObject(event.state) ? event.state : remember && isObject(kept[sender]) ? kept[sender] : {} };
+  const timeout = manifest.delai_s ?? 3;
+  const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
+  const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
+  let logs = hide.reduce((text, value) => text.split(value).join("***"), output);
+  const result = (outcome, response = null, ms = null) => ({ ok: outcome === "ok", outcome, version: null, ms, response, logs,
+    state: isMessage ? played.state : null });
+  if (timedOut) return result("timeout");
+  if (!out || out.error) {
+    if (!out) logs += `${logs && !logs.endsWith("\n") ? "\n" : ""}the code stopped the process before answering\n`;
+    return result("crash");
+  }
+  const defects = responseDefects(event.type, out.response);
+  if (defects.length) {
+    logs += `${logs && !logs.endsWith("\n") ? "\n" : ""}invalid response: ${defects.join("; ")}\n`;
+    return result("invalid_response", out.response, out.ms);
+  }
+  if (out.ms > timeout * 1000) return result("timeout", out.response, out.ms);
+  const answer = result("ok", out.response, out.ms);
+  if (isMessage && "etat" in out.response) {
+    answer.state = out.response.etat ?? {};
+    if (remember) {
+      if (Object.keys(answer.state).length) kept[sender] = answer.state;
+      else delete kept[sender];
+      fs.mkdirSync(path.dirname(memory), { recursive: true });
+      const ignore = path.join(path.dirname(memory), ".gitignore");
+      if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
+      fs.writeFileSync(memory, `${JSON.stringify(kept, null, 2)}\n`);
+    }
+  }
+  return answer;
 }
 
 /** A `whatsapp.message` event to give to `invoke`, as your code receives it from a real person. */
-export function messageEvent(text, { from = "22890000000", name = "Test" } = {}) {
-  return { type: "whatsapp.message", text, from, name };
+export function messageEvent(text, { from = "22890000000", name = "Test", choice, state } = {}) {
+  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }), ...(state == null ? {} : { state }) };
+}
+
+/** A `connector.tool` event to give to `invoke`: the AI calling one of the bot's tools with these arguments. */
+export function toolEvent(tool, args = {}, { from = "22890000000" } = {}) {
+  return { type: "connector.tool", outil: tool, arguments: args, from };
 }
 
 /**
@@ -288,13 +829,38 @@ export function createTechnasFunctions(options = {}) {
 
     /**
      * Puts the code of this folder in service, as a new version of the function named in technas.json.
-     * The manifest and the limits (1 MB, 200 files) are checked first: a wrong folder throws
+     * The manifest is read from technas.json and from the Bot object, the dependencies of package.json
+     * are installed in the archive, and the limits (10 MB, 5,000 files) are checked first: a wrong folder throws
      * TechnasError `invalid_function` with `defects` and nothing is sent. Can take up to a minute.
+     * A bot built with `{ sdk: true }` reads `ctx.technas`: the secret of this client is then stored as
+     * its secret TECHNAS_SECRET (when it is not there yet, or has changed), and `keyStored` says so.
+     * `key: false` leaves that to you.
      */
-    async deploy(directory = ".") {
-      const manifest = await readManifest(directory);
-      const archive = (await pack(directory)).toString("base64");
-      return hostedFunction(await call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS }));
+    async deploy(directory = ".", { cache = true, key = true } = {}) {
+      const checked = await check(directory, { cache });
+      const { manifest } = checked;
+      const archive = checked.archive.toString("base64");
+      const fn = hostedFunction(await call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS }));
+      if (!checked.sdk || !key) return fn;
+      // The bot uses ctx.technas: it connects with the key of this account, kept as one of its secrets.
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const { createHash } = await import("node:crypto");
+      const value = resolveSecret(options.secret);
+      const print = createHash("sha256").update(`${baseUrl}\0${fn.name}\0${value}`).digest("hex").slice(0, 32);
+      const note = path.join(String(directory), LOCAL_DIRECTORY, "key");
+      let known = "";
+      try {
+        known = fs.readFileSync(note, "utf8").trim();
+      } catch { /* never stored from this folder */ }
+      if (fn.secrets.includes(SDK_SECRET) && known === print) return { ...fn, keyStored: false };
+      const d = await call("PUT", pathOf(fn.name, "/secrets"), { body: { values: { [SDK_SECRET]: value } } });
+      try {
+        fs.mkdirSync(path.dirname(note), { recursive: true });
+        if (!fs.existsSync(path.join(path.dirname(note), ".gitignore"))) fs.writeFileSync(path.join(path.dirname(note), ".gitignore"), "*\n");
+        fs.writeFileSync(note, `${print}\n`);   // a fingerprint, to know next time that the key has not changed: never the key
+      } catch { /* a folder that cannot be written: the key is simply stored again next time */ }
+      return { ...fn, secrets: stringList(d?.secrets).length ? stringList(d.secrets) : [...fn.secrets, SDK_SECRET], keyStored: true };
     },
 
     /** Your functions (5 at most per account). */

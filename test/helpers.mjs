@@ -1,0 +1,51 @@
+// Ce que plusieurs fichiers d'essais partagent : lire un zip, capter une sortie, jouer la commande.
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { inflateRawSync } from "node:zlib";
+
+import { main } from "../src/cli.js";
+import { createTechnasFunctions } from "../src/functions.js";
+
+export const SECRET = "tps_test_pk_demo12345678.whsec_demo";
+
+// Lit une archive zip : le répertoire central, puis chaque fichier décompressé (en octets).
+export function unzip(buffer) {
+  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const count = buffer.readUInt16LE(end + 10);
+  let at = buffer.readUInt32LE(end + 16);
+  const files = {};
+  for (let i = 0; i < count; i++) {
+    assert.equal(buffer.readUInt32LE(at), 0x02014b50);
+    const packed = buffer.readUInt32LE(at + 20);
+    const nameLength = buffer.readUInt16LE(at + 28);
+    const local = buffer.readUInt32LE(at + 42);
+    const name = buffer.toString("utf8", at + 46, at + 46 + nameLength);
+    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    files[name] = inflateRawSync(buffer.subarray(start, start + packed));
+    at += 46 + nameLength + buffer.readUInt16LE(at + 30) + buffer.readUInt16LE(at + 32);
+  }
+  return files;
+}
+
+export function sink() {
+  let text = "";
+  return { write: (chunk) => { text += chunk; return true; }, get text() { return text; } };
+}
+
+// Joue la commande contre un faux serveur : aucun appel réseau. `stdin` : le texte reçu sur l'entrée standard.
+export async function technas(argv, { reply = () => ({ status: 200, body: {} }), stdin = "", tty = false, ask, env = {} } = {}) {
+  const seen = [];
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    const req = { path: u.pathname, query: u.search, method: init.method, body: init.body === undefined ? undefined : JSON.parse(init.body) };
+    seen.push(req);
+    const { status, body } = reply(req);
+    return new Response(JSON.stringify(body), { status });
+  };
+  const input = Readable.from(stdin ? [stdin] : []);
+  input.isTTY = tty;
+  const stdout = sink();
+  const stderr = sink();
+  const code = await main(argv, { stdin: input, stdout, stderr, env, ask, functions: createTechnasFunctions({ secret: SECRET, fetch }) });
+  return { code, out: stdout.text, err: stderr.text, seen };
+}

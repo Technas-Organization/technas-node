@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 
 import { createTechnas } from "../src/index.js";
-import { TechnasError, createTechnasFunctions, messageEvent, pack, readManifest } from "../src/functions.js";
+import { TechnasError, createTechnasFunctions, messageEvent, pack, readManifest, toolEvent } from "../src/functions.js";
 import { aiWithFunctions, replyWithFunction } from "../src/whatsapp.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
@@ -122,6 +122,9 @@ test("the archive leaves out what must not leave, and keeps node_modules", async
   symlinkSync(join(root, ".env"), join(root, "link_to_env"));
   const archive = await pack(root);
   assert.deepEqual(Object.keys(unzip(archive)), ["bot.mjs", "environment.mjs", "lib/util.mjs", "node_modules/left-pad/index.js", "technas.json"]);
+  // Ce que la commande range pour elle-même dans le dossier (mémoire locale, paquets installés) et la clé de npm ne partent pas non plus.
+  const local = folder(MANIFEST, { ".technas/state.json": "{}", ".technas/deps/abc/node_modules/x/index.js": "x", ".npmrc": "//registry/:_authToken=CLE=secret" });
+  assert.deepEqual(Object.keys(unzip(await pack(local))), ["bot.mjs", "technas.json"]);
   assert.ok(!archive.includes("CLE=secret"));
 });
 
@@ -135,6 +138,11 @@ test("the same folder always gives the same archive", async () => {
 const WRONG = [
   [{ nom: "Suivi-Commande" }, "`nom`"], [{ nom: "x" }, "`nom`"], [{ runtime: "ruby" }, "`runtime`"], [{ entree: "" }, "`entree`"],
   [{ entree: "../bot.mjs" }, "`entree`"], [{ entree: "absent.mjs" }, "absent.mjs is not in the folder"],
+  [{ entree: "lib/bot.mjs" }, "at the root of the folder"], [{ entree: "bot.py" }, "ends with .mjs"],
+  [{ outils: Array.from({ length: 9 }, (_, i) => ({ nom: `outil_${i}`, description: "Un outil de plus." })) }, "9 tools, 8 at most"],
+  [{ outils: [{ nom: "etat", description: "court" }], evenements: ["whatsapp.message", "connector.tool"] }, "`outils[0].description`"],
+  [{ evenements: ["whatsapp.message"] }, "add \"connector.tool\""], [{ delai_s: 0.5 }, "`delai_s`"], [{ delai_s: 31 }, "from 1 to 30"], [{ delai_s: 7 }, "a bot with tools has 6 seconds at most"], [{ repli: "x".repeat(301) }, "`repli`"],
+  [{ repli: " " }, "`repli`"], [{ fuseau: "Lome" }, "`fuseau`"], [{ langue: "french" }, "`langue`"],
   [{ evenements: ["sms.message"] }, "`evenements`"], [{ evenements: [] }, "`evenements`"],
   [{ outils: [{ nom: "Etat", description: "x" }] }, "`outils[0].nom`"], [{ outils: [{ nom: "etat", description: "" }] }, "`outils[0].description`"],
   [{ outils: [{ nom: "etat", description: "x", parametres: [] }] }, "`outils[0].parametres`"],
@@ -174,17 +182,26 @@ test("a missing or unreadable manifest is refused before any call", async () => 
   rmSync(root, { recursive: true, force: true });
 });
 
-test("more than 200 files, or more than 1 MB, is refused before any call", async () => {
+test("more than 5,000 files, 50 MB unpacked or 10 MB zipped is refused before any call, and the heaviest are named", async () => {
   const s = server();
-  const many = Object.fromEntries(Array.from({ length: 199 }, (_, i) => [`data/f${i}.txt`, "x"]));   // 199 + 2 = 201
+  const many = Object.fromEntries(Array.from({ length: 4999 }, (_, i) => [`node_modules/gros/f${i}.txt`, "x"]));   // 4 999 + 2 = 5 001
   let error = await refused(functions(s.fetch).deploy(folder(MANIFEST, many)), "invalid_function");
-  assert.ok(error.defects[0].includes("201 files, 200 at most"));
-  delete many["data/f0.txt"];
-  assert.equal(Object.keys(unzip(await pack(folder(MANIFEST, many)))).length, 200);
-  const heavy = folder();
-  writeFileSync(join(heavy, "model.bin"), randomBytes(1024 * 1024 + 1));   // des octets au hasard ne se compriment pas
+  assert.ok(error.defects[0].includes("5001 files, 5000 at most"), error.defects[0]);
+  assert.ok(error.defects[0].includes("Heaviest: gros 0.0 MB, your own files"), error.defects[0]);
+  delete many["node_modules/gros/f0.txt"];
+  assert.equal(Object.keys(unzip(await pack(folder(MANIFEST, many)))).length, 5000);
+
+  const heavy = folder(MANIFEST, { "node_modules/petit/index.js": "x" });
+  mkdirSync(join(heavy, "node_modules/@lourd/modele"), { recursive: true });
+  writeFileSync(join(heavy, "node_modules/@lourd/modele/poids.bin"), randomBytes(10 * 1024 * 1024 + 1));   // des octets au hasard ne se compriment pas
   error = await refused(functions(s.fetch).deploy(heavy), "invalid_function");
-  assert.ok(error.defects[0].includes("1 MB"));
+  assert.ok(error.defects[0].includes("the archive weighs 10.0 MB, 10.0 MB at most"), error.defects[0]);
+  assert.ok(error.defects[0].includes("Heaviest: @lourd/modele 10.0 MB, your own files 0.0 MB, petit 0.0 MB"), error.defects[0]);
+
+  const wide = folder();
+  writeFileSync(join(wide, "zeros.bin"), Buffer.alloc(50 * 1024 * 1024 + 1));   // se comprime à rien, mais pèse une fois déplié
+  error = await refused(functions(s.fetch).deploy(wide), "invalid_function");
+  assert.ok(error.defects[0].includes("50.0 MB unpacked, 50.0 MB at most"), error.defects[0]);
   assert.equal(s.seen.length, 0);
 });
 
@@ -300,6 +317,14 @@ test("the secret: from TECHNAS_SECRET, shared with createTechnas, never quoted",
   await t.functions.list();
   assert.equal(t.functions, t.functions, "created once");
   assert.deepEqual([...new Set(s.seen.map((r) => r.headers.Authorization))], ["Bearer pk_demo12345678"]);
+});
+
+test("messageEvent and toolEvent: the events of the wire, without writing them", () => {
+  assert.deepEqual(messageEvent("42"), { type: "whatsapp.message", text: "42", from: "22890000000", name: "Test" });
+  assert.deepEqual(messageEvent("Oui", { from: "33612345678", name: "Awa", choice: "oui", state: { etape: 2 } }),
+    { type: "whatsapp.message", text: "Oui", from: "33612345678", name: "Awa", choice: "oui", state: { etape: 2 } });
+  assert.deepEqual(toolEvent("etat_commande", { numero: "42" }), { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" });
+  assert.deepEqual(toolEvent("ping", undefined, { from: "228" }), { type: "connector.tool", outil: "ping", arguments: {}, from: "228" });
 });
 
 // ---- Les deux actions à poser dans un parcours ---------------------------------------------------

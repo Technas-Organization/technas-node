@@ -37,7 +37,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Payments only | [`@technas/pay`](https://github.com/Technas-Organization/technas-pay-node), or `import { createPay } from "technas/pay"` |
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
-| Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"` |
+| Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 
@@ -47,10 +47,10 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.5.0
+npm install github:Technas-Organization/technas-node#v0.6.0
 ```
 
-Node 18.17+. Types included.
+Node 18.19+. Types included.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -139,31 +139,58 @@ Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French),
 > call answers `unavailable`, which means your account is not in the pilot yet.
 
 A flow is data. When the bot needs YOUR logic (look up an order, compute a quote, call your own
-API), write a function: Technas hosts it and runs it on each message. No server to keep up, no
-webhook to receive. From an empty folder to a bot that answers:
+API), write a bot: Technas hosts it and runs it on each message. No server to keep up, no webhook
+to receive. You write it with objects (`Bot`, `Reply`, `t`): no JSON to compose, no key to remember.
 
-```bash
-export TECHNAS_SECRET=tps_test_…                           # the same secret as the rest of the SDK
-npx technas init suivi_commande --runtime node             # technas.json and bot.mjs; never replaces a file
-npx technas deploy suivi_commande                          # zips the folder, puts version 1 in service
-npx technas secrets set suivi_commande CLE_API < cle.txt   # the value comes on standard input, never as an argument
-npx technas invoke suivi_commande --message "42"           # runs it once, as WhatsApp would: the answer and the logs
+```js
+// suivi_commande/bot.mjs
+import { Bot, Reply, t } from "technas/bot";
+
+const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
+
+bot.onMessage((message, ctx) => {
+  if (!/^\d+$/.test(message.text)) return "Bonjour ! Écrivez votre numéro de commande.";
+  return Reply.text(`Commande ${message.text} : en préparation.`)
+    .link("Suivre ma commande", { button: "Ouvrir", url: `https://example.com/c/${message.text}` });
+});
+
+bot.tool("etat_commande", {
+  description: "L'état d'une commande, par son numéro.",
+  params: { numero: t.string("Le numéro de la commande") },
+}, ({ numero }) => ({ numero, etat: "en préparation" }));
+
+export const handle = bot.handle;
 ```
 
-`npm install` brings the `technas` command: run it with `npx technas`, or as `technas` in an npm script. It needs nothing more than the package. `--runtime python` works just as well: the command deploys either.
+From an empty folder to a bot that answers:
 
-Then put the action in a flow, in a step that waits for free text (`import { replyWithFunction, aiWithFunctions } from "technas/whatsapp"`):
+```bash
+npx technas guide                                          # everything on one screen, no network (--json for a program)
+npx technas init suivi_commande                            # the bot above; --more writes a complete one, with its tests
+npx technas run suivi_commande --message "42"              # runs it on this machine: no key, no network, nothing deployed
+npx technas check suivi_commande                           # everything deploy checks, without sending anything
+export TECHNAS_SECRET=tps_test_…                           # the same secret as the rest of the SDK
+npx technas deploy suivi_commande                          # puts version 1 in service
+npx technas secrets set suivi_commande CLE_API < cle.txt   # the value comes on standard input, never as an argument
+npx technas invoke suivi_commande --message "42"           # runs the hosted version once: the answer and the logs
+```
+
+`npm install` brings the `technas` command: run it with `npx technas`, or as `technas` in an npm
+script. `technas <command> --help` gives the options and examples of one command.
+
+Then put the bot in a flow, in a step that waits for free text:
 
 ```js
 import { createTechnas } from "technas";
 import { replyWithFunction } from "technas/whatsapp";
+import { handle } from "./suivi_commande/bot.mjs";
 
 const t = createTechnas();
 const flow = {
   depart: "accueil",
   etapes: {
     accueil: { actions: [{ type: "texte", texte: "Bonjour ! Quel est votre numéro de commande ?" }], suite: { "*": "suivi" } },
-    suivi: { actions: [replyWithFunction("suivi_commande")], suite: { "*": "suivi" } },
+    suivi: { actions: [replyWithFunction(handle.bot)], suite: { "*": "suivi" } },   // or replyWithFunction("suivi_commande")
   },
 };
 const { lines } = await t.whatsapp.lines.list();
@@ -179,69 +206,94 @@ npx technas versions suivi_commande
 npx technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
 ```
 
-### What you write
+### The objects
 
-A folder with `technas.json` (the manifest, keys in French like the flows) and your code:
+`import { Bot, Reply, ToolResult, Choice, Link, t, MissingSecret } from "technas/bot"`. Types are
+included; every mistake is refused when the object is built, with a sentence that says what to write.
 
-```json
-{ "nom": "suivi_commande", "runtime": "node", "entree": "bot.mjs",
-  "evenements": ["whatsapp.message", "connector.tool"],
-  "outils": [{ "nom": "etat_commande", "description": "Donne l'état d'une commande à partir de son numéro.",
-               "parametres": { "type": "object", "properties": { "numero": { "type": "string" } }, "required": ["numero"] } }],
-  "delai_s": 3, "memoire_mo": 128, "reseau": ["api.example.com"],
-  "repli": "Un instant, je reviens vers vous." }
-```
+| Object | What it gives |
+|---|---|
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `fallback`: what the person reads when the code fails. `timeout`: 1 to 30 seconds (3), 6 at most when the bot has tools. `timezone`: IANA name (`"Africa/Lome"`). `language`: `"fr"`. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
+| `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
+| `bot.onChoice("oui", (message, ctx) => …)` | Answers the person who picked the choice `oui` |
+| `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
+| `export const handle = bot.handle` | The line that makes the file deployable |
+| `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id` |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, { oui: "Oui", non: "Non" })` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 3 choices; `handoff` and `choices` end it |
+| `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
+| `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
+| `ctx.now()` | The time where the bot lives (`.hour`, `.weekday`, `.isoDate`, `.format()`): the server runs in universal time |
+| `ctx.log(…)`, `ctx.remaining()` | A line in the logs; the seconds left before the fallback |
+| `ctx.technas` | The Technas SDK, already connected (below) |
+| `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | The parameters of a tool; the arguments reach your function checked and typed |
+| `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence |
+| `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
 
-`nom` (a lowercase letter, then 1 to 31 lowercase letters, digits or underscores), `runtime`
-(`python` or `node`) and `entree` are required. The rest has defaults: `evenements`
-`["whatsapp.message"]`, `outils` `[]`, `delai_s` 3, `memoire_mo` 128, `reseau` `[]`.
-
-The entry file exports `handle(event, ctx)`:
+A conversation in two turns, with memory and choices:
 
 ```js
-// bot.mjs
-export async function handle(event, ctx) {
-  if (event.type === "whatsapp.message") {
-    ctx.log("message", event.text);
-    return { actions: [{ type: "texte", texte: `Commande ${event.text} : en préparation.` }] };
-  }
-  if (event.type === "connector.tool" && event.outil === "etat_commande") {
-    return { contenu: { numero: event.arguments.numero, etat: "en préparation" } };
-  }
-  return { actions: [{ type: "humain" }] };
-}
+bot.onMessage((message, ctx) => {
+  if (ctx.state.order) return Reply.choices(`On livre la commande ${ctx.state.order} ?`, { oui: "Oui", non: "Non" });
+  ctx.state.order = message.text;
+  return `Commande ${message.text} notée. Écrivez « livraison » pour la suite.`;
+});
+bot.onChoice("oui", (message, ctx) => { const { order } = ctx.state; ctx.clearState(); return `La commande ${order} part.`; });
 ```
 
-`ctx.secrets` is what `secrets set` stored, `ctx.log(...)` is what `logs` shows; `ctx.deadline`,
-`ctx.function` and `ctx.version` are there too.
+### The whole SDK inside the bot
 
-| Your code receives | When | It returns |
-|---|---|---|
-| `{"type": "whatsapp.message", "text": "…", "from": "22890000000", "name": "Awa"}` | a person writes in a step whose action is `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […]}`: 1 to 5 actions among `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}` (2 links at most, a button of 20 characters at most, `https://` only) and `{"type": "humain", "texte"}` (hands over to your team) |
-| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | the AI of a step whose action is `{"type": "ia", "fonctions": ["suivi_commande"]}` calls one of your `outils` | `{"contenu": …, "liens": […]}`: `contenu` is a text or an object the AI reads; `liens` (optional) is a list of `{"texte", "bouton", "url"}` sent as buttons |
+`new Bot(name, { sdk: true })` packs the complete `technas` package with your code, and `ctx.technas`
+is its client, the same as `createTechnas()` on your machine:
+
+```js
+const bot = new Bot("boutique", { sdk: true });
+bot.onMessage(async (message, ctx) => {
+  const payment = await ctx.technas.pay.payments.create({
+    amount: 5000, reference: `commande-${message.sender}-${ctx.now().isoDate}`,
+    customer: { email: "client@example.com", name: message.name }, returnUrl: "https://example.com/merci",
+  });
+  return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+});
+```
+
+`technas deploy` stores the key of your account as the secret `TECHNAS_SECRET` of the bot, by itself,
+and says so in one line (`--no-key` to do it yourself; the value is never printed). `technas run`
+gives `ctx.technas` the `TECHNAS_SECRET` of your machine: use a `tps_test_` secret. In a test, pass
+a fake client: `bot.testMessage("payer", { technas: fake })`. Each call to Technas from the bot counts
+as a call of your account (same quotas, same credits), stops when the run does, and the bot still
+has its `timeout`.
+
+### Where your code runs, and packages
+
+Node 22 (or Python 3.13), 128 MB, the standard library. Packages named in the `dependencies` of
+`package.json` are installed by `deploy` and `check` for the server (`npm install --omit=dev
+--ignore-scripts --os=linux --cpu=x64`), in a temporary copy: your folder is never modified, and
+the result is kept in `.technas/deps` (`--no-cache` installs again). `technas run` uses the
+packages installed on your machine. `technas/bot` itself travels in the archive: nothing to install.
 
 ### Two ways to use it in a flow
 
-- **Your code answers**: `replyWithFunction("suivi_commande")` gives `{"type": "ia", "fonction": "suivi_commande"}`. No model
+- **Your code answers**: `replyWithFunction(bot)` gives `{"type": "ia", "fonction": "suivi_commande"}`. No model
   is called and no AI credit is spent.
-- **The AI answers and calls your tools**: `aiWithFunctions("suivi_commande")` gives `{"type": "ia", "fonctions": ["suivi_commande"]}`.
-  The model sees each of your `outils` as `fn__<tool>` (here `fn__etat_commande`).
+- **The AI answers and calls your tools**: `aiWithFunctions(bot)` gives `{"type": "ia", "fonctions": ["suivi_commande"]}`.
+  The model sees each tool as `fn__<tool>` (here `fn__etat_commande`). Both take the `Bot` or its name.
 
 ### The fallback: never silent
 
-If the code crashes, takes too long or returns something else than the table above, the person
-receives the `repli` of the manifest, and the run shows in `logs` with its outcome (`crash`,
-`timeout`, `memory`, `invalid_response`). The bot does not stay mute.
+If the code crashes, takes too long or returns something Technas refuses, the person receives the
+`fallback` of the bot, and the run shows in `logs` with its outcome (`crash`, `timeout`, `memory`,
+`invalid_response`). The bot does not stay mute.
 
-### Limits (v1)
+### Limits
 
-- The archive: 1 MB and 200 files at most, checked before anything is sent. Left out: `.git`,
-  `__pycache__`, `.venv`, `venv`, `.env*`, `*.pyc`, `.DS_Store` and links. `node_modules` is
-  **included** when it exists: dependencies leave with the code.
+- The archive: 10 MB zipped, 50 MB unpacked and 5,000 files at most, checked before anything is
+  sent; past a limit, the message gives the size and the five heaviest packages. Left out: `.git`,
+  `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` and links.
+  A `node_modules` folder is **included** when `package.json` names no dependency.
 - 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
-- A run: 6 seconds at most (`delai_s`, 3 by default), 128 MB, an answer of 64 KB at most.
-- From code: text, link and hand-over. No choices, media or payment yet: keep those in the flow.
-- Outbound network is open, declare your hosts in `reseau`.
+- A run: 30 seconds at most (3 by default), and 6 at most for a bot that has tools; 128 MB, an answer of 64 KB at most.
+- From code: text, link, choices and hand-over. No media yet: keep those in the flow.
+- Outbound network is open, declare your hosts in `reseau` (the `network` option of the `Bot`).
 
 ### From code, and from the terminal
 
@@ -249,9 +301,11 @@ receives the `repli` of the manifest, and the run shows in `logs` with its outco
 
 ```js
 import { createTechnas } from "technas";
-import { TechnasError, messageEvent } from "technas/functions";
+import { TechnasError, check, messageEvent, run, toolEvent } from "technas/functions";
 
 const t = createTechnas();
+await check("./suivi_commande");                         // what deploy checks; nothing is sent
+await run("./suivi_commande", messageEvent("42"));       // on this machine: { ok, outcome, ms, response, logs, state }
 let fn;
 try {
   fn = await t.functions.deploy("./suivi_commande");     // { name, version, events, tools, versions, secrets, … }
@@ -260,7 +314,7 @@ try {
   throw e;
 }
 await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE: null });   // null removes; only the names come back
-const run = await t.functions.invoke(fn.name, messageEvent("42"));   // { ok, outcome, version, ms, response, logs }
+await t.functions.invoke(fn.name, toolEvent("etat_commande", { numero: "42" }));            // { ok, outcome, version, ms, response, logs }
 for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
 await t.functions.rollback(fn.name);                     // or rollback(fn.name, 2)
 await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
@@ -268,24 +322,44 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 
 | Command | What it does |
 |---|---|
-| `technas init [directory] --runtime python\|node` | Creates `technas.json` and an example bot that answers both events. Never replaces a file. `--name` sets the name (default: the folder's) |
-| `technas deploy [directory]` | Checks the manifest and the limits, zips the folder, puts a new version in service |
+| `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
+| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: a complete bot (state, choices, tools, secret, SDK) with its tests. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--from 228…`. The memory of the conversation is kept in `.technas/state.json` |
+| `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
+| `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
 | `technas versions <name>` | The versions kept, and the one in service |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
-| `technas invoke <name> '<json>'` / `technas invoke <name> --message "42"` | Runs the function once with this event (or a `whatsapp.message` with this text). Sends nothing to anyone |
+| `technas invoke <name> --message "42"` | Runs the hosted version once. Also `--choice`, `--tool … --arg …`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 
-Every command takes `--json` (what the API returned, for a program) and exits 0 when it worked,
-1 on an error, 2 on a wrong command line. An error prints `error: <code>: <message>`, then one
-defect per line. Neither your Technas secret nor the value of a function secret is ever printed.
+Every command takes `--json` (for a program) and exits 0 when it worked, 1 on an error, 2 on a
+wrong command line. An error prints `error: <code>: <message>`, then one defect per line. Neither
+your Technas secret nor the value of a function secret is ever printed.
 
 Errors are `TechnasError` (`import { TechnasError } from "technas/functions"`): `invalid_function` (read `defects`; raised before any call
-when the folder itself is wrong), `not_found`, `unavailable` (your account is not in the pilot yet),
-`invalid_request`, `rate_limited`.
+when the folder itself is wrong), `runtime_missing` (npm or Python is not on this machine),
+`not_found`, `unavailable` (your account is not in the pilot yet), `invalid_request`, `rate_limited`.
+
+For a coding agent, the MCP server (`technas mcp`) is in the python command only for now:
+`pip install technas`, then `technas mcp`. From Node, `technas guide --json` gives the same reference as data.
+
+### The wire format
+
+You do not need it: the objects write it. It is what a bot written before 0.6.0 returns, and such
+a bot (a bare `handle(event, ctx)` with a complete `technas.json`) still deploys as it is.
+
+| Event | Your code receives | It returns |
+|---|---|---|
+| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 to 5], "etat"? }` with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
+| `connector.tool` | `{ type, outil, arguments, from }` | `{ "contenu": text, object or list, "liens"?: [2 at most] }` |
+
+`technas.json` then holds everything: `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,
+`fuseau`, `langue`, `reseau`, `repli`. With a `Bot`, it holds `runtime` and `entree` only: the rest
+is read from the object.
 
 ## AI (`llm`)
 

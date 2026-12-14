@@ -1,15 +1,15 @@
 // La commande `technas` : ce qu'elle envoie, ce qu'elle écrit, ses codes de sortie, et ce qu'elle n'écrit jamais.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { main } from "../src/cli.js";
-import { createTechnasFunctions, pack, readManifest } from "../src/functions.js";
+import { createTechnasFunctions, readManifest } from "../src/functions.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
 const NAME = "suivi_commande";
@@ -51,31 +51,37 @@ async function run(argv, { reply = () => ({ status: 200, body: FUNCTION }), stdi
 // ---- init ----------------------------------------------------------------------------------------
 
 for (const [runtime, entry] of [["node", "bot.mjs"], ["python", "bot.py"]]) {
-  test(`init --runtime ${runtime} creates a folder that deploy accepts`, async () => {
+  test(`init --runtime ${runtime}: a minimal technas.json, and a bot written with objects`, async () => {
     const root = join(tmp, runtime, "Suivi-Commande");
     const { code, out, err, seen } = await run(["init", root, "--runtime", runtime]);
     assert.deepEqual([code, err, seen.length], [0, "", 0]);
-    const manifest = await readManifest(root);   // le manifeste écrit passe les contrôles de deploy
-    assert.deepEqual([manifest.nom, manifest.runtime, manifest.entree], ["suivi_commande", runtime, entry]);
-    assert.deepEqual(manifest.evenements, ["whatsapp.message", "connector.tool"]);
-    assert.equal(manifest.outils[0].nom, "etat_commande");
-    assert.deepEqual([manifest.delai_s, manifest.memoire_mo, manifest.reseau, typeof manifest.repli], [3, 128, [], "string"]);
+    // Le manifeste ne dit que ce que le code ne peut pas dire : tout le reste vient de l'objet Bot.
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "technas.json"), "utf8")), { runtime, entree: entry });
+    assert.deepEqual(readdirSync(root).sort(), [entry, "technas.json"]);
     const source = readFileSync(join(root, entry), "utf8");
-    for (const word of ["handle", "whatsapp.message", "connector.tool", "contenu"]) assert.ok(source.includes(word), word);
-    assert.ok(out.includes(`created ${join(root, "technas.json")}`) && out.includes("technas deploy"));
-    assert.ok((await pack(root)).length < 10_000);
+    for (const word of ["Bot(\"suivi_commande\"", "Reply.text(", "etat_commande", "bot.handle", "fallback"]) assert.ok(source.includes(word), word);
+    for (const word of ["\"actions\"", "type: \"texte\"", "whatsapp.message", "contenu", "memoire"]) assert.ok(!source.includes(word), `${word}: no wire format in the model`);
+    assert.ok(out.includes(`created ${join(root, "technas.json")}`) && out.includes("technas run") && out.includes("technas deploy") && out.includes("--more"));
   });
 }
 
-test("the node example bot answers both events", async () => {
-  const root = join(tmp, "exemple");
+test("the node model passes check, answers both events, and deploys with the manifest of its Bot", async () => {
+  const root = join(tmp, "exemple", NAME);
   await run(["init", root]);
-  const { handle } = await import(pathToFileURL(join(root, "bot.mjs")).href);
-  const ctx = { secrets: {}, log() {} };
-  assert.deepEqual(await handle({ type: "whatsapp.message", text: "42", from: "22890000000", name: "Awa" }, ctx),
-    { actions: [{ type: "texte", texte: "Commande 42 : en préparation." }] });
-  assert.deepEqual(await handle({ type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "228" }, ctx),
-    { contenu: { numero: "42", etat: "en préparation" } });
+  let r = await run(["check", root, "--json"]);
+  assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
+
+  r = await run(["run", root, "--message", "42", "--json"]);
+  assert.deepEqual(JSON.parse(r.out).response.actions[0], { type: "texte", texte: "Commande 42 : en préparation." });
+  r = await run(["run", root, "--tool", "etat_commande", "--arg", "numero=42", "--json"]);
+  assert.deepEqual(JSON.parse(r.out).response, { contenu: { numero: "42", etat: "en préparation" } });
+
+  r = await run(["deploy", root]);
+  assert.deepEqual([r.code, r.err], [0, ""]);
+  assert.deepEqual(r.seen[0].body.manifest, { runtime: "node", entree: "bot.mjs", nom: NAME, evenements: ["whatsapp.message", "connector.tool"],
+    outils: [{ nom: "etat_commande", description: "L'état d'une commande, par son numéro.",
+      parametres: { type: "object", properties: { numero: { type: "string", description: "Le numéro de la commande" } }, required: ["numero"] } }],
+    delai_s: 3, fuseau: "Africa/Lome", langue: "fr", reseau: [], repli: "Un conseiller vous répond dans un instant." });
 });
 
 test("init never replaces a file; --name is checked", async () => {
@@ -90,10 +96,16 @@ test("init never replaces a file; --name is checked", async () => {
   rmSync(join(root, "bot.mjs"));
   r = await run(["init", root, "--json"]);
   assert.deepEqual([JSON.parse(r.out).created, JSON.parse(r.out).kept], [["bot.mjs"], ["technas.json"]]);
+  r = await run(["init", root, "--more"]);
+  assert.ok(r.out.includes(`kept ${join(root, "bot.mjs")}`) && r.out.includes(`created ${join(root, "bot.test.mjs")}`));
   assert.equal(readFileSync(join(root, "technas.json"), "utf8"), "mine");
 
   await run(["init", join(tmp, "a"), "--name", "stock"]);
   assert.equal((await readManifest(join(tmp, "a"))).nom, "stock");
+  r = await run(["init", join(tmp, "9 lives")]);
+  assert.ok(r.code === 0 && readFileSync(join(tmp, "9 lives", "bot.mjs"), "utf8").includes("new Bot(\"my_bot\""), "a folder name that cannot be a bot name");
+  r = await run(["init", join(tmp, "p"), "--runtime", "python", "--more"]);
+  assert.ok(r.code === 2 && r.err.includes("python command") && !existsSync(join(tmp, "p")));
   r = await run(["init", join(tmp, "b"), "--name", "Stock!"]);
   assert.ok(r.code === 2 && r.err.includes("--name") && !existsSync(join(tmp, "b")));
   r = await run(["init", join(tmp, "c"), "--runtime", "ruby"]);
@@ -110,6 +122,7 @@ test("deploy sends the folder and says what is in service", async () => {
   assert.deepEqual([seen[0].method, seen[0].path], ["PUT", `/v1/functions/${NAME}`]);
   assert.deepEqual(Object.keys(seen[0].body).sort(), ["archive", "manifest"]);
   assert.ok(out.startsWith(`Deployed ${NAME}  v3  node`) && out.includes("tools: etat_commande"));
+  assert.ok(!out.includes("TECHNAS_SECRET"), "a bot without the SDK needs no key");
 });
 
 test("deploy lists the defects one per line and exits 1", async () => {
@@ -221,17 +234,29 @@ test("secrets unset and list", async () => {
 
 // ---- invoke --------------------------------------------------------------------------------------
 
-test("invoke with a message or with JSON; exit 1 when the code failed, 2 on a wrong event", async () => {
+test("invoke with a message, a choice, a tool or JSON; exit 1 when the code failed, 2 on a wrong event", async () => {
   const answer = { ok: true, outcome: "ok", version: 3, ms: 41,
     response: { actions: [{ type: "texte", texte: "Commande 42 : en préparation." }] }, logs: "message 42\n" };
-  let r = await run(["invoke", NAME, "--message", "42"], { reply: () => ({ status: 200, body: answer }) });
+  const reply = () => ({ status: 200, body: answer });
+  let r = await run(["invoke", NAME, "--message", "42"], { reply });
   assert.deepEqual([r.code, r.err], [0, ""]);
   assert.deepEqual([r.seen[0].method, r.seen[0].path], ["POST", `/v1/functions/${NAME}/invoke`]);
   assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "42", from: "22890000000", name: "Test" } });
   assert.ok(r.out.startsWith("ok  v3  41 ms\n") && r.out.includes("Commande 42 : en préparation.") && r.out.includes("  message 42"));
 
+  // Plus de JSON à la main : un outil et ses arguments, un choix, une mémoire, un autre numéro.
+  r = await run(["invoke", NAME, "--tool", "etat_commande", "--arg", "numero=42", "--arg", "note=a=b"], { reply });
+  assert.deepEqual(r.seen[0].body, { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42", note: "a=b" }, from: "22890000000" } });
+  r = await run(["invoke", NAME, "--tool", "ping", "--from", "33612345678"], { reply });
+  assert.deepEqual(r.seen[0].body, { event: { type: "connector.tool", outil: "ping", arguments: {}, from: "33612345678" } });
+  r = await run(["invoke", NAME, "--choice", "oui"], { reply });
+  assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "", from: "22890000000", name: "Test", choice: "oui" } });
+  r = await run(["invoke", NAME, "--message", "Oui", "--choice", "oui", "--state", '{"etape": 2}', "--from", "22891111111"], { reply });
+  assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "Oui", from: "22891111111", name: "Test", choice: "oui", state: { etape: 2 } } });
+
+  // Le JSON brut reste accepté.
   const event = { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" };
-  r = await run(["invoke", NAME, JSON.stringify(event), "--json"], { reply: () => ({ status: 200, body: answer }) });
+  r = await run(["invoke", NAME, JSON.stringify(event), "--json"], { reply });
   assert.deepEqual(r.seen[0].body, { event });
   assert.deepEqual(JSON.parse(r.out).response, answer.response);
 
@@ -239,7 +264,10 @@ test("invoke with a message or with JSON; exit 1 when the code failed, 2 on a wr
   r = await run(["invoke", NAME, "--message", "42"], { reply: () => ({ status: 200, body: crash }) });
   assert.ok(r.code === 1 && r.out.startsWith("crash  v3  9 ms\n") && r.out.includes("TypeError"));
 
-  for (const argv of [["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"]]) {
+  for (const argv of [["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"],
+    ["invoke", NAME, "--message", "x", "--tool", "etat_commande"], ["invoke", NAME, "--message", "x", "--arg", "a=1"], ["invoke", NAME, "--tool", "t", "--arg", "sans_valeur"],
+    ["invoke", NAME, "--tool", "t", "--state", "{}"], ["invoke", NAME, "--message", "x", "--state", "[1]"], ["invoke", NAME, "--message", "x", "--state", "{"],
+    ["invoke", NAME, "--message", "x", "--from", "+228 90"], ["invoke", NAME, "--tool"]]) {
     r = await run(argv);
     assert.deepEqual([r.code, r.out, r.seen.length], [2, "", 0], argv.join(" "));
     assert.ok(r.err.startsWith("error: usage:"));
@@ -272,7 +300,8 @@ test("the package installs the command: bin/technas.js runs, --help names every 
   const bin = fileURLToPath(new URL("../bin/technas.js", import.meta.url));
   assert.equal(execFileSync(process.execPath, [bin, "--version"], { encoding: "utf8" }).trim(), `technas ${pkg.version}`);
   const help = execFileSync(process.execPath, [bin, "--help"], { encoding: "utf8" });
-  for (const command of ["init", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
+  for (const command of ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
     assert.ok(help.includes(`  ${command}`), command);
   }
+  assert.ok(help.split("\n").find((line) => line && !line.startsWith("usage:")).includes("technas guide"), "the first line after the usage names the guide");
 });
