@@ -741,9 +741,9 @@ What the visitor receives when your handler does not answer:
 | A typed body does not fit | 422 `{ "error": "unprocessable", "message": "…", "fields": ["day", "phone"] }` |
 | The handler throws, or returns nothing | 500 `{ "error": "server_error" }`; the trace goes to `technas logs`, never to the visitor |
 | A browser asks first (`OPTIONS`) | 204, with the CORS headers when its origin is one of the app; your code is not called |
-| The path is not one of the routes | 404 `not_found`, or 405 `method_not_allowed` when the path answers another method |
-| The body weighs more than 16 KB, or is not JSON | 413 `payload_too_large`, 400 `bad_request` |
-| Too many requests | 429 with `Retry-After`, or 503 `busy` |
+| The path is not one of the routes | 404 `not_found`, or 405 `method_not_allowed` with an `Allow` header when the path answers another method |
+| The body weighs more than 16 KB, or is not a JSON object or list | 413 `payload_too_large`, 400 `bad_request` (on GET and DELETE a body is not read) |
+| Too many requests | 429 `rate_limited` with `Retry-After`, or 503 `busy` |
 | The code is too slow or crashes before answering | 502 `{ "error": "unavailable" }` |
 
 To know before you build on it:

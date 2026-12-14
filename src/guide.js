@@ -820,9 +820,9 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { when: "the body is typed ({ body: Type }) and a field is missing, is one too many or has the wrong type", then: "422 { \"error\": \"unprocessable\", \"message\": \"…\", \"fields\": [\"day\", \"phone\"] }, written by technas/web: your handler is not called" },
       { when: "the handler throws, or returns nothing", then: "500 { \"error\": \"server_error\" }; the trace goes to the journal (technas logs), never to the visitor" },
       { when: "a browser asks first (OPTIONS, the preflight)", then: "204, with the CORS headers when its origin is one of the app, without them otherwise: your code is not called" },
-      { when: "the path is not one of the routes", then: "404 { \"error\": \"not_found\" }; 405 { \"error\": \"method_not_allowed\" } when the path answers another method" },
-      { when: `the body weighs more than ${WEB.requestBytes / 1024} KB, or is not JSON on POST, PUT or PATCH`, then: "413 { \"error\": \"payload_too_large\" }, or 400 { \"error\": \"bad_request\" }" },
-      { when: "a visitor sends too many requests, or the account is at its limit", then: "429 with Retry-After, or 503 { \"error\": \"busy\" }" },
+      { when: "the path is not one of the routes", then: "404 { \"error\": \"not_found\", \"message\": \"Not found\" }; 405 { \"error\": \"method_not_allowed\" } with an Allow header when the path answers another method" },
+      { when: `the body weighs more than ${WEB.requestBytes / 1024} KB, or is not a JSON object or list on POST, PUT or PATCH`, then: "413 { \"error\": \"payload_too_large\" }, or 400 { \"error\": \"bad_request\" }; on GET and DELETE a body is not read" },
+      { when: "a visitor sends too many requests, or the account is at its limit", then: "429 { \"error\": \"rate_limited\" } with Retry-After, or 503 { \"error\": \"busy\" }" },
       { when: "the code is too slow, crashes before answering, or answers something that is not { status, json }", then: "502 { \"error\": \"unavailable\" }" },
     ],
     honest: [

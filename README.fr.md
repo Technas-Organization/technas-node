@@ -753,9 +753,9 @@ Ce que le visiteur reçoit quand ce n'est pas votre fonction qui répond :
 | Un corps typé ne convient pas | 422 `{ "error": "unprocessable", "message": "…", "fields": ["day", "phone"] }` |
 | La fonction lève une erreur, ou ne rend rien | 500 `{ "error": "server_error" }` ; la trace va dans `technas logs`, jamais au visiteur |
 | Un navigateur demande d'abord (`OPTIONS`) | 204, avec les en-têtes CORS quand son origine est une de celles de l'appli ; votre code n'est pas appelé |
-| Le chemin n'est pas une des routes | 404 `not_found`, ou 405 `method_not_allowed` quand le chemin répond à une autre méthode |
-| Le corps pèse plus de 16 Ko, ou n'est pas du JSON | 413 `payload_too_large`, 400 `bad_request` |
-| Trop de requêtes | 429 avec `Retry-After`, ou 503 `busy` |
+| Le chemin n'est pas une des routes | 404 `not_found`, ou 405 `method_not_allowed` avec un en-tête `Allow` quand le chemin répond à une autre méthode |
+| Le corps pèse plus de 16 Ko, ou n'est pas un objet ou une liste JSON | 413 `payload_too_large`, 400 `bad_request` (sur GET et DELETE un corps n'est pas lu) |
+| Trop de requêtes | 429 `rate_limited` avec `Retry-After`, ou 503 `busy` |
 | Le code est trop lent ou tombe avant de répondre | 502 `{ "error": "unavailable" }` |
 
 À savoir avant de bâtir dessus :

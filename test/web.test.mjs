@@ -482,25 +482,35 @@ test("serve: 127.0.0.1 only, and each request answered as Technas would (preflig
     assert.ok(!("access-control-allow-credentials" in answer.headers) && !("set-cookie" in answer.headers));
     // Another site, or a server (no Origin): the code answers, a browser of that site could not read it.
     answer = await ask("GET", "/api/tarifs", { headers: OTHER });
-    assert.deepEqual([answer.status, cors(answer)], [200, {}]);
-    assert.deepEqual(cors(await ask("GET", "/api/tarifs")), {});
+    assert.deepEqual([answer.status, cors(answer)], [200, { vary: "Origin" }]);
+    assert.deepEqual(cors(await ask("GET", "/api/tarifs")), { vary: "Origin" });
+    assert.equal((await ask("GET", "/api/tarifs", { headers: { Origin: " HTTPS://Example.com " } })).headers["access-control-allow-origin"], "https://example.com", "compared trimmed, in lowercase");
 
     // The preflight: 204, never the code; the CORS headers only for an origin of the app.
     answer = await ask("OPTIONS", "/api/rendez-vous", { headers: { ...SITE, "Access-Control-Request-Method": "POST" } });
     assert.deepEqual([answer.status, answer.json, cors(answer)], [204, null, { "access-control-allow-origin": "https://example.com", vary: "Origin",
-      "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "600" }]);
+      "access-control-allow-methods": "GET, POST, PUT", "access-control-allow-headers": "content-type", "access-control-max-age": "600" }]);
     assert.equal(answer.headers["cache-control"], "no-store");
     answer = await ask("OPTIONS", "/api/rendez-vous", { headers: { ...OTHER, "Access-Control-Request-Method": "POST" } });
-    assert.deepEqual([answer.status, cors(answer)], [204, {}], "refused: no CORS header, the browser stops there");
+    assert.deepEqual([answer.status, cors(answer)], [204, { vary: "Origin" }], "refused: no CORS header, the browser stops there");
+    assert.equal((await ask("OPTIONS", "/nope", { headers: SITE })).status, 204, "the preflight is answered before the path is read");
 
     // What Technas answers by itself.
-    assert.deepEqual(await ask("GET", "/nope").then((a) => [a.status, a.json]), [404, { error: "not_found", message: "No route answers this request." }]);
-    assert.deepEqual(await ask("DELETE", "/api/tarifs").then((a) => [a.status, a.json]), [405, { error: "method_not_allowed", message: "This path does not answer this method." }]);
+    assert.deepEqual(await ask("GET", "/nope").then((a) => [a.status, a.json]), [404, { error: "not_found", message: "Not found" }]);
+    assert.deepEqual(await ask("DELETE", "/api/tarifs").then((a) => [a.status, a.json, a.headers.allow]), [405, { error: "method_not_allowed", message: "Method not allowed" }, "GET"]);
+    assert.deepEqual(await ask("PATCH", "/api/rendez-vous", { headers: SITE }).then((a) => [a.status, a.headers.allow, cors(a)]),
+      [405, "POST", { "access-control-allow-origin": "https://example.com", vary: "Origin" }]);
+    assert.equal((await ask("GET", `/${"a".repeat(2000)}`)).status, 404, "a path longer than 2,000 characters is not found");
+    // The route first, then the body: a body too heavy on a path that does not exist is a 404.
+    assert.equal((await ask("POST", "/nope", { body: "x".repeat(17000) })).status, 404);
+    // On DELETE a body is not read (but one too heavy is refused); a query too long is not valid.
+    assert.equal((await ask("DELETE", "/api/tarifs", { body: "not json" })).status, 405);
+    assert.deepEqual(await ask("GET", `/api/tarifs?x=${"a".repeat(2001)}`).then((a) => [a.status, a.json]), [400, { error: "bad_request", message: "The request is not valid" }]);
     assert.deepEqual(await ask("POST", "/api/rendez-vous", { body: "service=vidange" }).then((a) => [a.status, a.json]),
-      [400, { error: "bad_request", message: "The body is not JSON: send an object or a list." }]);
+      [400, { error: "bad_request", message: "The request is not valid" }]);
     assert.equal((await ask("POST", "/api/rendez-vous", { body: "42" })).status, 400, "a JSON body is an object or a list");
     assert.deepEqual(await ask("POST", "/api/rendez-vous", { body: JSON.stringify({ service: "x".repeat(17000) }) }).then((a) => [a.status, a.json]),
-      [413, { error: "payload_too_large", message: "The body weighs more than 16 KB." }]);
+      [413, { error: "payload_too_large", message: "The body is too large (16 KB at most)" }]);
 
     // What the code answers: a typed body refused, a booking, the three headers, the visitor.
     answer = await ask("POST", "/api/rendez-vous", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service: "vidange", day: "2026-12-20" }) });
@@ -512,18 +522,18 @@ test("serve: 127.0.0.1 only, and each request answered as Technas would (preflig
       Authorization: "Bearer secret", "X-Forwarded-For": "203.0.113.9" }, body: JSON.stringify([1, 2]) });
     assert.deepEqual([answer.json.body, answer.json.query, answer.json.headers, answer.json.origin, answer.json.zone, answer.json.key],
       [[1, 2], { a: "2" }, { "accept-language": "fr", "content-type": "application/json", "user-agent": "essai" }, "https://example.com", "Africa/Lome", ["CLE_API"]]);
-    assert.match(answer.json.visitor, /^v_[0-9a-f]{16}$/);
+    assert.match(answer.json.visitor, /^v_[0-9a-f]{24}$/);
     assert.equal((await ask("PUT", "/api/echo", { headers: OTHER })).json.origin, null);
     assert.deepEqual((await ask("GET", "/api/tarifs/peinture")).json, { error: "not_found", message: "unknown service" });
 
     // A handler that throws answers 500 itself; a code that stops before answering is a 502.
     assert.deepEqual(await ask("GET", "/api/boum").then((a) => [a.status, a.json]), [500, { error: "server_error" }]);
-    assert.deepEqual(await ask("GET", "/api/gros").then((a) => [a.status, a.json]), [502, { error: "unavailable", message: "The app could not answer." }]);
+    assert.deepEqual(await ask("GET", "/api/gros").then((a) => [a.status, a.json]), [502, { error: "unavailable", message: "The service is temporarily unavailable" }]);
 
     // One line per request: the method, the path, the route as declared, the status, and the journal.
-    assert.deepEqual(told.map((t) => `${t.method} ${t.path} ${t.status}`).slice(0, 5),
-      ["GET /api/tarifs 200", "GET /api/tarifs 200", "GET /api/tarifs 200", "OPTIONS /api/rendez-vous 204", "OPTIONS /api/rendez-vous 204"]);
-    assert.deepEqual(told.filter((t) => t.method === "OPTIONS").map((t) => t.note), ["preflight", "preflight refused: this origin is not one of the app"]);
+    assert.deepEqual(told.map((t) => `${t.method} ${t.path} ${t.status}`).slice(0, 6),
+      ["GET /api/tarifs 200", "GET /api/tarifs 200", "GET /api/tarifs 200", "GET /api/tarifs 200", "OPTIONS /api/rendez-vous 204", "OPTIONS /api/rendez-vous 204"]);
+    assert.deepEqual(told.filter((t) => t.method === "OPTIONS").map((t) => t.note), ["preflight", "preflight refused: this origin is not one of the app", "preflight"]);
     assert.equal(told.find((t) => t.status === 201).logs, "booking vidange 2026-12-20\n");
     assert.deepEqual(told.find((t) => t.path === "/api/tarifs/peinture").route, "/api/tarifs/{code}");
     assert.ok(told.find((t) => t.path === "/api/boum").logs.includes("RangeError: the code fell"));
@@ -536,7 +546,7 @@ test("serve: 127.0.0.1 only, and each request answered as Technas would (preflig
     // A file that no longer loads: 502, and the reason in the line of the request, never in the answer.
     writeFileSync(join(root, "web.mjs"), `${WEB}\nthis is not javascript`);
     answer = await ask("GET", "/api/tarifs");
-    assert.deepEqual([answer.status, answer.json], [502, { error: "unavailable", message: "The app could not answer." }]);
+    assert.deepEqual([answer.status, answer.json], [502, { error: "unavailable", message: "The service is temporarily unavailable" }]);
     assert.ok(told.at(-1).logs.includes("could not be loaded"), told.at(-1).logs);
 
     // The port is taken: said, with another one to try.
@@ -553,7 +563,7 @@ test("serve: a public API answers every site with *", async () => {
   const server = await serve(root, { port: 0 });
   try {
     const response = await fetch(`${server.url}/api/tarifs`, { headers: { Origin: "https://anything.example.com" } });
-    assert.deepEqual([response.status, response.headers.get("access-control-allow-origin"), server.origins], [200, "*", ["*"]]);
+    assert.deepEqual([response.status, response.headers.get("access-control-allow-origin"), response.headers.get("vary"), server.origins], [200, "*", null, ["*"]]);
     await response.text();
     const preflight = await fetch(`${server.url}/api/tarifs`, { method: "OPTIONS", headers: { Origin: "https://anything.example.com" } });
     assert.deepEqual([preflight.status, preflight.headers.get("access-control-allow-origin")], [204, "*"]);
@@ -625,7 +635,7 @@ test("run --get and --post play one request here; the options of a bot and of a 
   const root = folder({ "web.mjs": WEB });
   let r = await technas(["run", root, "--get", "/api/tarifs/vidange"]);
   assert.deepEqual([r.code, r.err], [0, ""]);
-  assert.match(r.out, /^GET \/api\/tarifs\/vidange\n200\n\{\n {2}"price": 15000\n\}\nok · local · \d+ ms\n$/);
+  assert.match(r.out, /^GET \/api\/tarifs\/vidange\n200\n\{\n {2}"price": 15000\n\}\nok · local · [1-9]\d* ms\n$/, "never 0 ms");
   r = await technas(["run", root, "--post", "/api/rendez-vous", "--data", '{"service":"vidange","day":"2026-12-20"}']);
   assert.equal(r.code, 0, "the code answered: a 422 is an answer");
   assert.match(r.out, /^POST \/api\/rendez-vous\n\{"service":"vidange","day":"2026-12-20"\}\n422\n\{\n {2}"error": "unprocessable",\n {2}"message": "The body does not fit: `phone` is missing.",\n {2}"fields": \[\n {4}"phone"\n {2}\]\n\}\nok · local · \d+ ms\n$/);
@@ -792,7 +802,7 @@ test("the guide, the help and the docs name every object, every command and ever
   const names = ["new App(", "app.get(", "app.post(", "{ body: Booking }", "new Json(", "Json.error(", "Status.NotFound", "Status.Created", "new Origin(\"https://example.com\")", "Origin.Any",
     "Origin.local(", "Field.text()", "static fields", "request.params", "request.body", "request.id", "export const handle = app.handle;", "testRequest(", "queryAs(", "technas/web",
     "technas init garage_api --web", "technas run garage_api --web", "--port", "--get /api/tarifs", "--post", "--data", "web.request", "unprocessable", "server_error", "not_found",
-    "method_not_allowed", "payload_too_large", "bad_request", "unavailable", "16 K", "64 K", "20 routes", "5 origin", "ctx.state", "127.0.0.1", "8787"];
+    "method_not_allowed", "payload_too_large", "bad_request", "rate_limited", "unavailable", "Allow", "16 K", "64 K", "20 routes", "5 origin", "ctx.state", "127.0.0.1", "8787"];
   for (const [name, text] of [["guide", `${guide}\n${JSON.stringify(GUIDE)}`], ["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")],
     ["llms.txt", read("llms.txt")]]) {
     for (const word of names) assert.ok(text.includes(word), `${name}: ${word}`);

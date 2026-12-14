@@ -1014,7 +1014,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     return result("invalid_response", out.response, out.ms);
   }
   if (out.ms > timeout * 1000) return result("timeout", out.response, out.ms);
-  const answer = result("ok", out.response, out.ms);
+  // A request answered in less than a millisecond is shown as 1 ms, never as 0.
+  const answer = result("ok", out.response, isWeb ? Math.max(1, out.ms) : out.ms);
   if (isMessage && "etat" in out.response) {
     answer.state = out.response.etat ?? {};
     if (remember) {
@@ -1190,15 +1191,16 @@ export function unknownEvent(text, options = {}) {
 
 // ---- A web app on this machine: a local server that answers as Technas would ----------------------
 
-/** What Technas answers by itself, before the code of the app: `{ "error", "message" }`. */
+/** What Technas answers by itself, before the code of the app: `{ "error", "message" }`, word for word. */
 const WEB_REFUSALS = Object.freeze({
-  notFound: [404, "not_found", "No route answers this request."],
-  methodNotAllowed: [405, "method_not_allowed", "This path does not answer this method."],
-  tooLarge: [413, "payload_too_large", `The body weighs more than ${MAX_REQUEST_BYTES / 1024} KB.`],
-  badRequest: [400, "bad_request", "The body is not JSON: send an object or a list."],
-  badPath: [400, "bad_request", "The path cannot be read."],
-  unavailable: [502, "unavailable", "The app could not answer."],
+  notFound: [404, "not_found", "Not found"],
+  methodNotAllowed: [405, "method_not_allowed", "Method not allowed"],
+  tooLarge: [413, "payload_too_large", `The body is too large (${MAX_REQUEST_BYTES / 1024} KB at most)`],
+  badRequest: [400, "bad_request", "The request is not valid"],
+  unavailable: [502, "unavailable", "The service is temporarily unavailable"],
 });
+/** What Technas reads of a request: a longer path is not found, a heavier query is not valid. */
+const WEB_RECEIVED = Object.freeze({ path: 2000, queryKeys: 50, queryKey: 100, queryValue: 2000, header: 300 });
 
 // The body of a request, read up to the limit: its text, or null when it weighs more.
 function readBody(request) {
@@ -1237,7 +1239,7 @@ export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, ke
     throw new TechnasError("invalid_request", "this folder holds a bot, not a web app: a web app is written with technas/web (technas init --web). Play a bot with technas run . --message \"42\"");
   }
   // Opaque, and the same for one day: never the address.
-  const visitor = () => `v_${createHash("sha256").update(`127.0.0.1\0${new Date().toISOString().slice(0, 10)}`).digest("hex").slice(0, 16)}`;
+  const visitor = () => `v_${createHash("sha256").update(`127.0.0.1\0${new Date().toISOString().slice(0, 10)}`).digest("hex").slice(0, 24)}`;
 
   async function answer(request) {
     const method = String(request.method ?? "").toUpperCase();
@@ -1248,7 +1250,8 @@ export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, ke
     try {
       path = decodeURIComponent(url.pathname);
     } catch {
-      return { method, path, ...refuse(WEB_REFUSALS.badPath) };
+      await readBody(request);
+      return { method, path, ...refuse(WEB_REFUSALS.badRequest) };
     }
     let loaded;
     try {
@@ -1260,21 +1263,28 @@ export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, ke
     }
     const web = isObject(loaded.manifest.web) ? loaded.manifest.web : { routes: [], origines: [] };
     const origins = stringList(web.origines);
-    const any = origins.includes("*");
-    const origin = asked !== null && (any || origins.includes(asked)) ? asked : null;
-    const cors = origin === null ? {} : { "Access-Control-Allow-Origin": any ? "*" : origin, Vary: "Origin" };
+    const any = origins.length === 1 && origins[0] === "*";
+    // As Technas compares it: trimmed, in lowercase. `*` answers every site that names itself.
+    const named = asked !== null && asked.trim() ? asked.trim().toLowerCase() : null;
+    const origin = named !== null && (any || origins.includes(named)) ? named : null;
+    const cors = { ...(any ? {} : { Vary: "Origin" }), ...(origin === null ? {} : { "Access-Control-Allow-Origin": any ? "*" : origin }) };
     const base = { method, path, cors, origins: any ? "*" : origins };
+    // The order of Technas: the preflight, the path, the route (405 before 404), the body, the query.
     if (method === "OPTIONS") {
       await readBody(request);
-      const methods = WEB_METHODS.filter((name) => web.routes.some((route) => route.method === name));
+      const methods = [...new Set(web.routes.map((route) => route.method))].sort();
       return { ...base, status: 204, json: undefined,
-        cors: origin === null ? {} : { ...cors, "Access-Control-Allow-Methods": [...methods, "OPTIONS"].join(", "), "Access-Control-Allow-Headers": "content-type",
+        cors: origin === null ? cors : { ...cors, "Access-Control-Allow-Methods": methods.join(", "), "Access-Control-Allow-Headers": "content-type",
           "Access-Control-Max-Age": String(PREFLIGHT_MAX_AGE_S) },
-        note: origin !== null ? "preflight" : asked === null ? "preflight without an origin" : "preflight refused: this origin is not one of the app" };
+        note: origin !== null ? "preflight" : named === null ? "preflight without an origin" : "preflight refused: this origin is not one of the app" };
     }
-    const { route, allowed } = WEB_METHODS.includes(method) ? routeOf(web.routes, method, path) : { route: null, allowed: ["GET"] };
     const text = await readBody(request);
-    if (!route) return { ...base, ...refuse(allowed.length ? WEB_REFUSALS.methodNotAllowed : WEB_REFUSALS.notFound) };
+    if (path.length > WEB_RECEIVED.path) return { ...base, ...refuse(WEB_REFUSALS.notFound) };
+    const { route, allowed } = routeOf(web.routes, method, path);
+    if (!route) {
+      return allowed.length ? { ...base, ...refuse(WEB_REFUSALS.methodNotAllowed), cors: { ...cors, Allow: [...allowed].sort().join(", ") } } : { ...base, ...refuse(WEB_REFUSALS.notFound) };
+    }
+    // A body too heavy is refused on every method; on GET and DELETE a lighter one is not read.
     if (text === null) return { ...base, route: route.path, ...refuse(WEB_REFUSALS.tooLarge) };
     let body = null;
     if (BODY_METHODS.includes(method) && text.trim()) {
@@ -1285,8 +1295,12 @@ export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, ke
     }
     const query = {};
     for (const [name, value] of url.searchParams) query[name] = value;
-    const headers = Object.fromEntries(WEB_HEADERS.filter((name) => typeof request.headers[name] === "string").map((name) => [name, request.headers[name]]));
-    const event = { type: WEB_EVENT, id: randomBytes(8).toString("hex"), method, path, query, headers, body, visitor: visitor(), origin };
+    if (Object.keys(query).length > WEB_RECEIVED.queryKeys || Object.entries(query).some(([name, value]) => name.length > WEB_RECEIVED.queryKey || value.length > WEB_RECEIVED.queryValue)) {
+      return { ...base, route: route.path, ...refuse(WEB_REFUSALS.badRequest) };
+    }
+    const headers = Object.fromEntries(WEB_HEADERS.filter((name) => typeof request.headers[name] === "string" && request.headers[name].trim())
+      .map((name) => [name, request.headers[name].trim().slice(0, WEB_RECEIVED.header)]));
+    const event = { type: WEB_EVENT, id: randomBytes(12).toString("hex"), method, path, query, headers, body, visitor: visitor(), origin };
     const result = await run(directory, event, { secrets, key, loaded });
     return result.ok ? { ...base, route: route.path, status: result.response.status, json: result.response.json, outcome: result.outcome, logs: result.logs, runMs: result.ms }
       : { ...base, route: route.path, ...refuse(WEB_REFUSALS.unavailable), outcome: result.outcome, logs: result.logs, runMs: result.ms };
