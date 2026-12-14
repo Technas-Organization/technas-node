@@ -194,8 +194,10 @@ test("run: a message, a tool, a choice, on this machine, without a key and witho
   r = await technas(["run", root, "--tool", "etat_commande", "--json"]);
   assert.ok(r.code === 0 && JSON.parse(r.out).response.contenu.includes("`numero` is required"), "wrong arguments are told to the AI");
 
-  assert.deepEqual(await run(root, toolEvent("etat_commande", { numero: "7" })),
-    { ok: true, outcome: "ok", version: null, ms: (await run(root, toolEvent("etat_commande", { numero: "7" }))).ms, response: { contenu: { numero: "7", colis: 1, etat: "en préparation" } }, logs: "", state: null });
+  const { ms, ...played } = await run(root, toolEvent("etat_commande", { numero: "7" }));
+  assert.ok(Number.isInteger(ms) && ms >= 0, "a duration, whatever the machine");
+  assert.deepEqual(played,
+    { ok: true, outcome: "ok", version: null, response: { contenu: { numero: "7", colis: 1, etat: "en préparation" } }, logs: "", state: null });
   await refused(run(root, { text: "sans type" }), "invalid_request");
 });
 
