@@ -1,4 +1,4 @@
-// The `technas` command: host the code of your WhatsApp bot from a terminal.
+// The `technas` command: host the code of your bot from a terminal.
 //
 //   technas guide                            # everything, offline: steps, classes, commands, limits, errors
 //   technas init my_bot                      # technas.json and a bot written with objects (never replaces a file)
@@ -78,7 +78,7 @@ const OPTIONS = [
 
 /** The help of the command itself: a short header, the commands by group, examples, options. */
 function help(paint = tui.PLAIN) {
-  const lines = [`${tui.state(`${paint.bold("Technas")} ${VERSION}`, "host the code of your WhatsApp bot", "New here? Run: technas guide")}`,
+  const lines = [`${tui.state(`${paint.bold("Technas")} ${VERSION}`, "host the code of your bot", "New here? Run: technas guide")}`,
     `${paint.bold("usage:")} technas [--json] [--no-color] <command>`,
     paint.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent). Pilot: access opens on request.")];
   const columns = 30;

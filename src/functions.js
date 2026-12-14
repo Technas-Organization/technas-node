@@ -1,4 +1,4 @@
-// `technas/functions`: host the code of your WhatsApp bot at Technas. Same secret as the rest.
+// `technas/functions`: host the code of your bot at Technas. Same secret as the rest.
 // No dependency: the platform's fetch, and Node's own fs and zlib to read and zip the folder.
 //
 //   import { createTechnasFunctions } from "technas/functions";

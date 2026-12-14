@@ -326,7 +326,7 @@ test("upgrade on a terminal shows its progress; in a pipe its output is the one 
 test("the help: a short header, the commands in four groups, examples; `technas` alone shows it too", async () => {
   let r = await technas(["--help"]);
   const lines = r.out.split("\n");
-  assert.equal(lines[0], `Technas ${GUIDE.version} · host the code of your WhatsApp bot · New here? Run: technas guide`);
+  assert.equal(lines[0], `Technas ${GUIDE.version} · host the code of your bot · New here? Run: technas guide`);
   assert.deepEqual(lines.filter((line) => /^[A-Z][a-z]+( {2}|$)/.test(line)).map((line) => line.split("  ")[0]), ["Write", "Try", "Ship", "Watch", "Examples", "Options"]);
   const group = (name) => lines.slice(lines.findIndex((line) => line.startsWith(`${name}  `)) + 1).slice(0, lines.slice(lines.findIndex((line) => line.startsWith(`${name}  `)) + 1).indexOf(""))
     .filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim().split(/ [[<-]| {2}/)[0]);
