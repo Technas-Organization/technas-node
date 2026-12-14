@@ -58,7 +58,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.7.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.8.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -222,20 +222,22 @@ npx technas rollback suivi_commande     # the previous version (or: rollback sui
 
 ### The objects
 
-`import { Bot, Reply, ToolResult, Choice, Link, Timezone, Language, Model, t, MissingSecret } from "technas/bot"`. Types are
+`import { Bot, Reply, ToolResult, Choice, Link, Timezone, Language, Model, Channel, MediaKind, MediaRefused, t, MissingSecret } from "technas/bot"`. Types are
 included; every mistake is refused when the object is built, with a sentence that says what to write.
 
 | Object | What it gives |
 |---|---|
-| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot. `media: true`: the files people send reach `onMessage` (below) |
 | `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
 | `Language.Fr`, `Language.En`, `Language.FrFR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
 | `bot.onChoice("oui", (message, ctx) => …)` | Answers the person who picked the choice `oui` |
+| `bot.onMedia((message, ctx) => …)` | Answers the person who sent a file: `message.media` (below) |
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
 | `export const handle = bot.handle` | The line that makes the file deployable |
-| `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id` |
+| `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below) |
 | `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 3 choices; `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
 | `ctx.now()` | The time where the bot lives (`.hour`, `.weekday`, `.isoDate`, `.format()`): the server runs in universal time |
@@ -243,7 +245,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `ctx.technas` | The Technas SDK, already connected (below) |
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | The parameters of a tool; the arguments reach your function checked and typed |
 | `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence |
-| `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
+| `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testMedia("./photo.jpg", { caption })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
 | `Say`, `bot.onCallStart`, `bot.onCallSpeech`, `bot.onCallEnd` | Voice calls (below) |
 | `bot.instructions`, `bot.beforeReply`, `bot.onToolCall`, `bot.afterReply`, `bot.onUnknown` | Step in around the Technas AI (below) |
 
@@ -447,6 +449,83 @@ When your code is slow or crashes:
 | `onUnknown` | The hand-over of Technas is sent |
 | `onToolCall` | The tool is **not** called, and the AI is told the service does not answer. A guard that falls lets nothing through |
 
+### Files, quotes, places and channels
+
+Since 0.8.0 the bot reads the files people send (a photo, a voice note, a video, a document, a
+sticker), sends files back, answers one message in particular, and reads a place a person shares.
+
+```js
+import { Bot, MediaKind, Reply } from "technas/bot";
+
+const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.onMedia(async (message, ctx) => {                     // a photo, a voice note, a video, a document, a sticker
+  const media = message.media;                            // .kind, .mime, .size, .name, .expiresAt
+  if (media.kind === MediaKind.Audio) return "Je ne sais pas encore écouter : écrivez-moi.";
+  const data = await media.download();                    // its bytes (a Uint8Array), while the link lives
+  ctx.log("file", media.kind, media.mime, data.length);
+  return Reply.text("Bien reçu.").quote(message);         // shown as the answer to that very message
+});
+
+bot.onMessage((message, ctx) => {
+  if (message.mediaRefused) return "Je n'ai pas pu lire ce fichier.";    // too heavy, or unreadable
+  if (message.location) return `Noté : ${message.location.latitude}, ${message.location.longitude}.`;
+  if (message.replyTo) ctx.log("answers", message.replyTo.id);
+  return Reply.image("https://example.com/menu.jpg", { caption: "Le menu" })
+    .document("https://example.com/facture.pdf", { name: "facture.pdf" });
+});
+
+export const handle = bot.handle;
+```
+
+| You write | What it does |
+|---|---|
+| `bot.onMedia((message, ctx) => …)` | Answers when a person sends a file. `message.media` is the file, `message.text` its caption. A file that could not come arrives in `onMessage`: `message.media` is `null` and `message.mediaRefused` says why (`MediaRefused.TooLarge`, `MediaRefused.Unavailable`) |
+| `new Bot(name, { media: true })` | Without `onMedia`: the files reach `onMessage`, in `message.media` |
+| `message.media` | `.kind` (`MediaKind.Image`, `Audio`, `Video`, `Document`, `Sticker`), `.mime`, `.size` (bytes), `.name` (a document; `null` for a photo), `.expiresAt`, `.expired`, `await media.download()` (a `Uint8Array`; `MediaError` `media_expired` past the link) |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })` | Sends a file by its https address, as one message. 3 files at most per reply, each one among its 5 actions; a caption of 1,000 characters at most, none for an audio. A file alone is a valid reply |
+| `Reply.quote(message)` or `reply.quote(message)` | The first message of the reply is shown as the answer to that message. Takes the message, or an id (`message.id`, `message.replyTo.id`). Once per reply |
+| `message.replyTo` | `{ id }` when the person answers one message in particular, else `null` |
+| `message.location` | `{ latitude, longitude }` when the person shares a place, else `null` |
+| `message.channel` | Where the message comes from: `Channel.WhatsApp` today. Other channels will arrive with the same objects |
+| `await bot.testMedia("./photo.jpg", { caption: "Ma facture" })` | Plays a message that carries a file of your machine in your tests; `testMessage("Oui", { replyTo: "wamid.1" })`, `testMessage("", { location: { latitude: 6.13, longitude: 1.22 } })`, `testMessage("", { mediaRefused: MediaRefused.TooLarge })` |
+
+The same `.image`, `.document`, `.audio` and `.video` exist on a `Say` (a file sent during a call)
+and in the reply of `onCallEnd`, `beforeReply`, `afterReply` and `onUnknown`.
+
+On your machine, a run shows what the person sent and what the bot sends back:
+
+```
+$ npx technas run . --media ./photo.jpg --message "Ma facture"
+Test › [image photo.jpg · 120.4 KB] Ma facture
+Bot › Bien reçu.
+      replying to local
+
+$ npx technas run . --location 6.13,1.22
+Test › [location 6.13, 1.22]
+Bot › Noté : 6.13, 1.22.
+
+$ npx technas run . --message "Le menu ?" --reply-to wamid.1
+Test › Le menu ?
+       replying to wamid.1
+Bot › [image] https://example.com/menu.jpg
+      Le menu
+Bot › [document facture.pdf] https://example.com/facture.pdf
+```
+
+To know before you build on it:
+
+- Files reach a bot only when it asks for them: `bot.onMedia`, or `{ media: true }`. For any other
+  bot nothing changes, and Technas keeps no file.
+- A received file is kept 24 hours by Technas, then erased; its link lives 15 minutes. Download it
+  as soon as the message arrives and keep what you need in your own storage. `technas check` says so
+  on its `media` line. Never write `media.url` in the logs: the link is signed.
+- A received file weighs 16 MB at most. A heavier one does not come: `message.mediaRefused`.
+- A bot sends a file by its https address. A file made by the code itself (its bytes) cannot be
+  sent in this version: put it online first.
+- A sticker is received, never sent.
+- When a file of the reply cannot be sent, the other messages are sent and the logs say which file failed.
+
 ### Where your code runs, and packages
 
 Node 22 (or Python 3.13), 128 MB, the standard library. Packages named in the `dependencies` of
@@ -480,7 +559,8 @@ own fallbacks: see the two tables above.
 - A call: the voice says 1 to 600 characters per turn (3 to 400 for the greeting), with 3 WhatsApp
   messages at most; one bot per account answers the calls.
 - Around the AI: instructions of 2,000 characters at most, a reason of 300 characters for `call.deny`, no choices in the reply of a step.
-- From code: text, link, choices and hand-over. No media yet: keep those in the flow.
+- Files: 3 sent per reply, by an https address of 2,000 characters at most, a caption of 1,000; a received file of 16 MB at most, kept 24 hours, its link valid 15 minutes.
+- From code: text, link, choices, hand-over, and a file by its https address. A file made by the code itself cannot be sent yet: put it online first.
 - Outbound network is open, declare your hosts in `reseau` (the `network` option of the `Bot`).
 
 ### From code, and from the terminal
@@ -513,13 +593,15 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 One builder per event, for `run` and `invoke`: `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`,
 `callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`. A function
 carries `instructions: true` when its bot adds instructions to the AI; the text itself never comes back.
+A message with a file, a quote or a place: `messageEvent("Ma facture", { media: await mediaFromFile("./photo.jpg"), replyTo: "wamid.1", location: { latitude: 6.13, longitude: 1.22 } })`;
+for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file from there.
 
 | Command | What it does |
 |---|---|
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
-| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: the complete model (state, choices, tools, secret, SDK, a second file, a voice call, the steps around the AI) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
-| `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A voice call: `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
-| `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/reset` forgets the memory. Needs a terminal |
+| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: the complete model (state, choices, tools, secret, SDK, a second file, a voice call, the steps around the AI, a file received and files sent, a quote, a place) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A file, a quote, a place: `--media ./photo.jpg [--message "caption"]`, `--reply-to ID`, `--location 6.13,1.22`. A voice call: `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
+| `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
@@ -528,7 +610,7 @@ carries `instructions: true` when its bot adds instructions to the AI; the text 
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
-| `technas invoke <name> --message "42"` | Runs the hosted version once and shows the conversation. Also `--choice`, `--tool … --arg …`, the same `--call-*` and AI options as `run`, `--raw`, or the event as `'<json>'`. Sends nothing to anyone |
+| `technas invoke <name> --message "42"` | Runs the hosted version once and shows the conversation. Also `--choice`, `--tool … --arg …`, `--media https://…` (the hosted bot downloads the file from there), `--reply-to`, `--location`, the same `--call-*` and AI options as `run`, `--raw`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |
 
@@ -561,18 +643,18 @@ a bot (a bare `handle(event, ctx)` with a complete `technas.json`) still deploys
 
 | Event | Your code receives | It returns |
 |---|---|---|
-| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 to 5], "etat"? }` (`etat`: an object replaces the memory, `null` erases it, absent leaves it) with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
+| `whatsapp.message` | `{ type, channel, id, text, choice, from, name, country, language, timezone, now, state, media, media_refused?, reply_to, location }` | `{ "actions": [1 to 5], "etat"? }` (`etat`: an object replaces the memory, `null` erases it, absent leaves it) with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "media", "genre", "url", "legende"?, "nom"?}` (3 at most; `genre`: `image`, `audio`, `video`, `document`), `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}`; `"citer"?`: the id of the message the first message quotes. In the event, `media` is `{ kind, mime, size, name, url, expires }` or `null`, `media_refused` is `too_large`, `unavailable` or `null`, `reply_to` is `{ id }` or `null`, `location` is `{ latitude, longitude }` or `null` |
 | `connector.tool` | `{ type, outil, arguments, from }` | `{ "contenu": text, object or list, "liens"?: [2 at most] }` |
 | `call.start` | `{ type, call, from, country, language, timezone, now, state }` | `{ "dire": 3 to 400 characters, "etat"? }` |
-| `call.speech` | the same, with `text`, `turn`, `elapsed` | `{ "dire": 1 to 600 characters, "fin"?: "raccrocher" or "humain", "actions"?: [3 `texte` or `lien` at most], "etat"? }` |
-| `call.end` | the same, with `reason`, `duration`, `turns`, `transcript: [{ who, text }]` | `{ "actions"?: [3 `texte` or `lien` at most], "etat"? }` (an empty object is fine) |
-| `ai.before_reply` | `{ type, text, from, …, state }` | `{ "passer": true, "etat"? }` (the AI answers) or `{ "actions": [1 to 5 `texte`, `lien`, `humain`], "etat"? }` |
+| `call.speech` | the same, with `text`, `turn`, `elapsed` | `{ "dire": 1 to 600 characters, "fin"?: "raccrocher" or "humain", "actions"?: [3 `texte`, `lien` or `media` at most], "etat"? }` |
+| `call.end` | the same, with `reason`, `duration`, `turns`, `transcript: [{ who, text }]` | `{ "actions"?: [3 `texte`, `lien` or `media` at most], "etat"? }` (an empty object is fine) |
+| `ai.before_reply` | `{ type, text, from, …, state }` | `{ "passer": true, "etat"? }` (the AI answers) or `{ "actions": [1 to 5 `texte`, `lien`, `media`, `humain`], "citer"?, "etat"? }` |
 | `ai.tool_call` | the same, with `tool`, `arguments` | `{ "decision": "permettre" }`, `{ "decision": "refuser", "raison": 300 characters at most }` or `{ "decision": "modifier", "arguments": {…} }`, each with `"etat"?` |
 | `ai.after_reply` | the same, with `reply`, `tools` | `{ "passer": true }` (unchanged) or `{ "actions": […] }` (replaces the answer) |
 | `ai.unknown` | the same, with `reason` | `{ "passer": true }` (the hand-over of Technas) or `{ "actions": […] }` (the bot takes over) |
 
 `technas.json` then holds everything: `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,
-`fuseau`, `langue`, `reseau`, `repli`, `consignes`. With a `Bot`, it holds `runtime` and `entree` only: the rest
+`fuseau`, `langue`, `reseau`, `repli`, `consignes`, `medias` (`true` to receive files). With a `Bot`, it holds `runtime` and `entree` only: the rest
 is read from the object.
 
 ## AI (`llm`)
