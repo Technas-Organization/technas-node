@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 
 import { createTechnas } from "../src/index.js";
-import { TechnasError, createTechnasFunctions, messageEvent, pack, readManifest, toolEvent } from "../src/functions.js";
+import { EVENTS, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, createTechnasFunctions, messageEvent, pack, readManifest,
+  toolCallEvent, toolEvent, unknownEvent } from "../src/functions.js";
 import { aiWithFunctions, replyWithFunction } from "../src/whatsapp.js";
 
 const SECRET = "tps_test_pk_demo12345678.whsec_demo";
@@ -32,7 +33,7 @@ const PARSED = {
   timeoutS: 3, memoryMb: 128, fallback: "Un instant, je reviens vers vous.", updatedAt: 1797000000,
   versions: [{ version: 3, digest: "abc123", createdAt: 1797000000, active: true },
     { version: 2, digest: "def456", createdAt: 1796000000, active: false }],
-  secrets: ["CLE_API"],
+  secrets: ["CLE_API"], instructions: false,
 };
 
 // Un faux serveur qui note chaque requête et rend la réponse prévue.
@@ -144,6 +145,10 @@ const WRONG = [
   [{ evenements: ["whatsapp.message"] }, "add \"connector.tool\""], [{ delai_s: 0.5 }, "`delai_s`"], [{ delai_s: 31 }, "from 1 to 30"], [{ delai_s: 7 }, "a bot with tools has 6 seconds at most"], [{ repli: "x".repeat(301) }, "`repli`"],
   [{ repli: " " }, "`repli`"], [{ fuseau: "Lome" }, "`fuseau`"], [{ langue: "french" }, "`langue`"],
   [{ evenements: ["sms.message"] }, "`evenements`"], [{ evenements: [] }, "`evenements`"],
+  [{ evenements: ["call.start"] }, "\"call.start\" needs \"call.speech\""], [{ evenements: ["whatsapp.message", "call.end"] }, "\"call.end\" needs \"call.speech\""],
+  [{ outils: [], evenements: ["call.speech"], delai_s: 7 }, "answers calls or steps in around the AI has 6 seconds at most"],
+  [{ outils: [], evenements: ["whatsapp.message", "ai.tool_call"], delai_s: 30 }, "6 seconds at most"],
+  [{ consignes: "" }, "`consignes`"], [{ consignes: "x".repeat(2001) }, "1 to 2000 characters"], [{ consignes: ["Vouvoie"] }, "`consignes`"],
   [{ outils: [{ nom: "Etat", description: "x" }] }, "`outils[0].nom`"], [{ outils: [{ nom: "etat", description: "" }] }, "`outils[0].description`"],
   [{ outils: [{ nom: "etat", description: "x", parametres: [] }] }, "`outils[0].parametres`"],
   [{ delai_s: 7 }, "`delai_s`"], [{ delai_s: 0 }, "`delai_s`"], [{ memoire_mo: 256 }, "`memoire_mo`"],
@@ -220,7 +225,10 @@ test("list and get", async () => {
   const found = await functions(s.fetch).list();
   assert.deepEqual(found[0], PARSED);
   assert.deepEqual(found[1], { name: "autre", runtime: null, version: null, events: [], tools: [], timeoutS: null, memoryMb: null,
-    fallback: null, updatedAt: null, versions: [], secrets: [] });
+    fallback: null, updatedAt: null, versions: [], secrets: [], instructions: false });
+  // `instructions` : le bot ajoute des consignes à notre IA. Le texte, lui, ne ressort jamais.
+  const withRules = await functions(server(() => ({ status: 200, body: { ...FUNCTION, instructions: true, consignes: "Vouvoie toujours." } })).fetch).get(NAME);
+  assert.deepEqual([withRules.instructions, "consignes" in withRules, JSON.stringify(withRules).includes("Vouvoie")], [true, false, false]);
   assert.deepEqual(await functions(s.fetch).get(NAME), PARSED);
   assert.deepEqual(s.seen.map((r) => [r.method, r.path, r.body]), [["GET", "/v1/functions", undefined], ["GET", `/v1/functions/${NAME}`, undefined]]);
 });
@@ -325,6 +333,29 @@ test("messageEvent and toolEvent: the events of the wire, without writing them",
     { type: "whatsapp.message", text: "Oui", from: "33612345678", name: "Awa", choice: "oui", state: { etape: 2 } });
   assert.deepEqual(toolEvent("etat_commande", { numero: "42" }), { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" });
   assert.deepEqual(toolEvent("ping", undefined, { from: "228" }), { type: "connector.tool", outil: "ping", arguments: {}, from: "228" });
+});
+
+test("the events of a call and of the steps around the AI, without writing them; what is left out, Technas fills in", async () => {
+  assert.deepEqual(EVENTS, ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]);
+  assert.deepEqual(callStartEvent(), { type: "call.start", from: "22890000000" });
+  assert.deepEqual(callSpeechEvent("Bonjour"), { type: "call.speech", text: "Bonjour", from: "22890000000" });
+  assert.deepEqual(callSpeechEvent("Bonjour", { turn: 3, elapsed: 42, from: "33612345678", state: { etape: 2 } }),
+    { type: "call.speech", text: "Bonjour", turn: 3, elapsed: 42, from: "33612345678", state: { etape: 2 } });
+  assert.deepEqual(callEndEvent(), { type: "call.end", from: "22890000000" });
+  assert.deepEqual(callEndEvent({ reason: "silence", duration: 30, turns: 0, transcript: [{ who: "bot", text: "Bonjour" }] }),
+    { type: "call.end", reason: "silence", duration: 30, turns: 0, transcript: [{ who: "bot", text: "Bonjour" }], from: "22890000000" });
+  assert.deepEqual(beforeReplyEvent("horaires"), { type: "ai.before_reply", text: "horaires", from: "22890000000" });
+  assert.deepEqual(toolCallEvent("rembourser", { montant: 150 }, { text: "Remboursez-moi" }),
+    { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150 }, text: "Remboursez-moi", from: "22890000000" });
+  assert.deepEqual(toolCallEvent("agenda__creer"), { type: "ai.tool_call", tool: "agenda__creer", arguments: {}, from: "22890000000" });
+  assert.deepEqual(afterReplyEvent("Elle part demain.", { question: "Où ?", tools: ["etat_commande"] }),
+    { type: "ai.after_reply", text: "Où ?", reply: "Elle part demain.", tools: ["etat_commande"], from: "22890000000" });
+  assert.deepEqual(unknownEvent("Mars ?", { reason: "off" }), { type: "ai.unknown", text: "Mars ?", reason: "off", from: "22890000000" });
+
+  const answer = { ok: true, outcome: "ok", version: 3, ms: 9, response: { dire: "Oui.", fin: "raccrocher" }, logs: "" };
+  const s = server(() => ({ status: 200, body: answer }));
+  assert.deepEqual(await functions(s.fetch).invoke(NAME, callSpeechEvent("Au revoir")), answer);
+  assert.deepEqual(s.seen[0].body, { event: { type: "call.speech", text: "Au revoir", from: "22890000000" } });
 });
 
 // ---- Les deux actions à poser dans un parcours ---------------------------------------------------

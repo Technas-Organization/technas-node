@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { TechnasError, check, messageEvent, pack, readManifest, responseDefects, run, toolEvent } from "../src/functions.js";
+import { EVENTS, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check, messageEvent, pack, readManifest, responseDefects,
+  run, toolCallEvent, toolEvent, unknownEvent } from "../src/functions.js";
 import { GUIDE, commandHelp, guideText } from "../src/guide.js";
 import { installedGlobally, latestVersion, parseVersion } from "../src/update.js";
 import { SECRET, technas, unzip } from "./helpers.mjs";
@@ -277,6 +278,48 @@ test("responseDefects: what Technas would refuse, as the hub checks it", () => {
   wrong({ actions: [text, ...Array(3).fill({ type: "lien", texte: "a", bouton: "b", url: "https://a.b" })] }, "2 links");
   wrong({ actions: [text], etat: { gros: "x".repeat(4100) } }, "4096");
   wrong({ actions: [text], gros: "x".repeat(65 * 1024) }, "64 KB");
+  // 0.7.0 : un appel.
+  fine({ dire: "Bonjour, je vous écoute." }, "call.start");
+  fine({ dire: "x".repeat(400), etat: { a: 1 } }, "call.start");
+  wrong({}, "`dire`", "call.start");
+  wrong({ dire: "Ah" }, "3 to 400", "call.start");
+  wrong({ dire: "x".repeat(401) }, "3 to 400", "call.start");
+  wrong({ dire: "Bonjour.", fin: "raccrocher" }, "`dire` only", "call.start");
+  wrong({ dire: "Bonjour.", actions: [text] }, "`dire` only", "call.start");
+  fine({ dire: "Oui." }, "call.speech");
+  fine({ dire: "x".repeat(600), fin: "raccrocher", actions: [text, text, { type: "lien", texte: "a", bouton: "b", url: "https://a.b" }], etat: null }, "call.speech");
+  fine({ dire: "On vous rappelle.", fin: "humain", actions: [] }, "call.speech");
+  wrong({ dire: "" }, "never silent", "call.speech");
+  wrong({ actions: [text] }, "`dire`", "call.speech");
+  wrong({ dire: "x".repeat(601) }, "1 to 600", "call.speech");
+  wrong({ dire: "Oui.", fin: "transferer" }, "`fin`", "call.speech");
+  wrong({ dire: "Oui.", actions: [text, text, text, text] }, "0 to 3", "call.speech");
+  wrong({ dire: "Oui.", actions: [{ type: "humain", texte: "a" }] }, "type among texte, lien", "call.speech");
+  wrong({ dire: "Oui.", actions: [{ type: "choix", texte: "Q ?", options: [{ id: "oui", titre: "Oui" }] }] }, "type among texte, lien", "call.speech");
+  wrong({ dire: "Oui.", etat: [1] }, "`etat`", "call.speech");
+  fine({}, "call.end");
+  fine({ actions: [text], etat: { a: 1 } }, "call.end");
+  wrong({ actions: [{ type: "humain", texte: "a" }] }, "type among texte, lien", "call.end");
+  wrong({ actions: Array(4).fill(text) }, "0 to 3", "call.end");
+  // 0.7.0 : les reprises sur notre IA.
+  for (const type of ["ai.before_reply", "ai.after_reply", "ai.unknown"]) {
+    fine({ passer: true }, type);
+    fine({ passer: true, etat: { a: 1 } }, type);
+    fine({ actions: [text, { type: "lien", texte: "a", bouton: "b", url: "https://a.b" }, { type: "humain", texte: "a" }], etat: null }, type);
+    wrong({}, "`passer: true`", type);
+    wrong({ passer: false }, "`passer: true`", type);
+    wrong({ passer: true, actions: [text] }, "do not go together", type);
+    wrong({ actions: [] }, "1 to 5", type);
+    wrong({ actions: [{ type: "choix", texte: "Q ?", options: [{ id: "oui", titre: "Oui" }] }] }, "type among texte, lien, humain", type);
+  }
+  fine({ decision: "permettre" }, "ai.tool_call");
+  fine({ decision: "refuser", raison: "Une personne s'en charge.", etat: { a: 1 } }, "ai.tool_call");
+  fine({ decision: "modifier", arguments: { montant: 50 } }, "ai.tool_call");
+  wrong({}, "`decision`", "ai.tool_call");
+  wrong({ decision: "allow" }, "`decision`", "ai.tool_call");
+  wrong({ decision: "refuser" }, "`raison`", "ai.tool_call");
+  wrong({ decision: "refuser", raison: "x".repeat(301) }, "300", "ai.tool_call");
+  wrong({ decision: "modifier", arguments: [50] }, "`arguments`", "ai.tool_call");
   fine({ contenu: [1] }, "connector.tool");
   wrong({}, "`contenu`", "connector.tool");
   wrong({ contenu: "a", liens: [{ texte: "a", bouton: "b", url: "http://a.b" }] }, "`liens`", "connector.tool");
@@ -317,7 +360,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide, JSON.parse(JSON.stringify(GUIDE)));
   // Les clés du guide python, dans son ordre ; `update` s'y ajoute.
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
-    "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
+    "calls", "ai_hooks", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
@@ -332,11 +375,26 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", "--secret"]);
+  const events = ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret"]);
+  const invoke = guide.commands.find((c) => c.name === "invoke");
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events]);
+  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--call-start", "--call-end"]);
+  for (const flag of events.slice(0, 7)) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "MessageResult", "Param", "LocalTime"]);
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+    "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
+  const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
+  for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
+    "testCallEnd", "testBeforeReply", "testToolCall", "testAfterReply", "testUnknown"]) assert.ok(members("Bot").includes(method), method);
+  assert.ok(members("Message").includes("reason"));
+  assert.deepEqual(members("Say").filter((m) => ["text", "link", "hangup", "handoff", "toWire"].includes(m)), ["text", "link", "hangup", "handoff", "toWire"]);
+  assert.deepEqual(members("ToolCall"), ["tool", "arguments", "text", "sender", "allow", "deny", "replace"]);
+  assert.deepEqual(members("AiReply"), ["text", "question", "tools", "sender"]);
+  assert.deepEqual([members("Spoken"), members("AfterCall"), members("Hooked"), members("Guarded")],
+    [["say", "state"], ["reply", "passed", "state"], ["reply", "passed", "state"], ["decision", "reason", "arguments", "passed", "state"]]);
   for (const cls of guide.classes) {
     assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
     for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
@@ -348,16 +406,45 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(Object.keys(guide.server), ["python", "node", "architecture", "memory_mb", "clock", "packages", "module", "sdk"]);
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
-    "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code"]);
+    "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
+    "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions"]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
   const value = (name) => guide.limits.find((l) => l.name === name).value;
   assert.deepEqual([value("archive"), value("archive_unzipped"), value("archive_files"), value("timeout"), value("timeout_with_tools"), value("state"), value("answer")],
     [10, 50, 5000, [1, 30], 6, 4096, 64]);
+  assert.deepEqual([value("call_say"), value("call_greeting"), value("call_messages"), value("call_functions"), value("hook_timeout"), value("hook_reply"), value("deny_reason"),
+    value("instructions")], [600, [3, 400], 3, 1, 6, 5, 300, 2000]);
+
+  // Les appels et les reprises : ce qu'on écrit, ce qui se passe quand le code tombe, et ce qui n'existe pas encore.
+  for (const part of [guide.calls, guide.ai_hooks]) {
+    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules"), ["summary", "honest", "example", "handlers", "fallbacks"]);
+    for (const handler of part.handlers) assert.deepEqual(Object.keys(handler), ["method", "receives", "returns", "try"]);
+    for (const fallback of part.fallbacks) assert.deepEqual(Object.keys(fallback), ["when", "then"]);
+    assert.equal(part.fallbacks.length, 4);
+    assert.ok(part.example.includes("technas/bot") && part.example.includes("export const handle = bot.handle;") && !part.example.includes('"dire"') && !part.example.includes("passer"));
+  }
+  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallEnd"]);
+  assert.deepEqual(guide.ai_hooks.handlers.map((h) => h.method), ["beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions"]);
+  const honest = guide.calls.honest.join(" ");
+  for (const word of ["opened account by account by Technas", "The voice is a model", "may rephrase", "not transferred to a phone", "onCallEnd receives it with the reason \"silence\""]) {
+    assert.ok(honest.includes(word), word);
+  }
+  const rules = guide.ai_hooks.honest.join(" ");
+  for (const word of ["ADDS your instructions after the rules of Technas", "never replaces them", "are not shown and cannot be changed", "60 a minute, 2,000 a day", "No choices"]) {
+    assert.ok(rules.includes(word), word);
+  }
+  const fallbacks = [...guide.calls.fallbacks, ...guide.ai_hooks.fallbacks].map((f) => `${f.when}: ${f.then}`).join(" | ");
+  for (const word of ["the greeting of Technas", "the fallback of the bot and the call goes on", "twice in a row", "hangs up", "the call is already over", "the AI answers",
+    "leaves as it is", "the handoff of Technas is sent", "the tool is NOT called"]) assert.ok(fallbacks.includes(word), word);
   assert.deepEqual(guide.errors.map((e) => e.code), ["usage", "invalid_secret", "invalid_function", "runtime_missing", "not_found", "unavailable", "invalid_request",
     "rate_limited", "io", "upgrade_failed"]);
   for (const error of guide.errors) assert.deepEqual(Object.keys(error), ["code", "where", "meaning", "fix"]);
   assert.deepEqual(guide.outcomes.map((o) => o.outcome), ["ok", "crash", "timeout", "memory", "invalid_response", "suspended", "unavailable"]);
-  assert.deepEqual(Object.keys(guide.wire), ["note", "technas.json", "manifest", "events", "ctx"]);
+  assert.deepEqual(Object.keys(guide.wire), ["note", "technas.json", "manifest", "manifest_rules", "events", "ctx"]);
+  assert.deepEqual(guide.wire.events.map((exchange) => exchange.event.type), EVENTS);
+  // Chaque exemple du fil est une réponse que Technas accepterait.
+  for (const { event, answer } of guide.wire.events.slice(2)) assert.deepEqual(responseDefects(event.type, answer), [], event.type);
+  assert.equal(guide.wire.manifest.consignes, "…");
   assert.ok(guide.wire.events[0].rules.includes("an object replaces the memory, null erases it, absent leaves it"));
   assert.deepEqual(Object.keys(guide.mcp), ["command", "config", "note"]);
   assert.ok(guide.mcp.note.includes("python command only"));
@@ -370,7 +457,14 @@ test("guide: the text names every class, command, limit and error, and reads wit
   assert.deepEqual([r.code, r.out, r.err, r.seen.length], [0, `${guideText()}\n`, "", 0]);
   for (const word of ["1. FROM THE EMPTY FOLDER TO THE ROLLBACK", "technas init suivi_commande", "bot.onMessage(", "bot.onChoice(", "bot.tool(", "export const handle = bot.handle;",
     "Reply.choices(", ".state: object", ".now()", ".secret(name)", ".technas", "t.enum(", "ToolResult", "MissingSecret", "technas rollback", "technas secrets set", "--no-key",
-    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "9. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13"]) assert.ok(r.out.includes(word), word);
+    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "11. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13",
+    "5. VOICE CALLS", "6. AROUND THE TECHNAS AI", "bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "bot.beforeReply(",
+    "bot.onToolCall(", "call.deny(", "call.replace(", "bot.afterReply(", "bot.onUnknown(", "bot.instructions(", "--call-speech", "--tool-call", "--after-reply", "--unknown",
+    "opened account by account by Technas", "The voice is a model", "not transferred to a phone", "the reason \"silence\"", "ADDS your instructions",
+    "the tool is NOT called", "\"dire\"", "\"passer\"", "\"decision\"", "testCallSpeech", "testToolCall"]) assert.ok(r.out.includes(word), word);
+  // Le format du fil n'apparaît que dans sa section : avant elle, le guide ne montre que des objets.
+  const objects = r.out.slice(0, r.out.indexOf("11. THE WIRE FORMAT"));
+  for (const word of ['"dire"', '"passer"', '"decision"', '"fin"', '"raison"']) assert.ok(!objects.replace(/toWire\(\)\n.*\n?.*/g, "").includes(word), `${word} before the wire format`);
   const long = r.out.split("\n").filter((l) => l.length > 120 && !/^(Receives|Answers|technas\.json): |^The manifest sent | {4}\{"mcpServers"/.test(l));
   assert.deepEqual(long, []);
   assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((w) => r.out.includes(w)), []);
@@ -543,16 +637,24 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   // Chaque cas du contrat est montré.
   for (const word of ['new Bot("boutique"', "Reply.text(", ".text(", ".link(", "Reply.handoff(", ".handoff(", "Reply.choices(", "bot.onChoice(", "ctx.state", "ctx.clearState()",
     "ctx.now()", "t.string(", "t.enum(", "t.boolean(", "t.integer(", ".optional()", ".default(", "new ToolResult(", "ctx.secret(", "ctx.log(", "ctx.remaining()", "fetch(",
-    "catch (error)", "MissingSecret", "sdk: true", "ctx.technas.pay.payments.create(", "checkoutUrl", "ctx.technas.llm.chat(", "network:", "timezone:", "export const handle = bot.handle;"]) {
+    "catch (error)", "MissingSecret", "sdk: true", "ctx.technas.pay.payments.create(", "checkoutUrl", "ctx.technas.llm.chat(", "network:", "timezone:", "export const handle = bot.handle;",
+    // 0.7.0 : un appel (accueil, tour de parole, raccrocher, passer la main, lien pendant l'appel, message après) et les quatre reprises.
+    "bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "call.reason", "bot.instructions(", "bot.beforeReply(", "bot.onToolCall(",
+    "call.deny(", "call.replace(", "call.allow()", "bot.afterReply(", "reply.tools", "bot.onUnknown(", "message.reason", "They never replace them",
+    "opened", "The voice is a model"]) {
     assert.ok(source.includes(word), `${word} is not shown`);
   }
   assert.ok(!source.includes("memoire") && !source.includes('"actions"'));
+  for (const word of ["dire:", "\"dire\"", "passer", "permettre", "raccrocher", "\u2014"]) assert.ok(!source.includes(word), `${word}: no wire format in the model`);
+  assert.ok(/new Say\([^\n]+\)\n\s+\.text\([^\n]+\)\n\s+\.link\(/.test(source), "a link sent during the call");
 
   r = await technas(["check", root, "--json"]);
   assert.deepEqual([r.code, r.err], [0, ""]);
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
+  assert.deepEqual(found.manifest.evenements, EVENTS);
+  assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);
   assert.deepEqual((await play("--message", "livraison")).state, { step: "waiting_number" });
@@ -564,9 +666,27 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const lost = await play("--message", "42");     // sans le secret CLE_API : l'erreur est attrapée, le bot choisit son repli
   assert.deepEqual([lost.ok, lost.response.actions.at(-1).type, lost.logs.includes("technas secrets set boutique CLE_API")], [true, "humain", true]);
 
+  // Un appel, de l'accueil au message d'après ; la mémoire est celle des messages écrits.
+  assert.equal((await play("--call-start", "--state", "{}")).response.dire, "Bonjour, ici la boutique. Dites-moi le numéro de votre commande.");
+  const spoken = await play("--call-speech", "Où est la commande 42 ?", "--state", "{}");
+  assert.deepEqual([spoken.response.dire.startsWith("La commande 42"), spoken.response.actions.map((a) => a.type), spoken.response.etat], [true, ["texte", "lien"], { order: "42" }]);
+  assert.equal((await play("--call-speech", "Un conseiller, s'il vous plaît")).response.fin, "humain");
+  assert.equal((await play("--call-speech", "Merci, au revoir")).response.fin, "raccrocher");
+  assert.ok((await play("--call-end")).response.actions[0].texte.includes("Votre commande 42 est suivie ici."));
+  assert.ok((await play("--call-end", "--reason", "silence")).response.actions[0].texte.startsWith("Nous ne vous avons pas entendu"));
+  // Les quatre reprises.
+  assert.equal((await play("--before-reply", "horaires")).response.actions[0].texte, "Nous ouvrons du lundi au samedi, de 8 h à 18 h.");
+  assert.equal((await play("--before-reply", "Où est ma commande ?")).response.passer, true);
+  assert.equal((await play("--tool-call", "frais_livraison", "--arg", "ville=Lomé", "--arg", "colis=12")).response.decision, "refuser");
+  assert.deepEqual((await play("--tool-call", "etat_commande", "--arg", "numero=42", "--arg", "detail=complet")).response.arguments, { numero: 42, detail: "court" });
+  assert.equal((await play("--tool-call", "frais_livraison", "--arg", "ville=Lomé")).response.decision, "permettre");
+  assert.equal((await play("--after-reply", "Bonjour !")).response.passer, true);
+  assert.equal((await play("--unknown", "Vous livrez sur Mars ?")).response.actions.at(-1).type, "humain");
+  assert.equal((await play("--unknown", "Bonjour", "--reason", "no_credits")).response.passer, true);
+
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 8\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 12\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------
@@ -845,4 +965,160 @@ test("the package ships what the command reads: the bot entry, its types, the mo
   const listed = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });
   const files = JSON.parse(listed)[0].files.map((f) => f.path);
   for (const file of ["src/bot.mjs", "src/bot.d.mts", "src/templates/node-more/bot.test.mjs", "bin/technas.js"]) assert.ok(files.includes(file), file);
+});
+
+// ---- 0.7.0 : un appel et les reprises, joués sur le poste -----------------------------------------
+
+const VOICE = `import { Bot, Reply, Say } from "technas/bot";
+const bot = new Bot("accueil", { fallback: "Un instant.", timeout: 2 });
+bot.instructions("Vouvoie toujours.");
+bot.onCallStart((call, ctx) => { ctx.log("call", call.id, "from", call.sender); return new Say("Bonjour, ici la boutique. Je vous écoute."); });
+bot.onCallSpeech((turn, ctx) => {
+  ctx.state.turns = (ctx.state.turns ?? 0) + 1;
+  if (turn.text === "boum") throw new RangeError("le code est tombé");
+  if (turn.text === "muet") return undefined;
+  if (turn.text === "au revoir") return new Say("Merci, à bientôt.").hangup();
+  return new Say("Tour " + turn.turn + " : " + turn.text).text("Le suivi :").link("Suivre", { button: "Ouvrir", url: "https://exemple.com/c/42" });
+});
+bot.onCallEnd((call, ctx) => (call.reason === "silence" ? undefined : Reply.text("Merci (" + call.reason + ", " + call.duration + " s, " + call.transcript.length + " lignes, " + (ctx.state.turns ?? 0) + " tours).")));
+bot.beforeReply((message) => (message.text === "horaires" ? "Ouvert de 8 h à 18 h." : undefined));
+bot.onToolCall((call) => (call.arguments.montant > 100 ? call.deny("Une personne s'en charge.") : call.arguments.montant > 50 ? call.replace({ montant: 50 }) : call.allow()));
+bot.afterReply((reply) => reply.text + " [" + reply.question + "] [" + reply.tools.join(",") + "]");
+bot.onUnknown((message) => (message.reason === "unknown" ? Reply.text("Je note.").handoff("Un conseiller vous écrit.") : undefined));
+export const handle = bot.handle;
+`;
+
+test("run: a voice call from the greeting to the message after it, on this machine, the memory shared", async () => {
+  const root = folder({ "bot.mjs": VOICE });
+  const play = async (...argv) => {
+    const r = await technas(["run", root, ...argv, "--json"]);
+    assert.deepEqual([r.err, r.seen.length], ["", 0], argv.join(" "));
+    return { code: r.code, ...JSON.parse(r.out) };
+  };
+  let r = await play("--call-start");
+  assert.deepEqual([r.code, r.response, r.state, r.logs], [0, { dire: "Bonjour, ici la boutique. Je vous écoute." }, {}, "call essai from 22890000000\n"]);
+  r = await play("--call-speech", "Où est ma commande ?");
+  assert.deepEqual(r.response, { dire: "Tour 1 : Où est ma commande ?", actions: [{ type: "texte", texte: "Le suivi :" },
+    { type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://exemple.com/c/42" }], etat: { turns: 1 } });
+  // La mémoire du tour précédent est retrouvée, comme pour un message écrit, et par numéro.
+  assert.deepEqual((await play("--call-speech", "au revoir")).response, { dire: "Merci, à bientôt.", fin: "raccrocher", etat: { turns: 2 } });
+  assert.deepEqual(JSON.parse(readFileSync(join(root, ".technas/state.json"), "utf8")), { 22890000000: { turns: 2 } });
+  assert.deepEqual((await play("--call-speech", "a", "--sender", "33612345678")).response.etat, { turns: 1 });
+  assert.equal((await play("--call-end")).response.actions[0].texte, "Merci (hangup, 0 s, 0 lignes, 2 tours).");
+  assert.deepEqual((await play("--call-end", "--reason", "silence", "--state", "{}")).response, {});
+  assert.equal((await play("--call-end", "--reason", "limit", "--state", '{"turns": 9}')).response.actions[0].texte, "Merci (limit, 0 s, 0 lignes, 9 tours).");
+
+  // Un tour muet ou un code qui tombe : sortie 1, et la raison dans le journal. Chez Technas, la voix dirait le repli.
+  r = await play("--call-speech", "muet");
+  assert.deepEqual([r.code, r.outcome, r.response], [1, "crash", null]);
+  assert.ok(r.logs.includes("The onCallSpeech handler returned undefined") && r.logs.includes("never silent"), r.logs);
+  r = await play("--call-speech", "boum");
+  assert.ok(r.code === 1 && r.outcome === "crash" && r.logs.includes("RangeError: le code est tombé"));
+
+  const text = await technas(["run", root, "--call-speech", "Bonjour", "--state", "{}"]);
+  assert.ok(text.code === 0 && text.out.startsWith("ok  local  ") && text.out.includes('"dire": "Tour 1 : Bonjour"') && text.out.includes("memory kept in"), text.out);
+});
+
+test("run: the four steps around the AI; --message is the question, --arg reads numbers", async () => {
+  const root = folder({ "bot.mjs": VOICE });
+  const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out).response;
+  assert.deepEqual(await play("--before-reply", "horaires"), { actions: [{ type: "texte", texte: "Ouvert de 8 h à 18 h." }] });
+  assert.deepEqual(await play("--before-reply", "Où est ma commande ?"), { passer: true });
+  assert.deepEqual(await play("--tool-call", "rembourser", "--arg", "montant=150"), { decision: "refuser", raison: "Une personne s'en charge." });
+  assert.deepEqual(await play("--tool-call", "rembourser", "--arg", "montant=80", "--arg", "commande=A-42", "--arg", "urgent=true", "--message", "Remboursez-moi"),
+    { decision: "modifier", arguments: { montant: 50, commande: "A-42", urgent: true } });
+  assert.deepEqual(await play("--tool-call", "rembourser"), { decision: "permettre" });
+  assert.deepEqual(await play("--after-reply", "Elle part demain.", "--message", "Où est ma commande ?"),
+    { actions: [{ type: "texte", texte: "Elle part demain. [Où est ma commande ?] []" }] });
+  assert.deepEqual((await play("--unknown", "Vous livrez sur Mars ?")).actions.map((a) => a.type), ["texte", "humain"]);
+  assert.deepEqual(await play("--unknown", "Bonjour", "--reason", "off"), { passer: true });
+  assert.deepEqual(await play("--before-reply", "a", "--state", '{"step": "b"}'), { passer: true, etat: { step: "b" } });
+
+  // Les mêmes événements depuis le code, sans les écrire.
+  assert.deepEqual((await run(root, callSpeechEvent("Bonjour", { turn: 4, state: {} }))).response.dire, "Tour 4 : Bonjour");
+  assert.deepEqual((await run(root, callStartEvent({ state: {} }), { remember: false })).response, { dire: "Bonjour, ici la boutique. Je vous écoute." });
+  const ended = await run(root, callEndEvent({ reason: "bot", duration: 95, transcript: [{ who: "caller", text: "Bonjour" }], state: { turns: 3 } }), { remember: false });
+  assert.deepEqual([ended.response.actions[0].texte, ended.state], ["Merci (bot, 95 s, 1 lignes, 3 tours).", { turns: 3 }]);
+  assert.deepEqual((await run(root, beforeReplyEvent("horaires"), { remember: false })).response.actions.length, 1);
+  assert.deepEqual((await run(root, toolCallEvent("rembourser", { montant: 150 }), { remember: false })).response.decision, "refuser");
+  assert.deepEqual((await run(root, afterReplyEvent("Oui.", { question: "Ouvert ?", tools: ["horaires"] }), { remember: false })).response.actions[0].texte, "Oui. [Ouvert ?] [horaires]");
+  assert.deepEqual((await run(root, unknownEvent("a", { reason: "no_credits" }), { remember: false })).response, { passer: true });
+});
+
+test("run and invoke: one event at a time, and each new option says where it goes", async () => {
+  const root = folder({ "bot.mjs": VOICE });
+  for (const argv of [["--call-start", "--call-speech", "a"], ["--call-start", "--message", "a"], ["--call-end", "--unknown", "a"], ["--before-reply", "a", "--tool", "t"],
+    ["--call-speech"], ["--tool-call"], ["--reason", "silence"], ["--message", "a", "--reason", "silence"], ["--call-speech", "a", "--reason", "silence"],
+    ["--call-end", "--reason", "off"], ["--unknown", "a", "--reason", "silence"], ["--call-end", "--reason", "bored"], ["--call-start", "--arg", "a=1"],
+    ["--before-reply", "a", "--arg", "a=1"], ["--tool-call", "t", "--arg", "sans_valeur"], ["--after-reply", "a", "--choice", "oui"], ["--call-start", "--state", "[1]"],
+    ["--unknown", "a", "--sender", "+228 90"]]) {
+    for (const command of [["run", root], ["invoke", "accueil"]]) {
+      const r = await technas([...command, ...argv]);
+      assert.deepEqual([r.code, r.out, r.seen.length], [2, "", 0], `${command[0]} ${argv.join(" ")}`);
+      assert.ok(r.err.startsWith("error: usage:") && r.err.trimEnd().endsWith(`fix: See the examples: technas ${command[0]} --help.`), r.err);
+    }
+  }
+  const r = await technas(["run", root, "--call-end", "--reason", "bored"]);
+  assert.ok(r.err.includes("--reason is one of hangup, silence, bot, handoff, limit, error"));
+  for (const command of ["run", "invoke"]) {
+    const help = (await technas([command, "--help"])).out;
+    for (const word of ["--call-start", "--call-speech", "--call-end", "--reason", "--before-reply", "--tool-call", "--after-reply", "--unknown",
+      `technas ${command} my_bot --call-speech "Où est ma commande ?"`, `technas ${command} my_bot --tool-call rembourser --arg montant=150`,
+      `technas ${command} my_bot --after-reply "Votre commande part demain." --message "Où est ma commande ?"`]) assert.ok(help.includes(word), `${command}: ${word}`);
+  }
+  const help = (await technas(["--help"])).out;
+  for (const word of ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown"]) assert.ok(help.includes(word), word);
+});
+
+test("check: calls, the steps around the AI and the instructions are shown, and their rules are verified before anything is sent", async () => {
+  const root = folder({ "bot.mjs": VOICE });
+  let r = await technas(["check", root]);
+  assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
+  for (const word of ["accueil is ready to deploy.", "  events    call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown",
+    "  calls     your greeting, then your code answers each turn", "opened account by account by Technas", "  ai        your code steps in: before_reply, tool_call, after_reply, unknown",
+    "  ai rules  17 characters of instructions, added after those of Technas"]) assert.ok(r.out.includes(word), word);
+  assert.ok(!r.out.includes("Vouvoie"), "the text of the instructions is not printed");
+  const found = JSON.parse((await technas(["check", root, "--json"])).out);
+  assert.deepEqual([found.manifest.evenements, found.manifest.consignes, found.manifest.delai_s],
+    [["call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"], "Vouvoie toujours.", 2]);
+  r = await technas(["check", folder({ "bot.mjs": BOT })]);
+  assert.ok(!r.out.includes("  calls ") && !r.out.includes("  ai "), "a bot without them shows nothing about them");
+
+  const broken = async (source, ...words) => {
+    for (const command of ["check", "deploy"]) {
+      const c = await technas([command, folder({ "bot.mjs": source })]);
+      assert.deepEqual([c.code, c.out, c.seen.length], [1, "", 0], command);
+      assert.ok(c.err.startsWith("error: invalid_function:") && c.err.trimEnd().endsWith("fix: Fix each line listed, then run: technas check."), c.err);
+      for (const word of words) assert.ok(c.err.includes(word), `${word}: ${c.err}`);
+    }
+  };
+  const head = 'import { Bot, Reply, Say } from "technas/bot";\n';
+  const tail = "\nexport const handle = bot.handle;\n";
+  await broken(`${head}const bot = new Bot("accueil");\nbot.onCallStart(() => "Bonjour.");${tail}`, "bot.onCallStart but no bot.onCallSpeech", "nobody would answer");
+  await broken(`${head}const bot = new Bot("accueil");\nbot.onCallEnd(() => "Merci.");${tail}`, "bot.onCallEnd but no bot.onCallSpeech");
+  await broken(`${head}const bot = new Bot("accueil", { timeout: 10 });\nbot.onCallSpeech(() => "Oui.");${tail}`, "answers calls", "6 seconds at most");
+  await broken(`${head}const bot = new Bot("accueil", { timeout: 10 });\nbot.onToolCall((call) => call.allow());${tail}`, "steps in around the AI", "6 seconds at most");
+  await broken(`${head}const bot = new Bot("accueil");\nbot.beforeReply(() => {});\nbot.instructions("x".repeat(2001));${tail}`, "2001 characters", "2000 at most");
+  await broken(`${head}const bot = new Bot("accueil");\nbot.beforeReply(() => {});\nbot.instructions("a");\nbot.instructions("b");${tail}`, "bot.instructions is already set");
+  await broken(`${head}const bot = new Bot("accueil");\nbot.onCallSpeech(() => new Say("x".repeat(601)));\nnew Say("x".repeat(601));${tail}`, "601 characters", "600 at most");
+
+  // Un handle nu (sans objet Bot) : le manifeste écrit à la main suit les mêmes règles.
+  const bare = (manifest) => folder({ "technas.json": JSON.stringify({ nom: "nu", runtime: "node", entree: "bot.mjs", ...manifest }), "bot.mjs": "export const handle = () => ({});\n" });
+  let error = await refused(check(bare({ evenements: ["call.start", "call.end"] })), "invalid_function");
+  assert.ok(error.defects[0].includes('"call.start" needs "call.speech"'));
+  error = await refused(check(bare({ evenements: ["call.speech"], delai_s: 8 })), "invalid_function");
+  assert.ok(error.defects[0].includes("6 seconds at most"));
+  error = await refused(check(bare({ evenements: ["ai.unknown"], consignes: "x".repeat(2001) })), "invalid_function");
+  assert.ok(error.defects[0].includes("`consignes`"));
+  const fine = await check(bare({ evenements: ["whatsapp.message", "call.speech", "ai.before_reply"], delai_s: 6, consignes: "Vouvoie toujours." }));
+  assert.deepEqual([fine.bot, fine.manifest.consignes], [false, "Vouvoie toujours."]);
+});
+
+test("the archive REALLY answers a call and the AI steps where no SDK is installed", async () => {
+  const archive = await pack(folder({ "bot.mjs": VOICE }));
+  assert.deepEqual(hosted(archive, { type: "call.speech", call: "c1", text: "Bonjour", turn: 2, elapsed: 5, from: "22890000000", state: { turns: 1 } }).answer,
+    { dire: "Tour 2 : Bonjour", actions: [{ type: "texte", texte: "Le suivi :" }, { type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://exemple.com/c/42" }], etat: { turns: 2 } });
+  assert.deepEqual(hosted(archive, { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150 }, text: "a", from: "22890000000", state: {} }).answer,
+    { decision: "refuser", raison: "Une personne s'en charge." });
+  assert.deepEqual(hosted(archive, { type: "call.end", call: "c1", reason: "silence", duration: 30, turns: 0, transcript: [], from: "22890000000", state: {} }).answer, {});
 });

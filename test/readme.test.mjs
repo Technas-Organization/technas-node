@@ -88,3 +88,29 @@ for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
     assert.deepEqual(["AWS", "Lambda", "Amazon"].filter((w) => text.includes(w)), []);
   });
 }
+
+// 0.7.0 : les appels vocaux et les points de reprise sur notre IA, avec des objets, et ce qui n'existe pas encore dit franchement.
+for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
+  test(`${name}: voice calls and the steps around the AI, with objects, their fallbacks, and what does not exist yet`, () => {
+    const text = read(name);
+    for (const word of ["bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "bot.instructions(", "bot.beforeReply(", "bot.onToolCall(",
+      "call.allow()", "call.deny(", "call.replace(", "bot.afterReply(", "bot.onUnknown(", "message.reason", "testCallSpeech(", "testToolCall(", "--call-start", "--call-speech",
+      "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "silence", "no_credits", "consignes"]) {
+      assert.ok(text.includes(word), `${word} is missing`);
+    }
+    assert.ok(!text.includes("technas-node#v") || text.includes("technas-node#v0.7.0"), "the install line names 0.7.0");
+    const english = name === "README.md";
+    for (const [en, fr] of [["opened account by account by Technas", "ouverts compte par compte par Technas"], ["The voice is a model", "a voix est un modèle"],
+      ["not transferred to a phone", "pas transféré vers un téléphone"], ["never in their place", "jamais à leur place"],
+      ["are not shown and cannot be changed", /ne sont (pas|ni) montrées/], ["The tool is **not** called", /l'outil n'est \*{0,2}(pas|PAS)\*{0,2} appelé/i]]) {
+      const wanted = english ? en : fr;
+      assert.ok(wanted instanceof RegExp ? wanted.test(text) : text.includes(wanted), `${wanted} is missing`);
+    }
+    // Le format du fil ne se montre que dans sa sous-section : avant elle, que des objets.
+    const title = english ? "### The wire format" : name === "llms.txt" ? "Format du fil" : "### Le format du fil";
+    const before = text.slice(0, text.indexOf(title));
+    assert.ok(before.length > 1000 && before.length < text.length, "the wire format has its own section");
+    for (const word of ['"dire"', "{ dire", '"passer"', "passer: true", '"decision"', "raccrocher", "permettre"]) assert.ok(!before.includes(word), `${word} before the wire format`);
+    assert.ok(!text.includes("\u2014"));
+  });
+}

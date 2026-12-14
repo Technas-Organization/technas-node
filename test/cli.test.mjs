@@ -257,6 +257,26 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
   r = await run(["invoke", NAME, "--message", "Oui", "--choice", "oui", "--state", '{"etape": 2}', "--sender", "22891111111", "--sender-name", "Awa"], { reply });
   assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "Oui", from: "22891111111", name: "Awa", choice: "oui", state: { etape: 2 } } });
 
+  // 0.7.0 : un appel et les reprises sur notre IA. Le serveur complète le reste (call, turn, reason…).
+  const sent = async (...argv) => (await run(["invoke", NAME, ...argv], { reply })).seen[0].body.event;
+  assert.deepEqual(await sent("--call-start"), { type: "call.start", from: "22890000000" });
+  assert.deepEqual(await sent("--call-speech", "Où est ma commande ?", "--sender", "33612345678"), { type: "call.speech", text: "Où est ma commande ?", from: "33612345678" });
+  assert.deepEqual(await sent("--call-end"), { type: "call.end", from: "22890000000" });
+  assert.deepEqual(await sent("--call-end", "--reason", "silence", "--state", '{"etape": 2}'), { type: "call.end", reason: "silence", from: "22890000000", state: { etape: 2 } });
+  assert.deepEqual(await sent("--before-reply", "horaires"), { type: "ai.before_reply", text: "horaires", from: "22890000000" });
+  assert.deepEqual(await sent("--tool-call", "rembourser", "--arg", "montant=150", "--arg", "motif=retard", "--arg", "express=false", "--arg", "ref=007"),
+    { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150, motif: "retard", express: false, ref: "007" }, from: "22890000000" });
+  assert.deepEqual(await sent("--tool-call", "agenda__creer", "--message", "Un rendez-vous demain"),
+    { type: "ai.tool_call", tool: "agenda__creer", arguments: {}, text: "Un rendez-vous demain", from: "22890000000" });
+  assert.deepEqual(await sent("--after-reply", "Elle part demain.", "--message", "Où est ma commande ?"),
+    { type: "ai.after_reply", text: "Où est ma commande ?", reply: "Elle part demain.", from: "22890000000" });
+  assert.deepEqual(await sent("--after-reply", "Bonjour !"), { type: "ai.after_reply", reply: "Bonjour !", from: "22890000000" });
+  assert.deepEqual(await sent("--unknown", "Vous livrez sur Mars ?"), { type: "ai.unknown", text: "Vous livrez sur Mars ?", from: "22890000000" });
+  assert.deepEqual(await sent("--unknown", "Bonjour", "--reason", "no_credits"), { type: "ai.unknown", text: "Bonjour", reason: "no_credits", from: "22890000000" });
+  const spoken = { ok: true, outcome: "ok", version: 3, ms: 12, response: { dire: "Votre commande part demain.", fin: "raccrocher" }, logs: "" };
+  r = await run(["invoke", NAME, "--call-speech", "Où est ma commande ?"], { reply: () => ({ status: 200, body: spoken }) });
+  assert.ok(r.code === 0 && r.out.startsWith("ok  v3  12 ms\n") && r.out.includes('"dire": "Votre commande part demain."'));
+
   // Le JSON brut reste accepté.
   const event = { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" };
   r = await run(["invoke", NAME, JSON.stringify(event), "--json"], { reply });

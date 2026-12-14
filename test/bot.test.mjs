@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { Bot, BotError, Choice, Context, LIMITS, Link, LocalTime, Message, MessageResult, MissingSecret, Param, Reply, ReplyError,
-  StateError, ToolError, ToolResult, t } from "../src/bot.mjs";
+import { AfterCall, AiReply, Bot, BotError, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Guarded, Hooked, LIMITS, Line, Link, LocalTime,
+  Message, MessageResult, MissingSecret, Param, Reply, ReplyError, Say, Spoken, StateError, ToolCall, ToolError, ToolResult, t } from "../src/bot.mjs";
 import { responseDefects } from "../src/functions.js";
 import { aiWithFunctions, replyWithFunction } from "../src/whatsapp.js";
 
@@ -277,9 +277,9 @@ test("Message: every field of the event, read only", async () => {
   await bot.handle({ type: "whatsapp.message", id: "wamid.1", text: "Oui", choice: "oui", from: "22890000000", name: "Awa", country: "TG",
     language: "fr-FR", timezone: "Africa/Lome", now: 1797000000, state: {} }, {});
   assert.ok(seen instanceof Message && Object.isFrozen(seen));
-  assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR" });
+  assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR", reason: null });
   await bot.handle({ type: "whatsapp.message", text: "a", from: "228" }, {});
-  assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR" });
+  assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR", reason: null });
 });
 
 test("Context.secret: the value, or MissingSecret with the command to run", async () => {
@@ -516,5 +516,364 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, hosts: 20, stateBytes: 4096,
-    responseBytes: 65536 });
+    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6 });
+});
+
+// ---- 0.7.0 : les appels vocaux --------------------------------------------------------------------
+
+const PERSON = { from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000 };
+
+// Le bot du contrat : un appel, les quatre reprises, les consignes.
+function shopBot(options = {}) {
+  const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un.", ...options });
+  bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
+  bot.onCallStart(() => new Say("Bonjour, ici la boutique. Je vous écoute."));
+  bot.onCallSpeech((turn, ctx) => {
+    ctx.state.turns = (ctx.state.turns ?? 0) + 1;
+    if (turn.text.toLowerCase().includes("conseiller")) return new Say("Je préviens l'équipe, on vous rappelle.").handoff();
+    if (turn.text.toLowerCase().includes("au revoir")) return Say.text("Merci, à bientôt.").hangup();
+    if (turn.text === "court") return "Oui.";
+    return new Say("Votre commande part demain.").text("Le suivi de votre commande :").link("Suivre", LINK);
+  });
+  bot.onCallEnd((call) => (call.reason === "silence" ? undefined : Reply.text(`Merci pour votre appel (${call.duration} s).`)));
+  bot.beforeReply((message) => (message.text.trim().toLowerCase() === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
+  bot.onToolCall((call, ctx) => {
+    if (call.tool === "rembourser" && call.arguments.montant > 100) return call.deny("Un remboursement de plus de 100 est fait par une personne.");
+    if (call.tool === "rembourser" && call.arguments.montant > 50) return call.replace({ montant: 50 });
+    if (call.tool === "compter") ctx.state.calls = (ctx.state.calls ?? 0) + 1;
+    return call.tool === "rien" ? undefined : call.allow();
+  });
+  bot.afterReply((reply) => (reply.tools.length ? `${reply.text}\n\nBoutique Awa` : null));
+  bot.onUnknown((message) => (message.reason === "unknown" ? Reply.text("Je note votre question.").handoff("Un conseiller vous écrit.") : undefined));
+  return bot;
+}
+
+test("Say: the sentence, messages sent during the call, hangup, handoff, and what leaves on the wire", () => {
+  assert.deepEqual(new Say("Votre commande part demain.").toWire(), { dire: "Votre commande part demain." });
+  assert.deepEqual(Say.text("Merci, à bientôt.").hangup().toWire(), { dire: "Merci, à bientôt.", fin: "raccrocher" });
+  assert.deepEqual(new Say("On vous rappelle.").handoff().toWire(), { dire: "On vous rappelle.", fin: "humain" });
+  const say = new Say("Votre commande part demain.").text("Le suivi :").link("Suivre", LINK);
+  assert.deepEqual(say.toWire(), { dire: "Votre commande part demain.", actions: [{ type: "texte", texte: "Le suivi :" },
+    { type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://exemple.com/c/42" }] });
+  assert.deepEqual([say.sentence, say.ending, say.texts, say.links[0] instanceof Link, say.actions.map((a) => a.kind), say.hangsUp, say.handsOff],
+    ["Votre commande part demain.", null, ["Le suivi :", "Suivre"], true, ["text", "link"], false, false]);
+  const ended = say.hangup();
+  assert.deepEqual([ended.hangsUp, ended.ending, ended.toWire().fin, ended.toWire().actions.length, say.ending], [true, "hangup", "raccrocher", 2, null]);
+  assert.ok(new Say("a").link(new Link("b", LINK)).handoff().handsOff);
+  assert.ok(Object.isFrozen(say) && Object.isFrozen(say.actions));
+  assert.deepEqual(responseDefects("call.speech", ended.toWire()), []);
+  assert.ok(Say.from("Oui.") instanceof Say && Say.from(say) === say);
+});
+
+test("Say: every limit is checked where it is built, and the message says what to do", () => {
+  refused(() => new Say(""), ReplyError, "empty", "never silent");
+  refused(() => new Say("   "), ReplyError, "never silent");
+  refused(() => new Say(42), ReplyError, "string", "42");
+  refused(() => Say.text("x".repeat(LIMITS.sayLength + 1)), ReplyError, "601 characters", "600 at most", ".text(");
+  assert.equal(new Say("x".repeat(600)).sentence.length, 600);
+  const three = new Say("a").text("1").text("2").text("3");
+  refused(() => three.text("4"), ReplyError, "3 WhatsApp messages at most");
+  refused(() => three.link("4", LINK), ReplyError, "3 WhatsApp messages at most");
+  refused(() => new Say("a").link("1", LINK).link("2", LINK).link("3", LINK), ReplyError, "2 links at most");
+  refused(() => new Say("a").link("1", { button: "Ouvrir", url: "http://exemple.com" }), ReplyError, "https://");
+  refused(() => new Say("a").text(""), ReplyError, "empty");
+  // Une fin termine le tour : rien après, et une seule fin.
+  refused(() => new Say("a").hangup().text("b"), ReplyError, "Nothing comes after .hangup()", "before it");
+  refused(() => new Say("a").handoff().link("b", LINK), ReplyError, "Nothing comes after .handoff()");
+  refused(() => new Say("a").hangup().handoff(), ReplyError, "already ends with .hangup()");
+  refused(() => new Say("a").handoff().handoff(), ReplyError, "already ends");
+  // Le passage à une personne se fait par la fin du tour, jamais par une action ; pas de choix dans un appel.
+  refused(() => new Say("a").handoff("Un conseiller vous écrit."), ReplyError, "takes nothing", ".handoff()");
+  refused(() => new Say("a").hangup("b"), ReplyError, "takes nothing");
+  assert.equal(new Say("a").choices, undefined);
+  refused(() => Say.from(undefined, "The onCallSpeech handler"), ReplyError, "The onCallSpeech handler returned undefined", "never silent");
+  refused(() => Say.from(Reply.text("a")), ReplyError, "return a Say", "A Reply is for written messages");
+  refused(() => Say.from({ dire: "a" }), ReplyError, "return a Say");
+});
+
+test("handle call.start: the greeting, 3 to 400 characters, and nothing else", async () => {
+  const bot = shopBot();
+  assert.deepEqual(await bot.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, ici la boutique. Je vous écoute." });
+  let seen;
+  const reader = new Bot("lecture").onCallStart((call, ctx) => { seen = [call, ctx.timezone, ctx.now().isoDate]; return "Bonjour, je vous écoute."; }).onCallSpeech(() => "Oui.");
+  assert.deepEqual(await reader.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, je vous écoute." });
+  assert.ok(seen[0] instanceof CallStart && Object.isFrozen(seen[0]));
+  assert.deepEqual([{ ...seen[0] }, seen[1], seen[2]], [{ id: "k3J9xQ2mZa", sender: "22890000000", country: "TG", language: "fr" }, "Africa/Lome", "2026-12-11"]);
+
+  const greeting = (returned) => new Bot("accueil").onCallStart(() => returned).onCallSpeech(() => "Oui.").handle({ type: "call.start" }, {});
+  await rejected(greeting("Ah"), ReplyError, "3 to 400 characters", "this one has 2");
+  await rejected(greeting("x".repeat(401)), ReplyError, "3 to 400 characters", "401");
+  assert.equal((await greeting("x".repeat(400))).dire.length, 400);
+  await rejected(greeting(new Say("Bonjour, merci.").hangup()), ReplyError, "the greeting only", ".hangup(");
+  await rejected(greeting(new Say("Bonjour.").text("Un message")), ReplyError, "the greeting only", ".text(");
+  await rejected(greeting(undefined), ReplyError, "The onCallStart handler returned undefined", "never silent");
+  await rejected(greeting(Reply.text("Bonjour")), ReplyError, "return a Say");
+  await rejected(new Bot("muet").onCallSpeech(() => "Oui.").handle({ type: "call.start" }, {}), BotError, "no onCallStart handler", "bot.onCallStart(");
+});
+
+test("handle call.speech: what the voice says, the ending, the messages, and the memory shared with written messages", async () => {
+  const bot = shopBot();
+  const speech = (text, state = {}) => bot.handle({ type: "call.speech", call: "k3J9xQ2mZa", text, turn: 3, elapsed: 42, ...PERSON, state }, {});
+  assert.deepEqual(await speech("Où est ma commande ?"), { dire: "Votre commande part demain.", actions: [{ type: "texte", texte: "Le suivi de votre commande :" },
+    { type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://exemple.com/c/42" }], etat: { turns: 1 } });
+  assert.deepEqual(await speech("Un conseiller !", { turns: 4 }), { dire: "Je préviens l'équipe, on vous rappelle.", fin: "humain", etat: { turns: 5 } });
+  assert.deepEqual(await speech("Au revoir"), { dire: "Merci, à bientôt.", fin: "raccrocher", etat: { turns: 1 } });
+  assert.deepEqual(await speech("court"), { dire: "Oui.", etat: { turns: 1 } }, "a string is a Say");
+  for (const answer of [await speech("a"), await speech("Au revoir"), await speech("court")]) assert.deepEqual(responseDefects("call.speech", answer), []);
+
+  let seen;
+  const reader = new Bot("lecture").onCallSpeech(async (turn, ctx) => { seen = turn; ctx.clearState(); return "Oui."; });
+  // La mémoire vidée repart en null, comme pour un message écrit.
+  assert.deepEqual(await reader.handle({ type: "call.speech", call: "c1", text: "Bonjour", turn: 2, elapsed: 7, ...PERSON, state: { step: "a" } }, {}), { dire: "Oui.", etat: null });
+  assert.ok(seen instanceof CallTurn && Object.isFrozen(seen));
+  assert.deepEqual({ ...seen }, { id: "c1", text: "Bonjour", language: "fr", turn: 2, elapsed: 7, sender: "22890000000", country: "TG" });
+
+  // Jamais de silence : ne rien rendre est une erreur claire, pas un tour muet.
+  const silent = (returned) => new Bot("muet").onCallSpeech(() => returned).handle({ type: "call.speech", text: "a" }, {});
+  await rejected(silent(undefined), ReplyError, "The onCallSpeech handler returned undefined", "never silent", "on every path");
+  await rejected(silent(null), ReplyError, "never silent");
+  await rejected(silent(""), ReplyError, "empty");
+  await rejected(silent(Reply.text("a")), ReplyError, "return a Say");
+  await rejected(new Bot("ecrit").onMessage(() => "a").handle({ type: "call.speech", text: "a" }, {}), BotError, "no onCallSpeech handler");
+});
+
+test("handle call.end: messages after the call, or an empty object; no choices, no handoff, 3 at most", async () => {
+  const bot = shopBot();
+  const transcript = [{ who: "caller", text: "Bonjour" }, { who: "bot", text: "Je vous écoute." }];
+  const end = { type: "call.end", call: "c1", reason: "hangup", duration: 95, turns: 6, transcript, ...PERSON };
+  assert.deepEqual(await bot.handle({ ...end, state: {} }, {}), { actions: [{ type: "texte", texte: "Merci pour votre appel (95 s)." }] });
+  assert.deepEqual(await bot.handle({ ...end, reason: "silence", state: {} }, {}), {}, "nothing returned: an empty object");
+  assert.deepEqual(await bot.handle({ ...end, reason: "silence", state: { a: 1 } }, {}), { etat: { a: 1 } });
+  assert.deepEqual(responseDefects("call.end", {}), []);
+
+  let seen;
+  const reader = new Bot("lecture").onCallSpeech(() => "Oui.").onCallEnd((call, ctx) => { seen = call; ctx.state.last = call.reason; return "Merci."; });
+  assert.deepEqual(await reader.handle({ ...end, state: {} }, {}), { actions: [{ type: "texte", texte: "Merci." }], etat: { last: "hangup" } });
+  assert.ok(seen instanceof CallEnd && Object.isFrozen(seen) && Object.isFrozen(seen.transcript) && seen.transcript[0] instanceof Line);
+  assert.deepEqual([seen.id, seen.reason, seen.duration, seen.turns, seen.sender, seen.transcript.map((line) => [line.who, line.text])],
+    ["c1", "hangup", 95, 6, "22890000000", [["caller", "Bonjour"], ["bot", "Je vous écoute."]]]);
+
+  const after = (returned) => new Bot("apres").onCallSpeech(() => "Oui.").onCallEnd(() => returned).handle({ type: "call.end" }, {});
+  assert.deepEqual(await after(Reply.text("1").text("2").link("3", LINK)), { actions: [{ type: "texte", texte: "1" }, { type: "texte", texte: "2" },
+    { type: "lien", texte: "3", bouton: "Ouvrir", url: "https://exemple.com/c/42" }] });
+  await rejected(after(Reply.text("1").text("2").text("3").text("4")), ReplyError, "3 messages at most", "has 4");
+  await rejected(after(Reply.choices("On vous rappelle ?", { oui: "Oui" })), ReplyError, "texts and links only", "no choices");
+  await rejected(after(Reply.handoff("Un conseiller.")), ReplyError, "no handoff", ".handoff()");
+  await rejected(after(new Say("Merci.")), ReplyError, "The onCallEnd handler returned", "Reply");
+});
+
+test("call handlers: declared once, a function, 6 seconds at most, and start or end needs speech", () => {
+  refused(() => new Bot("double").onCallSpeech(() => "a").onCallSpeech(() => "b"), BotError, "bot.onCallSpeech is already set");
+  refused(() => new Bot("faux").onCallStart("Bonjour"), BotError, "bot.onCallStart takes a function", "new Say(");
+  refused(() => new Bot("faux").onCallEnd(), BotError, "bot.onCallEnd takes a function");
+  for (const method of ["onCallStart", "onCallSpeech", "onCallEnd"]) {
+    refused(() => new Bot("lent", { timeout: 7 })[method](() => "a"), BotError, "answers calls", "6 seconds at most", "timeout of 7", "{ timeout: 6 }");
+  }
+  assert.equal(new Bot("juste", { timeout: 6 }).onCallSpeech(() => "a").manifest().delai_s, 6);
+  refused(() => new Bot("accueil").onCallStart(() => "Bonjour.").manifest(), BotError, "bot.onCallStart but no bot.onCallSpeech", "nobody would answer", "bot.onCallSpeech(");
+  refused(() => new Bot("apres").onCallEnd(() => "Merci.").manifest(), BotError, "bot.onCallEnd but no bot.onCallSpeech");
+  assert.deepEqual(new Bot("voix").onCallSpeech(() => "a").manifest().evenements, ["call.speech"], "speech alone: the greeting of Technas");
+  assert.deepEqual(new Bot("voix").onCallEnd(() => "a").onCallSpeech(() => "a").onCallStart(() => "a").manifest().evenements, ["call.start", "call.speech", "call.end"]);
+});
+
+// ---- 0.7.0 : les points de reprise sur notre IA ---------------------------------------------------
+
+test("handle ai.before_reply: the bot answers, or lets the AI answer", async () => {
+  const bot = shopBot();
+  const before = (text, state = {}) => bot.handle({ type: "ai.before_reply", text, ...PERSON, state }, {});
+  assert.deepEqual(await before(" Horaires "), { actions: [{ type: "texte", texte: "Ouvert de 8 h à 18 h." }] });
+  assert.deepEqual(await before("Où est ma commande ?"), { passer: true });
+  assert.deepEqual(await before("Où est ma commande ?", { step: "a" }), { passer: true, etat: { step: "a" } });
+  let seen;
+  const reader = new Bot("lecture").beforeReply((message, ctx) => { seen = message; ctx.state.asked = true; return null; });
+  assert.deepEqual(await reader.handle({ type: "ai.before_reply", text: "Bonjour", name: "Awa", ...PERSON, state: {} }, {}), { passer: true, etat: { asked: true } });
+  assert.ok(seen instanceof Message);
+  assert.deepEqual({ ...seen }, { id: null, text: "Bonjour", choice: null, sender: "22890000000", name: "Awa", country: "TG", language: "fr", reason: null });
+
+  const answers = (returned) => new Bot("avant").beforeReply(() => returned).handle({ type: "ai.before_reply", text: "a" }, {});
+  assert.deepEqual(await answers("Bonjour !"), { actions: [{ type: "texte", texte: "Bonjour !" }] }, "a string is Reply.text");
+  assert.deepEqual((await answers(Reply.text("a").link("b", LINK).handoff("c"))).actions.map((a) => a.type), ["texte", "lien", "humain"]);
+  await rejected(answers(Reply.choices("On vous livre ?", { oui: "Oui" })), ReplyError, "bot.beforeReply", "not choices", "as a text");
+  await rejected(answers(42), ReplyError, "The beforeReply handler returned 42");
+  await rejected(answers(new Say("a")), ReplyError, "The beforeReply handler returned");
+});
+
+test("handle ai.tool_call: allow, deny with a reason, replace arguments; nothing allows", async () => {
+  const bot = shopBot();
+  const call = (tool, args, state = {}) => bot.handle({ type: "ai.tool_call", tool, arguments: args, text: "Remboursez-moi", ...PERSON, state }, {});
+  assert.deepEqual(await call("rembourser", { montant: 150 }), { decision: "refuser", raison: "Un remboursement de plus de 100 est fait par une personne." });
+  assert.deepEqual(await call("rembourser", { montant: 80, commande: "42" }), { decision: "modifier", arguments: { montant: 50, commande: "42" } },
+    "replace changes the arguments named, the others stay");
+  assert.deepEqual(await call("rembourser", { montant: 10 }), { decision: "permettre" });
+  assert.deepEqual(await call("rien", {}), { decision: "permettre" }, "returning nothing allows");
+  assert.deepEqual(await call("agenda__creer", {}, { a: 1 }), { decision: "permettre", etat: { a: 1 } }, "a tool of a Technas connector, by its full name");
+  assert.deepEqual(await call("compter", {}), { decision: "permettre", etat: { calls: 1 } }, "etat goes with every decision");
+  for (const answer of [await call("rembourser", { montant: 150 }), await call("rembourser", { montant: 80 }), await call("rien", {})]) {
+    assert.deepEqual(responseDefects("ai.tool_call", answer), []);
+  }
+
+  let seen;
+  const reader = new Bot("lecture").onToolCall((toolCall) => { seen = toolCall; });
+  await reader.handle({ type: "ai.tool_call", tool: "etat_commande", arguments: { numero: "42", options: { detail: true } }, text: "Où ?", ...PERSON }, {});
+  assert.ok(seen instanceof ToolCall && Object.isFrozen(seen) && Object.isFrozen(seen.arguments) && Object.isFrozen(seen.arguments.options));
+  assert.deepEqual([seen.tool, seen.arguments, seen.text, seen.sender], ["etat_commande", { numero: "42", options: { detail: true } }, "Où ?", "22890000000"]);
+  assert.throws(() => { seen.arguments.numero = "7"; }, TypeError, "arguments are read only");
+  assert.ok(seen.allow() instanceof Decision && Object.isFrozen(seen.deny("Non.")));
+  assert.deepEqual([seen.allow().decision, seen.deny("Non.").reason, seen.replace({ numero: "7" }).arguments], ["allow", "Non.", { numero: "7", options: { detail: true } }]);
+
+  refused(() => seen.deny(""), ToolError, "call.deny takes the reason");
+  refused(() => seen.deny(), ToolError, "call.deny takes the reason");
+  refused(() => seen.deny("x".repeat(301)), ToolError, "301 characters", "300 at most");
+  assert.equal(seen.deny("x".repeat(300)).reason.length, 300);
+  refused(() => seen.replace("montant=50"), ToolError, "The arguments of call.replace are an object");
+  refused(() => seen.replace([50]), ToolError, "are an object");
+  refused(() => new Decision(), ToolError, "call.allow()");
+  await rejected(new Bot("faux").onToolCall(() => true).handle({ type: "ai.tool_call", tool: "a" }, {}), ToolError, "The onToolCall handler returned true", "call.allow()");
+  await rejected(new Bot("faux").onToolCall(() => ({ decision: "permettre" })).handle({ type: "ai.tool_call", tool: "a" }, {}), ToolError, "call.allow()");
+});
+
+test("handle ai.after_reply: the answer of the AI replaced, or left as it is", async () => {
+  const bot = shopBot();
+  const after = { type: "ai.after_reply", text: "Où est ma commande ?", reply: "Elle part demain.", ...PERSON, state: {} };
+  assert.deepEqual(await bot.handle({ ...after, tools: ["etat_commande"] }, {}), { actions: [{ type: "texte", texte: "Elle part demain.\n\nBoutique Awa" }] });
+  assert.deepEqual(await bot.handle({ ...after, tools: [] }, {}), { passer: true });
+  let seen;
+  const reader = new Bot("lecture").afterReply((reply) => { seen = reply; return Reply.text(reply.text).handoff("Un conseiller vous écrit."); });
+  assert.deepEqual((await reader.handle({ ...after, tools: ["etat_commande", "agenda__creer"] }, {})).actions.map((a) => a.type), ["texte", "humain"]);
+  assert.ok(seen instanceof AiReply && Object.isFrozen(seen) && Object.isFrozen(seen.tools));
+  assert.deepEqual({ ...seen }, { text: "Elle part demain.", question: "Où est ma commande ?", tools: ["etat_commande", "agenda__creer"], sender: "22890000000" });
+  await rejected(new Bot("faux").afterReply(() => Reply.choices("Autre chose ?", { oui: "Oui" })).handle(after, {}), ReplyError, "bot.afterReply", "not choices");
+});
+
+test("handle ai.unknown: the bot takes over, or the handoff of Technas is sent; message.reason says why", async () => {
+  const bot = shopBot();
+  const unknown = (reason) => bot.handle({ type: "ai.unknown", text: "Vous livrez sur Mars ?", reason, ...PERSON, state: {} }, {});
+  assert.deepEqual(await unknown("unknown"), { actions: [{ type: "texte", texte: "Je note votre question." }, { type: "humain", texte: "Un conseiller vous écrit." }] });
+  for (const reason of ["unavailable", "no_credits", "off"]) assert.deepEqual(await unknown(reason), { passer: true }, reason);
+  const reasons = [];
+  const reader = new Bot("lecture").onUnknown((message) => { reasons.push(message.reason); }).onMessage((message) => { reasons.push(message.reason); return "a"; });
+  await reader.handle({ type: "ai.unknown", text: "a", reason: "no_credits" }, {});
+  await reader.handle({ type: "ai.unknown", text: "a" }, {});
+  await reader.handle({ type: "whatsapp.message", text: "a" }, {});
+  assert.deepEqual(reasons, ["no_credits", "unknown", null], "reason is set in onUnknown only");
+  await rejected(new Bot("faux").onUnknown(() => Reply.choices("Un conseiller ?", { oui: "Oui" })).handle({ type: "ai.unknown", text: "a" }, {}), ReplyError, "bot.onUnknown", "not choices");
+});
+
+test("the steps around the AI: declared once, a function, 6 seconds at most", () => {
+  for (const method of ["beforeReply", "onToolCall", "afterReply", "onUnknown"]) {
+    refused(() => new Bot("double")[method](() => {})[method](() => {}), BotError, `bot.${method} is already set`);
+    refused(() => new Bot("faux")[method]("a"), BotError, `bot.${method} takes a function`);
+    refused(() => new Bot("lent", { timeout: 10 })[method](() => {}), BotError, "steps in around the AI", "6 seconds at most", "timeout of 10");
+    assert.equal(new Bot("juste", { timeout: 6 })[method](() => {}).manifest().evenements.length, 1, "a bot without a tool may step in");
+  }
+});
+
+test("bot.instructions: added to the manifest as consignes, once, 1 to 2,000 characters", () => {
+  const bot = new Bot("regles").beforeReply(() => {});
+  assert.ok(!bot.hasInstructions && !("consignes" in bot.manifest()));
+  assert.equal(bot.instructions("Vouvoie toujours."), bot);
+  assert.ok(bot.hasInstructions);
+  assert.equal(bot.manifest().consignes, "Vouvoie toujours.");
+  refused(() => bot.instructions("Tutoie."), BotError, "already set", "Join the two");
+  refused(() => new Bot("vide").instructions(""), BotError, "bot.instructions takes a text");
+  refused(() => new Bot("vide").instructions("  "), BotError, "takes a text");
+  refused(() => new Bot("vide").instructions(["Vouvoie"]), BotError, "takes a text");
+  refused(() => new Bot("long").instructions("x".repeat(2001)), BotError, "2001 characters", "2000 at most");
+  assert.equal(new Bot("juste").onMessage(() => "a").instructions("x".repeat(2000)).manifest().consignes.length, 2000);
+  // Des consignes seules ne font pas un bot : il lui faut quelque chose à recevoir.
+  refused(() => new Bot("seules").instructions("Vouvoie toujours.").manifest(), BotError, "does nothing yet", "bot.beforeReply");
+});
+
+test("manifest(): the events of the handlers declared, in the order of the wire, and consignes", () => {
+  assert.deepEqual(shopBot().manifest(), { nom: "accueil", evenements: ["call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
+    outils: [], delai_s: 3, fuseau: "Africa/Lome", langue: "fr", reseau: [], repli: "Un instant, je vous passe quelqu'un.",
+    consignes: "Vouvoie toujours. Ne parle jamais de la concurrence." });
+  const all = shopBot().onMessage(() => "a").tool("ping", { description: "Dit si ça répond." }, () => "pong");
+  assert.deepEqual(all.manifest().evenements, ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call",
+    "ai.after_reply", "ai.unknown"]);
+  assert.deepEqual(orderBot().manifest().evenements, ["whatsapp.message", "connector.tool"], "a 0.6.0 bot is unchanged");
+});
+
+test("ctx in every new handler: state, secrets, log, the clock, and ctx.technas", async () => {
+  const lines = [];
+  const asked = [];
+  const technas = { llm: { chat: async (input) => { asked.push(input); return { content: "de l'IA" }; } } };
+  const use = async (subject, ctx) => {
+    ctx.log("seen", ctx.secret("CLE"), ctx.timezone);
+    ctx.state.n = (ctx.state.n ?? 0) + 1;
+    return (await ctx.technas.llm.chat({ messages: [] })).content;
+  };
+  const bot = new Bot("tout", { sdk: true }).onCallStart(use).onCallSpeech(use).onCallEnd(use).beforeReply(use).afterReply(use).onUnknown(use)
+    .onToolCall(async (call, ctx) => call.deny(await use(call, ctx)));
+  const options = { technas, secrets: { CLE: "k" }, log: (...parts) => lines.push(parts.join(" ")), state: { n: 1 } };
+  const results = [await bot.testCallStart(options), await bot.testCallSpeech("a", options), await bot.testCallEnd(options), await bot.testBeforeReply("a", options),
+    await bot.testAfterReply("a", options), await bot.testUnknown("a", options), await bot.testToolCall("outil", {}, options)];
+  assert.deepEqual(results.map((r) => r.state), Array(7).fill({ n: 2 }));
+  assert.deepEqual([results[0].say.sentence, results[2].reply.texts, results[3].reply.texts, results[6].reason], ["de l'IA", ["de l'IA"], ["de l'IA"], "de l'IA"]);
+  assert.deepEqual([asked.length, lines], [7, Array(7).fill("seen k Africa/Lome")]);
+  // Sans { sdk: true }, ctx.technas dit quoi faire, ici comme dans onMessage.
+  await rejected(new Bot("sans").onCallSpeech((turn, ctx) => ctx.technas.llm).testCallSpeech("a"), BotError, "sdk: true");
+  await rejected(new Bot("gros").beforeReply((message, ctx) => { ctx.state.big = "x".repeat(5000); }).testBeforeReply("a"), StateError, "4096 at most");
+});
+
+test("the local tries: what was decided (.say, .reply, .decision, .passed) and .state", async () => {
+  const bot = shopBot();
+  const start = await bot.testCallStart({ sender: "33612345678" });
+  assert.ok(start instanceof Spoken && Object.isFrozen(start));
+  assert.deepEqual([start.say.sentence, start.state], ["Bonjour, ici la boutique. Je vous écoute.", {}]);
+
+  let turn = await bot.testCallSpeech("Où est ma commande ?", { turn: 2, elapsed: 12 });
+  assert.ok(turn instanceof Spoken && turn.say instanceof Say);
+  assert.deepEqual([turn.say.sentence, turn.say.texts, turn.say.ending, turn.state], ["Votre commande part demain.", ["Le suivi de votre commande :", "Suivre"], null, { turns: 1 }]);
+  turn = await bot.testCallSpeech("Au revoir", { state: turn.state });
+  assert.deepEqual([turn.say.hangsUp, turn.state], [true, { turns: 2 }]);
+  assert.ok((await bot.testCallSpeech("Un conseiller")).say.handsOff);
+  const heard = [];
+  const reader = new Bot("lecture").onCallSpeech((callTurn) => { heard.push([callTurn.id, callTurn.turn, callTurn.elapsed, callTurn.sender, callTurn.country]); return "Oui."; });
+  await reader.testCallSpeech("a");
+  await reader.testCallSpeech("a", { call: "c9", turn: 4, elapsed: 30, sender: "33612345678", country: "FR" });
+  assert.deepEqual(heard, [["essai", 1, 0, "22890000000", null], ["c9", 4, 30, "33612345678", "FR"]]);
+
+  const ended = await bot.testCallEnd({ reason: "hangup", duration: 95, turns: 6, transcript: [{ who: "caller", text: "Bonjour" }, new Line("bot", "Oui.")] });
+  assert.ok(ended instanceof AfterCall);
+  assert.deepEqual([ended.reply.texts, ended.passed, ended.state], [["Merci pour votre appel (95 s)."], false, {}]);
+  const silent = await bot.testCallEnd({ reason: "silence", state: { a: 1 } });
+  assert.deepEqual([silent.reply, silent.passed, silent.state], [null, true, { a: 1 }]);
+  await rejected(bot.testCallEnd({ reason: "bored" }), BotError, "`reason` is one of hangup, silence, bot, handoff, limit, error", "bored");
+  await rejected(bot.testCallEnd({ transcript: ["Bonjour"] }), BotError, "`transcript` is a list of lines");
+
+  const before = await bot.testBeforeReply("horaires");
+  assert.ok(before instanceof Hooked);
+  assert.deepEqual([before.reply.texts, before.passed, before.state], [["Ouvert de 8 h à 18 h."], false, {}]);
+  const passed = await bot.testBeforeReply("Où est ma commande ?", { state: { a: 1 } });
+  assert.deepEqual([passed.reply, passed.passed, passed.state], [null, true, { a: 1 }]);
+
+  const denied = await bot.testToolCall("rembourser", { montant: 150 });
+  assert.ok(denied instanceof Guarded && Object.isFrozen(denied));
+  assert.deepEqual([denied.decision, denied.reason, denied.arguments, denied.passed], ["deny", "Un remboursement de plus de 100 est fait par une personne.", null, false]);
+  const replaced = await bot.testToolCall("rembourser", { montant: 80, commande: "42" }, { text: "Remboursez-moi" });
+  assert.deepEqual([replaced.decision, replaced.reason, replaced.arguments, replaced.passed], ["replace", null, { montant: 50, commande: "42" }, false]);
+  const allowed = await bot.testToolCall("compter");
+  assert.deepEqual([allowed.decision, allowed.passed, allowed.state], ["allow", true, { calls: 1 }]);
+  await rejected(bot.testToolCall(), BotError, "testToolCall takes the name of the tool");
+  await rejected(bot.testToolCall("rembourser", "montant=150"), ToolError, "the arguments are an object");
+
+  const signed = await bot.testAfterReply("Elle part demain.", { question: "Où est ma commande ?", tools: ["etat_commande"] });
+  assert.deepEqual([signed.reply.texts, signed.passed], [["Elle part demain.\n\nBoutique Awa"], false]);
+  assert.deepEqual([(await bot.testAfterReply("Bonjour !")).reply, (await bot.testAfterReply("Bonjour !")).passed], [null, true]);
+  await rejected(bot.testAfterReply("a", { tools: "etat_commande" }), BotError, "`tools` is the list of the tools");
+
+  const taken = await bot.testUnknown("Vous livrez sur Mars ?");
+  assert.deepEqual([taken.reply.handsOff, taken.passed], [true, false]);
+  assert.ok((await bot.testUnknown("Bonjour", { reason: "off" })).passed);
+  await rejected(bot.testUnknown("a", { reason: "tired" }), BotError, "`reason` is one of unknown, unavailable, no_credits, off");
+  await rejected(bot.testBeforeReply("a", { state: [1] }), StateError, "testBeforeReply", "plain object");
+  await rejected(new Bot("ecrit").onMessage(() => "a").testCallSpeech("a"), BotError, "no onCallSpeech handler");
+});
+
+test("an unknown event names the nine a bot receives", async () => {
+  const error = await rejected(shopBot().handle({ type: "sms.message" }, {}), BotError, "Unknown event type");
+  for (const type of ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+    assert.ok(error.message.includes(`"${type}"`), type);
+  }
 });
