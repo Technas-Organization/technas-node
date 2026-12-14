@@ -1,12 +1,19 @@
 // The tests of the bot, on this machine: no network, no key, nothing sent.   node --test
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { CallReason, Detail, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { MediaKind, MediaRefused } from "technas/bot";
+
+import { CallReason, Detail, Files, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
 const SECRETS = { [Secret.OrdersApiKey]: "test" };
+// The id a test gives to the message of the person: what the bot quotes when it answers that message.
+const MESSAGE_ID = "wamid.test";
 
 // The bot calls an API: the tests answer in its place.
 const realFetch = globalThis.fetch;
@@ -83,6 +90,48 @@ test("the tools", async () => {
   await assert.rejects(bot.testTool(Tool.DeliveryFees, {}), /`ville` is required/);
 });
 
+test("a person sends a file: the bot reads it, and answers that very message", async () => {
+  // A file of this machine stands for the photo: nothing is downloaded, nothing is sent.
+  const folder = await mkdtemp(join(tmpdir(), "bot-"));
+  try {
+    const photo = join(folder, "photo.jpg");
+    await writeFile(photo, new Uint8Array(2048));
+    const { reply } = await bot.testMedia(photo, { caption: "Ma facture", id: MESSAGE_ID });
+    assert.deepEqual(reply.texts, ["Bien reçu : photo.jpg, 2 Ko (« Ma facture »)."]);
+    assert.equal(reply.quoted, MESSAGE_ID);                              // shown as a reply to the photo
+
+    const voice = join(folder, "note.ogg");
+    await writeFile(voice, new Uint8Array(10));
+    assert.ok((await bot.testMedia(voice)).reply.texts[0].includes("message vocal"));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a file that could not come is said, with the reason", async () => {
+  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TooLarge });
+  assert.ok(heavy.reply.texts[0].includes("trop lourd"));
+  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.Unavailable });
+  assert.ok(unread.reply.texts[0].includes("à nouveau"));
+});
+
+test("« catalogue » sends an image, then a document with its name", async () => {
+  const { reply } = await bot.testMessage("catalogue");
+  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.Image, Files.Catalogue], [MediaKind.Document, Files.Prices]]);
+  assert.equal(reply.attachments[1].name, Files.PricesName);
+  assert.equal(reply.quoted, null);
+  const answered = await bot.testMessage("catalogue", { replyTo: MESSAGE_ID });   // the person answers one message: the reply quotes it
+  assert.equal(answered.reply.quoted, MESSAGE_ID);
+});
+
+test("a place the person shares, and an answer to one message in particular", async () => {
+  const place = await bot.testMessage("", { location: { latitude: 6.13, longitude: 1.22 } });
+  assert.ok(place.reply.texts[0].startsWith("Merci"));
+  const lines = [];
+  await bot.testMessage("Bonjour", { replyTo: MESSAGE_ID, log: (...parts) => lines.push(parts.join(" ")) });
+  assert.ok(lines.includes(`answers the message ${MESSAGE_ID}`));
+});
+
 test("the second file of the bot is plain code, tested alone", () => {
   assert.equal(deliveryFees("Kpalimé").frais, 1000);
   assert.ok(isOpen({ weekday: 1, hour: 9 }) && !isOpen({ weekday: 7, hour: 9 }));
@@ -150,5 +199,6 @@ test("what Technas receives: the events of the handlers, and the instructions", 
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);
+  assert.ok(bot.receivesMedia && manifest.medias);                              // the bot has onMedia: Technas hands it the files
   assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls
 });

@@ -93,7 +93,7 @@ test("--json is never touched: the same bytes on a terminal, forced or not, and 
   assert.ok(!failed.err.includes(ESC));
   // Un dépôt en --json : ni étape, ni phrase de fin.
   const deployed = await technas(["deploy", root, "--json"], { outTty: true, reply: () => ({ status: 200, body: FUNCTION }) });
-  assert.deepEqual(Object.keys(JSON.parse(deployed.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "instructions", "updatedAt", "versions", "secrets"]);
+  assert.deepEqual(Object.keys(JSON.parse(deployed.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "instructions", "media", "updatedAt", "versions", "secrets"]);
   assert.ok(deployed.out.startsWith("{\n") && !deployed.out.includes("✓"));
 });
 
@@ -365,7 +365,7 @@ test("chat: a live conversation on this machine, typed and picked with the keybo
   const r = await technas(["chat", root], { outTty: true, keys: ["livraison\r", "42\r", "\r", "\u0003"], env: { NO_COLOR: "1" } });
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
   const shown = r.out.split("\n").map((line) => line.split("\r").at(-1).replace(`${ESC}[2K`, "").replace(/\d+ ms/, "N ms"));
-  assert.deepEqual(shown, ["Technas chat · suivi_commande · on this machine, nothing is sent", "Write a message and press enter. /reset forgets the memory, Ctrl-C leaves.", "",
+  assert.deepEqual(shown, ["Technas chat · suivi_commande · on this machine, nothing is sent", "Write a message and press enter. /media FILE sends a file, /reset forgets the memory, Ctrl-C leaves.", "",
     "Test › livraison", "Bot › Quel numéro ?", "  │ memory · step=waiting_number", "  │ log · message livraison", "  │ ok · N ms", "",
     "Test › 42", "Bot › Commande 42 : en préparation.", "Bot › Suivre ma commande", "      [Ouvrir] https://example.com/c/42", "Bot › On vous livre ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
     "  │ memory · step=waiting_number", "  │ log · message 42", "  │ ok · N ms", "",
@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.7.0");
+  assert.equal(version, "0.8.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {

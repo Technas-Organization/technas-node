@@ -5,6 +5,9 @@
 //   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
 //   technas run my_bot --call-speech "Où est ma commande ?"       # one turn of a voice call
 //   technas run my_bot --tool-call rembourser --arg montant=150   # the AI is about to call a tool
+//   technas run my_bot --media ./photo.jpg --message "Ma facture" # a person sends a file, with its caption
+//   technas run my_bot --message "Oui" --reply-to wamid.1         # a person answers one message in particular
+//   technas run my_bot --location 6.13,1.22                       # a person shares a place
 //   technas chat my_bot                      # talk to it on this machine, live
 //   technas check my_bot                     # everything deploy checks, nothing sent
 //   technas deploy my_bot                    # a new version in service
@@ -18,7 +21,7 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
-  createTechnasFunctions, messageEvent, readManifest, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
+  createTechnasFunctions, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { installSpec, notice, upgrade } from "./update.js";
@@ -34,6 +37,14 @@ const TEMPLATES = {
   python: [["python/bot.py", "bot.py"]],
   "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/boutique/livraison.mjs", "boutique/livraison.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
 };
+/** What a person writes in `technas chat` to send a file, to forget the memory, and to leave. */
+const CHAT = Object.freeze({ Media: "/media", Reset: "/reset", Quit: "/quit", Exit: "/exit" });
+/** How long Technas keeps a file a person sent, and how long its link lives: what `check` says. */
+const MEDIA_KEPT = "received (kept 24 h, link valid 15 min)";
+/** Said in `technas chat` when a file is sent to a bot that reads none. */
+const NO_MEDIA = "this bot does not receive files: add bot.onMedia (node) or @bot.on_media (python), then start the chat again";
+/** The most characters of the id given to --reply-to. */
+const MAX_QUOTE = 200;
 /** Milliseconds between two looks of `logs --follow`: the server has no stream. */
 const FOLLOW_EVERY_MS = 2000;
 
@@ -45,12 +56,13 @@ const GROUPS = [
   ]],
   ["Try", "on this machine, no secret (invoke: the version in service)", [
     ["run [directory] --message \"42\"", "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
+      + "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
       + "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
       + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]"],
-    ["chat [directory]", "talk to the bot here, live: write, pick a button, see its memory and its journal"],
+    ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), see its memory and its journal"],
     ["check [directory]", "everything deploy checks, without sending"],
-    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same --call-* and AI options as run)"],
+    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run; --media takes an https address)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
     ["deploy [directory]", "put the code of a folder in service, as a new version"],
@@ -67,7 +79,8 @@ const GROUPS = [
     ["upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"],
   ]],
 ];
-const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
+  "technas run my_bot --call-speech \"Où est ma commande ?\"",
   "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot", "technas logs my_bot --follow"];
 const OPTIONS = [
   ["--json", "print data as JSON (errors too): never coloured"],
@@ -107,7 +120,8 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat:
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--reason": "reason",
-  "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown" };
+  "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
+  "--media": "media", "--reply-to": "replyTo", "--location": "location" };
 const REPEATED = { "--arg": "args", "--secret": "secrets" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd" };
@@ -154,20 +168,55 @@ function senderOf(flags) {
   return flags.from === undefined ? {} : { from: flags.from };
 }
 
+// --location 6.13,1.22: the latitude, a comma, the longitude, in degrees.
+function locationOf(value) {
+  const found = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(value);
+  const [latitude, longitude] = found ? [Number(found[1]), Number(found[2])] : [NaN, NaN];
+  if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) {
+    throw new Usage("--location is the latitude, a comma, the longitude, in degrees, e.g. --location 6.13,1.22 (latitude from -90 to 90, longitude from -180 to 180)");
+  }
+  return { latitude, longitude };
+}
+
+// --media: a file of this machine for `run`, an https address for `invoke` (the hosted bot downloads it from there).
+async function mediaOf(value, command) {
+  try {
+    return command === "invoke" ? mediaFromUrl(value) : await mediaFromFile(value);
+  } catch (error) {
+    if (!(error instanceof TechnasError)) throw error;
+    throw new Usage(command === "invoke"
+      ? "--media is an https address with invoke, e.g. --media https://example.com/photo.jpg: the hosted bot downloads the file from there. A file of this machine is played with technas run"
+      : `--media is a file of this machine, e.g. --media ./photo.jpg: there is no file at ${value}`);
+  }
+}
+
 // The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
-function eventOf(flags, json, command) {
+async function eventOf(flags, json, command) {
   // With --after-reply and --tool-call, --message is the question of the person, not an event of its own.
   const question = flags.afterReply !== undefined || flags.toolCall !== undefined;
-  const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined), tool: flags.tool !== undefined, json: json !== undefined,
+  // What a person sends besides words: a file, a place, an answer to one message. Each one makes a written message.
+  const sent = flags.media !== undefined || flags.location !== undefined;
+  const others = { tool: flags.tool !== undefined, json: json !== undefined,
     callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined };
+  const other = Object.values(others).some(Boolean);
+  const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
-    throw new Usage(`give one event: --message "text", --choice ID, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-end, `
+    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-end, `
       + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text"${command === "invoke" ? ", or the event as JSON" : ""}. `
       + `Try: technas ${command} --help`);
   }
   const [kind] = given;
+  if (kind !== "message" && (sent || flags.replyTo !== undefined)) {
+    throw new Usage("--media, --reply-to and --location go with a written message (--message \"text\", or alone), not with another event");
+  }
+  if (flags.replyTo !== undefined && flags.message === undefined && flags.choice === undefined && !sent) {
+    throw new Usage("--reply-to goes with what the person sends: --message \"text\" --reply-to ID (also with --media or --location)");
+  }
+  if (flags.replyTo !== undefined && (!flags.replyTo.trim() || flags.replyTo.length > MAX_QUOTE)) {
+    throw new Usage(`--reply-to is the id of the message the person answers, ${MAX_QUOTE} characters at most, e.g. --reply-to wamid.1`);
+  }
   if (question && flags.choice !== undefined) throw new Usage("--choice goes with --message: a choice is a written message");
   if (flags.args.length && kind !== "tool" && kind !== "toolCall") throw new Usage("--arg goes with --tool NAME or --tool-call NAME");
   if (flags.reason !== undefined) {
@@ -187,7 +236,9 @@ function eventOf(flags, json, command) {
   const who = { ...from, state };
   if (kind === "tool") return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
   if (kind === "message") {
-    return messageEvent(flags.message ?? "", { ...from, ...(flags.senderName === undefined ? {} : { name: flags.senderName }), choice: flags.choice, state });
+    return messageEvent(flags.message ?? "", { ...from, ...(flags.senderName === undefined ? {} : { name: flags.senderName }), choice: flags.choice, state,
+      media: flags.media === undefined ? undefined : await mediaOf(flags.media, command), replyTo: flags.replyTo,
+      location: flags.location === undefined ? undefined : locationOf(flags.location) });
   }
   if (kind === "callStart") return callStartEvent(who);
   if (kind === "callSpeech") return callSpeechEvent(flags.callSpeech, who);
@@ -348,7 +399,7 @@ function showRun(result, where, out, { event = null, raw = false, more = [] } = 
   return result.ok ? 0 : 1;
 }
 
-const size = (bytes) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+const size = tui.weight;
 const ARCHIVE_MOST = 10 * 1024 * 1024;
 const STEPS = { read: "Read the bot", install: "Install the packages", pack: "Pack", send: "Send", serve: "Put in service", key: "Store the key",
   latest: "Read the latest version", upgrade: "Install with npm" };
@@ -443,7 +494,7 @@ async function chat(flags, [directory = "."], out, io) {
   const manifest = await readManifest(directory);
   const write = (lines) => io.stdout.write(`${out.clean(lines.join("\n"))}\n`);
   write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
-    paint.dim("Write a message and press enter. /reset forgets the memory, Ctrl-C leaves."), ""]);
+    paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`), ""]);
   const keys = tui.keyboard(io.stdin);
   const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
   let buttons = [];
@@ -452,16 +503,36 @@ async function chat(flags, [directory = "."], out, io) {
     for (;;) {
       const typed = await tui.line(keys, io.stdout, who, buttons.map((button) => button.titre), { paint });
       if (typed === null) break;
-      if (typed.text === "/quit" || typed.text === "/exit") break;
-      if (typed.text === "/reset") {
+      if (typed.text === CHAT.Quit || typed.text === CHAT.Exit) break;
+      if (typed.text === CHAT.Reset) {
         await forget(directory, from);
         buttons = [];
         write(tui.margin([tui.state("memory", "forgotten")], paint));
         continue;
       }
-      const picked = typed.choice === undefined ? null : buttons[typed.choice];
-      // As WhatsApp sends a button: its title as the text, its id as the choice.
-      const event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id });
+      let event;
+      if (typed.text === CHAT.Media || typed.text?.startsWith(`${CHAT.Media} `)) {
+        // /media FILE, then a caption if one follows. A name with spaces is read whole when the file exists.
+        const rest = typed.text.slice(CHAT.Media.length).trim();
+        const [first = "", ...words] = rest.split(/\s+/);
+        const found = !rest ? null : await mediaFromFile(rest).then((media) => ({ media, caption: "" }),
+          () => mediaFromFile(first).then((media) => ({ media, caption: words.join(" ") }), () => null));
+        if (!found) {
+          write([...tui.margin([`${tui.WARNING} ${rest ? `there is no file at ${first}` : "name a file of this machine"}: ${CHAT.Media} ./photo.jpg (a caption may follow)`], paint), ""]);
+          continue;
+        }
+        if (manifest.medias !== true) {
+          write([...tui.margin([`${tui.WARNING} ${NO_MEDIA}`], paint), ""]);
+          continue;
+        }
+        event = messageEvent(found.caption, { from, name: who, media: found.media });
+        // What the person sent, as the bot receives it: its kind, its name, its weight.
+        write(tui.asked(event, paint));
+      } else {
+        const picked = typed.choice === undefined ? null : buttons[typed.choice];
+        // As the channel sends a button: its title as the text, its id as the choice.
+        event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id });
+      }
       const waiting = steps.start(`${tui.BOT} is writing`);
       let result;
       try {
@@ -498,7 +569,7 @@ const LOCAL_COMMANDS = {
   init,
   chat,
   async run(flags, [directory = "."], out, io) {
-    const event = eventOf(flags, undefined, "run");
+    const event = await eventOf(flags, undefined, "run");
     const secrets = pairs(flags.secrets, "--secret");
     for (const value of Object.values(secrets)) out.hide(value);
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
@@ -565,6 +636,7 @@ const LOCAL_COMMANDS = {
         + "(voice calls are opened account by account by Technas)"]] : []),
       ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
       ...(manifest.consignes ? [["instructions", "yes"]] : []),
+      ...(manifest.medias === true ? [["media", MEDIA_KEPT]] : []),
       ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/bot only (new Bot(name, { sdk: true }) adds ctx.technas)"],
       ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(ARCHIVE_MOST)}`]];
     out.say(["", `${paint.green(tui.CHECK)} ${paint.bold(manifest.nom)} is ready to deploy. Nothing was sent.`, ...tui.table(rows, paint),
@@ -729,7 +801,7 @@ const COMMANDS = {
     return 0;
   },
   async invoke(functions, flags, [name, json], out) {
-    const event = eventOf(flags, json, "invoke");
+    const event = await eventOf(flags, json, "invoke");
     const result = await functions.invoke(name, event);
     return showRun(result, `v${result.version}`, out, { event, raw: flags.raw });
   },

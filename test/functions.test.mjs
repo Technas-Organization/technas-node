@@ -33,7 +33,7 @@ const PARSED = {
   timeoutS: 3, memoryMb: 128, fallback: "Un instant, je reviens vers vous.", updatedAt: 1797000000,
   versions: [{ version: 3, digest: "abc123", createdAt: 1797000000, active: true },
     { version: 2, digest: "def456", createdAt: 1796000000, active: false }],
-  secrets: ["CLE_API"], instructions: false,
+  secrets: ["CLE_API"], instructions: false, media: false,
 };
 
 // Un faux serveur qui note chaque requête et rend la réponse prévue.
@@ -225,7 +225,7 @@ test("list and get", async () => {
   const found = await functions(s.fetch).list();
   assert.deepEqual(found[0], PARSED);
   assert.deepEqual(found[1], { name: "autre", runtime: null, version: null, events: [], tools: [], timeoutS: null, memoryMb: null,
-    fallback: null, updatedAt: null, versions: [], secrets: [], instructions: false });
+    fallback: null, updatedAt: null, versions: [], secrets: [], instructions: false, media: false });
   // `instructions` : le bot ajoute des consignes à notre IA. Le texte, lui, ne ressort jamais.
   const withRules = await functions(server(() => ({ status: 200, body: { ...FUNCTION, instructions: true, consignes: "Vouvoie toujours." } })).fetch).get(NAME);
   assert.deepEqual([withRules.instructions, "consignes" in withRules, JSON.stringify(withRules).includes("Vouvoie")], [true, false, false]);

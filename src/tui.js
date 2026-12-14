@@ -10,6 +10,11 @@
 //   a person       Test › text  the name, " › ", what was written; the bot answers as  Bot › text
 //   a link         [Button] https://…
 //   choices        [ Title ]  [ Title ]
+//   a file sent    Test › [image photo.jpg · 120.4 KB] caption      by the person: kind, name, weight
+//                  Bot › [image] https://…                           by the bot: kind (and the name of a document),
+//                        caption                                     its address, the caption under it
+//   a place        Test › [location 6.13, 1.22]
+//   a quote              replying to <id>                            six spaces, under the message that quotes
 //   spinner        ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏   one frame every 80 ms, on a terminal only
 //   bar            ████░░░░     8 cells
 //   ANSI codes     green 32, red 31, yellow 33, dim 2, bold 1, reset 0. Nothing else.
@@ -49,6 +54,14 @@ export const CALLER = "Caller";
 export const AI = "AI";
 /** What is shown when a conversation or a call goes to a person of the team. */
 export const HANDED_OVER = "handed over to a person of your team";
+/** What is shown under a message that answers one message in particular, before the id of that message. */
+export const REPLYING_TO = "replying to";
+/** What is shown in place of a file that did not reach the bot, before the reason. */
+export const MEDIA_REFUSED = "file refused";
+/** What is shown before the coordinates of a place. */
+export const LOCATION = "location";
+/** How far the lines under a message of the bot are pushed: the width of `Bot › `. */
+export const UNDER = " ".repeat(BOT.length + 3);
 
 const ESC = "\u001b";
 const ERASE_LINE = `\r${ESC}[2K`;
@@ -104,6 +117,9 @@ const pad = (text, columns) => text + " ".repeat(Math.max(0, columns - width(tex
 
 /** "470 ms" under a second, "3.2 s" above. */
 export const duration = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+/** "120.4 KB" under a megabyte, "1.3 MB" above. */
+export const weight = (bytes) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
 
 /** The parts of a state, joined: `ok · v1 · 470 ms`. Empty parts are left out. */
 export const state = (...parts) => parts.filter((part) => part !== null && part !== undefined && part !== "").join(SEPARATOR);
@@ -184,6 +200,21 @@ export function says(who, text, paint = PLAIN) {
 /** A link, as the button the person sees: `[Ouvrir] https://…`. */
 export const link = (button, url, paint = PLAIN) => `${paint.bold(`[${button}]`)} ${url}`;
 
+/** A file a person sent: `[image photo.jpg · 120.4 KB]`. A file without a name or a weight shows what is known. */
+export const file = (kind, name, bytes, paint = PLAIN) => paint.bold(`[${state([kind, name].filter(Boolean).join(" "), bytes > 0 ? weight(bytes) : "")}]`);
+
+/** A file the bot sends: `[image] https://…`, or `[document facture.pdf] https://…`. */
+export const sent = (kind, name, url, paint = PLAIN) => `${paint.bold(`[${[kind, name].filter(Boolean).join(" ")}]`)} ${url}`;
+
+// A latitude or a longitude, without the zeros at its end: `6.13`.
+const degrees = (value) => (typeof value === "number" && Number.isFinite(value) ? value.toFixed(6).replace(/0+$/, "").replace(/\.$/, "") : "?");
+
+/** A place: `[location 6.13, 1.22]`. */
+export const place = (latitude, longitude, paint = PLAIN) => paint.bold(`[${LOCATION} ${degrees(latitude)}, ${degrees(longitude)}]`);
+
+/** Under a message that answers one message in particular: `      replying to <id>`. */
+export const replying = (id, paint = PLAIN, under = UNDER) => under + paint.dim(`${REPLYING_TO} ${id}`);
+
 /** Choices, as the buttons the person sees: `[ Oui ]  [ Non ]`. `picked`: the index drawn as selected. */
 export const choices = (titles, paint = PLAIN, picked = -1) =>
   titles.map((title, i) => (i === picked ? paint.bold(`[▸${title} ]`) : picked < 0 ? paint.bold(`[ ${title} ]`) : paint.dim(`[ ${title} ]`))).join("  ");
@@ -213,8 +244,14 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "ai.tool_call") return says(AI, `${event.tool ?? "?"}(${argumentsOf(event.arguments)})`, paint);
   if (event.type === "ai.after_reply") return says(AI, String(event.reply ?? ""), paint);
   if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
+  // What the person sent besides words: a file (or the reason it did not come), a place. The caption follows.
+  const media = isObject(event.media) ? file(event.media.kind ?? "file", event.media.name, Number(event.media.size) || 0, paint)
+    : typeof event.media_refused === "string" ? paint.bold(`[${state(MEDIA_REFUSED, event.media_refused)}]`) : "";
+  const where = isObject(event.location) ? place(event.location.latitude, event.location.longitude, paint) : "";
+  const written = [media, where, text].filter(Boolean).join(" ");
   const picked = event.choice == null ? "" : `[ ${event.choice} ]`;
-  return says(event.name || "Test", text && picked ? `${text}  ${picked}` : text || picked, paint);
+  return [...says(event.name || "Test", written && picked ? `${written}  ${picked}` : written || picked, paint),
+    ...(isObject(event.reply_to) && typeof event.reply_to.id === "string" ? [replying(event.reply_to.id, paint, " ".repeat((event.name || "Test").length + 3))] : [])];
 }
 
 // What is shown when the code of the bot leaves the hand to Technas, by event.
@@ -223,7 +260,9 @@ const LEFT = { "ai.before_reply": "left to the Technas AI", "ai.after_reply": "s
 /**
  * The answer of a bot as the person lives it: each message on its line, a link as `[Button] url`,
  * choices as buttons, a hand-off said, the memory in one dim line; the result of a tool as `key: value`.
- * In a call, what the voice says is `Bot (voice) › …`, then the WhatsApp messages it asked for, then
+ * A file the bot sends is `[image] url`, its caption under it; an answer to one message in particular
+ * says `replying to <id>` under its first message.
+ * In a call, what the voice says is `Bot (voice) › …`, then the written messages it asked for, then
  * how the call goes on. Around the AI: what the bot sends, or what Technas does when it sends nothing;
  * for a tool call, the decision. An answer in a shape Technas does not know is shown as JSON.
  *
@@ -233,7 +272,7 @@ const LEFT = { "ai.before_reply": "left to the Technas AI", "ai.after_reply": "s
  */
 export function answered(response, paint = PLAIN, event = null) {
   if (response === null || response === undefined) return [];
-  const under = " ".repeat(BOT.length + 3);
+  const under = UNDER;
   const raw = () => JSON.stringify(response, null, 2).split("\n");
   if (!isObject(response)) return raw();
   const type = isObject(event) ? event.type : undefined;
@@ -244,11 +283,17 @@ export function answered(response, paint = PLAIN, event = null) {
       lines.push(...says(BOT, one.texte ?? "", paint), under + link(one.bouton ?? "", one.url ?? "", paint));
     }
   };
-  // The WhatsApp messages of an answer, one after the other. False: a shape Technas does not know.
-  const messages = (actions) => {
-    for (const action of actions) {
+  // The written messages of an answer, one after the other. False: a shape Technas does not know.
+  // `quoted`: the id of the message the FIRST of them answers in particular.
+  const messages = (actions, quoted = null) => {
+    for (const [i, action] of actions.entries()) {
+      if (i === 1 && quoted) lines.push(replying(quoted, paint));
       if (!isObject(action)) return false;
       if (action.type === "lien") links([action]);
+      else if (action.type === "media") {
+        lines.push(...says(BOT, sent(action.genre ?? "file", action.nom, action.url ?? "", paint), paint),
+          ...(typeof action.legende === "string" && action.legende ? action.legende.split(/\r?\n/).map((line) => under + line) : []));
+      }
       else if (action.type === "choix") {
         lines.push(...says(BOT, action.texte ?? "", paint),
           under + choices((Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? "")), paint));
@@ -257,8 +302,10 @@ export function answered(response, paint = PLAIN, event = null) {
       } else if (action.type === "texte") lines.push(...says(BOT, action.texte ?? "", paint));
       else return false;
     }
+    if (actions.length === 1 && quoted) lines.push(replying(quoted, paint));
     return true;
   };
+  const quoted = typeof response.citer === "string" && response.citer ? response.citer : null;
   const kept = () => {
     if ("etat" in response) lines.push(memory(response.etat, paint));
     return lines;
@@ -288,7 +335,7 @@ export function answered(response, paint = PLAIN, event = null) {
     lines.push(under + paint.dim(LEFT[type]));
     return kept();
   }
-  if (Array.isArray(response.actions)) return messages(response.actions) ? kept() : raw();
+  if (Array.isArray(response.actions)) return messages(response.actions, quoted) ? kept() : raw();
   if ("contenu" in response) {
     const content = response.contenu;
     if (typeof content === "string") lines.push(...content.split(/\r?\n/).map((line) => `  ${line}`));

@@ -63,14 +63,38 @@ export interface FunctionManifest {
   repli?: string;
   /** 1 to 2,000 characters, added AFTER the instructions of the Technas AI, never in their place. Kept secret like ours. */
   consignes?: string;
+  /** `true`: the bot reads the files people send. Without it no file is kept nor sent to the code. */
+  medias?: boolean;
+}
+
+/** A file a person sent, as it travels. `url`: a signed link that lives until `expires` (epoch seconds). */
+export interface MediaWire {
+  kind: "image" | "audio" | "video" | "document" | "sticker";
+  mime: string;
+  /** Bytes. */
+  size: number;
+  name: string | null;
+  url: string;
+  expires: number | null;
 }
 
 /** A person wrote to the bot. Your code answers with `MessageReply`. */
 export interface MessageEvent {
   type: "whatsapp.message";
-  /** The id WhatsApp gave to the message, or null. */
+  /** Where the message comes from. */
+  channel?: "whatsapp" | (string & {});
+  /** The id of the message, or null. */
   id?: string | null;
+  /** What the person wrote. With a file: its caption, or "". */
   text: string;
+  /** The file the person sent, or null. Only for a bot whose manifest says `medias: true`. */
+  media?: MediaWire | null;
+  /** Why the file is not in `media`; null when there was no file, or when it came. */
+  media_refused?: "too_large" | "unavailable" | null;
+  /** The message the person answers, or null. */
+  reply_to?: { id: string } | null;
+  /** The place the person shared, or null. */
+  location?: { latitude: number; longitude: number } | null;
   /** The id of the choice the person picked, or null. */
   choice?: string | null;
   /** The person's number, digits only. */
@@ -178,20 +202,26 @@ type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
   etat?: Record<string, unknown> | null;
 };
-type CallAction = Extract<ReplyAction, { type: "texte" | "lien" }>;
+type CallAction = Extract<ReplyAction, { type: "texte" | "lien" | "media" }>;
+type QuoteKey = {
+  /** The id of the message the first message of the reply quotes. 200 characters at most. */
+  citer?: string;
+};
 
-/** `dire`: what the voice says, 1 to 600 characters. `fin`: hang up, or end the call and tell the team. `actions`: 3 texts or links at most. */
+/** `dire`: what the voice says, 1 to 600 characters. `fin`: hang up, or end the call and tell the team. `actions`: 3 texts, links or media at most. */
 export type CallSpeechReply = MemoryKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
 export type CallStartReply = MemoryKey & { dire: string };
 export type CallEndReply = MemoryKey & { actions?: CallAction[] };
 /** `passer: true` lets Technas go on; `actions` (1 to 5, no `choix`) answers in its place. */
-export type HookReply = MemoryKey & ({ passer: true } | { actions: Array<Exclude<ReplyAction, { type: "choix" }>> });
+export type HookReply = MemoryKey & ({ passer: true } | ({ actions: Array<Exclude<ReplyAction, { type: "choix" }>> } & QuoteKey));
 export type ToolCallReply = MemoryKey & ({ decision: "permettre" } | { decision: "refuser"; raison: string } | { decision: "modifier"; arguments: Record<string, unknown> });
 
 export type ReplyAction =
   | { type: "texte"; texte: string }
   /** 2 links at most per reply. `bouton`: 20 characters at most. `url`: https:// only. */
   | { type: "lien"; texte: string; bouton: string; url: string }
+  /** A file sent by its https address. 3 at most per reply. `legende`: 1,000 characters at most, not for an audio. `nom`: for a document. */
+  | { type: "media"; genre: "image" | "audio" | "video" | "document"; url: string; legende?: string; nom?: string }
   /** Hands the conversation to a person of your team. */
   | { type: "humain"; texte: string }
   /** 1 to 3 buttons, always the last action. `id`: 1 to 40 lowercase letters, digits or underscores. `titre`: 20 characters at most. */
@@ -202,6 +232,8 @@ export interface MessageReply {
   actions: ReplyAction[];
   /** Replaces the memory of the conversation (4,096 bytes as JSON, kept one day). `null` forgets it; absent leaves it. */
   etat?: Record<string, unknown> | null;
+  /** The id of the message the first message of the reply quotes. */
+  citer?: string;
 }
 
 export interface ToolReply {
@@ -245,6 +277,8 @@ export interface HostedFunction {
   fallback: string | null;
   /** True when the function adds instructions to those of the Technas AI (`bot.instructions`). The text never comes back. */
   instructions: boolean;
+  /** True when the function reads the files people send (`bot.onMedia`, or `{ media: true }`). */
+  media: boolean;
   /** Epoch seconds. */
   updatedAt: number | null;
   /** The versions kept (10 at most), for `rollback`. */
@@ -340,8 +374,18 @@ export declare function check(directory?: string, options?: PackOptions): Promis
 export declare function run(directory: string, event: FunctionEvent | Record<string, unknown>, options?: RunOptions): Promise<LocalRun>;
 /** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
 export declare function responseDefects(eventType: FunctionEventType | (string & {}), response: unknown): string[];
-/** A `whatsapp.message` event to give to `invoke` or `run`. */
-export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown> }): MessageEvent;
+/**
+ * A `whatsapp.message` event to give to `invoke` or `run`. `media`: what `mediaFromFile` or `mediaFromUrl` gives;
+ * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
+ */
+export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown>;
+  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number } }): MessageEvent;
+/** A file of this machine as the `media` of a message, for `run`: its kind and type are read from the end of its name. */
+export declare function mediaFromFile(path: string): Promise<MediaWire>;
+/** A file at an https address as the `media` of a message, for `invoke`: the hosted bot downloads it from there. */
+export declare function mediaFromUrl(url: string): MediaWire;
+/** The id `run` gives to the message it plays when the event has none: what `.quote(message)` then quotes. */
+export declare const LOCAL_MESSAGE_ID: "local";
 /** A `connector.tool` event to give to `invoke` or `run`: the AI calling one of the bot's tools. */
 export declare function toolEvent(tool: string, args?: Record<string, unknown>, options?: { from?: string }): ToolEvent;
 

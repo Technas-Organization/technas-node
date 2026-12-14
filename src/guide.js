@@ -17,6 +17,10 @@ const RAW_OPTION = option("--raw", "print only what the bot answered, as it trav
 const EVENT_OPTIONS = (local) => [
   option("--message", "a person writes this text", { value: "TEXT" }),
   option("--choice", "a person picks this choice (the id given to Reply.choices)", { value: "ID" }),
+  option("--media", local ? "a person sends this file of your machine (bot.onMedia); its caption with --message. The kind is read from the end of the name"
+    : "a person sends the file at this https address (bot.onMedia): the hosted bot downloads it from there; its caption with --message", { value: local ? "FILE" : "URL" }),
+  option("--reply-to", "the person answers this message in particular (message.replyTo.id); goes with --message, --media or --location", { value: "ID" }),
+  option("--location", "a person shares this place (message.location): the latitude, a comma, the longitude", { value: "LAT,LON" }),
   option("--state", local ? "the memory of the conversation to start from, as JSON. Without it, the memory of the last run is reused "
     + "(kept in .technas/state.json, per sender); --state '{}' starts over"
     : "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)", { value: "JSON" }),
@@ -53,7 +57,7 @@ const COMMANDS = [
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
         + "secret, logs, outbound call, error caught, the SDK inside the bot, a second file imported, a voice call, the four steps around the AI and its "
-        + "instructions, and its tests")],
+        + "instructions, a file received and answered with a quote, an image and a document sent, a place, and its tests")],
     examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python"],
     secret: false }),
   command("run", "play the bot of a folder on THIS machine: no key, no deploy", {
@@ -62,14 +66,15 @@ const COMMANDS = [
       option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true }),
       RAW_OPTION],
     examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
-      "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+      "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
+      "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
       "technas run my_bot --message \"42\" --raw"],
     secret: false }),
   command("chat", "talk to the bot of a folder on THIS machine, live: write, pick a button with the arrows, see the memory and the journal after each answer, until Ctrl-C. "
-    + "Needs a terminal; `/reset` forgets the memory", {
+    + "Needs a terminal; `/media FILE` sends a file of your machine (a caption may follow), `/reset` forgets the memory", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
       option("--sender-name", "their first name (default Test)", { value: "NAME" }),
@@ -100,10 +105,11 @@ const COMMANDS = [
     args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" }),
       option("--follow", "keep watching: read again every 2 seconds and print the new runs, until Ctrl-C")],
     examples: ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"] }),
-  command("invoke", "run the version in service once, as WhatsApp would, and print its answer (sends nothing to anyone)", {
+  command("invoke", "run the version in service once, as the channel would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
     options: [...EVENT_OPTIONS(false), RAW_OPTION],
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
+      "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""] }),
@@ -118,8 +124,8 @@ const attribute = (name, summary = "", type) => member(name, "attribute", type ?
 const method = (name, signature, summary = "") => member(name, "method", signature, summary);
 
 const CLASSES = [
-  { name: "Bot", summary: "The code of a WhatsApp bot, hosted by Technas.",
-    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network, sdk })",
+  { name: "Bot", summary: "The code of a bot, hosted by Technas.",
+    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk, media })",
     members: [
       attribute("name", "The identifier of the bot on your account: the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names "
         + "(\"fonction\": \"<name>\", \"fonctions\": [...]). Never shown to the people who write. Changing it then deploying creates ANOTHER bot: "
@@ -133,9 +139,13 @@ const CLASSES = [
       attribute("language", "The language of the bot: a Language constant (Language.Fr, Language.FrFR)."),
       attribute("network", "The hosts your code calls, names only."),
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
+      attribute("media", "True when the bot was built with { media: true }: the files people send then reach onMessage, in `message.media`."),
+      attribute("receivesMedia", "True when files reach this bot: it has onMedia, or it was built with { media: true }. No other bot receives a file, and Technas keeps none for it."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
       method("onMessage", "onMessage((message, ctx) => Reply | string)", "This function answers what a person writes. It returns a `Reply` (or a string). May be async."),
+      method("onMedia", "onMedia((message, ctx) => Reply | string)", "This function answers when a person sends a file: a photo, a voice note, a video, a document, a sticker. "
+        + "`message.media` is the file, `message.text` its caption. A file that could not come arrives in onMessage instead, with `message.mediaRefused`. May be async."),
       method("onChoice", "onChoice(id, (message, ctx) => Reply | string)", "This function answers when the person picks this choice. Without it, onMessage receives the message, with `message.choice`."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`."),
@@ -153,8 +163,12 @@ const CLASSES = [
         + "Once, 1 to 2,000 characters."),
       method("manifest", "manifest()", "What `technas deploy` sends for this bot, in the format Technas reads. Nothing to write by hand."),
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
-      method("testMessage", "await testMessage(text, { choice, state, sender, name, country, secrets, now, log, technas })",
-        "Play one message as WhatsApp would, here. Returns a `MessageResult`: `.reply`, `.state`."),
+      method("testMessage", "await testMessage(text, { choice, state, sender, name, secrets, now, log, technas, id, replyTo, location, … })",
+        "Play one message as the channel would, here. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
+        + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`."),
+      method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
+        "Play a message that carries a file of this machine: `bot.testMedia(\"./photo.jpg\", { caption: \"Ma facture\" })`. Nothing is downloaded: `media.download()` reads the file itself. "
+        + "Returns a `MessageResult`."),
       method("testTool", "await testTool(name, args, { secrets, sender, log, technas })", "Call one tool as the AI would, here: `bot.testTool(\"etat_commande\", { numero: \"42\" })`."),
       method("testCallStart", "await testCallStart({ state, sender, country, secrets, now, log, technas })", "Play the start of a call, here. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
@@ -175,10 +189,39 @@ const CLASSES = [
   { name: "Language", summary: "The languages, as constants: Language.Fr is \"fr\", Language.FrFR is \"fr-FR\" (the country, when dates and numbers differ).",
     constructor: "Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.EnUS…",
     members: [attribute("Fr", "\"fr\"."), attribute("FrFR", "\"fr-FR\".")] },
+  { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. Other channels will be added here; "
+      + "the same bot.onMessage answers them all.", constructor: "Channel.WhatsApp",
+    members: [attribute("WhatsApp", "\"whatsapp\".")] },
+  { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
+    constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
+    members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
+      attribute("Sticker", "\"sticker\": received only.")] },
+  { name: "MediaRefused", summary: "Why a file a person sent did not reach the bot, as constants: what `message.mediaRefused` holds.",
+    constructor: "MediaRefused.TooLarge, MediaRefused.Unavailable",
+    members: [attribute("TooLarge", "\"too_large\": more than 16 MB."), attribute("Unavailable", "\"unavailable\": the file could not be read or stored.")] },
   { name: "Message", summary: "What a person sent to the bot.", constructor: "(given to your handlers)",
-    members: [attribute("text", "", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
-      attribute("id", "", "string | null"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
+    members: [attribute("text", "What the person wrote. With a file: its caption, or \"\".", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
+      attribute("id", "The id of this message. Give the message to `.quote(…)` to answer it in particular.", "string | null"),
+      attribute("channel", "Where the message comes from: a `Channel` constant.", "string"),
+      attribute("media", "The file the person sent, or null. Only for a bot with onMedia, or built with { media: true }.", "Media | null"),
+      attribute("mediaRefused", "Why the file is not in `media`: a `MediaRefused` constant. Null when there was no file, or when it came.", "string | null"),
+      attribute("replyTo", "The message the person answers, when they answer one in particular: `.id`. Null otherwise.", "Quoted | null"),
+      attribute("location", "The place the person shared: `.latitude`, `.longitude`. Null otherwise.", "Location | null"),
+      attribute("country", "", "string | null"), attribute("language", "", "string | null"),
       attribute("reason", "In onUnknown only: \"unknown\", \"unavailable\", \"no_credits\" or \"off\". Null everywhere else.", "string | null")] },
+  { name: "Media", summary: "A file a person sent. Read its bytes with `await media.download()` while its link lives (15 minutes after the message); "
+      + "Technas keeps the file 24 hours, then erases it. Never write `media.url` in the journal.", constructor: "(in message.media)",
+    members: [attribute("kind", "A `MediaKind` constant.", "string"), attribute("mime", "\"image/jpeg\", \"audio/ogg\", \"application/pdf\"…", "string"),
+      attribute("size", "Bytes.", "number"), attribute("name", "The name of the file (\"facture.pdf\"), or null: a photo has none.", "string | null"),
+      attribute("url", "The signed link the file is read from, for your code only.", "string"), attribute("expiresAt", "When the link stops working.", "Date | null"), attribute("expired", "True once the link has stopped working.", "boolean"),
+      method("download", "await media.download()", "The bytes of the file, as a Uint8Array. Past `expiresAt`: `MediaError` (\"media_expired\")."),
+      method("fromFile", "await Media.fromFile(path, { kind, mime, name })", "A file of this machine as a Media, to try a bot. `bot.testMedia(path)` calls it for you."),
+      method("typeOf", "Media.typeOf(name)", "What the end of a file name tells: { kind, mime }."),
+      method("toWire", "toWire()")] },
+  { name: "Location", summary: "A place a person shared.", constructor: "(in message.location)",
+    members: [attribute("latitude", "Degrees north of the equator.", "number"), attribute("longitude", "Degrees east of Greenwich.", "number")] },
+  { name: "Quoted", summary: "The message a person answers, when they answer one in particular.", constructor: "(in message.replyTo)",
+    members: [attribute("id", "The id of the message answered: the `id` of an earlier message.", "string")] },
   { name: "Context", summary: "What Technas gives to each run: secrets, memory of the conversation, clock, logs.", constructor: "(given to your handlers as ctx)",
     members: [
       attribute("state", "The memory of this conversation: change it in place (ctx.state.step = \"address\"); what it holds when the handler returns is kept "
@@ -196,21 +239,31 @@ const CLASSES = [
       method("now", "now()", "The time it is for the person, as a `LocalTime`: .hour, .minute, .weekday (1 Monday to 7 Sunday), .isoDate, .format(options), .date. Everything else on the server is UTC."),
     ] },
   { name: "Reply", summary: "What the person receives. Start with `Reply.text(…)`, then chain: each call returns a NEW reply and leaves the one before as it was "
-      + "(a reply never changes once built). Each `.text(…)` is a SEPARATE WhatsApp message, and they are sent in the order written. "
+      + "(a reply never changes once built). Each `.text(…)` is a SEPARATE message, and they are sent in the order written. "
       + "For one message on several lines, write ONE `Reply.text` with a line break in it: Reply.text(\"Line one\\nLine two\").", constructor: "Reply.text(text)",
     members: [
       attribute("actions"),
-      method("text", "Reply.text(text) or reply.text(text)", "Add one WhatsApp message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
+      method("text", "Reply.text(text) or reply.text(text)", "Add one message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
         + "sent after the one before. One message on two lines: a single text with \\n."),
       method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply."),
       method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
+      method("image", "Reply.image(url, { caption }) or reply.image(url, { caption })", "Send an image, by its https address. `caption`: the text under it, 1,000 characters at most. "
+        + "3 files at most per reply, each one a separate message."),
+      method("document", "Reply.document(url, { name, caption }) or reply.document(…)", "Send a document (a PDF, any file), by its https address. `name`: the file name the person sees."),
+      method("audio", "Reply.audio(url) or reply.audio(url)", "Send a sound, by its https address. It has no caption."),
+      method("video", "Reply.video(url, { caption }) or reply.video(…)", "Send a video, by its https address."),
+      method("quote", "Reply.quote(messageOrId) or reply.quote(messageOrId)", "Show the reply as the answer to one message in particular: its first message quotes that one. "
+        + "Give the message itself, or an id (`message.id`, `message.replyTo.id`). Once per reply."),
       method("from", "Reply.from(value)", "What a handler may return: a `Reply`, or a string (the same as `Reply.text(string)`)."),
-      attribute("texts", "Every sentence the person reads, in order (texts, question, hand-off sentence)."), attribute("links"),
+      attribute("texts", "Every sentence the person reads, in order (texts, captions, question, hand-off sentence)."), attribute("links"),
+      attribute("attachments", "The files the reply sends, in order: `Attachment` objects."), attribute("quoted", "The id of the message the reply quotes, or null."),
       attribute("options", "The choices offered, when the reply ends with a question."),
       attribute("handsOff", "True when the reply hands the conversation over to a person."),
       method("toWire", "toWire()", "The answer in the format Technas reads: `{\"actions\": […]}`."),
     ] },
+  { name: "Attachment", summary: "One file a reply sends: what `reply.attachments` lists.", constructor: "(in reply.attachments)",
+    members: [attribute("kind", "A `MediaKind` constant.", "string"), attribute("url", "", "string"), attribute("caption", "", "string | null"), attribute("name", "", "string | null")] },
   { name: "Choice", summary: "One button of a question: `new Choice(\"oui\", \"Oui\")`. The person's pick comes back as `message.choice`.", constructor: "new Choice(id, title)",
     members: [attribute("id", "", "string"), attribute("title", "", "string"), method("toWire", "toWire()")] },
   { name: "Link", summary: "A button that opens a page: `new Link(\"Suivre ma commande\", { button: \"Ouvrir\", url: \"https://…\" })`.", constructor: "new Link(text, { button, url })",
@@ -222,11 +275,14 @@ const CLASSES = [
     members: [
       attribute("sentence", "What the voice says: 1 to 600 characters (3 to 400 for the greeting).", "string"),
       attribute("ending", "\"hangup\", \"handoff\", or null when the call goes on."),
-      method("text", "say.text(text)", "Send a WhatsApp message to the caller during the call. 3 messages at most per turn."),
-      method("link", "say.link(text, { button, url })", "Send a link to the caller on WhatsApp during the call, as a button. 2 links at most."),
+      method("text", "say.text(text)", "Send a written message to the caller during the call. 3 messages at most per turn."),
+      method("link", "say.link(text, { button, url })", "Send a link to the caller during the call, as a button. 2 links at most."),
+      method("image", "say.image(url, { caption })", "Send an image to the caller during the call. Also say.document(url, { name, caption }), say.audio(url), say.video(url, { caption }): "
+        + "each one counts among the 3 messages of the turn."),
+      method("document", "say.document(url, { name, caption })"), method("audio", "say.audio(url)"), method("video", "say.video(url, { caption })"),
       method("hangup", "say.hangup()", "The voice says the sentence, then hangs up. Ends the turn."),
       method("handoff", "say.handoff()", "The voice says the sentence, the call ends, your team is told as for a written handoff. The call is NOT transferred to a phone. Ends the turn."),
-      attribute("actions"), attribute("texts"), attribute("links"), attribute("hangsUp"), attribute("handsOff"),
+      attribute("actions"), attribute("texts"), attribute("links"), attribute("attachments"), attribute("hangsUp"), attribute("handsOff"),
       method("from", "Say.from(value)", "What a call handler may return: a `Say`, or a string (the same as `new Say(string)`)."),
       method("toWire", "toWire()", "The turn in the format Technas reads: `{\"dire\": …, \"fin\": …, \"actions\": […]}`."),
     ] },
@@ -287,7 +343,7 @@ const LIMIT_LIST = [
   { name: "memory", value: 128, unit: "MB", text: "Memory: 128 MB, fixed." },
   { name: "answer", value: LIMITS.responseBytes / 1024, unit: "KB", text: `One answer: ${LIMITS.responseBytes / 1024} KB of JSON at most.` },
   { name: "actions", value: LIMITS.actions, unit: "per reply",
-    text: `A reply: ${LIMITS.actions} actions at most (texts, links, choices and hand-off together), with at least one text, question or hand-off.` },
+    text: `A reply: ${LIMITS.actions} actions at most (texts, links, files, choices and hand-off together), with at least one text, file, question or hand-off.` },
   { name: "text", value: LIMITS.textLength, unit: "characters", text: `One text: ${n(LIMITS.textLength)} characters at most.` },
   { name: "links", value: LIMITS.links, unit: "per reply",
     text: `Links: ${LIMITS.links} per reply or tool result, a button of ${LIMITS.buttonLength} characters at most, https:// only.` },
@@ -305,40 +361,51 @@ const LIMIT_LIST = [
   { name: "secrets", value: 20, unit: "per bot", text: "Secrets: 20 per bot, 4 KB each; a name is capital letters, digits and underscores." },
   { name: "calls", value: { at_once: 2, per_minute: 60, per_day: 2000 }, unit: "per account",
     text: "Calls: 2 at the same time, 60 a minute, 2,000 a day per account. Beyond: the fallback is sent." },
-  { name: "not_from_code", value: null, unit: null, text: "From code: text, link, choices and hand-off. Media and payment stay in the flow." },
+  { name: "not_from_code", value: null, unit: null, text: "From code: text, link, choices, hand-off, and a file by its https address (image, audio, video, document). "
+    + "A file made by the code itself (its bytes, not an address) cannot be sent in this version: put it online first. Payment stays in the flow." },
   { name: "call_say", value: LIMITS.sayLength, unit: "characters", text: `A call turn: the voice says 1 to ${LIMITS.sayLength} characters. Never nothing.` },
   { name: "call_greeting", value: [LIMITS.greetingMin, LIMITS.greetingLength], unit: "characters",
     text: `The greeting of a call (onCallStart): ${LIMITS.greetingMin} to ${LIMITS.greetingLength} characters, one sentence, no message and no ending.` },
   { name: "call_messages", value: LIMITS.callActions, unit: "per turn",
-    text: `WhatsApp messages during a call turn or after the call: ${LIMITS.callActions} at most, texts and links only (${LIMITS.links} links at most). No choices; a hand-off is say.handoff().` },
+    text: `Written messages during a call turn or after the call: ${LIMITS.callActions} at most, texts, links and files (${LIMITS.links} links at most). No choices; a hand-off is say.handoff().` },
   { name: "call_functions", value: 1, unit: "per account", text: "One bot per account answers the calls: a second one that declares a call handler is refused at deploy." },
   { name: "hook_timeout", value: LIMITS.hooksTimeoutMax, unit: "seconds",
     text: `A bot that answers calls or steps in around the AI: a timeout of ${LIMITS.hooksTimeoutMax} seconds at most. Technas never waits longer.` },
   { name: "hook_reply", value: LIMITS.actions, unit: "per reply",
-    text: `The reply of beforeReply, afterReply and onUnknown: 1 to ${LIMITS.actions} actions, texts, links and a hand-off. No choices in this version.` },
+    text: `The reply of beforeReply, afterReply and onUnknown: 1 to ${LIMITS.actions} actions, texts, links, files and a hand-off. No choices in this version.` },
   { name: "deny_reason", value: LIMITS.denyLength, unit: "characters", text: `The reason of call.deny: ${LIMITS.denyLength} characters at most. The AI reads it.` },
   { name: "instructions", value: LIMITS.instructionsLength, unit: "characters",
     text: `bot.instructions: once per bot, 1 to ${n(LIMITS.instructionsLength)} characters, added after the rules of Technas, never in their place.` },
+  { name: "media_sent", value: LIMITS.attachments, unit: "per reply",
+    text: `Files sent: ${LIMITS.attachments} per reply (image, audio, video, document), each one by an https address of ${n(LIMITS.mediaUrlLength)} characters at most. `
+      + "Each file is one message and counts among the actions of the reply." },
+  { name: "media_caption", value: LIMITS.captionLength, unit: "characters",
+    text: `The caption of an image, a video or a document: ${n(LIMITS.captionLength)} characters at most. An audio has none. The name of a document: ${LIMITS.mediaNameLength} characters at most.` },
+  { name: "media_received", value: LIMITS.mediaBytes / MB, unit: "MB",
+    text: `A file a person sends: ${LIMITS.mediaBytes / MB} MB at most (heavier: message.media is null and message.mediaRefused says "too_large"). `
+      + `Its link lives ${LIMITS.mediaLinkMinutes} minutes; Technas keeps the file ${LIMITS.mediaKeptHours} hours, then erases it. Only a bot with onMedia, or built with { media: true }, receives files.` },
+  { name: "quote", value: LIMITS.quoteLength, unit: "characters",
+    text: `reply.quote: one message quoted per reply, by the first message of the reply; an id of ${LIMITS.quoteLength} characters at most.` },
 ];
 
 export const GUIDE = Object.freeze({
   version: VERSION,
-  summary: "Host the code of your WhatsApp bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
+  summary: "Host the code of your bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
     + "Pilot: access opens on request.",
   steps: [
     { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; "
       + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
-    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; voice calls with Say and bot.onCallSpeech; the steps around the AI with "
-      + "bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown. The bot may be split over several files and folders: the whole folder travels. "
+    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; the files people send with bot.onMedia; voice calls with Say and bot.onCallSpeech; "
+      + "the steps around the AI with bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown. The bot may be split over several files and folders: the whole folder travels. "
       + "Import your own files with a relative path and their extension: import { deliveryFees } from \"./boutique/livraison.mjs\"", command: null },
-    { do: "Play it on your machine: no key, no deploy. One message with run (shown as a conversation; a call with --call-speech, a step around the AI with "
-      + "--before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
+    { do: "Play it on your machine: no key, no deploy. One message with run (shown as a conversation; a file with --media, a quote with --reply-to, a place with "
+      + "--location, a call with --call-speech, a step around the AI with --before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
       command: "technas run suivi_commande --message \"42\"" },
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
     { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
     { do: "Put it in service, as a new version", command: "technas deploy suivi_commande" },
     { do: "Set the secrets the code reads with ctx.secret (the value on standard input, never an argument)", command: "technas secrets set suivi_commande CLE_API < cle.txt" },
-    { do: "Run the version in service once, as WhatsApp would", command: "technas invoke suivi_commande --message \"42\"" },
+    { do: "Run the version in service once, as the channel would", command: "technas invoke suivi_commande --message \"42\"" },
     { do: "Put the bot in a WhatsApp flow, in a step that waits for free text: replyWithFunction(\"suivi_commande\") (your code answers) "
       + "or aiWithFunctions(\"suivi_commande\") (the AI calls your tools)", command: null },
     { do: "Watch the last runs (--follow keeps watching)", command: "technas logs suivi_commande -n 20" },
@@ -384,6 +451,8 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "ToolError", summary: "A tool is declared wrong (thrown when the file loads), or called with wrong arguments." },
     { name: "StateError", summary: "`ctx.state` cannot be kept: not plain data, or more than 4,096 bytes." },
     { name: "MissingSecret", summary: "The code read a secret that is not set. `command` is what to run to set it." },
+    { name: "MediaError", summary: "A file a person sent cannot be read. `code`: \"media_expired\" (its link lived its 15 minutes: download it as soon as the message arrives) "
+      + "or \"media_unavailable\"." },
   ],
   tool_parameters: {
     types: { "t.string()": "string", "t.integer()": "integer", "t.number()": "number", "t.boolean()": "boolean", ".optional() / .default(v)": "not required",
@@ -497,6 +566,58 @@ export const handle = bot.handle;
       { when: "onToolCall crashes, is too slow or answers wrong", then: "the tool is NOT called, and the AI is told the service does not answer: a guard that falls lets nothing through" },
     ],
   },
+  media: {
+    summary: "The bot reads the files people send (a photo, a voice note, a video, a document, a sticker), sends files back, answers one message in particular, "
+      + "and reads a place a person shares. Every message says where it comes from: message.channel.",
+    honest: [
+      "Files reach a bot only when it asks for them: it has bot.onMedia, or it is built with { media: true } (the file is then in message.media, in onMessage). "
+        + "For any other bot nothing changes, and Technas keeps no file.",
+      "A received file is kept 24 hours by Technas, then erased; its link (media.url) lives 15 minutes. Download it as soon as the message arrives, and keep "
+        + "what you need in your own storage. These two durations may change.",
+      "A received file weighs 16 MB at most. A heavier one does not come: message.media is null and message.mediaRefused is MediaRefused.TooLarge.",
+      "A bot sends a file by its https address: Technas sends what the address gives. A file made by the code itself (bytes) cannot be sent in this version: put it online first.",
+      "A sticker is received, never sent. An audio has no caption.",
+      "message.channel is Channel.WhatsApp today. Other channels will arrive with the same objects; buttons and links keep the limits of WhatsApp (3 choices, a button of 20 characters).",
+    ],
+    example: `import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.onMedia(async (message, ctx) => {                     // a photo, a voice note, a video, a document
+  const media = message.media;                            // .kind, .mime, .size, .name, .expiresAt
+  const data = await media.download();                    // its bytes, while the link lives
+  ctx.log("file", media.kind, data.length);
+  return Reply.text("Bien reçu.").quote(message);         // shown as an answer to that message
+});
+
+bot.onMessage((message, ctx) => {
+  if (message.mediaRefused) return "Je n'ai pas pu lire ce fichier.";    // too heavy, or unreadable
+  if (message.location) return \`Noté : \${message.location.latitude}, \${message.location.longitude}.\`;
+  if (message.replyTo) ctx.log("answers", message.replyTo.id);
+  return Reply.image("https://example.com/menu.jpg", { caption: "Le menu" })
+    .document("https://example.com/facture.pdf", { name: "facture.pdf" });
+});
+
+export const handle = bot.handle;
+`,
+    handlers: [
+      { method: "onMedia", receives: "Message (with .media)", returns: "Reply or string", try: "technas run . --media ./photo.jpg --message \"Ma facture\"" },
+      { method: "onMessage", receives: "Message (with .replyTo, .location, .channel, .mediaRefused; .media with { media: true })", returns: "Reply or string",
+        try: "technas run . --message \"Oui\" --reply-to wamid.1" },
+    ],
+    rules: [
+      "Without bot.onMedia, a file reaches bot.onMessage only when the bot is built with { media: true }.",
+      "A reply sends 3 files at most; each one is a message and counts among its 5 actions.",
+      "One quote per reply: the FIRST message of the reply quotes the message.",
+      "Files and a quote also go in the reply of beforeReply, afterReply and onUnknown; files in the reply of onCallEnd and in a Say (3 messages at most).",
+    ],
+    fallbacks: [
+      { when: "a received file cannot be read or stored", then: "the message arrives in onMessage, with message.media null and message.mediaRefused \"unavailable\"" },
+      { when: "a received file weighs more than 16 MB", then: "the message arrives in onMessage, with message.media null and message.mediaRefused \"too_large\"" },
+      { when: "a file of the reply cannot be sent (an address that does not answer, a format the channel refuses)", then: "the other messages of the reply are sent, and the journal of the bot says which file failed" },
+      { when: "media.download() is called after the link expired", then: "it throws MediaError (\"media_expired\"): if you do not catch it, the person receives the fallback" },
+    ],
+  },
   server: {
     python: "3.13", node: "22", architecture: "Linux x86_64", memory_mb: 128,
     clock: "UTC everywhere, except ctx.now() which is the time of the person",
@@ -551,15 +672,21 @@ export const handle = bot.handle;
     "technas.json": { runtime: "python | node", entree: "bot.py | bot.mjs" },
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
-      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…" },
-    manifest_rules: "evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
+      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true },
+    manifest_rules: "medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
       + "needs call.speech; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
-      { event: { type: "whatsapp.message", id: null, text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
-        timezone: "Africa/Lome", now: 1797000000, state: {} },
+      { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
+        timezone: "Africa/Lome", now: 1797000000, state: {},
+        media_refused: null, media: { kind: "image", mime: "image/jpeg", size: 123456, name: null, url: "https://media.technas.fr/…", expires: 1797000900 },
+        reply_to: { id: "wamid.0" }, location: { latitude: 6.13, longitude: 1.22 } },
       answer: { actions: [{ type: "texte", texte: "…" }, { type: "lien", texte: "…", bouton: "Ouvrir", url: "https://…" },
-        { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" } },
-      rules: "1 to 5 actions; 2 links at most; choix and humain are last; etat: an object replaces the memory, null erases it, absent leaves it." },
+        { type: "media", genre: "document", url: "https://…", legende: "…", nom: "facture.pdf" },
+        { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" }, citer: "wamid.1" },
+      rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video or document; url in https; legende optional, not for audio; nom for a document); "
+        + "choix and humain are last; citer: optional, the id of the message the first message quotes; etat: an object replaces the memory, null erases it, absent leaves it. "
+        + "In the event: channel is always there; media is null without a file (and for a bot without medias: true), and media_refused says why (\"too_large\", \"unavailable\"; null otherwise) "
+        + "when a file could not come; text is then the caption; reply_to and location are null when absent. Every type that ends with .message has this shape." },
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },
@@ -567,13 +694,13 @@ export const handle = bot.handle;
         answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. etat as for a message." },
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
-        rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte or lien at most." },
+        rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most." },
       { event: { type: "call.end", call: "k3J9xQ2mZa", reason: "hangup", duration: 95, turns: 6, transcript: [{ who: "caller", text: "…" }, { who: "bot", text: "…" }],
         from: "22890000000", state: {} },
       answer: { actions: [{ type: "texte", texte: "Merci pour votre appel." }] },
-      rules: "reason: hangup, silence, bot, handoff, limit or error. An empty object is a valid answer. actions: optional, 3 texte or lien at most." },
+      rules: "reason: hangup, silence, bot, handoff, limit or error. An empty object is a valid answer. actions: optional, 3 texte, lien or media at most." },
       { event: { type: "ai.before_reply", text: "horaires", from: "22890000000", state: {} }, answer: { passer: true },
-        rules: "{ passer: true }: the AI answers. { actions: […] }: the bot answers (1 to 5 texte, lien, humain; no choix)." },
+        rules: "{ passer: true }: the AI answers. { actions: […] }: the bot answers (1 to 5 texte, lien, media, humain; no choix; citer as for a message)." },
       { event: { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150 }, text: "Remboursez-moi", from: "22890000000", state: {} },
         answer: { decision: "refuser", raison: "Un remboursement de plus de 100 est fait par une personne." },
         rules: "decision: \"permettre\", \"refuser\" (with raison, 300 characters at most) or \"modifier\" (with arguments)." },
@@ -671,7 +798,9 @@ export function guideText(paint = NO_STYLE) {
   title("3. The commands");
   out.push(wrap("Every command takes --json (the result as data) and exits with 0 (worked), 1 (error) or 2 (wrong command line). "
     + "`technas <command> --help` shows one command.", ""),
-  wrap("A run is shown as a conversation: `Test › …` then `Bot › …` for a message; `Caller › …` then `Bot (voice) › …` for a call, with the WhatsApp messages it "
+  wrap("A run is shown as a conversation: `Test › …` then `Bot › …` for a message; a file a person sends as `[image photo.jpg · 120.4 KB]` before its caption, "
+    + "a place as `[location 6.13, 1.22]`; a file the bot sends as `[image] https://…` with its caption under it; `replying to <id>` under a message that answers "
+    + "one message in particular; `Caller › …` then `Bot (voice) › …` for a call, with the written messages it "
     + "sends and how the call goes on; `AI › tool(arguments)` then allowed, denied or replaced for a tool call; and what Technas does when your code "
     + "returns nothing (left to the Technas AI, sent as it is, the Technas handover is sent). --raw prints the answer as it travels.", ""),
   wrap(`On a terminal the command draws: colours, steps that tick as they finish, a run shown as a conversation. --no-color: ${COLOR_OPTION.help.slice("no colour. ".length)}. `
@@ -692,23 +821,26 @@ export function guideText(paint = NO_STYLE) {
   title("6. Around the Technas AI");
   section(out, g.ai_hooks, "What happens when your code is slow or crashes:", code);
 
-  title("7. On the server");
+  title("7. Files, quotes, places and channels");
+  section(out, g.media, "What happens when a file fails:", code);
+
+  title("8. On the server");
   const s = g.server;
   out.push(`Node ${s.node} or Python ${s.python}, ${s.architecture}, ${s.memory_mb} MB.`, `The clock: ${s.clock}.`, wrap(s.packages, ""), wrap(s.module, ""), wrap(s.sdk, ""),
     wrap("When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence.", ""));
 
-  title("8. The limits");
+  title("9. The limits");
   out.push(...g.limits.filter((l) => l.text.split(" ").length > 5).map((l) => wrap(l.text, "  ").replace(/^ {2}/, "- ")));
 
-  title("9. Errors and what to do");
+  title("10. Errors and what to do");
   out.push(...g.errors.map((e) => wrap(`${e.code} (${e.where}): ${e.meaning} Do: ${e.fix}.`, "  ").replace(/^ {2}/, "- ")),
     "", "The outcome of a run (technas logs, technas invoke):",
     ...g.outcomes.map((o) => wrap(`${o.outcome}: ${o.meaning}${o.fix ? ` Do: ${o.fix}.` : ""}`, "  ").replace(/^ {2}/, "- ")));
 
-  title("10. From an agent (MCP), and staying up to date");
+  title("11. From an agent (MCP), and staying up to date");
   out.push(wrap(g.mcp.note, ""), code(`    ${JSON.stringify(g.mcp.config)}`), wrap(g.update.notice, ""), code(`    ${g.update.command}`));
 
-  title("11. The wire format");
+  title("12. The wire format");
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,
     wrap(g.wire.manifest_rules, ""));
   for (const exchange of g.wire.events) out.push(`Receives: ${JSON.stringify(exchange.event)}`, `Answers:  ${JSON.stringify(exchange.answer)}`, wrap(exchange.rules, "          "));

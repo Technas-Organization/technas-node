@@ -98,7 +98,7 @@ for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
       "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "silence", "no_credits", "consignes"]) {
       assert.ok(text.includes(word), `${word} is missing`);
     }
-    assert.ok(!text.includes("technas-node#v") || text.includes("technas-node#v0.7.0"), "the install line names 0.7.0");
+    assert.ok(!text.includes("technas-node#v") || text.includes(`technas-node#v${pkg.version}`), "the install line names this version");
     const english = name === "README.md";
     for (const [en, fr] of [["opened account by account by Technas", "ouverts compte par compte par Technas"], ["The voice is a model", "a voix est un modèle"],
       ["not transferred to a phone", "pas transféré vers un téléphone"], ["never in their place", "jamais à leur place"],

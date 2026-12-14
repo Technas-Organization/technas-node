@@ -14,13 +14,14 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
+import { Channel, LIMITS, Media, MediaKind, MediaRefused } from "./bot.mjs";
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
 
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -63,6 +64,16 @@ const MAX_GREETING = 400;
 const MAX_CALL_ACTIONS = 3;
 const MAX_DENY = 300;
 const MAX_INSTRUCTIONS = 2000;
+/** Files in one answer, and what each one may hold. The same numbers as `LIMITS` of technas/bot. */
+const MAX_MEDIA = LIMITS.attachments;
+const MAX_CAPTION = LIMITS.captionLength;
+const MAX_MEDIA_URL = LIMITS.mediaUrlLength;
+const MAX_FILE_NAME = LIMITS.mediaNameLength;
+const MAX_QUOTE = LIMITS.quoteLength;
+/** The kinds of file a bot sends (a sticker is received only). */
+const SENT_KINDS = [MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document];
+/** The id a message has when it is played on this machine: what `.quote(message)` quotes there. */
+export const LOCAL_MESSAGE_ID = "local";
 const EXTENSIONS = { node: ".mjs", python: ".py" };
 const CHOICE_RE = /^[a-z0-9_]{1,40}$/;
 /** The secret of a bot that `ctx.technas` connects with. */
@@ -99,6 +110,8 @@ function hostedFunction(d) {
     tools: stringList(d.tools), timeoutS: d.timeout_s ?? null, memoryMb: d.memory_mb ?? null, fallback: d.fallback ?? null,
     // Whether the bot adds instructions to those of the Technas AI. The text itself never comes back.
     instructions: Boolean(d.instructions),
+    // Whether the bot reads the files people send (bot.onMedia, or { media: true }).
+    media: Boolean(d.media),
     updatedAt: d.updated_at ?? null,
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
       createdAt: v.created_at ?? null, active: Boolean(v.active) })),
@@ -161,6 +174,9 @@ function manifestDefects(m) {
   }
   if ("consignes" in m && (typeof m.consignes !== "string" || !m.consignes.trim() || m.consignes.length > MAX_INSTRUCTIONS)) {
     defects.push(`\`consignes\` is a text of 1 to ${MAX_INSTRUCTIONS} characters: the instructions added after those of the Technas AI`);
+  }
+  if ("medias" in m && typeof m.medias !== "boolean") {
+    defects.push("`medias` is true or false: true when the bot reads the files people send (the Bot object sets it for bot.onMedia and { media: true })");
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
     defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most (memory is fixed at ${MAX_MEMORY_MB} MB: leave the key out)`);
@@ -729,13 +745,34 @@ function actionDefect(actions, { least, most, kinds }) {
       speaks = true;
     } else if (action.type === "lien") {
       if (!httpsLink(action)) return `lien: { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`;
+    } else if (action.type === "media") {
+      const defect = mediaDefect(action);
+      if (defect) return defect;
+      speaks = true;
     } else if (typeof action.texte !== "string" || !action.texte.trim() || action.texte.length > MAX_TEXT) {
       return `${action.type}: a \`texte\` that is not empty, ${MAX_TEXT} characters at most`;
     } else speaks = true;
   }
   if (actions.filter((action) => action.type === "lien").length > MAX_LINKS) return `${MAX_LINKS} links at most`;
-  return speaks || !least ? null : "at least one texte, humain or choix action: the person reads an answer";
+  if (actions.filter((action) => action.type === "media").length > MAX_MEDIA) return `${MAX_MEDIA} media actions at most`;
+  return speaks || !least ? null : "at least one texte, media, humain or choix action: the person reads an answer";
 }
+
+// One file an answer sends: { type: "media", genre, url, legende?, nom? }. Returns its defect, or null.
+function mediaDefect(action) {
+  const shape = `media: { genre among ${SENT_KINDS.join(", ")}, url in https of ${MAX_MEDIA_URL} characters at most, legende of ${MAX_CAPTION} characters at most (not for audio), nom for a document only }`;
+  if (!SENT_KINDS.includes(action.genre)) return shape;
+  if (typeof action.url !== "string" || !/^https:\/\/\S+$/.test(action.url) || action.url.length > MAX_MEDIA_URL) return shape;
+  if ("legende" in action && (action.genre === MediaKind.Audio || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
+  if ("nom" in action && (action.genre !== MediaKind.Document || typeof action.nom !== "string" || !action.nom.trim() || action.nom.length > MAX_FILE_NAME)) return shape;
+  return null;
+}
+
+// `citer`: the id of the message the first message of the answer quotes.
+const quoteDefect = (response, allowed) => (!("citer" in response) ? null
+  : !allowed ? "`citer` goes with the answer to a written message: there is no message to quote here"
+    : typeof response.citer === "string" && response.citer.trim() && response.citer.length <= MAX_QUOTE ? null
+      : `\`citer\` is the id of the message to quote, 1 to ${MAX_QUOTE} characters`);
 
 /** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
 export function responseDefects(eventType, response) {
@@ -754,9 +791,13 @@ export function responseDefects(eventType, response) {
   }
   const one = (defect) => (defect ? [defect] : []);
   if (eventType === "whatsapp.message") {
-    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "humain", "choix"] }));
+    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true));
   }
-  const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien"] };
+  if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
+    const defect = quoteDefect(response, false);
+    if (defect) return [defect];
+  }
+  const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien", "media"] };
   if (eventType === "call.start" || eventType === "call.speech") {
     const start = eventType === "call.start";
     const [least, most] = start ? [MIN_GREETING, MAX_GREETING] : [1, MAX_SAY];
@@ -780,7 +821,7 @@ export function responseDefects(eventType, response) {
   // ai.before_reply, ai.after_reply, ai.unknown: the bot answers, or lets Technas go on.
   if (response.passer === true) return "actions" in response ? ["`passer` and `actions` do not go together: answer, or let Technas go on"] : [];
   if (!("actions" in response)) return ["answer with `actions`, or with `passer: true` to let Technas go on"];
-  return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "humain"] }));
+  return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain"] }) ?? quoteDefect(response, true));
 }
 
 /**
@@ -817,9 +858,20 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   const common = { from: sender, country: event.country ?? null, language: manifest.langue ?? null,
     timezone: manifest.fuseau ?? "UTC", now: Math.floor(Date.now() / 1000),
     state: isObject(event.state) ? event.state : remember && isObject(kept[sender]) ? kept[sender] : {} };
+  // As Technas does: a file reaches only a bot that reads files (bot.onMedia, or { media: true }), and never above 16 MB.
+  const sent = isObject(event.media) ? event.media : null;
+  if (sent !== null && event.type === "whatsapp.message" && manifest.medias !== true) {
+    throw new TechnasError("invalid_request", "this bot does not receive files: add bot.onMedia((message, ctx) => …), or build it with "
+      + "new Bot(name, { media: true }) to read message.media in bot.onMessage");
+  }
+  const received = sent !== null && manifest.medias === true;
+  const tooLarge = received && Number(sent.size) > LIMITS.mediaBytes;
+  const refused = tooLarge ? MediaRefused.TooLarge : manifest.medias === true && typeof event.media_refused === "string" ? event.media_refused : null;
   const played = !isMessage ? event
-    : event.type === "whatsapp.message" ? { type: event.type, id: event.id ?? null, text: String(event.text ?? ""), choice: event.choice ?? null,
-      name: event.name ?? "Test", ...common }
+    : event.type === "whatsapp.message" ? { type: event.type, channel: Channel.WhatsApp, id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
+      choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
+      reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
+      location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
       // What Technas fills in when a field is left out of a try.
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
   const timeout = manifest.delai_s ?? 3;
@@ -854,9 +906,64 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   return answer;
 }
 
-/** A `whatsapp.message` event to give to `invoke`, as your code receives it from a real person. */
-export function messageEvent(text, { from = "22890000000", name = "Test", choice, state } = {}) {
-  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }), ...(state == null ? {} : { state }) };
+/**
+ * A `whatsapp.message` event to give to `invoke` or `run`, as your code receives it from a real person.
+ * `media`: the file the person sends (see `mediaFromFile` for `run`, `mediaFromUrl` for `invoke`);
+ * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
+ */
+export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location } = {}) {
+  if (media != null && !(media instanceof Media) && !isObject(media)) {
+    throw new TechnasError("invalid_request", "media is a file: build it with await mediaFromFile(\"./photo.jpg\") for `run`, or mediaFromUrl(\"https://…\") for `invoke`");
+  }
+  if (replyTo != null && (typeof replyTo !== "string" || !replyTo.trim() || replyTo.length > MAX_QUOTE)) {
+    throw new TechnasError("invalid_request", `replyTo is the id of the message the person answers, 1 to ${MAX_QUOTE} characters`);
+  }
+  const degrees = (value, most) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= most;
+  if (location != null && !(isObject(location) && degrees(location.latitude, 90) && degrees(location.longitude, 180))) {
+    throw new TechnasError("invalid_request", "location is a place: { latitude: 6.13, longitude: 1.22 } (latitude from -90 to 90, longitude from -180 to 180)");
+  }
+  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }), ...(state == null ? {} : { state }),
+    ...(id == null ? {} : { id }), ...(media == null ? {} : { media: media instanceof Media ? media.toWire() : media }),
+    ...(replyTo == null ? {} : { reply_to: { id: replyTo } }),
+    ...(location == null ? {} : { location: { latitude: location.latitude, longitude: location.longitude } }) };
+}
+
+/**
+ * A file of this machine, as the `media` of a message played with `run`: its kind and its type are read
+ * from the end of its name, its link is the file itself (`media.download()` reads it). Throws TechnasError
+ * `invalid_request` when there is no file at this path.
+ *
+ * @param {string} path e.g. "./photo.jpg"
+ */
+export async function mediaFromFile(path) {
+  try {
+    return (await Media.fromFile(path)).toWire();
+  } catch (error) {
+    throw new TechnasError("invalid_request", error.message);
+  }
+}
+
+/**
+ * A file at an https address, as the `media` of a message given to `invoke`: the hosted bot downloads
+ * it from there. Its kind and its type are read from the end of the address.
+ *
+ * @param {string} url e.g. "https://example.com/photo.jpg"
+ */
+export function mediaFromUrl(url) {
+  let parsed = null;
+  try {
+    parsed = typeof url === "string" && url.startsWith("https://") && !/\s/.test(url) ? new URL(url) : null;
+  } catch { /* said below */ }
+  if (!parsed || url.length > MAX_MEDIA_URL) {
+    throw new TechnasError("invalid_request", `the address of a file starts with https:// (${MAX_MEDIA_URL} characters at most), e.g. https://example.com/photo.jpg`);
+  }
+  let name = null;
+  try {
+    name = decodeURIComponent(parsed.pathname.split("/").pop() ?? "") || null;
+  } catch { /* a name that cannot be read: none */ }
+  // The same reading of the name as for a file of this machine; the weight is not known before the download.
+  const { kind, mime } = Media.typeOf(name);
+  return { kind, mime, size: 0, name, url, expires: Math.floor(Date.now() / 1000) + LIMITS.mediaLinkMinutes * 60 };
 }
 
 /** A `connector.tool` event to give to `invoke`: the AI calling one of the bot's tools with these arguments. */

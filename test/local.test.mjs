@@ -245,7 +245,7 @@ test("run: a crash, an answer Technas would refuse and a run that is too slow ex
   const bare = (body) => folder({ "technas.json": JSON.stringify({ nom: "nu", runtime: "node", entree: "bot.mjs", delai_s: 1 }), "bot.mjs": `export async function handle(event) { ${body} }\n` });
   r = await technas(["run", bare('return { actions: [{ type: "lien", texte: "Seul", bouton: "Ouvrir", url: "https://a.b" }] };'), "--message", "a", "--json"]);
   assert.deepEqual([r.code, JSON.parse(r.out).outcome], [1, "invalid_response"]);
-  assert.ok(JSON.parse(r.out).logs.includes("at least one texte, humain or choix"));
+  assert.ok(JSON.parse(r.out).logs.includes("at least one texte, media, humain or choix"));
   r = await technas(["run", bare('return { actions: [{ type: "texte", texte: "a" }], etat: "x" };'), "--message", "a", "--json"]);
   assert.ok(JSON.parse(r.out).logs.includes("`etat` is an object"));
   r = await technas(["run", bare("return 42;"), "--message", "a", "--json"]);
@@ -272,7 +272,7 @@ test("responseDefects: what Technas would refuse, as the hub checks it", () => {
   wrong(null, "object");
   wrong({ actions: [] }, "1 to 5");
   wrong({ actions: Array(6).fill(text) }, "1 to 5");
-  wrong({ actions: [{ type: "media" }] }, "type among");
+  wrong({ actions: [{ type: "sondage" }] }, "type among");
   wrong({ actions: [{ type: "texte", texte: "x".repeat(3501) }] }, "3500");
   wrong({ actions: [{ type: "humain" }] }, "humain");
   wrong({ actions: [{ type: "choix", texte: "Q ?", options: [{ id: "oui", titre: "Oui" }] }, text] }, "LAST");
@@ -312,7 +312,7 @@ test("responseDefects: what Technas would refuse, as the hub checks it", () => {
     wrong({ passer: false }, "`passer: true`", type);
     wrong({ passer: true, actions: [text] }, "do not go together", type);
     wrong({ actions: [] }, "1 to 5", type);
-    wrong({ actions: [{ type: "choix", texte: "Q ?", options: [{ id: "oui", titre: "Oui" }] }] }, "type among texte, lien, humain", type);
+    wrong({ actions: [{ type: "choix", texte: "Q ?", options: [{ id: "oui", titre: "Oui" }] }] }, "type among texte, lien, media, humain", type);
   }
   fine({ decision: "permettre" }, "ai.tool_call");
   fine({ decision: "refuser", raison: "Une personne s'en charge.", etat: { a: 1 } }, "ai.tool_call");
@@ -362,7 +362,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide, JSON.parse(JSON.stringify(GUIDE)));
   // Les clés du guide python, dans son ordre ; `update` s'y ajoute.
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
-    "calls", "ai_hooks", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
+    "calls", "ai_hooks", "media", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
@@ -378,15 +378,15 @@ test("guide --json: the same shape as the guide of the python command", async ()
   }
   const run = guide.commands.find((c) => c.name === "run");
   const events = ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw"]);
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw"]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
-  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw"]);
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw"]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--raw"]);
   for (const flag of events.slice(0, 7)) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Timezone", "Language", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Timezone", "Language", "Channel", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -401,7 +401,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
     for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
   }
-  assert.deepEqual(guide.exceptions.map((e) => e.name), ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret"]);
+  assert.deepEqual(guide.exceptions.map((e) => e.name), ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError"]);
   assert.deepEqual(Object.keys(guide.tool_parameters), ["types", "rule"]);
   assert.deepEqual(guide.flow.map((way) => [Object.keys(way), way.action]), [[["want", "node", "action", "note"], { type: "ia", fonction: "suivi_commande" }],
     [["want", "node", "action", "note"], { type: "ia", fonctions: ["suivi_commande"] }]]);
@@ -409,7 +409,9 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
-    "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions"]);
+    "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions",
+    "media_sent", "media_caption", "media_received", "quote"]);
+  assert.deepEqual(["media_sent", "media_caption", "media_received", "quote"].map((name) => guide.limits.find((l) => l.name === name).value), [3, 1000, 16, 200]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
   const value = (name) => guide.limits.find((l) => l.name === name).value;
   assert.deepEqual([value("archive"), value("archive_unzipped"), value("archive_files"), value("timeout"), value("timeout_with_tools"), value("state"), value("answer")],
@@ -418,7 +420,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     value("instructions")], [600, [3, 400], 3, 1, 6, 5, 300, 2000]);
 
   // Les appels et les reprises : ce qu'on écrit, ce qui se passe quand le code tombe, et ce qui n'existe pas encore.
-  for (const part of [guide.calls, guide.ai_hooks]) {
+  for (const part of [guide.calls, guide.ai_hooks, guide.media]) {
     assert.deepEqual(Object.keys(part).filter((k) => k !== "rules"), ["summary", "honest", "example", "handlers", "fallbacks"]);
     for (const handler of part.handlers) assert.deepEqual(Object.keys(handler), ["method", "receives", "returns", "try"]);
     for (const fallback of part.fallbacks) assert.deepEqual(Object.keys(fallback), ["when", "then"]);
@@ -459,14 +461,19 @@ test("guide: the text names every class, command, limit and error, and reads wit
   assert.deepEqual([r.code, r.out, r.err, r.seen.length], [0, `${guideText()}\n`, "", 0]);
   for (const word of ["1. FROM THE EMPTY FOLDER TO THE ROLLBACK", "technas init suivi_commande", "bot.onMessage(", "bot.onChoice(", "bot.tool(", "export const handle = bot.handle;",
     "Reply.choices(", ".state: object", ".now()", ".secret(name)", ".technas", "t.enum(", "ToolResult", "MissingSecret", "technas rollback", "technas secrets set", "--no-key",
-    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "11. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13",
+    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "12. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13",
     "5. VOICE CALLS", "6. AROUND THE TECHNAS AI", "bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "bot.beforeReply(",
     "bot.onToolCall(", "call.deny(", "call.replace(", "bot.afterReply(", "bot.onUnknown(", "bot.instructions(", "--call-speech", "--tool-call", "--after-reply", "--unknown",
     "opened account by account by Technas", "The voice is a model", "not transferred to a phone", "the reason \"silence\"", "ADDS your instructions",
-    "the tool is NOT called", "\"dire\"", "\"passer\"", "\"decision\"", "testCallSpeech", "testToolCall"]) assert.ok(r.out.includes(word), word);
+    "the tool is NOT called", "\"dire\"", "\"passer\"", "\"decision\"", "testCallSpeech", "testToolCall",
+    // 0.8.0 : les fichiers, la citation, la position, le canal.
+    "7. FILES, QUOTES, PLACES AND CHANNELS", "bot.onMedia(", "media.download()", ".quote(message)", "Reply.image(", ".document(", "Reply.audio(", "Reply.video(", "message.location",
+    "message.replyTo", "message.channel", "Channel.WhatsApp", "MediaKind.Image", "MediaRefused.TooLarge", "{ media: true }", "testMedia(", "--media", "--reply-to", "--location",
+    "/media FILE", "kept 24 hours", "lives 15 minutes", "16 MB", "[image photo.jpg · 120.4 KB]", "[location 6.13, 1.22]", "replying to <id>", "MediaError", "media_expired",
+    "\"citer\"", "\"genre\"", "\"medias\"", "\"reply_to\"", "put it online first"]) assert.ok(r.out.includes(word), word);
   // Le format du fil n'apparaît que dans sa section : avant elle, le guide ne montre que des objets.
-  const objects = r.out.slice(0, r.out.indexOf("11. THE WIRE FORMAT"));
-  for (const word of ['"dire"', '"passer"', '"decision"', '"fin"', '"raison"']) assert.ok(!objects.replace(/toWire\(\)\n.*\n?.*/g, "").includes(word), `${word} before the wire format`);
+  const objects = r.out.slice(0, r.out.indexOf("12. THE WIRE FORMAT"));
+  for (const word of ['"dire"', '"passer"', '"decision"', '"fin"', '"raison"', '"citer"', '"genre"', '"legende"', '"medias"']) assert.ok(!objects.replace(/toWire\(\)\n.*\n?.*/g, "").includes(word), `${word} before the wire format`);
   const long = r.out.split("\n").filter((l) => l.length > 120 && !/^(Receives|Answers|technas\.json): |^The manifest sent | {4}\{"mcpServers"/.test(l));
   assert.deepEqual(long, []);
   assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((w) => r.out.includes(w)), []);
@@ -644,7 +651,10 @@ test("init --more: a complete bot that passes check, plays a conversation in two
     // 0.7.0 : un appel (accueil, tour de parole, raccrocher, passer la main, lien pendant l'appel, message après) et les quatre reprises.
     "bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "call.reason", "bot.instructions(", "bot.beforeReply(", "bot.onToolCall(",
     "call.deny(", "call.replace(", "call.allow()", "bot.afterReply(", "reply.tools", "bot.onUnknown(", "message.reason", "They never replace them",
-    "opened", "The voice is a model"]) {
+    "opened", "The voice is a model",
+    // 0.8.0 : un fichier reçu et lu, la réponse à ce message, une image et un document envoyés, une position, un message cité.
+    "bot.onMedia(", "message.media", "message.mediaRefused", "MediaRefused.TooLarge", "MediaKind.Audio", ".download()", ".quote(message)", "Reply.image(", ".document(",
+    "message.location", "message.replyTo"]) {
     assert.ok(source.includes(word), `${word} is not shown`);
   }
   assert.ok(!source.includes("memoire") && !source.includes('"actions"'));
@@ -689,7 +699,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 16\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 20\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------
