@@ -17,13 +17,14 @@
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
 import { Channel, LIMITS, Media, MediaKind, MediaRefused } from "./bot.mjs";
+import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
 
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.10.0";
+export const VERSION = "0.11.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -38,7 +39,13 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
+/** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
+export const WEB_EVENT = "web.request";
+/** The methods a route of a web app answers. */
+export const WEB_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+/** The port `technas run --web` listens on when none is given. */
+export const WEB_PORT = 8787;
 /** Putting a version in service can take a while: the deploy call waits this long (milliseconds). */
 export const DEPLOY_TIMEOUT_MS = 60_000;
 
@@ -58,6 +65,19 @@ const MAX_CHOICES = 3;
 const MAX_CHOICES_TEXT = 1000;
 const MAX_STATE_BYTES = 4096;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+/** A web app: its routes, its origins, the path of a route, and the body of one request. The same numbers as `LIMITS` of technas/web. */
+const MAX_ROUTES = WEB_LIMITS.routes;
+const MAX_ORIGINS = WEB_LIMITS.origins;
+const MAX_PATH = WEB_LIMITS.pathLength;
+const MAX_REQUEST_BYTES = WEB_LIMITS.requestBytes;
+const ROUTE_RE = /^(\/([a-z0-9._-]+|\{[a-z][a-z0-9_]*\}))+$/;
+const ORIGIN_RE = /^(https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+|http:\/\/localhost:[0-9]{1,5})$/;
+/** The methods of a request that carry a body. */
+const BODY_METHODS = ["POST", "PUT", "PATCH"];
+/** The three headers of a request a web app reads. Never a cookie, never an address. */
+const WEB_HEADERS = ["accept-language", "content-type", "user-agent"];
+/** Seconds a browser keeps the answer to a preflight. */
+const PREFLIGHT_MAX_AGE_S = 600;
 /** A bot that answers calls, or steps in around the AI: someone waits for the answer, 6 seconds at most. */
 const MAX_HOOKS_TIMEOUT_S = 6;
 const MAX_SAY = 600;
@@ -123,6 +143,11 @@ function hostedFunction(d) {
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
       createdAt: v.created_at ?? null, active: Boolean(v.active) })),
     secrets: stringList(d.secrets),
+    // A web app only: its public address, and how many routes and origins it declares.
+    ...(isObject(d.web) ? { web: { url: typeof d.web.url === "string" ? d.web.url : null,
+      routes: Array.isArray(d.web.routes) ? d.web.routes.length : typeof d.web.routes === "number" ? d.web.routes : null,
+      origins: Array.isArray(d.web.origines ?? d.web.origins) ? (d.web.origines ?? d.web.origins).length
+        : typeof (d.web.origines ?? d.web.origins) === "number" ? d.web.origines ?? d.web.origins : null } } : {}),
   };
 }
 
@@ -150,6 +175,7 @@ function manifestDefects(m) {
     const alone = ["call.start", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
+  defects.push(...webDefects(m));
   if ("outils" in m) {
     if (!Array.isArray(m.outils)) defects.push("`outils` is a list of { \"nom\", \"description\", \"parametres\" }");
     else {
@@ -204,6 +230,45 @@ function manifestDefects(m) {
   }
   if ("langue" in m && m.langue != null && !(typeof m.langue === "string" && /^[a-z]{2}(-[A-Z]{2})?$/.test(m.langue))) {
     defects.push("`langue` is two letters (\"fr\", \"en\", \"pt\"), or \"fr-FR\"");
+  }
+  return defects;
+}
+
+// A web app: `web` and "web.request" go together, and never with the events of a bot.
+function webDefects(m) {
+  const events = Array.isArray(m.evenements) ? m.evenements : [];
+  const declared = events.includes(WEB_EVENT);
+  if (!("web" in m)) {
+    return declared ? ["`evenements`: \"web.request\" needs `web`, the routes of the app: { \"routes\": [{ \"method\": \"GET\", \"path\": \"/api/tarifs\" }], \"origines\": [] } "
+      + "(the App object of technas/web writes it)"] : [];
+  }
+  const defects = [];
+  if (!declared) defects.push("`web` needs \"web.request\" in `evenements` (the App object of technas/web writes both)");
+  else if (events.length > 1 || (Array.isArray(m.outils) && m.outils.length)) {
+    defects.push("a function is EITHER a bot OR a web app: \"web.request\" does not go with another event nor with tools. Make two functions, each with its own entry file");
+  }
+  const web = m.web;
+  const shape = `\`web\` is { "routes": [{ "method": "GET", "path": "/api/tarifs" }], "origines": ["https://example.com"] }`;
+  if (!isObject(web) || Object.keys(web).some((key) => key !== "routes" && key !== "origines")) return [...defects, shape];
+  const { routes, origines = [] } = web;
+  if (!Array.isArray(routes) || routes.length < 1 || routes.length > MAX_ROUTES) defects.push(`\`web.routes\`: 1 to ${MAX_ROUTES} routes${Array.isArray(routes) ? `, this app has ${routes.length}` : ""}`);
+  else {
+    const seen = new Set();
+    routes.forEach((route, i) => {
+      if (!isObject(route) || !WEB_METHODS.includes(route.method) || Object.keys(route).some((key) => key !== "method" && key !== "path")) {
+        defects.push(`\`web.routes[${i}]\` is { "method", "path" }, with a method among ${WEB_METHODS.join(", ")}`);
+      } else if (typeof route.path !== "string" || route.path.length > MAX_PATH || !ROUTE_RE.test(route.path)
+        || new Set(route.path.match(/\{[^}]+\}/g) ?? []).size !== (route.path.match(/\{[^}]+\}/g) ?? []).length) {
+        defects.push(`\`web.routes[${i}].path\` starts with "/", ${MAX_PATH} characters at most: parts of lowercase letters, digits, ".", "_" and "-", `
+          + "or a parameter in braces, each with its own name, e.g. \"/api/tarifs/{code}\"");
+      } else if (seen.has(`${route.method} ${route.path}`)) defects.push(`\`web.routes\`: ${route.method} ${route.path} is declared twice`);
+      else seen.add(`${route.method} ${route.path}`);
+    });
+  }
+  const any = Array.isArray(origines) && origines.includes("*");
+  if (!Array.isArray(origines) || origines.length > MAX_ORIGINS || (any && origines.length > 1) || new Set(origines).size !== origines.length
+    || (!any && origines.some((origin) => typeof origin !== "string" || !ORIGIN_RE.test(origin)))) {
+    defects.push(`\`web.origines\`: ${MAX_ORIGINS} addresses at most, each "https://host" with nothing after it (or "http://localhost:PORT" for a try), or ["*"] alone for a public API`);
   }
   return defects;
 }
@@ -263,12 +328,13 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
   out.handle = typeof handle === "function";
-  const bot = out.handle && handle.bot && typeof handle.bot.manifest === "function" ? handle.bot : null;
+  const built = out.handle ? handle.bot ?? handle.app : null;
+  const bot = built && typeof built.manifest === "function" ? built : null;
   out.sdk = Boolean(bot?.sdk);
   if (input.mode === "manifest") out.manifest = bot ? bot.manifest() : null;
   else {
@@ -364,7 +430,7 @@ async function play(root, manifest, mode, more = {}) {
   const result = path.join(box, "result.json");
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
-      pay: new URL("./pay.js", import.meta.url).href, ...more });
+      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -385,7 +451,16 @@ async function play(root, manifest, mode, more = {}) {
 /** The objects of a payment (Money, Customer…) live in the whole SDK: a bot that imports them is built with it. */
 const PAY_MARK = /["']technas\/pay["']/;
 
-const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/bot["']/], python: [/\.py$/, /\btechnas\.bot\b|from\s+technas\s+import\s+[^\n]*\bbot\b/] };
+const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/(bot|web)["']/], python: [/\.py$/, /\btechnas\.(bot|web)\b|from\s+technas\s+import\s+[^\n]*\b(bot|web)\b/] };
+/** A web app is written with `technas/web`, which travels next to the bot module. */
+const WEB_MARKS = { node: /["']technas\/web["']/, python: /\btechnas\.web\b|from\s+technas\s+import\s+[^\n]*\bweb\b/ };
+
+/** True when the code at the root of the folder is written with the App object of `technas/web`. */
+function usesWeb(fs, path, root, runtime) {
+  if (!(runtime in WEB_MARKS)) return false;
+  return fs.readdirSync(root, { withFileTypes: true })
+    .some((entry) => entry.isFile() && SOURCES[runtime][0].test(entry.name) && WEB_MARKS[runtime].test(fs.readFileSync(path.join(root, entry.name), "utf8")));
+}
 
 /** True when the code at the root of the folder is written with the Bot objects of this runtime; false for a bare handle. */
 function usesBot(fs, path, root, runtime) {
@@ -424,9 +499,11 @@ async function load(directory) {
   }
   if (!out) throw invalid([`${written.entree} stopped before its Bot object could be read: ${tail(output) || "no output"}`]);
   if (out.error) throw invalid([`${written.entree} could not be loaded: ${out.error.name}: ${out.error.message}.${loadHint(written.runtime, out.error.message)}`]);
+  const web = usesWeb(fs, path, root, written.runtime);
   if (!out.manifest) {
-    const line = written.runtime === "python" ? "handle = bot.handle" : "export const handle = bot.handle;";
-    throw invalid([`${written.entree} builds a Bot but does not export its handle: end the file with \`${line}\``]);
+    const one = web ? "app" : "bot";
+    const line = written.runtime === "python" ? `handle = ${one}.handle` : `export const handle = ${one}.handle;`;
+    throw invalid([`${written.entree} builds ${web ? "an App" : "a Bot"} but does not export its handle: end the file with \`${line}\``]);
   }
   const manifest = { ...written, ...out.manifest };
   const merged = manifestDefects(manifest);
@@ -436,7 +513,7 @@ async function load(directory) {
   }
   if (!out.sdk && written.runtime === "node" && fs.readdirSync(root, { withFileTypes: true })
     .some((entry) => entry.isFile() && SOURCES.node[0].test(entry.name) && !/\.test\.[a-z]+$/.test(entry.name) && PAY_MARK.test(fs.readFileSync(path.join(root, entry.name), "utf8")))) {
-    throw invalid(["the code imports `technas/pay`, which travels with the whole Technas SDK only: build the bot with it, new Bot(name, { sdk: true })"]);
+    throw invalid([`the code imports \`technas/pay\`, which travels with the whole Technas SDK only: build the ${web ? "app with it, new App" : "bot with it, new Bot"}(name, { sdk: true })`]);
   }
   return { manifest, bot: true, sdk: Boolean(out.sdk) };
 }
@@ -660,15 +737,28 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
     if (sdk) {
       const { fileURLToPath } = await import("node:url");
       for (const [name, source] of sdkFiles(fs, path, fileURLToPath)) files.set(name, source);
-    } else files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
-      exports: { "./bot": "./bot.mjs" } }, null, 2)}\n`));
-    if (!sdk) files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
+    } else {
+      // A web app carries `technas/web` too, next to the bot module it imports.
+      const web = usesWeb(fs, path, root, "node");
+      files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
+        exports: { "./bot": "./bot.mjs", ...(web ? { "./web": "./web.mjs" } : {}) } }, null, 2)}\n`));
+      files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
+      if (web) files.set("node_modules/technas/web.mjs", fs.readFileSync(new URL("./web.mjs", import.meta.url)));
+    }
   } else if (uses === "python") {
     if ([...files.keys()].some((name) => name.startsWith("technas/") || name === "technas.py")) {
       throw invalid(["the folder has its own `technas` module (technas/ or technas.py): rename it. The archive carries `technas.bot` under that name"]);
     }
     files.set("technas/__init__.py", Buffer.alloc(0));
-    files.set("technas/bot.py", fs.readFileSync(await pythonBotModule()));
+    const module = await pythonBotModule();
+    files.set("technas/bot.py", fs.readFileSync(module));
+    if (usesWeb(fs, path, root, "python")) {
+      const twin = path.join(path.dirname(module), "web.py");
+      if (!fs.existsSync(twin)) {
+        throw invalid(["this python app imports `technas.web`, which the python package of this machine does not have yet: run `pip install \"technas>=0.11.0\"`, or deploy with the python command"]);
+      }
+      files.set("technas/web.py", fs.readFileSync(twin));
+    }
   }
   return [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, source]) => ({ name, data: Buffer.isBuffer(source) ? source : fs.readFileSync(source) }));
@@ -798,6 +888,14 @@ const quoteDefect = (response, allowed) => (!("citer" in response) ? null
 export function responseDefects(eventType, response) {
   if (!isObject(response)) return ["the answer is an object"];
   if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
+  if (eventType === WEB_EVENT) {
+    const extra = Object.keys(response).find((key) => key !== "status" && key !== "json");
+    if (extra) return [`a web app answers { status, json } and nothing else: \`${extra}\` is not sent${extra === "etat" ? " (a request has no conversation to remember)" : ""}`];
+    if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599 || response.status === 204 || response.status === 304) {
+      return ["`status` is a whole number from 200 to 599, except 204 and 304: an answer always carries JSON"];
+    }
+    return "json" in response && response.json !== undefined ? [] : ["`json` is required: what the visitor receives (null is allowed)"];
+  }
   if (eventType === "connector.tool" || !EVENTS.includes(eventType)) {
     if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
       return ["`contenu` is a text, an object or a list: what the AI reads"];
@@ -856,17 +954,22 @@ export function responseDefects(eventType, response) {
  * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string }} [options] key: the Technas secret
  *   `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice)
  */
-export async function run(directory, event, { secrets = {}, remember = true, key } = {}) {
+export async function run(directory, event, { secrets = {}, remember = true, key, loaded } = {}) {
   const fs = await import("node:fs");
   const path = await import("node:path");
   if (!isObject(event) || typeof event.type !== "string") {
     throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\"), toolEvent(\"etat_commande\", { numero: \"42\" }), "
       + "callSpeechEvent(\"Bonjour\"), beforeReplyEvent(\"horaires\")…");
   }
-  const { manifest, sdk } = await load(directory);
+  const { manifest, sdk } = loaded ?? await load(directory);
   if (sdk && key && !("TECHNAS_SECRET" in secrets)) secrets = { ...secrets, TECHNAS_SECRET: key };
   // Every event but a tool of the bot carries the person and the memory of the conversation.
-  const isMessage = event.type !== "connector.tool" && EVENTS.includes(event.type);
+  const isWeb = event.type === WEB_EVENT;
+  if (isWeb !== (Array.isArray(manifest.evenements) && manifest.evenements.includes(WEB_EVENT))) {
+    throw new TechnasError("invalid_request", isWeb ? "this folder holds a bot, not a web app: play it with a message, e.g. messageEvent(\"42\") (technas run . --message \"42\")"
+      : "this folder holds a web app, not a bot: play a request, e.g. webEvent(\"GET\", \"/api/tarifs\") (technas run . --get /api/tarifs, or technas run . --web)");
+  }
+  const isMessage = !isWeb && event.type !== "connector.tool" && EVENTS.includes(event.type);
   const memory = path.join(String(directory), LOCAL_DIRECTORY, "state.json");
   let kept = {};
   try {
@@ -887,7 +990,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   const received = sent !== null && manifest.medias === true;
   const tooLarge = received && Number(sent.size) > LIMITS.mediaBytes;
   const refused = tooLarge ? MediaRefused.TooLarge : manifest.medias === true && typeof event.media_refused === "string" ? event.media_refused : null;
-  const played = !isMessage ? event
+  const played = isWeb ? webPlayed(event, manifest) : !isMessage ? event
     : event.type === "whatsapp.message" ? { type: event.type, channel: Channel.WhatsApp, id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
       choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
       reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
@@ -924,6 +1027,52 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     }
   }
   return answer;
+}
+
+// A request as the hosted app receives it: what a try leaves out is filled in, as Technas does.
+function webPlayed(event, manifest) {
+  const headers = isObject(event.headers) ? event.headers : {};
+  return { type: WEB_EVENT, id: typeof event.id === "string" && event.id ? event.id : "local", method: String(event.method ?? "GET").toUpperCase(),
+    path: String(event.path ?? "/"), query: isObject(event.query) ? Object.fromEntries(Object.entries(event.query).map(([name, value]) => [name, String(value)])) : {},
+    headers: Object.fromEntries(WEB_HEADERS.filter((name) => typeof headers[name] === "string").map((name) => [name, headers[name]])),
+    body: event.body ?? null, visitor: typeof event.visitor === "string" && event.visitor ? event.visitor : "v_local",
+    origin: typeof event.origin === "string" ? event.origin : null, language: manifest.langue ?? null, timezone: manifest.fuseau ?? "UTC",
+    now: Math.floor(Date.now() / 1000) };
+}
+
+/**
+ * A `web.request` event to give to `invoke` or `run`: a visitor asks this path of a web app. The query may
+ * follow the path ("/api/tarifs?jour=2026-12-20") or be given as `query`. Throws TechnasError `invalid_request`
+ * for a method or a path that cannot be sent.
+ *
+ * @param {string} method GET, POST, PUT, PATCH or DELETE
+ * @param {string} path e.g. "/api/tarifs"
+ * @param {{ query?: Record<string, string>, body?: unknown, headers?: Record<string, string>, origin?: string }} [options]
+ *   body: what the request carries as JSON, an object or a list (POST, PUT and PATCH only)
+ */
+export function webEvent(method, path, { query, body, headers, origin } = {}) {
+  const verb = typeof method === "string" ? method.toUpperCase() : "";
+  if (!WEB_METHODS.includes(verb)) throw new TechnasError("invalid_request", `the method of a request is one of ${WEB_METHODS.join(", ")}`);
+  if (typeof path !== "string" || !path.startsWith("/") || /[\s#]/.test(path) || path.length > 2000) {
+    throw new TechnasError("invalid_request", "the path of a request starts with \"/\", e.g. /api/tarifs (a query may follow: \"/api/tarifs?jour=2026-12-20\")");
+  }
+  const at = path.indexOf("?");
+  const found = {};
+  // One value per key: the last one, as Technas reads it.
+  for (const [name, value] of new URLSearchParams(at < 0 ? "" : path.slice(at + 1))) found[name] = value;
+  if (query != null && (!isObject(query) || Object.values(query).some((value) => typeof value !== "string"))) {
+    throw new TechnasError("invalid_request", "query is an object of texts, e.g. { jour: \"2026-12-20\" }");
+  }
+  if (body != null && !BODY_METHODS.includes(verb)) throw new TechnasError("invalid_request", `a ${verb} request carries no body: only ${BODY_METHODS.join(", ")} do`);
+  if (body != null && typeof body !== "object") throw new TechnasError("invalid_request", "body is what the request carries as JSON: an object or a list");
+  if (body != null && Buffer.byteLength(JSON.stringify(body), "utf8") > MAX_REQUEST_BYTES) {
+    throw new TechnasError("invalid_request", `the body weighs more than ${MAX_REQUEST_BYTES / 1024} KB: Technas refuses it (413) before the code`);
+  }
+  if (origin != null && (typeof origin !== "string" || !ORIGIN_RE.test(origin))) {
+    throw new TechnasError("invalid_request", "origin is the address of a site, e.g. https://example.com: what a browser sends when a page of that site calls the app");
+  }
+  return { type: WEB_EVENT, method: verb, path: at < 0 ? path : path.slice(0, at), query: { ...found, ...(query ?? {}) }, headers: { ...(headers ?? {}) },
+    body: body ?? null, ...(origin == null ? {} : { origin }) };
 }
 
 /**
@@ -1037,6 +1186,141 @@ export function afterReplyEvent(reply, options = {}) {
 /** An `ai.unknown` event to give to `invoke` or `run`: the Technas AI does not answer this. `reason`: unknown (default), unavailable, no_credits or off. */
 export function unknownEvent(text, options = {}) {
   return tried("ai.unknown", { text, reason: options.reason }, options);
+}
+
+// ---- A web app on this machine: a local server that answers as Technas would ----------------------
+
+/** What Technas answers by itself, before the code of the app: `{ "error", "message" }`. */
+const WEB_REFUSALS = Object.freeze({
+  notFound: [404, "not_found", "No route answers this request."],
+  methodNotAllowed: [405, "method_not_allowed", "This path does not answer this method."],
+  tooLarge: [413, "payload_too_large", `The body weighs more than ${MAX_REQUEST_BYTES / 1024} KB.`],
+  badRequest: [400, "bad_request", "The body is not JSON: send an object or a list."],
+  badPath: [400, "bad_request", "The path cannot be read."],
+  unavailable: [502, "unavailable", "The app could not answer."],
+});
+
+// The body of a request, read up to the limit: its text, or null when it weighs more.
+function readBody(request) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size <= MAX_REQUEST_BYTES) chunks.push(chunk);
+    });
+    request.on("end", () => resolve(size > MAX_REQUEST_BYTES ? null : Buffer.concat(chunks).toString("utf8")));
+    request.on("error", () => resolve(""));
+  });
+}
+
+/**
+ * Serves the web app of this folder ON THIS MACHINE (127.0.0.1 only): no key, no deploy, nothing sent to
+ * anyone. Each request is answered as Technas would: a preflight (OPTIONS) gets 204 and the CORS headers when
+ * its origin is one of the app, a path outside the routes 404 (405 when the path answers another method), a
+ * body over 16 KB 413, a body that is not JSON 400, a code that fails 502; everything else goes to the code,
+ * which is read again at each request: change a file, ask again. The limits per visitor and per account are
+ * not played here. Throws TechnasError `invalid_request` when the folder holds a bot, or the port is taken.
+ *
+ * @param {string} [directory]
+ * @param {{ port?: number, secrets?: Record<string, string>, key?: string,
+ *   onRequest?: (served: { method: string, path: string, route: string | null, status: number, ms: number, outcome: string | null, note: string | null, logs: string }) => void }} [options]
+ *   port: 8787 by default, 0 for a free one; onRequest: told after each answer
+ * @returns {Promise<{ port: number, url: string, name: string, routes: Array<{ method: string, path: string }>, origins: string[], close: () => Promise<void> }>}
+ */
+export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, key, onRequest } = {}) {
+  const http = await import("node:http");
+  const { createHash, randomBytes } = await import("node:crypto");
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new TechnasError("invalid_request", "port is a whole number from 1 to 65535, e.g. 8787");
+  const first = await load(directory);
+  if (!isObject(first.manifest.web)) {
+    throw new TechnasError("invalid_request", "this folder holds a bot, not a web app: a web app is written with technas/web (technas init --web). Play a bot with technas run . --message \"42\"");
+  }
+  // Opaque, and the same for one day: never the address.
+  const visitor = () => `v_${createHash("sha256").update(`127.0.0.1\0${new Date().toISOString().slice(0, 10)}`).digest("hex").slice(0, 16)}`;
+
+  async function answer(request) {
+    const method = String(request.method ?? "").toUpperCase();
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const asked = typeof request.headers.origin === "string" ? request.headers.origin : null;
+    const refuse = ([status, error, message], more = {}) => ({ status, json: { error, message }, ...more });
+    let path = url.pathname;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return { method, path, ...refuse(WEB_REFUSALS.badPath) };
+    }
+    let loaded;
+    try {
+      loaded = await load(directory);
+    } catch (error) {
+      if (!(error instanceof TechnasError)) throw error;
+      await readBody(request);
+      return { method, path, ...refuse(WEB_REFUSALS.unavailable), outcome: "crash", logs: (error.defects?.length ? error.defects : [error.message]).join("\n") };
+    }
+    const web = isObject(loaded.manifest.web) ? loaded.manifest.web : { routes: [], origines: [] };
+    const origins = stringList(web.origines);
+    const any = origins.includes("*");
+    const origin = asked !== null && (any || origins.includes(asked)) ? asked : null;
+    const cors = origin === null ? {} : { "Access-Control-Allow-Origin": any ? "*" : origin, Vary: "Origin" };
+    const base = { method, path, cors, origins: any ? "*" : origins };
+    if (method === "OPTIONS") {
+      await readBody(request);
+      const methods = WEB_METHODS.filter((name) => web.routes.some((route) => route.method === name));
+      return { ...base, status: 204, json: undefined,
+        cors: origin === null ? {} : { ...cors, "Access-Control-Allow-Methods": [...methods, "OPTIONS"].join(", "), "Access-Control-Allow-Headers": "content-type",
+          "Access-Control-Max-Age": String(PREFLIGHT_MAX_AGE_S) },
+        note: origin !== null ? "preflight" : asked === null ? "preflight without an origin" : "preflight refused: this origin is not one of the app" };
+    }
+    const { route, allowed } = WEB_METHODS.includes(method) ? routeOf(web.routes, method, path) : { route: null, allowed: ["GET"] };
+    const text = await readBody(request);
+    if (!route) return { ...base, ...refuse(allowed.length ? WEB_REFUSALS.methodNotAllowed : WEB_REFUSALS.notFound) };
+    if (text === null) return { ...base, route: route.path, ...refuse(WEB_REFUSALS.tooLarge) };
+    let body = null;
+    if (BODY_METHODS.includes(method) && text.trim()) {
+      try {
+        body = JSON.parse(text);
+      } catch { /* said below */ }
+      if (body === null || typeof body !== "object") return { ...base, route: route.path, ...refuse(WEB_REFUSALS.badRequest) };
+    }
+    const query = {};
+    for (const [name, value] of url.searchParams) query[name] = value;
+    const headers = Object.fromEntries(WEB_HEADERS.filter((name) => typeof request.headers[name] === "string").map((name) => [name, request.headers[name]]));
+    const event = { type: WEB_EVENT, id: randomBytes(8).toString("hex"), method, path, query, headers, body, visitor: visitor(), origin };
+    const result = await run(directory, event, { secrets, key, loaded });
+    return result.ok ? { ...base, route: route.path, status: result.response.status, json: result.response.json, outcome: result.outcome, logs: result.logs, runMs: result.ms }
+      : { ...base, route: route.path, ...refuse(WEB_REFUSALS.unavailable), outcome: result.outcome, logs: result.logs, runMs: result.ms };
+  }
+
+  const server = http.createServer((request, response) => {
+    const start = performance.now();
+    answer(request).catch((error) => ({ method: String(request.method ?? ""), path: String(request.url ?? ""), status: WEB_REFUSALS.unavailable[0],
+      json: { error: WEB_REFUSALS.unavailable[1], message: WEB_REFUSALS.unavailable[2] }, outcome: "crash", logs: String(error?.message ?? error) }))
+      .then((served) => {
+        const payload = served.status === 204 ? null : Buffer.from(JSON.stringify(served.json ?? null), "utf8");
+        response.writeHead(served.status, { ...(payload ? { "Content-Type": "application/json; charset=utf-8", "Content-Length": payload.length } : {}),
+          "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...(served.cors ?? {}) });
+        response.end(payload ?? undefined);
+        onRequest?.({ method: served.method, path: served.path, route: served.route ?? null, status: served.status, ms: Math.round(performance.now() - start),
+          outcome: served.outcome ?? null, note: served.note ?? null, logs: served.logs ?? "" });
+      });
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", resolve);
+    });
+  } catch (error) {
+    throw new TechnasError("invalid_request", error?.code === "EADDRINUSE" ? `port ${port} is already taken on this machine: choose another one with --port, e.g. --port ${port + 1}`
+      : `the local server could not start on port ${port} (${error?.code ?? "error"})`);
+  }
+  const listening = server.address().port;
+  return { port: listening, url: `http://127.0.0.1:${listening}`, name: first.manifest.nom, routes: first.manifest.web.routes.map(({ method, path }) => ({ method, path })),
+    origins: stringList(first.manifest.web.origines),
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    }) };
 }
 
 // ---- Hand-offs: who is with your team, and giving a conversation back -----------------------------
@@ -1227,7 +1511,9 @@ export function createTechnasFunctions(options = {}) {
       if (!Number.isInteger(limit) || limit < 1) throw new TechnasError("invalid_request", "limit is a whole number, 1 or more");
       const d = await call("GET", `${path}?limit=${limit}`);
       return (d.logs ?? []).map((l) => ({ at: l.at ?? null, version: l.version ?? null, event: l.event ?? null,
-        outcome: l.outcome ?? null, ms: l.ms ?? null, lines: String(l.lines ?? "") }));
+        outcome: l.outcome ?? null, ms: l.ms ?? null, lines: String(l.lines ?? ""),
+        // A request of a web app: its method, the route as declared (never the values of its parameters), the status answered.
+        ...(typeof l.method === "string" ? { method: l.method, path: typeof l.path === "string" ? l.path : null, status: typeof l.status === "number" ? l.status : null } : {}) }));
     },
 
     /**

@@ -362,7 +362,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide, JSON.parse(JSON.stringify(GUIDE)));
   // Les clés du guide python, dans son ordre ; `update` s'y ajoute.
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
-    "calls", "ai_hooks", "media", "handoffs", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
+    "calls", "ai_hooks", "media", "handoffs", "web", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
@@ -378,10 +378,12 @@ test("guide --json: the same shape as the guide of the python command", async ()
   }
   const run = guide.commands.find((c) => c.name === "run");
   const events = ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw"]);
+  // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
+  const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
-  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw"]);
-  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--raw"]);
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw", ...requests]);
+  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--raw", "--web"]);
   for (const flag of events.slice(0, 7)) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
@@ -410,7 +412,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
     "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions",
-    "media_sent", "media_caption", "media_received", "handoff_silence", "handoff_emails", "quote"]);
+    "media_sent", "media_caption", "media_received", "handoff_silence", "handoff_emails", "web_request", "quote"]);
   assert.deepEqual(["media_sent", "media_caption", "media_received", "quote"].map((name) => guide.limits.find((l) => l.name === name).value), [3, 1000, 16, 200]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
   const value = (name) => guide.limits.find((l) => l.name === name).value;
@@ -444,7 +446,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     "rate_limited", "io", "upgrade_failed"]);
   for (const error of guide.errors) assert.deepEqual(Object.keys(error), ["code", "where", "meaning", "fix"]);
   assert.deepEqual(guide.outcomes.map((o) => o.outcome), ["ok", "crash", "timeout", "memory", "invalid_response", "suspended", "unavailable"]);
-  assert.deepEqual(Object.keys(guide.wire), ["note", "technas.json", "manifest", "manifest_rules", "events", "ctx"]);
+  assert.deepEqual(Object.keys(guide.wire), ["note", "technas.json", "manifest", "manifest_rules", "events", "web_manifest", "ctx"]);
   assert.deepEqual(guide.wire.events.map((exchange) => exchange.event.type), EVENTS);
   // Chaque exemple du fil est une réponse que Technas accepterait.
   for (const { event, answer } of guide.wire.events.slice(2)) assert.deepEqual(responseDefects(event.type, answer), [], event.type);
@@ -666,7 +668,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS);
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request"), "every event of a bot; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);

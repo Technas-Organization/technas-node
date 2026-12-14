@@ -17,9 +17,16 @@ export declare const INSTALL_TIMEOUT_MS: number;
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
 export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
+/** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
+export declare const WEB_EVENT: "web.request";
+/** The methods a route of a web app answers. */
+export declare const WEB_METHODS: readonly ["GET", "POST", "PUT", "PATCH", "DELETE"];
+export type WebMethod = (typeof WEB_METHODS)[number];
+/** The port `technas run --web` listens on when none is given: 8787. */
+export declare const WEB_PORT: number;
 export declare const DEPLOY_TIMEOUT_MS: number;
 
 // ---- The wire format ---------------------------------------------------------------------------------
@@ -67,6 +74,40 @@ export interface FunctionManifest {
   medias?: boolean;
   /** Who is told by e-mail at each hand-off: one address, 254 characters at most. Without it nobody is told. */
   equipe?: { email: string };
+  /**
+   * A web app (written by the App object of `technas/web`): 1 to 20 routes, and the sites whose pages may read
+   * the answers from a browser (5 addresses at most, or `["*"]` alone). Goes with `evenements: ["web.request"]`
+   * and with nothing of a bot: no other event, no tool.
+   */
+  web?: { routes: Array<{ method: WebMethod; path: string }>; origines?: string[] };
+}
+
+/** A `web.request` event: one request of a visitor, as a web app receives it. */
+export interface WebRequestEvent {
+  type: "web.request";
+  /** A random id for this request. */
+  id?: string;
+  method: WebMethod;
+  path: string;
+  /** One text per key (the last one wins). */
+  query?: Record<string, string>;
+  /** Three headers, no more: accept-language, content-type, user-agent. */
+  headers?: Record<string, string>;
+  /** The JSON already read (an object or a list), or null. */
+  body?: unknown;
+  /** An opaque id, the same for one visitor during one day. Never an address. */
+  visitor?: string;
+  /** The site the request comes from when it is one of the origins of the app, else null. */
+  origin?: string | null;
+  language?: string | null;
+  timezone?: string;
+  now?: number;
+}
+
+/** What a web app answers: a status from 200 to 599 (never 204 nor 304) and JSON (null allowed), 64 KB at most. Nothing else. */
+export interface WebReply {
+  status: number;
+  json: unknown;
 }
 
 /** A file a person sent, as it travels. `url`: a signed link that lives until `expires` (epoch seconds). */
@@ -197,7 +238,7 @@ export interface UnknownEvent extends EventCommon {
   reason?: "unknown" | "unavailable" | "no_credits" | "off";
 }
 
-export type FunctionEvent = MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent;
 
 type MemoryKey = {
@@ -287,6 +328,8 @@ export interface HostedFunction {
   versions: FunctionVersion[];
   /** The NAMES of the secrets set. Their values never come back. */
   secrets: string[];
+  /** A web app only: its public address (no key needed), and how many routes and origins it declares. */
+  web?: { url: string | null; routes: number | null; origins: number | null };
 }
 
 export type FunctionOutcome = "ok" | "crash" | "timeout" | "memory" | "invalid_response" | "suspended" | "unavailable" | (string & {});
@@ -301,6 +344,10 @@ export interface FunctionLog {
   ms: number | null;
   /** What the code wrote with `ctx.log` (text). */
   lines: string;
+  /** A request of a web app only: its method, the route as declared (never the values of its parameters), the status answered. */
+  method?: string;
+  path?: string | null;
+  status?: number | null;
 }
 
 export interface Invocation {
@@ -309,7 +356,7 @@ export interface Invocation {
   version: number | null;
   ms: number | null;
   /** What `handle` returned. */
-  response: MessageReply | ToolReply | CallStartReply | CallSpeechReply | CallEndReply | HookReply | ToolCallReply | Record<string, unknown> | null;
+  response: WebReply | MessageReply | ToolReply | CallStartReply | CallSpeechReply | CallEndReply | HookReply | ToolCallReply | Record<string, unknown> | null;
   logs: string;
 }
 
@@ -446,6 +493,61 @@ export declare function responseDefects(eventType: FunctionEventType | (string &
 export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown>;
   id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number } }): MessageEvent;
 /** A file of this machine as the `media` of a message, for `run`: its kind and type are read from the end of its name. */
+/**
+ * A `web.request` event to give to `invoke` or `run`: a visitor asks this path of a web app. The query may
+ * follow the path ("/api/tarifs?jour=2026-12-20") or be given as `query`. `body`: an object or a list, with
+ * POST, PUT and PATCH only. Throws TechnasError `invalid_request` for a method or a path that cannot be sent.
+ */
+export declare function webEvent(method: WebMethod | Lowercase<WebMethod>, path: string,
+  options?: { query?: Record<string, string>; body?: unknown; headers?: Record<string, string>; origin?: string }): WebRequestEvent;
+
+/** One request answered by `serve`: what `onRequest` is told. */
+export interface ServedRequest {
+  method: string;
+  path: string;
+  /** The route that answered, as declared; null when Technas answers by itself (404, a preflight…). */
+  route: string | null;
+  status: number;
+  ms: number;
+  /** The outcome of the code, when it was called. */
+  outcome: FunctionOutcome | null;
+  /** What happened, when it is not the code that answered: "preflight", "preflight refused: this origin is not one of the app"… */
+  note: string | null;
+  /** What the code wrote with `ctx.log`. */
+  logs: string;
+}
+
+export interface ServeOptions {
+  /** 8787 by default; 0 for a free port. */
+  port?: number;
+  /** What `ctx.secret(name)` reads. */
+  secrets?: Record<string, string>;
+  /** The Technas secret `ctx.technas` connects with, for an app built with `{ sdk: true }`. */
+  key?: string;
+  /** Told after each answer. */
+  onRequest?: (served: ServedRequest) => void;
+}
+
+/** The local server of a web app: where it listens, what it serves, and how to stop it. */
+export interface LocalServer {
+  port: number;
+  /** "http://127.0.0.1:8787". */
+  url: string;
+  name: string;
+  routes: Array<{ method: WebMethod; path: string }>;
+  origins: string[];
+  close(): Promise<void>;
+}
+
+/**
+ * Serves the web app of this folder ON THIS MACHINE (127.0.0.1 only): no key, no deploy, nothing sent. Each
+ * request is answered as Technas would: a preflight gets 204 and the CORS headers when its origin is one of the
+ * app, a path outside the routes 404 (405 when the path answers another method), a body over 16 KB 413, a body
+ * that is not JSON 400, a code that fails 502. The code is read again at each request. The limits per visitor
+ * and per account are not played. Throws TechnasError `invalid_request` when the folder holds a bot, or the port is taken.
+ */
+export declare function serve(directory?: string, options?: ServeOptions): Promise<LocalServer>;
+
 export declare function mediaFromFile(path: string): Promise<MediaWire>;
 /** A file at an https address as the `media` of a message, for `invoke`: the hosted bot downloads it from there. */
 export declare function mediaFromUrl(url: string): MediaWire;

@@ -2,7 +2,8 @@
 // program or a coding agent, and each `technas <command> --help` is cut from it. Offline: no call.
 // The data has the same shape as the guide of the python command (`technas guide --json` there).
 import { LIMITS } from "./bot.mjs";
-import { MAX_ARCHIVE_BYTES, MAX_FILES, MAX_UNPACKED_BYTES, VERSION } from "./functions.js";
+import { LIMITS as WEB } from "./web.mjs";
+import { MAX_ARCHIVE_BYTES, MAX_FILES, MAX_UNPACKED_BYTES, VERSION, WEB_PORT } from "./functions.js";
 
 const MB = 1024 * 1024;
 const n = (value) => value.toLocaleString("en-US");
@@ -40,6 +41,17 @@ const EVENT_OPTIONS = (local) => [
     + "unavailable, no_credits or off", { value: "REASON" }),
 ];
 
+// A request of a web app, played once: the same options for `run` (here) and `invoke` (the version in service).
+const WEB_OPTIONS = [
+  option("--get", "a web app: a visitor asks this path with GET; a query may follow the path (\"/api/tarifs?jour=2026-12-20\")", { value: "PATH" }),
+  option("--post", "a web app: a visitor sends a POST to this path; its body with --data", { value: "PATH" }),
+  option("--put", "a web app: a PUT to this path; its body with --data", { value: "PATH" }),
+  option("--patch", "a web app: a PATCH to this path; its body with --data", { value: "PATH" }),
+  option("--delete", "a web app: a DELETE on this path", { value: "PATH" }),
+  option("--data", "the body of the request as JSON, an object or a list; goes with --post, --put or --patch", { value: "JSON" }),
+  option("--origin", "the site the request comes from, as a browser sends it (request.origin when the app allows it)", { value: "ORIGIN" }),
+];
+
 function command(name, summary, { args = [], options = [], examples, secret = true }) {
   const all = [JSON_OPTION, COLOR_OPTION, ...options];
   const usage = ["technas", name, "[-h]", ...all.map((o) => `[${o.flags[0]}${o.value ? ` ${o.value}` : ""}]`),
@@ -57,21 +69,28 @@ const COMMANDS = [
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
         + "secret, logs, outbound call, error caught, the SDK inside the bot, a second file imported, a voice call, the four steps around the AI and its "
-        + "instructions, a file received and answered with a quote, an image and a document sent, a place, and its tests")],
-    examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python"],
+        + "instructions, a file received and answered with a quote, an image and a document sent, a place, and its tests"),
+      option("--web", "a web app instead of a bot (technas/web): web.mjs, three routes commented for a beginner, a typed body, and its tests in web.test.mjs")],
+    examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python",
+      "technas init my_api --web"],
     secret: false }),
   command("run", "play the bot of a folder on THIS machine: no key, no deploy", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [...EVENT_OPTIONS(true),
       option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true }),
-      RAW_OPTION],
+      RAW_OPTION,
+      option("--web", "a web app: serve it on this machine (127.0.0.1) until Ctrl-C, one line per request. It answers as Technas would: a preflight, "
+        + "404, 405, 413, 400 and the CORS headers; the code is read again at each request"),
+      option("--port", `with --web: the port to listen on (default ${WEB_PORT})`, { value: "PORT" }),
+      ...WEB_OPTIONS],
     examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
-      "technas run my_bot --message \"42\" --raw"],
+      "technas run my_bot --message \"42\" --raw", "technas run my_api --web", `technas run my_api --web --port ${WEB_PORT}`, "technas run my_api --get /api/tarifs",
+      "technas run my_api --post /api/rendez-vous --data '{\"service\":\"vidange\",\"day\":\"2026-12-20\",\"phone\":\"90000001\"}'"],
     secret: false }),
   command("chat", "talk to the bot of a folder on THIS machine, live: write, pick a button with the arrows, see the memory and the journal after each answer, until Ctrl-C. "
     + "Needs a terminal; `/media FILE` sends a file of your machine (a caption may follow), `/reset` forgets the memory. After a hand-off the bot stays silent, "
@@ -115,12 +134,14 @@ const COMMANDS = [
     examples: ["technas handback +22890000001", "technas handback --all", "technas handback +22890000001 --json"] }),
   command("invoke", "run the version in service once, as the channel would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
-    options: [...EVENT_OPTIONS(false), RAW_OPTION],
+    options: [...EVENT_OPTIONS(false), RAW_OPTION, ...WEB_OPTIONS],
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
-      "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""] }),
+      "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
+      "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
+      "technas invoke my_api --post /api/rendez-vous --data '{\"service\":\"vidange\",\"day\":\"2026-12-20\",\"phone\":\"90000001\"}'"] }),
   command("remove", "delete a bot, its versions and its secrets", { args: [NAME], examples: ["technas remove my_bot"] }),
   command("upgrade", "install the latest version of the technas package with npm (in this project, or with -g where the command is installed globally)", {
     options: [option("--check", "only say whether a newer version exists")],
@@ -410,6 +431,10 @@ const LIMIT_LIST = [
       + "and sent to your team. The duration may change: `technas handoffs` gives the real one." },
   { name: "handoff_emails", value: 30, unit: "per hour",
     text: `E-mails to your team: 30 an hour per account at most. The address of the team: one address, ${LIMITS.emailLength} characters at most.` },
+  { name: "web_request", value: WEB.requestBytes / 1024, unit: "KB",
+    text: `A web app (technas/web): ${WEB.requestBytes / 1024} KB received in the body of one request, ${WEB.responseBytes / 1024} KB answered, ${WEB.routes} routes and ${WEB.origins} origins `
+      + `at most, a path of ${WEB.pathLength} characters at most. JSON only: no page, no cookie, no session. ${WEB.visitorRequestsPerMinute} requests a minute per visitor for now; `
+      + "the requests of the web are counted apart from the messages of your bots: a busy site never silences WhatsApp." },
   { name: "quote", value: LIMITS.quoteLength, unit: "characters",
     text: `reply.quote: one message quoted per reply, by the first message of the reply; an id of ${LIMITS.quoteLength} characters at most.` },
 ];
@@ -417,7 +442,7 @@ const LIMIT_LIST = [
 export const GUIDE = Object.freeze({
   version: VERSION,
   summary: "Host the code of your bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
-    + "Pilot: access opens on request.",
+    + "Pilot: access opens on request. A web app (technas/web: a request comes in, JSON goes out) is hosted the same way: `technas init my_api --web`, and chapter 14.",
   steps: [
     { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; "
       + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
@@ -708,6 +733,108 @@ await functions.handBackAll();                              // how many people t
       ],
     },
   },
+  web: {
+    summary: "A web app is the other kind of hosted function: a request comes in, JSON goes out. Write it with technas/web (App, Request, Json, Origin, Field, Status, Method), "
+      + "try it on your machine, deploy it with the same command; Technas gives it a public address, without a key. JSON only: no page, no cookie, no session, no domain of your own. "
+      + "A function is EITHER a bot OR a web app: two functions of the same account, two entry files.",
+    example: `import { App, Field, Json, Origin, Status } from "technas/web";
+
+const Path = Object.freeze({ Prices: "/api/tarifs", Price: "/api/tarifs/{code}", Bookings: "/api/rendez-vous" });
+
+class Booking {                            // the body of a booking: refused (422) before your code
+  static fields = { service: Field.text(), day: Field.text(), phone: Field.text() };
+}
+
+const app = new App("garage_api", { origins: [new Origin("https://example.com")] });
+
+app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
+
+app.get(Path.Price, (request, ctx) =>
+  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+
+app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
+  const booking = request.body;            // a Booking
+  ctx.log("booking", booking.service, booking.day);
+  return new Json({ number: request.id }, { status: Status.Created });
+});
+
+export const handle = app.handle;          // Technas calls handle(event, ctx): keep this line
+`,
+    classes: [
+      { name: "App", summary: "The code of a web app, hosted by Technas.",
+        constructor: "new App(name, { origins = [], timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk })",
+        members: [
+          attribute("name", "The identifier of the app on your account: the name of `technas deploy/invoke/logs/remove <name>`. Visitors never see it: the public address is random. "
+            + "Changing it then deploying creates ANOTHER app, at another address."),
+          attribute("origins", `The sites whose pages may read the answers from a browser: Origin objects, ${WEB.origins} at most, or Origin.Any alone. `
+            + "None: no page of another site reads the answers (a call from a server always passes)."),
+          attribute("timeout", `How long one answer may take, in seconds: ${WEB.timeoutMin} to ${WEB.timeoutMax}. Past it the visitor receives 502.`),
+          method("get", "get(path, handler)", "What the app answers to GET on this path. `path`: \"/api/tarifs\", or with a parameter \"/api/tarifs/{code}\" (request.params.code). "
+            + "The handler: (request, ctx) => new Json(…); plain data returned as it is gets Status.Ok."),
+          method("post", "post(path, { body: Type }, handler)", "The same for POST. `body`: a class that lists its fields (static fields = { service: Field.text() }); "
+            + "the handler then reads request.body as an object of that class, and a body that does not fit is answered 422 before the code. Without it: post(path, handler), the JSON as it came."),
+          method("put", "put(path, { body: Type }, handler)", "The same for PUT."),
+          method("patch", "patch(path, { body: Type }, handler)", "The same for PATCH."),
+          method("delete", "delete(path, handler)", "The same for DELETE."),
+          attribute("routes", "The routes declared, in order: { method, path }."),
+          attribute("handle", "The function Technas calls: export const handle = app.handle;"),
+          method("manifest", "manifest()", "What deploy sends: name, routes, origins, timeout. Built from the object."),
+          method("testRequest", "testRequest(method, path, { query, body, headers, origin, visitor, id, secrets, now, log, technas })",
+            "Plays a request on your machine: no network, no key. Gives a Json: .status, .value, .ok."),
+        ] },
+      { name: "Request", summary: "One request, as the handler receives it. Read only.", constructor: "(built by the app)",
+        members: [attribute("id", "A random id for this request."), attribute("method", "A Method constant."), attribute("path", "The path asked: \"/api/tarifs/vidange\"."),
+          attribute("route", "The route that answers, as declared: \"/api/tarifs/{code}\"."), attribute("params", "The parameters of the path, texts: request.params.code."),
+          attribute("query", "What follows the \"?\": one text per key (the last one wins)."),
+          method("queryAs", "queryAs(Type)", "The query as an object of this class: numbers and booleans are read from their text; a query that does not fit is answered 422."),
+          attribute("headers", "Three headers, no more: accept-language, content-type, user-agent. Never a cookie, never an address."),
+          attribute("body", "An object of the class the route declares, or the JSON as it came (an object, a list, or null)."),
+          attribute("visitor", "An opaque id, the same for one visitor during one day. Never an address."),
+          attribute("origin", "The site the request comes from when it is one of the origins of the app, else null.")] },
+      { name: "Json", summary: "The answer: a value written as JSON, and a status.", constructor: "new Json(value, { status = Status.Ok })",
+        members: [attribute("status", "A Status constant."), attribute("value", "The value as plain data: an object, a list, a text, a number, true, false or null."),
+          attribute("ok", "True under 400."),
+          method("error", "error(status, message)", "Json.error(Status.NotFound, \"…\"): an error said the same way everywhere: { \"error\": \"not_found\", \"message\": \"…\" }. \"error\" is the name of the status, in lowercase.")] },
+      { name: "Origin", summary: "A site whose pages may read the answers from a browser.", constructor: "new Origin(\"https://example.com\")",
+        members: [attribute("address", "The origin as a browser sends it."), attribute("Any", "Origin.Any: every site, for a public API. Alone in `origins`."),
+          method("local", "local(port)", "Origin.local(port): a page served by your machine, for a try: Origin.local(5173) is http://localhost:5173.")] },
+      { name: "Field", summary: "One field of a typed body or of a typed query.", constructor: "Field.text(), Field.number(), Field.integer(), Field.boolean()",
+        members: [method("optional", "optional()", "The request may leave the field out: the code then reads undefined.")] },
+      { name: "Status", summary: "The status of an answer, as constants: Ok (200), Created (201), Accepted (202), BadRequest (400), Unauthorized (401), Forbidden (403), NotFound (404), "
+        + "Conflict (409), Gone (410), Unprocessable (422), TooManyRequests (429), ServerError (500), Unavailable (503).", constructor: "Status.Created", members: [] },
+      { name: "Method", summary: "The method of a request, as constants: Get, Post, Put, Patch, Delete.", constructor: "Method.Post", members: [] },
+    ],
+    context: "ctx is the Context of a bot (ctx.log, ctx.secret(name), ctx.now(), ctx.remaining(), ctx.technas with { sdk: true }) without the memory of a conversation: "
+      + "reading or setting ctx.state throws WebError (\"no_state\"). Nothing is kept between two requests: keep what must last in your own database, behind your own API.",
+    commands: [
+      { command: "technas init garage_api --web", does: "Writes web.mjs (three routes commented for a beginner, a typed body), web.test.mjs, technas.json and package.json. Never replaces a file." },
+      { command: "technas run garage_api --web", does: `Serves the app on http://127.0.0.1:${WEB_PORT} (--port for another one) until Ctrl-C, one line per request: the method, the path, the status, `
+        + "how long it took, then what ctx.log wrote. The code is read again at each request: change a file, ask again." },
+      { command: "technas run garage_api --get /api/tarifs", does: "Plays one request here, without a server: the status, the JSON, the journal. Also --post PATH --data '{…}', --put, --patch, --delete." },
+      { command: "technas check garage_api", does: "Everything deploy checks, with the routes and the origins of the app. Nothing is sent." },
+      { command: "technas deploy garage_api", does: "Puts the app in service and prints its public address: a random id, never your name nor the name of the app." },
+      { command: "technas invoke garage_api --get /api/tarifs", does: "Plays a request on the version in service, with your key: the status and the JSON. Nothing is counted against the visitors." },
+      { command: "technas logs garage_api", does: "The last requests: the method, the route as declared (never the values of its parameters), the status, the outcome, how long, and what ctx.log wrote." },
+    ],
+    refusals: [
+      { when: "the body is typed ({ body: Type }) and a field is missing, is one too many or has the wrong type", then: "422 { \"error\": \"unprocessable\", \"message\": \"…\", \"fields\": [\"day\", \"phone\"] }, written by technas/web: your handler is not called" },
+      { when: "the handler throws, or returns nothing", then: "500 { \"error\": \"server_error\" }; the trace goes to the journal (technas logs), never to the visitor" },
+      { when: "a browser asks first (OPTIONS, the preflight)", then: "204, with the CORS headers when its origin is one of the app, without them otherwise: your code is not called" },
+      { when: "the path is not one of the routes", then: "404 { \"error\": \"not_found\" }; 405 { \"error\": \"method_not_allowed\" } when the path answers another method" },
+      { when: `the body weighs more than ${WEB.requestBytes / 1024} KB, or is not JSON on POST, PUT or PATCH`, then: "413 { \"error\": \"payload_too_large\" }, or 400 { \"error\": \"bad_request\" }" },
+      { when: "a visitor sends too many requests, or the account is at its limit", then: "429 with Retry-After, or 503 { \"error\": \"busy\" }" },
+      { when: "the code is too slow, crashes before answering, or answers something that is not { status, json }", then: "502 { \"error\": \"unavailable\" }" },
+    ],
+    honest: [
+      "JSON only. No HTML page, no file, no cookie, no session, no header of your own, no domain of your own: the address is the one Technas gives.",
+      `The limits: ${WEB.requestBytes / 1024} KB received, ${WEB.responseBytes / 1024} KB answered, ${WEB.routes} routes, ${WEB.origins} origins, ${WEB.visitorRequestsPerMinute} requests a minute per visitor for now. `
+        + "They are small on purpose, and may change.",
+      "The web has its own counters: a busy site never silences your WhatsApp bots, and the reverse.",
+      "The public address needs no key: anyone who has it can call the app. Check what must be checked in your code; never answer a secret.",
+      "The local server (technas run --web) does not play the limits per visitor and per account: only what is decided from the request itself.",
+      "Like hosted bots, web apps are a pilot: Technas opens the web account by account.",
+    ],
+  },
   server: {
     python: "3.13", node: "22", architecture: "Linux x86_64", memory_mb: 128,
     clock: "UTC everywhere, except ctx.now() which is the time of the person",
@@ -813,7 +940,17 @@ await functions.handBackAll();                              // how many people t
       { event: { type: "ai.unknown", text: "Vous livrez sur Mars ?", reason: "unknown", from: "22890000000", state: {} },
         answer: { actions: [{ type: "texte", texte: "Je note votre question." }, { type: "humain", texte: "Un conseiller vous écrit." }] },
         rules: "reason: unknown, unavailable, no_credits or off. { passer: true }: the handoff of Technas is sent. { actions: […] }: the bot takes over." },
+      { event: { type: "web.request", id: "3f9a…", method: "GET", path: "/api/tarifs", query: { jour: "2026-12-20" },
+        headers: { "accept-language": "fr", "content-type": "application/json", "user-agent": "…" }, body: null, visitor: "v_3f9a…", origin: "https://example.com",
+        language: "fr", timezone: "Africa/Lome", now: 1797000000 },
+      answer: { status: 200, json: [{ code: "vidange", price: 15000 }] },
+      rules: `A web app (technas/web), never mixed with the events above. In the manifest, web.routes: 1 to ${WEB.routes}, method among GET, POST, PUT, PATCH, DELETE, no route twice; `
+        + `web.origines: 0 to ${WEB.origins} addresses (https://host, or http://localhost:PORT for a try), or ["*"] alone. status: a whole number from 200 to 599, except 204 and 304; `
+        + `json: required (null is allowed), ${WEB.responseBytes / 1024} KB at most; nothing else in the answer (no etat: a request has no conversation).` },
     ],
+    web_manifest: { nom: "garage_api", runtime: "node", entree: "web.mjs", evenements: ["web.request"],
+      web: { routes: [{ method: "GET", path: "/api/tarifs" }, { method: "GET", path: "/api/tarifs/{code}" }, { method: "POST", path: "/api/rendez-vous" }],
+        origines: ["https://example.com"] }, delai_s: 3, fuseau: "Africa/Lome", langue: "fr", reseau: [] },
     ctx: ["secrets", "log(...)", "deadline", "function", "version"],
   },
   mcp: {
@@ -956,6 +1093,19 @@ export function guideText(paint = NO_STYLE) {
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,
     wrap(g.wire.manifest_rules, ""));
   for (const exchange of g.wire.events) out.push(`Receives: ${JSON.stringify(exchange.event)}`, `Answers:  ${JSON.stringify(exchange.answer)}`, wrap(exchange.rules, "          "));
-  out.push(`A bare handle receives ctx with: ${g.wire.ctx.join(", ")}.`, "");
+  out.push(`A bare handle receives ctx with: ${g.wire.ctx.join(", ")}.`);
+
+  title("14. A web app: a request comes in, JSON goes out");
+  const w = g.web;
+  out.push(wrap(w.summary, ""), "", ...w.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")));
+  for (const cls of w.classes) {
+    out.push("", `${paint.bold(cls.name)}: ${cls.constructor}`, wrap(cls.summary, "    "));
+    for (const m of cls.members) out.push(`  .${m.signature}`, ...(m.summary ? [wrap(m.summary, "        ")] : []));
+  }
+  out.push("", wrap(w.context, ""), "", ...w.commands.flatMap((c) => [code(`    $ ${c.command}`), wrap(c.does, "        ")]),
+    "", "What the visitor receives when a request is not answered by your handler:", ...w.refusals.map((r) => wrap(`${r.when}: ${r.then}.`, "  ").replace(/^ {2}/, "- ")),
+    "", "To know before you build on it:", ...w.honest.map((line) => wrap(line, "  ").replace(/^ {2}/, "- ")),
+    "", `The manifest sent (written by the App): ${JSON.stringify(g.wire.web_manifest)}`,
+    "What the code receives and answers is in chapter 13, under \"web.request\".", "");
   return out.join("\n");
 }

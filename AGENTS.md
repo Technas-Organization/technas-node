@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.10.0` ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.11.0` ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -33,6 +33,7 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Brancher le bot sur un service (agenda, catalogue) | `technas.whatsapp.connectors.catalog()`, `connectors.list(phoneNumberId)`, `connectors.put(phoneNumberId, name, config)`, `connectors.remove(phoneNumberId, name)` | [Connecteurs](#whatsapp--connecteurs) |
 | Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `technas.whatsapp.salonBot(phoneNumberId, beautygoKey)`, `salonFlow(options)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `technas.functions.deploy(directory)`, `technas.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
+| Un petit backend JSON pour un site ou une appli (tarifs, rendez-vous, formulaire), hébergé par Technas | `new App(name, { origins })` de `technas/web`, puis `technas deploy` | [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
 
@@ -783,6 +784,94 @@ est la durée du silence, en secondes ; `team` est vrai quand une adresse est d�
   qui se passe en production. `technas chat` montre le silence : après un renvoi, les messages ne
   sont pas joués jusqu'à `/handback`.
 
+### Une appli web : une requête arrive, du JSON repart
+
+L'autre sorte de fonction hébergée. Un bot répond à une conversation ; une appli web répond à une
+requête par du JSON, à une adresse publique que Technas lui donne : le petit backend derrière un
+site ou une appli mobile (une liste de tarifs, un rendez-vous, un formulaire). Elle s'écrit avec
+les objets de `technas/web` :
+
+```js
+// web.mjs
+import { App, Field, Json, Origin, Status } from "technas/web";
+
+const Path = Object.freeze({ Prices: "/api/tarifs", Price: "/api/tarifs/{code}", Bookings: "/api/rendez-vous" });
+
+class Booking {                // le corps d'un rendez-vous : refusé (422) avant votre code quand il ne convient pas
+  static fields = { service: Field.text(), day: Field.text(), phone: Field.text() };
+}
+
+const app = new App("garage_api", { origins: [new Origin("https://example.com")] });
+
+app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
+
+app.get(Path.Price, (request, ctx) =>
+  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+
+app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
+  const booking = request.body;                              // un Booking
+  ctx.log("booking", booking.service, booking.day);
+  return new Json({ number: request.id }, { status: Status.Created });
+});
+
+export const handle = app.handle;                            // la seule ligne que Technas cherche
+```
+
+```bash
+technas init garage_api --web             # web.mjs commenté pour un débutant, ses essais, technas.json
+technas run garage_api --web              # la sert sur http://127.0.0.1:8787 (--port 8787), une ligne par requête
+technas run garage_api --get /api/tarifs  # ou joue une seule requête, sans serveur
+technas check garage_api                  # ses routes, ses origines, l'archive : rien n'est envoyé
+technas deploy garage_api                 # en service : la commande affiche son adresse publique
+technas invoke garage_api --post /api/rendez-vous --data '{"service":"vidange","day":"2026-12-20","phone":"+22890000001"}'
+technas logs garage_api                   # la méthode, la route, le statut, ce que ctx.log a écrit
+```
+
+| Objet | Ce que c'est |
+|---|---|
+| `new App(name, { origins, timeout, timezone, language, network, sdk })` | L'appli. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (aussi `put`, `patch` ; sans `{ body }` le JSON arrive tel quel). `app.testRequest(Method.Get, "/api/tarifs")` joue une requête dans vos essais |
+| `Request` | `.id`, `.method` (une constante `Method`), `.path`, `.route` (telle que déclarée), `.params` (les paramètres du chemin), `.query` (en lecture seule ; `request.queryAs(Type)` pour un objet typé), `.headers` (`accept-language`, `content-type`, `user-agent` et rien d'autre), `.body`, `.visitor` (un identifiant opaque, le même pour un visiteur pendant un jour, jamais une adresse), `.origin` |
+| `new Json(value, { status: Status.Created })` | La réponse : un objet, une liste, un texte, un nombre, `true`, `false` ou `null`. `Json.error(Status.NotFound, "unknown service")` donne `{ "error": "not_found", "message": "unknown service" }`. Rendre une donnée simple répond avec `Status.Ok` |
+| `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | Les champs d'un corps typé : une classe avec `static fields = { … }`. Un champ manquant, en trop ou du mauvais type : 422 avec `fields`, et votre fonction n'est pas appelée |
+| `new Origin("https://example.com")` | Un site dont les pages peuvent lire les réponses depuis un navigateur. `Origin.Any` : tous les sites (une API publique). `Origin.local(5173)` : une page servie par votre poste. Aucune : aucune page d'un autre site ne lit les réponses |
+| `Status`, `Method` | Des constantes : `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable` ; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |
+
+`ctx` est le `Context` d'un bot (`ctx.log`, `ctx.secret(name)`, `ctx.now()`, `ctx.remaining()`, et
+`ctx.technas` avec `{ sdk: true }`), sans la mémoire d'une conversation : toucher à `ctx.state`
+lève une erreur, dont le message dit pourquoi. Rien n'est gardé entre deux requêtes.
+
+Ce que le visiteur reçoit quand ce n'est pas votre fonction qui répond :
+
+| Quand | Le visiteur reçoit |
+|---|---|
+| Un corps typé ne convient pas | 422 `{ "error": "unprocessable", "message": "…", "fields": ["day", "phone"] }` |
+| La fonction lève une erreur, ou ne rend rien | 500 `{ "error": "server_error" }` ; la trace va dans `technas logs`, jamais au visiteur |
+| Un navigateur demande d'abord (`OPTIONS`) | 204, avec les en-têtes CORS quand son origine est une de celles de l'appli ; votre code n'est pas appelé |
+| Le chemin n'est pas une des routes | 404 `not_found`, ou 405 `method_not_allowed` quand le chemin répond à une autre méthode |
+| Le corps pèse plus de 16 Ko, ou n'est pas du JSON | 413 `payload_too_large`, 400 `bad_request` |
+| Trop de requêtes | 429 avec `Retry-After`, ou 503 `busy` |
+| Le code est trop lent ou tombe avant de répondre | 502 `{ "error": "unavailable" }` |
+
+À savoir avant de bâtir dessus :
+
+- JSON seulement : pas de page HTML, pas de fichier, pas de cookie, pas de session, pas d'en-tête
+  à vous, pas de domaine à vous. L'adresse est celle que Technas donne : un identifiant aléatoire,
+  jamais votre nom.
+- Les limites : 16 Ko reçus, 64 Ko rendus, 20 routes, 5 origines, et 20 requêtes par minute et par
+  visiteur pour l'instant. Elles sont petites exprès.
+- Le web a ses propres compteurs : un site chargé ne fait jamais taire vos bots WhatsApp, et
+  inversement.
+- Une fonction est soit un bot, soit une appli web : deux fonctions du même compte, deux fichiers
+  d'entrée.
+- L'adresse publique ne demande aucune clé : qui l'a peut appeler l'appli. Ne rendez jamais un secret.
+- `technas run --web` n'écoute que sur 127.0.0.1 et répond comme Technas (pré-vol, 404, 405, 413,
+  400, CORS) ; il ne joue pas les limites par visiteur.
+- Comme les bots hébergés, le web est un pilote : Technas l'ouvre compte par compte.
+
+Règles pour un agent : écrire une appli web avec les objets de `technas/web`, jamais en JSON ; ranger les chemins dans un objet de
+constantes (`const Path = Object.freeze({ … })`) ; ne jamais mélanger un bot et une appli web dans le même fichier d'entrée ; ne jamais
+rendre un secret ni journaliser un numéro ; essayer avec `app.testRequest(…)` ou `technas run . --web` avant tout dépôt.
+
 ### Où tourne votre code, et les paquets
 
 Node 22 (ou Python 3.13), 128 Mo, la bibliothèque standard. Les paquets nommés dans les
@@ -918,6 +1007,10 @@ un tel bot (un `handle(event, ctx)` nu avec un `technas.json` complet) se dépos
 | `ai.tool_call` | les mêmes, avec `tool`, `arguments` | `{ "decision": "permettre" }`, `{ "decision": "refuser", "raison": 300 signes au plus }` ou `{ "decision": "modifier", "arguments": {…} }`, chacune avec `"etat"?` |
 | `ai.after_reply` | les mêmes, avec `reply`, `tools` | `{ "passer": true }` (inchangée) ou `{ "actions": […] }` (remplace la réponse) |
 | `ai.unknown` | les mêmes, avec `reason` | `{ "passer": true }` (le renvoi de Technas) ou `{ "actions": […] }` (le bot prend la suite) |
+| `web.request` | `{ type, id, method, path, query, headers, body, visitor, origin, language, timezone, now }` | `{ "status": 200 à 599 (jamais 204 ni 304), "json": n'importe quoi, `null` permis }` et rien d'autre |
+
+Une appli web déclare `"evenements": ["web.request"]` et `"web": { "routes": [{ "method": "GET", "path": "/api/tarifs" }], "origines": ["https://example.com"] }`
+(1 à 20 routes ; 0 à 5 origines, ou `["*"]` seule), et rien d'un bot. L'objet `App` l'écrit.
 
 `technas.json` porte alors tout : `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,
 `fuseau`, `langue`, `reseau`, `repli`, `consignes`, `medias` (`true` pour recevoir les fichiers). Avec un `Bot`, il ne porte que `runtime` et `entree` : le

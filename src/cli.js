@@ -17,20 +17,25 @@
 //   technas rollback my_bot
 //   technas handoffs                         # who is with your team after a hand-off
 //   technas handback +22890000001            # the bot answers that person again (--all: everyone)
+//   technas init my_api --web                # a web app instead of a bot: a request comes in, JSON goes out
+//   technas run my_api --web                 # serve it on this machine (--port 8787), one line per request
+//   technas invoke my_api --get /api/tarifs  # play a request on the hosted version (--post PATH --data '{…}')
 //
 // The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints data, for a program.
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
-  createTechnasFunctions, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
+import { HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
+  createTechnasFunctions, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { installSpec, notice, upgrade } from "./update.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const NAME_RULE = "a lowercase letter, then 1 to 31 lowercase letters, digits or underscores";
-const ENTRIES = { node: "bot.mjs", python: "bot.py" };
+const ENTRIES = { node: "bot.mjs", python: "bot.py", "node web": "web.mjs" };
+/** The name of a web app, when the folder gives none. */
+const WEB_NAME = "my_api";
 /** The name of the bot of the complete model, when none is given. */
 const COMPLETE_NAME = "mon_bot_exhaustif";
 // What `init` writes, by runtime and by model: [template, file created].
@@ -38,7 +43,15 @@ const TEMPLATES = {
   node: [["node/bot.mjs", "bot.mjs"]],
   python: [["python/bot.py", "bot.py"]],
   "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/boutique/livraison.mjs", "boutique/livraison.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
+  "node web": [["node-web/web.mjs", "web.mjs"], ["node-web/web.test.mjs", "web.test.mjs"]],
 };
+/** The options that play one request of a web app, and the method each one sends. */
+const WEB_REQUESTS = Object.freeze({ get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE" });
+/** What `check`, `deploy` and `run --web` say of the origins of a web app. */
+const ORIGINS_NONE = "none: no page of another site reads the answers";
+const ORIGINS_ANY = "every site (a public API)";
+/** What `check` says of what a web app receives and answers. */
+const WEB_LIMITS_ROW = "16 KB received, 64 KB answered, 20 requests a minute per visitor for now";
 /** What a person writes in `technas chat` to send a file, to forget the memory, and to leave. */
 const CHAT = Object.freeze({ Media: "/media", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
 /** How long Technas keeps a file a person sent, and how long its link lives: what `check` says. */
@@ -66,17 +79,20 @@ const FOLLOW_EVERY_MS = 2000;
 const GROUPS = [
   ["Write", "on this machine, no secret", [
     ["guide", "the whole guide: steps, classes, commands, limits, errors"],
-    ["init [directory] [--runtime node|python] [--name NAME] [--more]", "create technas.json and a bot (never replaces a file); --more: every case, commented.\nWithout argument, on a terminal: it asks"],
+    ["init [directory] [--runtime node|python] [--name NAME] [--more]", "create technas.json and a bot (never replaces a file); --more: every case, commented.\nWithout argument, on a terminal: it asks\n--web: a web app instead of a bot (a request comes in, JSON goes out), with its tests"],
   ]],
   ["Try", "on this machine, no secret (invoke: the version in service)", [
     ["run [directory] --message \"42\"", "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
       + "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
       + "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
-      + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]"],
+      + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
+      + "a web app: --web [--port 8787] serves it here, one line per request;\n"
+      + "--get PATH, --post PATH --data '{…}' (also --put, --patch, --delete) play one request"],
     ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), see its memory and its journal"],
     ["check [directory]", "everything deploy checks, without sending"],
-    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run; --media takes an https address)"],
+    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run; --media takes an https address)\n"
+      + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
     ["deploy [directory]", "put the code of a folder in service, as a new version"],
@@ -98,7 +114,7 @@ const GROUPS = [
 const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
   "technas run my_bot --call-speech \"Où est ma commande ?\"",
   "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot", "technas logs my_bot --follow", "technas handoffs",
-  "technas handback +22890000001"];
+  "technas handback +22890000001", "technas init my_api --web", "technas run my_api --web", "technas invoke my_api --get /api/tarifs"];
 const OPTIONS = [
   ["--json", "print data as JSON (errors too): never coloured"],
   ["--no-color", "no colour (also: NO_COLOR, TERM=dumb, CI, or an output that is not a terminal)"],
@@ -138,10 +154,11 @@ const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--reason": "reason",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
-  "--media": "media", "--reply-to": "replyTo", "--location": "location" };
+  "--media": "media", "--reply-to": "replyTo", "--location": "location",
+  "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
-  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd" };
+  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web" };
 
 function parse(argv) {
   const flags = { args: [], secrets: [] };
@@ -209,6 +226,8 @@ async function mediaOf(value, command) {
 
 // The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
 async function eventOf(flags, json, command) {
+  const requested = Object.keys(WEB_REQUESTS).filter((name) => flags[name] !== undefined);
+  if (requested.length || flags.data !== undefined || flags.origin !== undefined) return requestOf(flags, json, command, requested);
   // With --after-reply and --tool-call, --message is the question of the person, not an event of its own.
   const question = flags.afterReply !== undefined || flags.toolCall !== undefined;
   // What a person sends besides words: a file, a place, an answer to one message. Each one makes a written message.
@@ -277,6 +296,33 @@ async function eventOf(flags, json, command) {
   return event;
 }
 
+// --get PATH, --post PATH --data '{…}': one request of a web app, as a visitor would send it.
+function requestOf(flags, json, command, requested) {
+  const example = `technas ${command} ${command === "invoke" ? "my_api" : "."} --post /api/rendez-vous --data '{"service": "vidange"}'`;
+  if (requested.length !== 1) {
+    throw new Usage(requested.length ? "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"
+      : `--data and --origin go with a request: ${example}`);
+  }
+  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
+    "media", "replyTo", "location"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
+  if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
+  const [name] = requested;
+  let body;
+  if (flags.data !== undefined) {
+    if (name === "get" || name === "delete") throw new Usage(`--data goes with --post, --put or --patch: a ${WEB_REQUESTS[name]} request carries no body`);
+    try {
+      body = JSON.parse(flags.data);
+    } catch { /* said below */ }
+    if (body === null || typeof body !== "object") throw new Usage(`--data is the body of the request as JSON, an object or a list, e.g. ${example}`);
+  }
+  try {
+    return webEvent(WEB_REQUESTS[name], flags[name], { body, origin: flags.origin });
+  } catch (error) {
+    if (!(error instanceof TechnasError)) throw error;
+    throw new Usage(`--${name}: ${error.message}`);
+  }
+}
+
 function output(io, ui) {
   const asJson = ui.json;
   const hidden = [];
@@ -322,6 +368,7 @@ function summary(fn, paint = tui.PLAIN) {
   const parts = [fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-"];
   if (fn.events.length) parts.push(`events: ${fn.events.join(", ")}`);
   if (fn.tools.length) parts.push(`tools: ${fn.tools.join(", ")}`);
+  if (fn.web?.url) parts.push(fn.web.url);
   return `${paint.bold(fn.name)}  ${parts.join("  ")}`;
 }
 
@@ -348,7 +395,9 @@ async function init(flags, args, out, io) {
   const path = await import("node:path");
   const { paint } = out;
   // Questions only when nothing was given, and only where they can be answered.
-  const bare = !args.length && flags.runtime === undefined && flags.name === undefined && !flags.more;
+  const web = Boolean(flags.web);
+  if (web && flags.more) throw new Usage("--web and --more are two models: a web app, or the complete bot. Choose one");
+  const bare = !args.length && flags.runtime === undefined && flags.name === undefined && !flags.more && !web;
   const answers = bare && out.ui.interactive ? (io.stdout.write(`${tui.state(paint.bold("Technas"), "a new bot")}\n`), await askInit(io, paint)) : null;
   const more = answers ? answers.more : Boolean(flags.more);
   const runtime = answers?.runtime ?? flags.runtime ?? "node";
@@ -358,17 +407,22 @@ async function init(flags, args, out, io) {
   if (more && runtime !== "node") {
     throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.1\", then technas init --more");
   }
+  if (web && runtime !== "node") {
+    throw new Usage("--web with --runtime python is written by the python command: pip install \"technas>=0.11.0\", then technas init --web");
+  }
   let name = answers?.name ?? flags.name ?? path.basename(path.resolve(directory)).toLowerCase().replace(/[^a-z0-9_]/g, "_");
   if (!NAME_RE.test(name)) {
     if (flags.name !== undefined) throw new Usage(`--name is ${NAME_RULE}`);
-    name = "my_bot";
+    name = web ? WEB_NAME : "my_bot";
   }
+  const model = web ? `${runtime} web` : more ? `${runtime} more` : runtime;
+  const entry = ENTRIES[model] ?? ENTRIES[runtime];
   const read = (template) => fs.readFileSync(new URL(`./templates/${template}`, import.meta.url), "utf8").replaceAll("__NAME__", name);
   // The manifest holds only what the code cannot say: everything else is read from the Bot object.
-  const files = [[MANIFEST, `${JSON.stringify({ runtime, entree: ENTRIES[runtime] }, null, 2)}\n`],
-    ...TEMPLATES[more ? `${runtime} more` : runtime].map(([template, file]) => [file, read(template)])];
+  const files = [[MANIFEST, `${JSON.stringify({ runtime, entree: entry }, null, 2)}\n`],
+    ...TEMPLATES[model].map(([template, file]) => [file, read(template)])];
   // Where the packages of the bot are listed: deploy installs its `dependencies` in the archive.
-  if (more) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
+  if (more || web) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
   const created = [];
   const kept = [];
   for (const [file, content] of files) {
@@ -384,11 +438,17 @@ async function init(flags, args, out, io) {
     }
   }
   const lines = [];
-  if (!answers) lines.push(tui.state(paint.bold("Technas"), `bot ${paint.bold(name)}`, `${runtime}${more ? ", the complete model" : ""}`));
+  if (!answers) lines.push(tui.state(paint.bold("Technas"), `${web ? "web app" : "bot"} ${paint.bold(name)}`, `${runtime}${more ? ", the complete model" : ""}`));
   lines.push("", ...tui.tree(directory, files.map(([file]) => ({ path: file, note: kept.includes(file) ? "kept (already there)" : "" })), paint));
   if (created.length) {
     const first = more ? "livraison" : "42";
-    const next = [...(runtime === "python" ? ["First: pip install technas   (the python package: the bot imports technas.bot)"] : []),
+    const next = web ? [`Try it here: ${paint.bold(`technas run ${directory} --web`)}   ${paint.dim(`(then: curl http://127.0.0.1:${WEB_PORT}/api/tarifs)`)}`,
+      `One request: ${paint.bold(`technas run ${directory} --get /api/tarifs`)}`,
+      `Check it:    ${paint.bold(`technas check ${directory}`)}`,
+      `Deploy it:   ${paint.bold(`technas deploy ${directory}`)}`,
+      `Its tests:   ${paint.bold("node --test")}   ${paint.dim("(in the folder, with technas installed in the project)")}`,
+      `Everything:  ${paint.bold("technas guide")}`]
+      : [...(runtime === "python" ? ["First: pip install technas   (the python package: the bot imports technas.bot)"] : []),
       `Try it here: ${paint.bold(`technas run ${directory} --message "${first}"`)}`,
       `Talk to it:  ${paint.bold(`technas chat ${directory}`)}`,
       `Check it:    ${paint.bold(`technas check ${directory}`)}`,
@@ -397,7 +457,7 @@ async function init(flags, args, out, io) {
       `Everything:  ${paint.bold("technas guide")}`];
     lines.push("", ...tui.box("Next", next, paint));
   }
-  out.say(lines.join("\n"), { directory, name, runtime, entry: ENTRIES[runtime], created, kept });
+  out.say(lines.join("\n"), { directory, name, runtime, entry, created, kept });
   return 0;
 }
 
@@ -416,6 +476,91 @@ function showRun(result, where, out, { event = null, raw = false, more = [], han
   return result.ok ? 0 : 1;
 }
 
+/** The colour of a status: green under 400, yellow under 500, red from 500. */
+const statusPaint = (status, paint) => (status >= 500 ? paint.red(String(status)) : status >= 400 ? paint.yellow(String(status)) : paint.green(String(status)));
+
+/** The method and the path of a request, with its query: "GET /api/tarifs?jour=2026-12-20". */
+function requestLine(event) {
+  const query = new URLSearchParams(event.query ?? {}).toString();
+  return `${event.method} ${event.path}${query ? `?${query}` : ""}`;
+}
+
+// One request of a web app and its answer: the request, the status, the JSON, then the outcome and the journal.
+function showRequest(result, where, out, { event, raw = false, more = [] }) {
+  if (raw) {
+    out.raw(JSON.stringify(result.response ?? null, null, 2));
+    return result.ok ? 0 : 1;
+  }
+  const { paint } = out;
+  const answered = result.ok && result.response !== null && typeof result.response === "object";
+  const lines = [paint.bold(requestLine(event)), ...(event.body == null ? [] : [paint.dim(JSON.stringify(event.body))]),
+    ...(answered ? [statusPaint(result.response.status, paint), ...JSON.stringify(result.response.json ?? null, null, 2).split("\n")]
+      : [paint.yellow(`${tui.WARNING} the visitor would receive 502: { "error": "unavailable" }`)]),
+    tui.state(tui.outcome(result.outcome ?? (result.ok ? "ok" : "failed"), paint), where, result.ms == null ? "" : paint.dim(`${result.ms} ms`))];
+  if (result.logs) lines.push(paint.dim("logs:"), ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`)));
+  out.say([...lines, ...more].join("\n"), result);
+  return result.ok ? 0 : 1;
+}
+
+/** What `check` and `deploy` say of the routes and of the origins of a web app. */
+function webRows(web) {
+  const routes = Array.isArray(web?.routes) ? web.routes : [];
+  const origins = Array.isArray(web?.origines) ? web.origines : [];
+  return [["routes", routes.map((route) => `${route.method} ${route.path}`).join(", ") || "none"],
+    ["origins", origins.includes("*") ? ORIGINS_ANY : origins.join(", ") || ORIGINS_NONE]];
+}
+
+/** The first request worth a try: a GET without a parameter when the app has one. */
+function firstRequest(web) {
+  const routes = Array.isArray(web?.routes) ? web.routes : [];
+  const route = routes.find((one) => one.method === "GET" && !one.path.includes("{")) ?? routes.find((one) => !one.path.includes("{")) ?? routes[0];
+  return route ? `--${route.method.toLowerCase()} ${route.path}` : "--get /";
+}
+
+// `technas run --web`: the web app of a folder, served on this machine until the person leaves.
+async function serveWeb(flags, directory, out, io) {
+  if (flags.port !== undefined && !/^[0-9]{1,5}$/.test(flags.port)) throw new Usage("--port is a whole number, e.g. --port 8787");
+  const secrets = pairs(flags.secrets, "--secret");
+  for (const value of Object.values(secrets)) out.hide(value);
+  const { paint } = out;
+  const write = (text, data) => io.stdout.write(`${out.clean(out.asJson ? JSON.stringify(data) : text)}\n`);
+  const served = await serve(directory, { port: flags.port === undefined ? WEB_PORT : Number(flags.port), secrets,
+    key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined,
+    onRequest(request) {
+      const { logs, ...told } = request;
+      const lines = [tui.state(`${paint.bold(request.method)} ${request.path}`, statusPaint(request.status, paint), request.note, paint.dim(`${request.ms} ms`)),
+        ...logs.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`))];
+      write(lines.join("\n"), { ...told, logs });
+    } });
+  const stop = io.stop ?? new AbortController();
+  const onInterrupt = () => stop.abort();
+  if (!io.stop) {
+    process.once("SIGINT", onInterrupt);
+    process.once("SIGTERM", onInterrupt);
+  }
+  try {
+    const width = Math.max(...served.routes.map((route) => route.method.length));
+    write([tui.state(paint.bold("Technas web"), paint.bold(served.name), "on this machine, nothing is sent"),
+      `Listening on ${paint.bold(served.url)}`,
+      ...served.routes.map((route) => `  ${route.method.padEnd(width)}  ${route.path}`),
+      ...tui.table([["origins", served.origins.includes("*") ? ORIGINS_ANY : served.origins.join(", ") || ORIGINS_NONE]], paint),
+      paint.dim(`Try it: curl ${served.url}${served.routes.find((route) => route.method === "GET" && !route.path.includes("{"))?.path ?? served.routes[0].path}`),
+      paint.dim("The code is read again at each request. Ctrl-C stops."), ""].join("\n"),
+    { url: served.url, port: served.port, name: served.name, routes: served.routes, origins: served.origins });
+    await new Promise((resolve) => {
+      if (stop.signal.aborted) resolve();
+      else stop.signal.addEventListener("abort", resolve, { once: true });
+    });
+  } finally {
+    if (!io.stop) {
+      process.off("SIGINT", onInterrupt);
+      process.off("SIGTERM", onInterrupt);
+    }
+    await served.close();
+  }
+  return 0;
+}
+
 /** True when the answer hands the conversation over: a written hand-off, or a call that ends with one. */
 const handsOver = (response) => response !== null && typeof response === "object"
   && ((Array.isArray(response.actions) && response.actions.some((action) => action?.type === "humain")) || response.fin === "humain");
@@ -430,6 +575,19 @@ const size = tui.weight;
 const ARCHIVE_MOST = 10 * 1024 * 1024;
 const STEPS = { read: "Read the bot", install: "Install the packages", pack: "Pack", send: "Send", serve: "Put in service", key: "Store the key",
   latest: "Read the latest version", upgrade: "Install with npm" };
+
+/** True when the entry file of this folder is written with technas/web: what `check` and `deploy` read is then an app, not a bot. */
+async function holdsWebApp(directory) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  try {
+    const { entree } = JSON.parse(fs.readFileSync(path.join(directory, MANIFEST), "utf8"));
+    return /["']technas\/web["']/.test(fs.readFileSync(path.join(directory, String(entree)), "utf8"));
+  } catch {
+    return false;
+  }
+}
+const WEB_STEPS = { ...STEPS, read: "Read the app" };
 
 /** What `check`, `deploy` and `upgrade` tell as they go, drawn as steps. */
 function watcher(out, { onlyLive = false, labels = STEPS } = {}) {
@@ -613,11 +771,22 @@ const LOCAL_COMMANDS = {
   init,
   chat,
   async run(flags, [directory = "."], out, io) {
+    if (flags.web) {
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+        .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
+      if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
+      return serveWeb(flags, directory, out, io);
+    }
+    if (flags.port !== undefined) throw new Usage("--port goes with --web: technas run . --web --port 8787");
     const event = await eventOf(flags, undefined, "run");
     const secrets = pairs(flags.secrets, "--secret");
     for (const value of Object.values(secrets)) out.hide(value);
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
     const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined });
+    if (event.type === WEB_EVENT) {
+      return showRequest(result, "local", out, { event, raw: flags.raw,
+        more: result.ok || out.asJson ? [] : [`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`] });
+    }
     const more = [];
     if (result.ok && event.type !== "connector.tool" && result.response && "etat" in result.response) {
       const path = await import("node:path");
@@ -659,7 +828,7 @@ const LOCAL_COMMANDS = {
     return 0;
   },
   async check(flags, [directory = "."], out) {
-    const watch = watcher(out);
+    const watch = watcher(out, await holdsWebApp(directory) ? { labels: WEB_STEPS } : {});
     let found;
     try {
       found = await check(directory, { cache: !flags.noCache, onStep: watch.onStep });
@@ -669,6 +838,22 @@ const LOCAL_COMMANDS = {
     }
     const { paint } = out;
     const { manifest } = found;
+    if (manifest.web) {
+      const rows = [["runtime", `${manifest.runtime} (${manifest.entree})${found.bot ? "" : ", a bare handle(event, ctx)"}`],
+        ["events", (manifest.evenements ?? []).join(", ")],
+        ...webRows(manifest.web),
+        ["timeout", `${manifest.delai_s ?? 3} s`],
+        ["network", (manifest.reseau ?? []).join(", ") || "no host named"],
+        ["clock", `${manifest.fuseau ?? "UTC"}, language ${manifest.langue ?? "not set"}`],
+        ["limits", WEB_LIMITS_ROW],
+        ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/web only (new App(name, { sdk: true }) adds ctx.technas)"],
+        ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(ARCHIVE_MOST)}`]];
+      out.say(["", `${paint.green(tui.CHECK)} ${paint.bold(manifest.nom)} is ready to deploy. Nothing was sent.`, ...tui.table(rows, paint),
+        paint.dim(`Next: technas deploy ${directory}`)].join("\n"),
+      { ok: true, manifest, archive: { bytes: found.bytes, files: found.files.length }, bot: found.bot, sdk: found.sdk, files: found.files,
+        bytes: found.bytes, unpackedBytes: found.unpackedBytes, warnings: [] });
+      return 0;
+    }
     const tools = (manifest.outils ?? []).map((tool) => `${tool.nom}(${Object.keys(tool.parametres?.properties ?? {}).join(", ")})`);
     const calls = (manifest.evenements ?? []).filter((e) => e.startsWith("call."));
     const hooks = (manifest.evenements ?? []).filter((e) => e.startsWith("ai."));
@@ -737,7 +922,9 @@ function askHidden(prompt, io) {
 
 // One run of the journal: when, which version, what happened, how long; then what the code wrote, indented.
 function logBlock(l, paint) {
-  return [`${paint.dim(when(l.at))}  v${l.version}  ${l.event ?? "-"}  ${tui.outcome(l.outcome, paint)}  ${paint.dim(`${l.ms ?? "-"} ms`)}`,
+  // A request of a web app: its method, its route as declared, the status answered.
+  const what = l.method ? `${l.method} ${l.path ?? "-"}  ${l.status == null ? "-" : statusPaint(l.status, paint)}` : l.event ?? "-";
+  return [`${paint.dim(when(l.at))}  v${l.version}  ${what}  ${tui.outcome(l.outcome, paint)}  ${paint.dim(`${l.ms ?? "-"} ms`)}`,
     ...l.lines.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`))].join("\n");
 }
 
@@ -762,7 +949,7 @@ function pause(ms, signal) {
 
 const COMMANDS = {
   async deploy(functions, flags, [directory = "."], out, io) {
-    const watch = watcher(out);
+    const watch = watcher(out, await holdsWebApp(directory) ? { labels: WEB_STEPS } : {});
     let fn;
     // What was read from the bot before it left: the answer of Technas never gives the address of the team back.
     let manifest = null;
@@ -777,6 +964,22 @@ const COMMANDS = {
       watch.stop();
     }
     const { paint } = out;
+    if (manifest?.web) {
+      // A web app: its routes, who may read it from a browser, and the address visitors call.
+      const url = fn.web?.url ?? null;
+      const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...webRows(manifest.web),
+        ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]),
+        ["address", url ?? paint.yellow("not given by Technas yet: technas list shows it")]];
+      const first = manifest.web.routes.find((route) => route.method === "GET" && !route.path.includes("{"));
+      out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
+        ...tui.table(rows, paint),
+        ...(fn.keyStored ? ["TECHNAS_SECRET stored as a secret of this app, so ctx.technas works"] : []),
+        ...(fn.keyStored === false && !fn.secrets.includes("TECHNAS_SECRET")
+          ? [`${paint.yellow(tui.WARNING)} TECHNAS_SECRET is not a secret of this app yet, and ctx.technas needs it: technas secrets set ${fn.name} TECHNAS_SECRET`] : []),
+        `Try it: ${paint.bold(`technas invoke ${fn.name} ${firstRequest(manifest.web)}`)}`,
+        ...(url && first ? [`From anywhere: ${paint.bold(`curl ${url.replace(/\/+$/, "")}${first.path}`)}`] : [])].join("\n"), fn);
+      return 0;
+    }
     const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...(fn.tools.length ? [["tools", fn.tools.join(", ")]] : []),
       ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...(manifest ? [teamRow(manifest, paint)] : [])];
     const closing = out.ui.humor ? CLOSING[Math.floor((io.random ?? Math.random)() * CLOSING.length) % CLOSING.length] : null;
@@ -892,6 +1095,7 @@ const COMMANDS = {
   async invoke(functions, flags, [name, json], out) {
     const event = await eventOf(flags, json, "invoke");
     const result = await functions.invoke(name, event);
+    if (event.type === WEB_EVENT) return showRequest(result, `v${result.version}`, out, { event, raw: flags.raw });
     // The hosted bot does not say whether it declares a team: `technas handoffs` does.
     const handoff = result.ok && handsOver(result.response) ? { number: personOf(event), pause: LOCAL_PAUSE } : null;
     return showRun(result, `v${result.version}`, out, { event, raw: flags.raw, handoff });

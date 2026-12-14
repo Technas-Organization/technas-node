@@ -40,6 +40,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
+| A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 
@@ -60,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.10.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.11.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -678,6 +679,86 @@ To know before you build on it:
   what happens in production. `technas chat` shows the silence: after a hand-off the messages are
   not played until `/handback`.
 
+### A web app: a request comes in, JSON goes out
+
+The other kind of hosted function. A bot answers a conversation; a web app answers a request with
+JSON, at a public address Technas gives it: the small backend behind a site or a mobile app (a
+price list, a booking, a form). Write it with the objects of `technas/web`:
+
+```js
+// web.mjs
+import { App, Field, Json, Origin, Status } from "technas/web";
+
+const Path = Object.freeze({ Prices: "/api/tarifs", Price: "/api/tarifs/{code}", Bookings: "/api/rendez-vous" });
+
+class Booking {                // the body of a booking: refused (422) before your code when it does not fit
+  static fields = { service: Field.text(), day: Field.text(), phone: Field.text() };
+}
+
+const app = new App("garage_api", { origins: [new Origin("https://example.com")] });
+
+app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
+
+app.get(Path.Price, (request, ctx) =>
+  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+
+app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
+  const booking = request.body;                              // a Booking
+  ctx.log("booking", booking.service, booking.day);
+  return new Json({ number: request.id }, { status: Status.Created });
+});
+
+export const handle = app.handle;                            // the one line Technas looks for
+```
+
+```bash
+technas init garage_api --web             # web.mjs commented for a beginner, its tests, technas.json
+technas run garage_api --web              # serve it on http://127.0.0.1:8787 (--port 8787), one line per request
+technas run garage_api --get /api/tarifs  # or play one request, without a server
+technas check garage_api                  # its routes, its origins, the archive: nothing sent
+technas deploy garage_api                 # in service: the command prints its public address
+technas invoke garage_api --post /api/rendez-vous --data '{"service":"vidange","day":"2026-12-20","phone":"+22890000001"}'
+technas logs garage_api                   # the method, the route, the status, what ctx.log wrote
+```
+
+| Object | What it is |
+|---|---|
+| `new App(name, { origins, timeout, timezone, language, network, sdk })` | The app. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (also `put`, `patch`; without `{ body }` the JSON arrives as it came). `app.testRequest(Method.Get, "/api/tarifs")` plays a request in your tests |
+| `Request` | `.id`, `.method` (a `Method` constant), `.path`, `.route` (as declared), `.params` (the parameters of the path), `.query` (read only; `request.queryAs(Type)` for a typed object), `.headers` (`accept-language`, `content-type`, `user-agent` and nothing else), `.body`, `.visitor` (an opaque id, the same for one visitor during one day, never an address), `.origin` |
+| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
+| `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | The fields of a typed body: a class with `static fields = { … }`. A field missing, one too many or of the wrong type: 422 with `fields`, and your handler is not called |
+| `new Origin("https://example.com")` | A site whose pages may read the answers from a browser. `Origin.Any`: every site (a public API). `Origin.local(5173)`: a page served by your machine. None: no page of another site reads the answers |
+| `Status`, `Method` | Constants: `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable`; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |
+
+`ctx` is the `Context` of a bot (`ctx.log`, `ctx.secret(name)`, `ctx.now()`, `ctx.remaining()`, and
+`ctx.technas` with `{ sdk: true }`), without the memory of a conversation: touching `ctx.state`
+throws, with a message that says why. Nothing is kept between two requests.
+
+What the visitor receives when your handler does not answer:
+
+| When | The visitor receives |
+|---|---|
+| A typed body does not fit | 422 `{ "error": "unprocessable", "message": "…", "fields": ["day", "phone"] }` |
+| The handler throws, or returns nothing | 500 `{ "error": "server_error" }`; the trace goes to `technas logs`, never to the visitor |
+| A browser asks first (`OPTIONS`) | 204, with the CORS headers when its origin is one of the app; your code is not called |
+| The path is not one of the routes | 404 `not_found`, or 405 `method_not_allowed` when the path answers another method |
+| The body weighs more than 16 KB, or is not JSON | 413 `payload_too_large`, 400 `bad_request` |
+| Too many requests | 429 with `Retry-After`, or 503 `busy` |
+| The code is too slow or crashes before answering | 502 `{ "error": "unavailable" }` |
+
+To know before you build on it:
+
+- JSON only: no HTML page, no file, no cookie, no session, no header of your own, no domain of
+  your own. The address is the one Technas gives: a random id, never your name.
+- The limits: 16 KB received, 64 KB answered, 20 routes, 5 origins, and 20 requests a minute per
+  visitor for now. They are small on purpose.
+- The web has its own counters: a busy site never silences your WhatsApp bots, and the reverse.
+- A function is either a bot or a web app: two functions of the same account, two entry files.
+- The public address needs no key: anyone who has it can call the app. Never answer a secret.
+- `technas run --web` listens on 127.0.0.1 only and answers as Technas would (preflight, 404, 405,
+  413, 400, CORS); it does not play the limits per visitor.
+- Like hosted bots, the web is a pilot: Technas opens it account by account.
+
 ### Where your code runs, and packages
 
 Node 22 (or Python 3.13), 128 MB, the standard library. Packages named in the `dependencies` of
@@ -714,6 +795,7 @@ own fallbacks: see the two tables above.
 - Around the AI: instructions of 2,000 characters at most, a reason of 300 characters for `call.deny`, no choices in the reply of a step.
 - Files: 3 sent per reply, by an https address of 2,000 characters at most, a caption of 1,000; a received file of 16 MB at most, kept 24 hours, its link valid 15 minutes.
 - From code: text, link, choices, hand-over, and a file by its https address. A file made by the code itself cannot be sent yet: put it online first.
+- A web app: 16 KB received, 64 KB answered, 20 routes, 5 origins, 20 requests a minute per visitor for now; its requests are counted apart from the messages of your bots.
 - Outbound network is open, declare your hosts in `reseau` (the `network` option of the `Bot`).
 
 ### From code, and from the terminal
@@ -810,6 +892,11 @@ a bot (a bare `handle(event, ctx)` with a complete `technas.json`) still deploys
 | `ai.tool_call` | the same, with `tool`, `arguments` | `{ "decision": "permettre" }`, `{ "decision": "refuser", "raison": 300 characters at most }` or `{ "decision": "modifier", "arguments": {…} }`, each with `"etat"?` |
 | `ai.after_reply` | the same, with `reply`, `tools` | `{ "passer": true }` (unchanged) or `{ "actions": […] }` (replaces the answer) |
 | `ai.unknown` | the same, with `reason` | `{ "passer": true }` (the hand-over of Technas) or `{ "actions": […] }` (the bot takes over) |
+
+| `web.request` | `{ type, id, method, path, query, headers, body, visitor, origin, language, timezone, now }` | `{ "status": 200 to 599 (never 204 nor 304), "json": anything, `null` allowed }` and nothing else |
+
+A web app declares `"evenements": ["web.request"]` and `"web": { "routes": [{ "method": "GET", "path": "/api/tarifs" }], "origines": ["https://example.com"] }`
+(1 to 20 routes; 0 to 5 origins, or `["*"]` alone), and nothing of a bot. The `App` object writes it.
 
 `technas.json` then holds everything: `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,
 `fuseau`, `langue`, `reseau`, `repli`, `consignes`, `medias` (`true` to receive files). With a `Bot`, it holds `runtime` and `entree` only: the rest
