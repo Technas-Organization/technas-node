@@ -1,8 +1,12 @@
 // `technas/bot`: write the code of your WhatsApp bot with objects. No JSON, no magic string.
 //
-//   import { Bot, Reply, t } from "technas/bot";
+//   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 //
-//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
+//   const bot = new Bot("suivi_commande", {
+//     fallback: "Un conseiller vous répond dans un instant.",
+//     timezone: Timezone.AfricaLome,          // a constant, never a string: the editor completes it
+//     language: Language.Fr,
+//   });
 //
 //   bot.onMessage((message, ctx) =>
 //     /^\d+$/.test(message.text)
@@ -154,6 +158,164 @@ function httpsOf(Failure, value) {
     throw new Failure(`The url of a link starts with https://, received ${show(value)}.`);
   }
   return value;
+}
+
+// ---- Constants instead of strings: time zones, languages, AI models -------------------------------
+
+// The IANA time zones, written here once (this file travels alone: nothing is read when it runs).
+// Generated from the list of the IANA database, one name per city, by continent.
+const ZONES = {
+  Africa: "Abidjan Accra Addis_Ababa Algiers Asmara Bamako Bangui Banjul Bissau Blantyre Brazzaville Bujumbura Cairo Casablanca "
+    + "Ceuta Conakry Dakar Dar_es_Salaam Djibouti Douala El_Aaiun Freetown Gaborone Harare Johannesburg Juba Kampala Khartoum "
+    + "Kigali Kinshasa Lagos Libreville Lome Luanda Lubumbashi Lusaka Malabo Maputo Maseru Mbabane Mogadishu Monrovia Nairobi "
+    + "Ndjamena Niamey Nouakchott Ouagadougou Porto-Novo Sao_Tome Tripoli Tunis Windhoek",
+  America: "Adak Anchorage Anguilla Antigua Araguaina Argentina/Buenos_Aires Argentina/Catamarca Argentina/Cordoba Argentina/Jujuy "
+    + "Argentina/La_Rioja Argentina/Mendoza Argentina/Rio_Gallegos Argentina/Salta Argentina/San_Juan Argentina/San_Luis "
+    + "Argentina/Tucuman Argentina/Ushuaia Aruba Asuncion Atikokan Bahia Bahia_Banderas Barbados Belem Belize Blanc-Sablon "
+    + "Boa_Vista Bogota Boise Cambridge_Bay Campo_Grande Cancun Caracas Cayenne Cayman Chicago Chihuahua Ciudad_Juarez "
+    + "Costa_Rica Creston Cuiaba Curacao Danmarkshavn Dawson Dawson_Creek Denver Detroit Dominica Edmonton Eirunepe "
+    + "El_Salvador Fort_Nelson Fortaleza Glace_Bay Goose_Bay Grand_Turk Grenada Guadeloupe Guatemala Guayaquil Guyana Halifax "
+    + "Havana Hermosillo Indiana/Indianapolis Indiana/Knox Indiana/Marengo Indiana/Petersburg Indiana/Tell_City Indiana/Vevay "
+    + "Indiana/Vincennes Indiana/Winamac Inuvik Iqaluit Jamaica Juneau Kentucky/Louisville Kentucky/Monticello Kralendijk "
+    + "La_Paz Lima Los_Angeles Lower_Princes Maceio Managua Manaus Marigot Martinique Matamoros Mazatlan Menominee Merida "
+    + "Metlakatla Mexico_City Miquelon Moncton Monterrey Montevideo Montserrat Nassau New_York Nome Noronha "
+    + "North_Dakota/Beulah North_Dakota/Center North_Dakota/New_Salem Nuuk Ojinaga Panama Paramaribo Phoenix Port-au-Prince "
+    + "Port_of_Spain Porto_Velho Puerto_Rico Punta_Arenas Rankin_Inlet Recife Regina Resolute Rio_Branco Santarem Santiago "
+    + "Santo_Domingo Sao_Paulo Scoresbysund Sitka St_Barthelemy St_Johns St_Kitts St_Lucia St_Thomas St_Vincent Swift_Current "
+    + "Tegucigalpa Thule Tijuana Toronto Tortola Vancouver Whitehorse Winnipeg Yakutat",
+  Antarctica: "Casey Davis DumontDUrville Macquarie Mawson McMurdo Palmer Rothera Syowa Troll Vostok",
+  Arctic: "Longyearbyen",
+  Asia: "Aden Almaty Amman Anadyr Aqtau Aqtobe Ashgabat Atyrau Baghdad Bahrain Baku Bangkok Barnaul Beirut Bishkek Brunei Chita "
+    + "Colombo Damascus Dhaka Dili Dubai Dushanbe Famagusta Gaza Hebron Ho_Chi_Minh Hong_Kong Hovd Irkutsk Jakarta Jayapura "
+    + "Jerusalem Kabul Kamchatka Karachi Kathmandu Khandyga Kolkata Krasnoyarsk Kuala_Lumpur Kuching Kuwait Macau Magadan "
+    + "Makassar Manila Muscat Nicosia Novokuznetsk Novosibirsk Omsk Oral Phnom_Penh Pontianak Pyongyang Qatar Qostanay "
+    + "Qyzylorda Riyadh Sakhalin Samarkand Seoul Shanghai Singapore Srednekolymsk Taipei Tashkent Tbilisi Tehran Thimphu "
+    + "Tokyo Tomsk Ulaanbaatar Urumqi Ust-Nera Vientiane Vladivostok Yakutsk Yangon Yekaterinburg Yerevan",
+  Atlantic: "Azores Bermuda Canary Cape_Verde Faroe Madeira Reykjavik South_Georgia St_Helena Stanley",
+  Australia: "Adelaide Brisbane Broken_Hill Darwin Eucla Hobart Lindeman Lord_Howe Melbourne Perth Sydney",
+  Europe: "Amsterdam Andorra Astrakhan Athens Belgrade Berlin Bratislava Brussels Bucharest Budapest Busingen Chisinau Copenhagen "
+    + "Dublin Gibraltar Guernsey Helsinki Isle_of_Man Istanbul Jersey Kaliningrad Kirov Kyiv Lisbon Ljubljana London "
+    + "Luxembourg Madrid Malta Mariehamn Minsk Monaco Moscow Oslo Paris Podgorica Prague Riga Rome Samara San_Marino Sarajevo "
+    + "Saratov Simferopol Skopje Sofia Stockholm Tallinn Tirane Ulyanovsk Vaduz Vatican Vienna Vilnius Volgograd Warsaw "
+    + "Zagreb Zurich",
+  Indian: "Antananarivo Chagos Christmas Cocos Comoro Kerguelen Mahe Maldives Mauritius Mayotte Reunion",
+  Pacific: "Apia Auckland Bougainville Chatham Chuuk Easter Efate Fakaofo Fiji Funafuti Galapagos Gambier Guadalcanal Guam "
+    + "Honolulu Kanton Kiritimati Kosrae Kwajalein Majuro Marquesas Midway Nauru Niue Norfolk Noumea Pago_Pago Palau Pitcairn "
+    + "Pohnpei Port_Moresby Rarotonga Saipan Tahiti Tarawa Tongatapu Wake Wallis",
+};
+
+const constantOf = (name) => name.split(/[/_-]/).map((part) => part[0].toUpperCase() + part.slice(1)).join("");
+
+function fixedOffset(hours) {
+  if (!Number.isInteger(hours) || hours < -12 || hours > 14) {
+    throw new BotError("invalid_bot", `Timezone.offset takes whole hours from -12 to 14: Timezone.offset(1) is one hour ahead of universal time, received ${show(hours)}. `
+      + "For a half hour or daylight saving time, name the city instead, e.g. Timezone.AsiaKolkata.");
+  }
+  // The norm writes the sign backwards: "Etc/GMT-1" is one hour AHEAD of universal time. Hidden here.
+  return hours === 0 ? "UTC" : `Etc/GMT${hours > 0 ? "-" : "+"}${Math.abs(hours)}`;
+}
+
+/**
+ * The time zones a bot may read its clock in: `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`.
+ * Each constant is the IANA name of the zone. Prefer a city: it follows daylight saving time.
+ * `Timezone.offset(1)` is a fixed offset, one hour ahead of universal time all year: it does not.
+ */
+export const Timezone = (() => {
+  const zones = {};
+  for (const [area, cities] of Object.entries(ZONES)) {
+    for (const city of cities.split(" ")) zones[constantOf(`${area}/${city}`)] = `${area}/${city}`;
+  }
+  zones.UTC = "UTC";
+  // Not listed with the zones: `Object.values(Timezone)` gives the names only.
+  Object.defineProperty(zones, "offset", { value: fixedOffset });
+  return Object.freeze(zones);
+})();
+
+/**
+ * The languages a bot may speak: `Language.Fr`, `Language.En`, `Language.FrFR`… Each constant is the code
+ * of the language (two letters), with the country when dates and numbers differ ("fr-FR").
+ */
+export const Language = Object.freeze({
+  Fr: "fr", En: "en", Pt: "pt", Es: "es", Ar: "ar", De: "de", It: "it", Nl: "nl", Tr: "tr", Ru: "ru", Zh: "zh", Hi: "hi", Ja: "ja", Ko: "ko",
+  Id: "id", Vi: "vi", Pl: "pl", Uk: "uk", Ro: "ro", El: "el", He: "he", Fa: "fa", Ur: "ur", Bn: "bn", Th: "th", Ms: "ms",
+  // Languages of Africa.
+  Ee: "ee", Yo: "yo", Ha: "ha", Ig: "ig", Sw: "sw", Wo: "wo", Bm: "bm", Ff: "ff", Ln: "ln", Am: "am", So: "so", Rw: "rw", Mg: "mg", Zu: "zu",
+  Xh: "xh", Af: "af", Tw: "tw", Kg: "kg", Sn: "sn",
+  // With the country: how dates and numbers are written there.
+  FrFR: "fr-FR", FrTG: "fr-TG", FrBJ: "fr-BJ", FrCI: "fr-CI", FrSN: "fr-SN", FrBF: "fr-BF", FrML: "fr-ML", FrNE: "fr-NE", FrCM: "fr-CM",
+  FrGA: "fr-GA", FrCD: "fr-CD", FrMA: "fr-MA", FrBE: "fr-BE", FrCH: "fr-CH", FrCA: "fr-CA",
+  EnUS: "en-US", EnGB: "en-GB", EnNG: "en-NG", EnGH: "en-GH", EnKE: "en-KE", EnZA: "en-ZA",
+  PtPT: "pt-PT", PtBR: "pt-BR", EsES: "es-ES", EsMX: "es-MX", ArMA: "ar-MA", ArEG: "ar-EG", DeDE: "de-DE", ItIT: "it-IT",
+});
+
+/**
+ * The AI models of Technas, for `ctx.technas.llm.chat({ model: Model.FAST, … })` in a bot built with
+ * `{ sdk: true }`. The same names as `Model` of the `technas` package.
+ */
+export const Model = Object.freeze({
+  /** Short answers, classification, extraction: the quickest and the cheapest. The default. */
+  FAST: "technas-fast",
+  /** Writing, summaries, conversations that need judgement. */
+  BALANCED: "technas-balanced",
+  /** Hard reasoning and long, careful work. The most credits. */
+  EXPERT: "technas-expert",
+});
+
+// Every name of the list, and the same in lowercase: a name that differs only by its capitals is refused.
+const ZONE_NAMES = new Set(Object.values(Timezone));
+const ZONE_TWINS = new Set(Object.values(Timezone).map((name) => name.toLowerCase()));
+
+// How far two words are from each other: the letters to add, remove or change.
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+const bare = (text) => String(text).normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// The constant the developer most likely meant, as "Timezone.AfricaLome", or null when nothing is close.
+function closest(constants, family, value, alias = () => []) {
+  if (typeof value !== "string" || !bare(value)) return null;
+  const wanted = bare(value);
+  let best = null;
+  for (const [key, name] of Object.entries(constants)) {
+    for (const candidate of [bare(name), ...alias(name, key).map(bare)]) {
+      const far = distance(wanted, candidate);
+      if (!best || far < best.far) best = { key, far };
+    }
+  }
+  return best && best.far <= Math.max(1, Math.floor(wanted.length / 3)) ? `${family}.${best.key}` : null;
+}
+
+function timezoneOf(value) {
+  try {
+    if (typeof value !== "string" || !value.includes("/") && value !== "UTC") throw new RangeError();
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    // "africa/lome" is read here, not everywhere: the exact name only.
+    if (!ZONE_NAMES.has(value) && ZONE_TWINS.has(value.toLowerCase())) throw new RangeError();
+    return value;
+  } catch {
+    // "Lome" is close to "Africa/Lome": the city alone counts.
+    const meant = closest(Timezone, "Timezone", value, (name) => [name.slice(name.lastIndexOf("/") + 1)]);
+    throw new BotError("invalid_bot", `\`timezone\` is a Timezone constant, e.g. Timezone.AfricaLome (the IANA time zone "Africa/Lome") or Timezone.offset(1), `
+      + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write timezone: ${meant}.` : " Write timezone: Timezone.AfricaLome, or the city nearest to your customers."}`);
+  }
+}
+
+// What a developer may write instead of the code of a language: its name, in English or in French.
+const LANGUAGE_NAMES = { Fr: ["french", "francais"], En: ["english", "anglais"], Pt: ["portuguese", "portugais"], Es: ["spanish", "espagnol"],
+  Ar: ["arabic", "arabe"], De: ["german", "allemand"], It: ["italian", "italien"], Ee: ["ewe"], Yo: ["yoruba"], Ha: ["hausa"], Sw: ["swahili"], Wo: ["wolof"] };
+
+function languageOf(value) {
+  if (typeof value === "string" && LANGUAGE_RE.test(value)) return value;
+  const meant = closest(Language, "Language", value, (name, key) => LANGUAGE_NAMES[key] ?? []);
+  throw new BotError("invalid_bot", `\`language\` is a Language constant, e.g. Language.Fr (two letters, "fr"), Language.En or Language.FrFR ("fr-FR"), `
+    + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write language: ${meant}.` : " Write language: Language.Fr."}`);
 }
 
 // ---- What your code receives ---------------------------------------------------------------------
@@ -769,8 +931,13 @@ export class Bot {
   #tools = new Map();
 
   /**
-   * @param {string} name a lowercase letter, then 1 to 31 lowercase letters, digits or underscores
+   * @param {string} name the identifier of the bot on your account: a lowercase letter, then 1 to 31 lowercase letters,
+   *   digits or underscores. It is the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names;
+   *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
+   *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean }} [options]
+   *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
+   *   timezone: a `Timezone` constant; language: a `Language` constant
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
@@ -780,7 +947,7 @@ export class Bot {
     const known = ["fallback", "timeout", "timezone", "language", "network", "sdk"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = "Africa/Lome", language = "fr", network = [], sdk: withSdk = false } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false } = options;
     if (typeof withSdk !== "boolean") throw new BotError("invalid_bot", `\`sdk\` is true or false, received ${show(withSdk)}.`);
     if (fallback !== undefined) {
       try {
@@ -790,17 +957,11 @@ export class Bot {
       }
     }
     if (typeof timeout !== "number" || !(timeout >= LIMITS.timeoutMin && timeout <= LIMITS.timeoutMax)) {
-      throw new BotError("invalid_bot", `\`timeout\` is a number of seconds from ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax}, received ${show(timeout)}.`);
+      throw new BotError("invalid_bot", `\`timeout\` is how long one answer may take, in seconds: you choose, from ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax}, received ${show(timeout)}. `
+        + `Write timeout: ${typeof timeout === "number" && timeout > LIMITS.timeoutMax ? LIMITS.timeoutMax : typeof timeout === "number" && timeout < LIMITS.timeoutMin ? LIMITS.timeoutMin : 3}.`);
     }
-    try {
-      if (typeof timezone !== "string" || !timezone.includes("/") && timezone !== "UTC") throw new RangeError();
-      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
-    } catch {
-      throw new BotError("invalid_bot", `\`timezone\` is an IANA time zone, e.g. "Africa/Lome" or "Europe/Paris", received ${show(timezone)}.`);
-    }
-    if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
-      throw new BotError("invalid_bot", `\`language\` is two letters ("fr", "en", "pt") or "fr-FR", received ${show(language)}.`);
-    }
+    timezoneOf(timezone);
+    languageOf(language);
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
@@ -873,7 +1034,8 @@ export class Bot {
     }
     if (this.#tools.has(name)) throw new ToolError(`The tool ${name} is declared twice: each tool has its own name.`);
     if (this.timeout > LIMITS.toolsTimeoutMax) {
-      throw new ToolError(`A bot with tools has ${LIMITS.toolsTimeoutMax} seconds at most (the AI waits for the answer), and this one has a timeout of ${this.timeout}: `
+      throw new ToolError(`A bot with tools has ${LIMITS.toolsTimeoutMax} seconds at most, for the whole bot, messages included `
+        + `(the AI is waiting for the tool during a live conversation), and this one has a timeout of ${this.timeout}: `
         + `build it with { timeout: ${LIMITS.toolsTimeoutMax} } or less, or put the tool ${name} in a second bot.`);
     }
     if (this.#tools.size >= LIMITS.tools) throw new ToolError(`A bot has ${LIMITS.tools} tools at most: ${name} is one too many. Join two tools, or make a second bot.`);

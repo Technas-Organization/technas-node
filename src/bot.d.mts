@@ -1,7 +1,7 @@
 // `technas/bot`: write the code of your WhatsApp bot with objects. No JSON, no magic string.
 //
-//   import { Bot, Reply, t } from "technas/bot";
-//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
+//   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
+//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", timezone: Timezone.AfricaLome, language: Language.Fr });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
 
@@ -39,6 +39,544 @@ export declare const LIMITS: Readonly<{
   /** Bytes of one answer, as JSON: 65,536. */
   responseBytes: number;
 }>;
+
+// ---- Constants instead of strings ----------------------------------------------------------------
+
+/** A fixed offset from universal time, as `Timezone.offset(hours)` writes it. The sign is the norm's: backwards. */
+export type FixedOffset = `Etc/GMT${"+" | "-"}${number}`;
+
+/**
+ * The time zones a bot may read its clock in: `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`.
+ * Each constant is the IANA name of the zone. Prefer a city: it follows daylight saving time; a fixed
+ * offset does not.
+ */
+export declare const Timezone: {
+  readonly AfricaAbidjan: "Africa/Abidjan";
+  readonly AfricaAccra: "Africa/Accra";
+  readonly AfricaAddisAbaba: "Africa/Addis_Ababa";
+  readonly AfricaAlgiers: "Africa/Algiers";
+  readonly AfricaAsmara: "Africa/Asmara";
+  readonly AfricaBamako: "Africa/Bamako";
+  readonly AfricaBangui: "Africa/Bangui";
+  readonly AfricaBanjul: "Africa/Banjul";
+  readonly AfricaBissau: "Africa/Bissau";
+  readonly AfricaBlantyre: "Africa/Blantyre";
+  readonly AfricaBrazzaville: "Africa/Brazzaville";
+  readonly AfricaBujumbura: "Africa/Bujumbura";
+  readonly AfricaCairo: "Africa/Cairo";
+  readonly AfricaCasablanca: "Africa/Casablanca";
+  readonly AfricaCeuta: "Africa/Ceuta";
+  readonly AfricaConakry: "Africa/Conakry";
+  readonly AfricaDakar: "Africa/Dakar";
+  readonly AfricaDarEsSalaam: "Africa/Dar_es_Salaam";
+  readonly AfricaDjibouti: "Africa/Djibouti";
+  readonly AfricaDouala: "Africa/Douala";
+  readonly AfricaElAaiun: "Africa/El_Aaiun";
+  readonly AfricaFreetown: "Africa/Freetown";
+  readonly AfricaGaborone: "Africa/Gaborone";
+  readonly AfricaHarare: "Africa/Harare";
+  readonly AfricaJohannesburg: "Africa/Johannesburg";
+  readonly AfricaJuba: "Africa/Juba";
+  readonly AfricaKampala: "Africa/Kampala";
+  readonly AfricaKhartoum: "Africa/Khartoum";
+  readonly AfricaKigali: "Africa/Kigali";
+  readonly AfricaKinshasa: "Africa/Kinshasa";
+  readonly AfricaLagos: "Africa/Lagos";
+  readonly AfricaLibreville: "Africa/Libreville";
+  readonly AfricaLome: "Africa/Lome";
+  readonly AfricaLuanda: "Africa/Luanda";
+  readonly AfricaLubumbashi: "Africa/Lubumbashi";
+  readonly AfricaLusaka: "Africa/Lusaka";
+  readonly AfricaMalabo: "Africa/Malabo";
+  readonly AfricaMaputo: "Africa/Maputo";
+  readonly AfricaMaseru: "Africa/Maseru";
+  readonly AfricaMbabane: "Africa/Mbabane";
+  readonly AfricaMogadishu: "Africa/Mogadishu";
+  readonly AfricaMonrovia: "Africa/Monrovia";
+  readonly AfricaNairobi: "Africa/Nairobi";
+  readonly AfricaNdjamena: "Africa/Ndjamena";
+  readonly AfricaNiamey: "Africa/Niamey";
+  readonly AfricaNouakchott: "Africa/Nouakchott";
+  readonly AfricaOuagadougou: "Africa/Ouagadougou";
+  readonly AfricaPortoNovo: "Africa/Porto-Novo";
+  readonly AfricaSaoTome: "Africa/Sao_Tome";
+  readonly AfricaTripoli: "Africa/Tripoli";
+  readonly AfricaTunis: "Africa/Tunis";
+  readonly AfricaWindhoek: "Africa/Windhoek";
+  readonly AmericaAdak: "America/Adak";
+  readonly AmericaAnchorage: "America/Anchorage";
+  readonly AmericaAnguilla: "America/Anguilla";
+  readonly AmericaAntigua: "America/Antigua";
+  readonly AmericaAraguaina: "America/Araguaina";
+  readonly AmericaArgentinaBuenosAires: "America/Argentina/Buenos_Aires";
+  readonly AmericaArgentinaCatamarca: "America/Argentina/Catamarca";
+  readonly AmericaArgentinaCordoba: "America/Argentina/Cordoba";
+  readonly AmericaArgentinaJujuy: "America/Argentina/Jujuy";
+  readonly AmericaArgentinaLaRioja: "America/Argentina/La_Rioja";
+  readonly AmericaArgentinaMendoza: "America/Argentina/Mendoza";
+  readonly AmericaArgentinaRioGallegos: "America/Argentina/Rio_Gallegos";
+  readonly AmericaArgentinaSalta: "America/Argentina/Salta";
+  readonly AmericaArgentinaSanJuan: "America/Argentina/San_Juan";
+  readonly AmericaArgentinaSanLuis: "America/Argentina/San_Luis";
+  readonly AmericaArgentinaTucuman: "America/Argentina/Tucuman";
+  readonly AmericaArgentinaUshuaia: "America/Argentina/Ushuaia";
+  readonly AmericaAruba: "America/Aruba";
+  readonly AmericaAsuncion: "America/Asuncion";
+  readonly AmericaAtikokan: "America/Atikokan";
+  readonly AmericaBahia: "America/Bahia";
+  readonly AmericaBahiaBanderas: "America/Bahia_Banderas";
+  readonly AmericaBarbados: "America/Barbados";
+  readonly AmericaBelem: "America/Belem";
+  readonly AmericaBelize: "America/Belize";
+  readonly AmericaBlancSablon: "America/Blanc-Sablon";
+  readonly AmericaBoaVista: "America/Boa_Vista";
+  readonly AmericaBogota: "America/Bogota";
+  readonly AmericaBoise: "America/Boise";
+  readonly AmericaCambridgeBay: "America/Cambridge_Bay";
+  readonly AmericaCampoGrande: "America/Campo_Grande";
+  readonly AmericaCancun: "America/Cancun";
+  readonly AmericaCaracas: "America/Caracas";
+  readonly AmericaCayenne: "America/Cayenne";
+  readonly AmericaCayman: "America/Cayman";
+  readonly AmericaChicago: "America/Chicago";
+  readonly AmericaChihuahua: "America/Chihuahua";
+  readonly AmericaCiudadJuarez: "America/Ciudad_Juarez";
+  readonly AmericaCostaRica: "America/Costa_Rica";
+  readonly AmericaCreston: "America/Creston";
+  readonly AmericaCuiaba: "America/Cuiaba";
+  readonly AmericaCuracao: "America/Curacao";
+  readonly AmericaDanmarkshavn: "America/Danmarkshavn";
+  readonly AmericaDawson: "America/Dawson";
+  readonly AmericaDawsonCreek: "America/Dawson_Creek";
+  readonly AmericaDenver: "America/Denver";
+  readonly AmericaDetroit: "America/Detroit";
+  readonly AmericaDominica: "America/Dominica";
+  readonly AmericaEdmonton: "America/Edmonton";
+  readonly AmericaEirunepe: "America/Eirunepe";
+  readonly AmericaElSalvador: "America/El_Salvador";
+  readonly AmericaFortNelson: "America/Fort_Nelson";
+  readonly AmericaFortaleza: "America/Fortaleza";
+  readonly AmericaGlaceBay: "America/Glace_Bay";
+  readonly AmericaGooseBay: "America/Goose_Bay";
+  readonly AmericaGrandTurk: "America/Grand_Turk";
+  readonly AmericaGrenada: "America/Grenada";
+  readonly AmericaGuadeloupe: "America/Guadeloupe";
+  readonly AmericaGuatemala: "America/Guatemala";
+  readonly AmericaGuayaquil: "America/Guayaquil";
+  readonly AmericaGuyana: "America/Guyana";
+  readonly AmericaHalifax: "America/Halifax";
+  readonly AmericaHavana: "America/Havana";
+  readonly AmericaHermosillo: "America/Hermosillo";
+  readonly AmericaIndianaIndianapolis: "America/Indiana/Indianapolis";
+  readonly AmericaIndianaKnox: "America/Indiana/Knox";
+  readonly AmericaIndianaMarengo: "America/Indiana/Marengo";
+  readonly AmericaIndianaPetersburg: "America/Indiana/Petersburg";
+  readonly AmericaIndianaTellCity: "America/Indiana/Tell_City";
+  readonly AmericaIndianaVevay: "America/Indiana/Vevay";
+  readonly AmericaIndianaVincennes: "America/Indiana/Vincennes";
+  readonly AmericaIndianaWinamac: "America/Indiana/Winamac";
+  readonly AmericaInuvik: "America/Inuvik";
+  readonly AmericaIqaluit: "America/Iqaluit";
+  readonly AmericaJamaica: "America/Jamaica";
+  readonly AmericaJuneau: "America/Juneau";
+  readonly AmericaKentuckyLouisville: "America/Kentucky/Louisville";
+  readonly AmericaKentuckyMonticello: "America/Kentucky/Monticello";
+  readonly AmericaKralendijk: "America/Kralendijk";
+  readonly AmericaLaPaz: "America/La_Paz";
+  readonly AmericaLima: "America/Lima";
+  readonly AmericaLosAngeles: "America/Los_Angeles";
+  readonly AmericaLowerPrinces: "America/Lower_Princes";
+  readonly AmericaMaceio: "America/Maceio";
+  readonly AmericaManagua: "America/Managua";
+  readonly AmericaManaus: "America/Manaus";
+  readonly AmericaMarigot: "America/Marigot";
+  readonly AmericaMartinique: "America/Martinique";
+  readonly AmericaMatamoros: "America/Matamoros";
+  readonly AmericaMazatlan: "America/Mazatlan";
+  readonly AmericaMenominee: "America/Menominee";
+  readonly AmericaMerida: "America/Merida";
+  readonly AmericaMetlakatla: "America/Metlakatla";
+  readonly AmericaMexicoCity: "America/Mexico_City";
+  readonly AmericaMiquelon: "America/Miquelon";
+  readonly AmericaMoncton: "America/Moncton";
+  readonly AmericaMonterrey: "America/Monterrey";
+  readonly AmericaMontevideo: "America/Montevideo";
+  readonly AmericaMontserrat: "America/Montserrat";
+  readonly AmericaNassau: "America/Nassau";
+  readonly AmericaNewYork: "America/New_York";
+  readonly AmericaNome: "America/Nome";
+  readonly AmericaNoronha: "America/Noronha";
+  readonly AmericaNorthDakotaBeulah: "America/North_Dakota/Beulah";
+  readonly AmericaNorthDakotaCenter: "America/North_Dakota/Center";
+  readonly AmericaNorthDakotaNewSalem: "America/North_Dakota/New_Salem";
+  readonly AmericaNuuk: "America/Nuuk";
+  readonly AmericaOjinaga: "America/Ojinaga";
+  readonly AmericaPanama: "America/Panama";
+  readonly AmericaParamaribo: "America/Paramaribo";
+  readonly AmericaPhoenix: "America/Phoenix";
+  readonly AmericaPortAuPrince: "America/Port-au-Prince";
+  readonly AmericaPortOfSpain: "America/Port_of_Spain";
+  readonly AmericaPortoVelho: "America/Porto_Velho";
+  readonly AmericaPuertoRico: "America/Puerto_Rico";
+  readonly AmericaPuntaArenas: "America/Punta_Arenas";
+  readonly AmericaRankinInlet: "America/Rankin_Inlet";
+  readonly AmericaRecife: "America/Recife";
+  readonly AmericaRegina: "America/Regina";
+  readonly AmericaResolute: "America/Resolute";
+  readonly AmericaRioBranco: "America/Rio_Branco";
+  readonly AmericaSantarem: "America/Santarem";
+  readonly AmericaSantiago: "America/Santiago";
+  readonly AmericaSantoDomingo: "America/Santo_Domingo";
+  readonly AmericaSaoPaulo: "America/Sao_Paulo";
+  readonly AmericaScoresbysund: "America/Scoresbysund";
+  readonly AmericaSitka: "America/Sitka";
+  readonly AmericaStBarthelemy: "America/St_Barthelemy";
+  readonly AmericaStJohns: "America/St_Johns";
+  readonly AmericaStKitts: "America/St_Kitts";
+  readonly AmericaStLucia: "America/St_Lucia";
+  readonly AmericaStThomas: "America/St_Thomas";
+  readonly AmericaStVincent: "America/St_Vincent";
+  readonly AmericaSwiftCurrent: "America/Swift_Current";
+  readonly AmericaTegucigalpa: "America/Tegucigalpa";
+  readonly AmericaThule: "America/Thule";
+  readonly AmericaTijuana: "America/Tijuana";
+  readonly AmericaToronto: "America/Toronto";
+  readonly AmericaTortola: "America/Tortola";
+  readonly AmericaVancouver: "America/Vancouver";
+  readonly AmericaWhitehorse: "America/Whitehorse";
+  readonly AmericaWinnipeg: "America/Winnipeg";
+  readonly AmericaYakutat: "America/Yakutat";
+  readonly AntarcticaCasey: "Antarctica/Casey";
+  readonly AntarcticaDavis: "Antarctica/Davis";
+  readonly AntarcticaDumontDUrville: "Antarctica/DumontDUrville";
+  readonly AntarcticaMacquarie: "Antarctica/Macquarie";
+  readonly AntarcticaMawson: "Antarctica/Mawson";
+  readonly AntarcticaMcMurdo: "Antarctica/McMurdo";
+  readonly AntarcticaPalmer: "Antarctica/Palmer";
+  readonly AntarcticaRothera: "Antarctica/Rothera";
+  readonly AntarcticaSyowa: "Antarctica/Syowa";
+  readonly AntarcticaTroll: "Antarctica/Troll";
+  readonly AntarcticaVostok: "Antarctica/Vostok";
+  readonly ArcticLongyearbyen: "Arctic/Longyearbyen";
+  readonly AsiaAden: "Asia/Aden";
+  readonly AsiaAlmaty: "Asia/Almaty";
+  readonly AsiaAmman: "Asia/Amman";
+  readonly AsiaAnadyr: "Asia/Anadyr";
+  readonly AsiaAqtau: "Asia/Aqtau";
+  readonly AsiaAqtobe: "Asia/Aqtobe";
+  readonly AsiaAshgabat: "Asia/Ashgabat";
+  readonly AsiaAtyrau: "Asia/Atyrau";
+  readonly AsiaBaghdad: "Asia/Baghdad";
+  readonly AsiaBahrain: "Asia/Bahrain";
+  readonly AsiaBaku: "Asia/Baku";
+  readonly AsiaBangkok: "Asia/Bangkok";
+  readonly AsiaBarnaul: "Asia/Barnaul";
+  readonly AsiaBeirut: "Asia/Beirut";
+  readonly AsiaBishkek: "Asia/Bishkek";
+  readonly AsiaBrunei: "Asia/Brunei";
+  readonly AsiaChita: "Asia/Chita";
+  readonly AsiaColombo: "Asia/Colombo";
+  readonly AsiaDamascus: "Asia/Damascus";
+  readonly AsiaDhaka: "Asia/Dhaka";
+  readonly AsiaDili: "Asia/Dili";
+  readonly AsiaDubai: "Asia/Dubai";
+  readonly AsiaDushanbe: "Asia/Dushanbe";
+  readonly AsiaFamagusta: "Asia/Famagusta";
+  readonly AsiaGaza: "Asia/Gaza";
+  readonly AsiaHebron: "Asia/Hebron";
+  readonly AsiaHoChiMinh: "Asia/Ho_Chi_Minh";
+  readonly AsiaHongKong: "Asia/Hong_Kong";
+  readonly AsiaHovd: "Asia/Hovd";
+  readonly AsiaIrkutsk: "Asia/Irkutsk";
+  readonly AsiaJakarta: "Asia/Jakarta";
+  readonly AsiaJayapura: "Asia/Jayapura";
+  readonly AsiaJerusalem: "Asia/Jerusalem";
+  readonly AsiaKabul: "Asia/Kabul";
+  readonly AsiaKamchatka: "Asia/Kamchatka";
+  readonly AsiaKarachi: "Asia/Karachi";
+  readonly AsiaKathmandu: "Asia/Kathmandu";
+  readonly AsiaKhandyga: "Asia/Khandyga";
+  readonly AsiaKolkata: "Asia/Kolkata";
+  readonly AsiaKrasnoyarsk: "Asia/Krasnoyarsk";
+  readonly AsiaKualaLumpur: "Asia/Kuala_Lumpur";
+  readonly AsiaKuching: "Asia/Kuching";
+  readonly AsiaKuwait: "Asia/Kuwait";
+  readonly AsiaMacau: "Asia/Macau";
+  readonly AsiaMagadan: "Asia/Magadan";
+  readonly AsiaMakassar: "Asia/Makassar";
+  readonly AsiaManila: "Asia/Manila";
+  readonly AsiaMuscat: "Asia/Muscat";
+  readonly AsiaNicosia: "Asia/Nicosia";
+  readonly AsiaNovokuznetsk: "Asia/Novokuznetsk";
+  readonly AsiaNovosibirsk: "Asia/Novosibirsk";
+  readonly AsiaOmsk: "Asia/Omsk";
+  readonly AsiaOral: "Asia/Oral";
+  readonly AsiaPhnomPenh: "Asia/Phnom_Penh";
+  readonly AsiaPontianak: "Asia/Pontianak";
+  readonly AsiaPyongyang: "Asia/Pyongyang";
+  readonly AsiaQatar: "Asia/Qatar";
+  readonly AsiaQostanay: "Asia/Qostanay";
+  readonly AsiaQyzylorda: "Asia/Qyzylorda";
+  readonly AsiaRiyadh: "Asia/Riyadh";
+  readonly AsiaSakhalin: "Asia/Sakhalin";
+  readonly AsiaSamarkand: "Asia/Samarkand";
+  readonly AsiaSeoul: "Asia/Seoul";
+  readonly AsiaShanghai: "Asia/Shanghai";
+  readonly AsiaSingapore: "Asia/Singapore";
+  readonly AsiaSrednekolymsk: "Asia/Srednekolymsk";
+  readonly AsiaTaipei: "Asia/Taipei";
+  readonly AsiaTashkent: "Asia/Tashkent";
+  readonly AsiaTbilisi: "Asia/Tbilisi";
+  readonly AsiaTehran: "Asia/Tehran";
+  readonly AsiaThimphu: "Asia/Thimphu";
+  readonly AsiaTokyo: "Asia/Tokyo";
+  readonly AsiaTomsk: "Asia/Tomsk";
+  readonly AsiaUlaanbaatar: "Asia/Ulaanbaatar";
+  readonly AsiaUrumqi: "Asia/Urumqi";
+  readonly AsiaUstNera: "Asia/Ust-Nera";
+  readonly AsiaVientiane: "Asia/Vientiane";
+  readonly AsiaVladivostok: "Asia/Vladivostok";
+  readonly AsiaYakutsk: "Asia/Yakutsk";
+  readonly AsiaYangon: "Asia/Yangon";
+  readonly AsiaYekaterinburg: "Asia/Yekaterinburg";
+  readonly AsiaYerevan: "Asia/Yerevan";
+  readonly AtlanticAzores: "Atlantic/Azores";
+  readonly AtlanticBermuda: "Atlantic/Bermuda";
+  readonly AtlanticCanary: "Atlantic/Canary";
+  readonly AtlanticCapeVerde: "Atlantic/Cape_Verde";
+  readonly AtlanticFaroe: "Atlantic/Faroe";
+  readonly AtlanticMadeira: "Atlantic/Madeira";
+  readonly AtlanticReykjavik: "Atlantic/Reykjavik";
+  readonly AtlanticSouthGeorgia: "Atlantic/South_Georgia";
+  readonly AtlanticStHelena: "Atlantic/St_Helena";
+  readonly AtlanticStanley: "Atlantic/Stanley";
+  readonly AustraliaAdelaide: "Australia/Adelaide";
+  readonly AustraliaBrisbane: "Australia/Brisbane";
+  readonly AustraliaBrokenHill: "Australia/Broken_Hill";
+  readonly AustraliaDarwin: "Australia/Darwin";
+  readonly AustraliaEucla: "Australia/Eucla";
+  readonly AustraliaHobart: "Australia/Hobart";
+  readonly AustraliaLindeman: "Australia/Lindeman";
+  readonly AustraliaLordHowe: "Australia/Lord_Howe";
+  readonly AustraliaMelbourne: "Australia/Melbourne";
+  readonly AustraliaPerth: "Australia/Perth";
+  readonly AustraliaSydney: "Australia/Sydney";
+  readonly EuropeAmsterdam: "Europe/Amsterdam";
+  readonly EuropeAndorra: "Europe/Andorra";
+  readonly EuropeAstrakhan: "Europe/Astrakhan";
+  readonly EuropeAthens: "Europe/Athens";
+  readonly EuropeBelgrade: "Europe/Belgrade";
+  readonly EuropeBerlin: "Europe/Berlin";
+  readonly EuropeBratislava: "Europe/Bratislava";
+  readonly EuropeBrussels: "Europe/Brussels";
+  readonly EuropeBucharest: "Europe/Bucharest";
+  readonly EuropeBudapest: "Europe/Budapest";
+  readonly EuropeBusingen: "Europe/Busingen";
+  readonly EuropeChisinau: "Europe/Chisinau";
+  readonly EuropeCopenhagen: "Europe/Copenhagen";
+  readonly EuropeDublin: "Europe/Dublin";
+  readonly EuropeGibraltar: "Europe/Gibraltar";
+  readonly EuropeGuernsey: "Europe/Guernsey";
+  readonly EuropeHelsinki: "Europe/Helsinki";
+  readonly EuropeIsleOfMan: "Europe/Isle_of_Man";
+  readonly EuropeIstanbul: "Europe/Istanbul";
+  readonly EuropeJersey: "Europe/Jersey";
+  readonly EuropeKaliningrad: "Europe/Kaliningrad";
+  readonly EuropeKirov: "Europe/Kirov";
+  readonly EuropeKyiv: "Europe/Kyiv";
+  readonly EuropeLisbon: "Europe/Lisbon";
+  readonly EuropeLjubljana: "Europe/Ljubljana";
+  readonly EuropeLondon: "Europe/London";
+  readonly EuropeLuxembourg: "Europe/Luxembourg";
+  readonly EuropeMadrid: "Europe/Madrid";
+  readonly EuropeMalta: "Europe/Malta";
+  readonly EuropeMariehamn: "Europe/Mariehamn";
+  readonly EuropeMinsk: "Europe/Minsk";
+  readonly EuropeMonaco: "Europe/Monaco";
+  readonly EuropeMoscow: "Europe/Moscow";
+  readonly EuropeOslo: "Europe/Oslo";
+  readonly EuropeParis: "Europe/Paris";
+  readonly EuropePodgorica: "Europe/Podgorica";
+  readonly EuropePrague: "Europe/Prague";
+  readonly EuropeRiga: "Europe/Riga";
+  readonly EuropeRome: "Europe/Rome";
+  readonly EuropeSamara: "Europe/Samara";
+  readonly EuropeSanMarino: "Europe/San_Marino";
+  readonly EuropeSarajevo: "Europe/Sarajevo";
+  readonly EuropeSaratov: "Europe/Saratov";
+  readonly EuropeSimferopol: "Europe/Simferopol";
+  readonly EuropeSkopje: "Europe/Skopje";
+  readonly EuropeSofia: "Europe/Sofia";
+  readonly EuropeStockholm: "Europe/Stockholm";
+  readonly EuropeTallinn: "Europe/Tallinn";
+  readonly EuropeTirane: "Europe/Tirane";
+  readonly EuropeUlyanovsk: "Europe/Ulyanovsk";
+  readonly EuropeVaduz: "Europe/Vaduz";
+  readonly EuropeVatican: "Europe/Vatican";
+  readonly EuropeVienna: "Europe/Vienna";
+  readonly EuropeVilnius: "Europe/Vilnius";
+  readonly EuropeVolgograd: "Europe/Volgograd";
+  readonly EuropeWarsaw: "Europe/Warsaw";
+  readonly EuropeZagreb: "Europe/Zagreb";
+  readonly EuropeZurich: "Europe/Zurich";
+  readonly IndianAntananarivo: "Indian/Antananarivo";
+  readonly IndianChagos: "Indian/Chagos";
+  readonly IndianChristmas: "Indian/Christmas";
+  readonly IndianCocos: "Indian/Cocos";
+  readonly IndianComoro: "Indian/Comoro";
+  readonly IndianKerguelen: "Indian/Kerguelen";
+  readonly IndianMahe: "Indian/Mahe";
+  readonly IndianMaldives: "Indian/Maldives";
+  readonly IndianMauritius: "Indian/Mauritius";
+  readonly IndianMayotte: "Indian/Mayotte";
+  readonly IndianReunion: "Indian/Reunion";
+  readonly PacificApia: "Pacific/Apia";
+  readonly PacificAuckland: "Pacific/Auckland";
+  readonly PacificBougainville: "Pacific/Bougainville";
+  readonly PacificChatham: "Pacific/Chatham";
+  readonly PacificChuuk: "Pacific/Chuuk";
+  readonly PacificEaster: "Pacific/Easter";
+  readonly PacificEfate: "Pacific/Efate";
+  readonly PacificFakaofo: "Pacific/Fakaofo";
+  readonly PacificFiji: "Pacific/Fiji";
+  readonly PacificFunafuti: "Pacific/Funafuti";
+  readonly PacificGalapagos: "Pacific/Galapagos";
+  readonly PacificGambier: "Pacific/Gambier";
+  readonly PacificGuadalcanal: "Pacific/Guadalcanal";
+  readonly PacificGuam: "Pacific/Guam";
+  readonly PacificHonolulu: "Pacific/Honolulu";
+  readonly PacificKanton: "Pacific/Kanton";
+  readonly PacificKiritimati: "Pacific/Kiritimati";
+  readonly PacificKosrae: "Pacific/Kosrae";
+  readonly PacificKwajalein: "Pacific/Kwajalein";
+  readonly PacificMajuro: "Pacific/Majuro";
+  readonly PacificMarquesas: "Pacific/Marquesas";
+  readonly PacificMidway: "Pacific/Midway";
+  readonly PacificNauru: "Pacific/Nauru";
+  readonly PacificNiue: "Pacific/Niue";
+  readonly PacificNorfolk: "Pacific/Norfolk";
+  readonly PacificNoumea: "Pacific/Noumea";
+  readonly PacificPagoPago: "Pacific/Pago_Pago";
+  readonly PacificPalau: "Pacific/Palau";
+  readonly PacificPitcairn: "Pacific/Pitcairn";
+  readonly PacificPohnpei: "Pacific/Pohnpei";
+  readonly PacificPortMoresby: "Pacific/Port_Moresby";
+  readonly PacificRarotonga: "Pacific/Rarotonga";
+  readonly PacificSaipan: "Pacific/Saipan";
+  readonly PacificTahiti: "Pacific/Tahiti";
+  readonly PacificTarawa: "Pacific/Tarawa";
+  readonly PacificTongatapu: "Pacific/Tongatapu";
+  readonly PacificWake: "Pacific/Wake";
+  readonly PacificWallis: "Pacific/Wallis";
+  /** Universal time. */
+  readonly UTC: "UTC";
+  /**
+   * A fixed offset: `Timezone.offset(1)` is one hour AHEAD of universal time all year, `Timezone.offset(-5)` five
+   * hours behind. Whole hours, from -12 to 14 (throws `BotError` otherwise). It does not follow daylight saving
+   * time: prefer a city when there is one.
+   */
+  offset(hours: number): FixedOffset | "UTC";
+};
+
+/** A `Timezone` constant, or what `Timezone.offset(hours)` returns. */
+export type TimezoneName = (typeof Timezone)[Exclude<keyof typeof Timezone, "offset">] | FixedOffset;
+
+/**
+ * The languages a bot may speak: `Language.Fr`, `Language.En`, `Language.FrFR`… Each constant is the code of
+ * the language, with the country when dates and numbers differ.
+ */
+export declare const Language: {
+  readonly Fr: "fr";
+  readonly En: "en";
+  readonly Pt: "pt";
+  readonly Es: "es";
+  readonly Ar: "ar";
+  readonly De: "de";
+  readonly It: "it";
+  readonly Nl: "nl";
+  readonly Tr: "tr";
+  readonly Ru: "ru";
+  readonly Zh: "zh";
+  readonly Hi: "hi";
+  readonly Ja: "ja";
+  readonly Ko: "ko";
+  readonly Id: "id";
+  readonly Vi: "vi";
+  readonly Pl: "pl";
+  readonly Uk: "uk";
+  readonly Ro: "ro";
+  readonly El: "el";
+  readonly He: "he";
+  readonly Fa: "fa";
+  readonly Ur: "ur";
+  readonly Bn: "bn";
+  readonly Th: "th";
+  readonly Ms: "ms";
+  readonly Ee: "ee";
+  readonly Yo: "yo";
+  readonly Ha: "ha";
+  readonly Ig: "ig";
+  readonly Sw: "sw";
+  readonly Wo: "wo";
+  readonly Bm: "bm";
+  readonly Ff: "ff";
+  readonly Ln: "ln";
+  readonly Am: "am";
+  readonly So: "so";
+  readonly Rw: "rw";
+  readonly Mg: "mg";
+  readonly Zu: "zu";
+  readonly Xh: "xh";
+  readonly Af: "af";
+  readonly Tw: "tw";
+  readonly Kg: "kg";
+  readonly Sn: "sn";
+  readonly FrFR: "fr-FR";
+  readonly FrTG: "fr-TG";
+  readonly FrBJ: "fr-BJ";
+  readonly FrCI: "fr-CI";
+  readonly FrSN: "fr-SN";
+  readonly FrBF: "fr-BF";
+  readonly FrML: "fr-ML";
+  readonly FrNE: "fr-NE";
+  readonly FrCM: "fr-CM";
+  readonly FrGA: "fr-GA";
+  readonly FrCD: "fr-CD";
+  readonly FrMA: "fr-MA";
+  readonly FrBE: "fr-BE";
+  readonly FrCH: "fr-CH";
+  readonly FrCA: "fr-CA";
+  readonly EnUS: "en-US";
+  readonly EnGB: "en-GB";
+  readonly EnNG: "en-NG";
+  readonly EnGH: "en-GH";
+  readonly EnKE: "en-KE";
+  readonly EnZA: "en-ZA";
+  readonly PtPT: "pt-PT";
+  readonly PtBR: "pt-BR";
+  readonly EsES: "es-ES";
+  readonly EsMX: "es-MX";
+  readonly ArMA: "ar-MA";
+  readonly ArEG: "ar-EG";
+  readonly DeDE: "de-DE";
+  readonly ItIT: "it-IT";
+};
+
+/** A `Language` constant. */
+export type LanguageCode = (typeof Language)[keyof typeof Language];
+
+/**
+ * The AI models of Technas, for `ctx.technas.llm.chat({ model: Model.FAST, … })` in a bot built with
+ * `{ sdk: true }`. The same names as `Model` of the `technas` package.
+ */
+export declare const Model: {
+  /** Short answers, classification, extraction: the quickest and the cheapest. The default. */
+  readonly FAST: "technas-fast";
+  /** Writing, summaries, conversations that need judgement. */
+  readonly BALANCED: "technas-balanced";
+  /** Hard reasoning and long, careful work. The most credits. */
+  readonly EXPERT: "technas-expert";
+};
 
 // ---- Errors --------------------------------------------------------------------------------------
 
@@ -319,12 +857,20 @@ export type Args<P extends Params> = { [K in keyof P]: P[K] extends Param<infer 
 export interface BotOptions {
   /** What the person receives when the code crashes or is too slow. 300 characters at most. Default: the sentence of Technas. */
   fallback?: string;
-  /** Seconds one run may take: 1 to 30, and 6 at most when the bot has tools (`bot.tool`). Default 3. */
+  /**
+   * How long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person gets the fallback.
+   * If this bot has at least one tool called by our AI (`bot.tool`), the most you can choose is 6, for the whole
+   * bot (messages included): the AI is waiting for the tool during a live conversation. Default 3.
+   */
   timeout?: number;
-  /** IANA time zone `ctx.now()` reads in. Default "Africa/Lome". */
-  timezone?: string;
-  /** "fr", "en", "pt"… or "fr-FR". Default "fr". */
-  language?: string;
+  /**
+   * The time zone `ctx.now()` reads in: a `Timezone` constant. Prefer a city (`Timezone.EuropeParis`), it follows
+   * daylight saving time; `Timezone.offset(1)` is a fixed offset and does not. Default `Timezone.AfricaLome`.
+   * A zone the constants do not list is still read when the code runs: cast it (`"US/Eastern" as TimezoneName`).
+   */
+  timezone?: TimezoneName;
+  /** The language of the bot: a `Language` constant, e.g. `Language.Fr` or `Language.FrFR`. Default `Language.Fr`. */
+  language?: LanguageCode;
   /** The hosts your code calls, names only: `["api.example.com"]`. 20 at most. */
   network?: readonly string[];
   /**
@@ -406,7 +952,7 @@ export interface Handle {
  * `tool`, then end the file with `export const handle = bot.handle;`.
  */
 export declare class Bot {
-  /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
+  /** The identifier of the bot on your account: what `technas deploy` puts in service, and what a flow names. Never shown to people. */
   readonly name: string;
   readonly fallback: string | undefined;
   readonly timeout: number;
@@ -421,7 +967,10 @@ export declare class Bot {
   readonly tools: string[];
 
   /**
-   * @param name a lowercase letter, then 1 to 31 lowercase letters, digits or underscores
+   * @param name the identifier of the bot on your account: a lowercase letter, then 1 to 31 lowercase letters,
+   *   digits or underscores. It is the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names
+   *   (`"fonction": "<name>"`); the people who write never see it. Changing it then deploying creates ANOTHER
+   *   bot: the old one stays in service, with its secrets and its memory.
    * @throws BotError `invalid_bot` when the name or an option is wrong
    */
   constructor(name: string, options?: BotOptions);
