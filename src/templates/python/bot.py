@@ -4,7 +4,7 @@
     technas deploy .                 put it in service
     technas guide                    everything else
 
-The Bot objects come from the python package: pip install "technas>=0.6.0"
+The Bot objects come from the python package: pip install "technas>=0.6.1"
 """
 from technas.bot import Bot, Context, Message, Reply
 

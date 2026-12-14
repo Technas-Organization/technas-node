@@ -1,13 +1,17 @@
 // The code of your WhatsApp bot, hosted by Technas.
 //
 //   technas run . --message "42"     try it on this machine: no key, nothing sent
+//   technas chat .                   talk to it on this machine, live
 //   technas deploy .                 put it in service
 //   technas guide                    everything else (or: technas init --more, for a complete example)
 import { Bot, Reply, t } from "technas/bot";
 
+// "__NAME__" is how YOU call this bot on your Technas account: the name you give to `technas deploy`,
+// `technas invoke` and `technas logs`, and the one you write in a WhatsApp flow. People never see it.
+// Changing it then deploying creates ANOTHER bot: the old one stays in service.
 const bot = new Bot("__NAME__", {
-  fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails
-  timeout: 3,                                               // seconds: 1 to 30, 6 at most with tools
+  fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails or is too slow
+  timeout: 3,                                               // how long one answer may take, in seconds: 1 to 30 (6 at most with a tool)
 });
 
 // A person wrote to the bot. Return a Reply (or a string).
