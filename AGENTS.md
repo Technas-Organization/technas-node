@@ -438,7 +438,7 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 |---|---|
 | `technas guide` | Tout le chemin, chaque commande, classe, limite et erreur, sur un écran. `--json` le donne en données. Sans réseau |
 | `technas init [dossier] [--more] [--runtime node\|python]` | Crée `technas.json` et un bot. `--more` : un bot complet (mémoire, choix, outils, secret, SDK) avec ses essais. Ne remplace jamais un fichier. `--name` fixe le nom (défaut : celui du dossier) |
-| `technas run [dossier] --message "42"` | Joue le code sur ce poste. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--from 228…`. La mémoire de la conversation est gardée dans `.technas/state.json` |
+| `technas run [dossier] --message "42"` | Joue le code sur ce poste. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. La mémoire de la conversation est gardée dans `.technas/state.json` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1 |
 | `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key` |
 | `technas list` | Vos fonctions |
@@ -449,10 +449,17 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 | `technas logs <nom> [-n 20]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit |
 | `technas invoke <nom> --message "42"` | Joue une fois la version hébergée. Aussi `--choice`, `--tool … --arg …`, ou l'événement en `'<json>'`. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime la fonction, ses versions et ses secrets |
+| `technas upgrade [--check]` | Installe la dernière version de `technas` avec npm : dans ce projet, ou avec `-g` là où la commande est installée pour toute la machine. `--check` dit seulement s'il en existe une plus récente |
 
 Chaque commande prend `--json` (pour un programme) et sort avec 0 quand tout s'est bien passé, 1 sur
 une erreur, 2 sur une ligne de commande fausse. Une erreur s'écrit `error: <code>: <message>`, puis
-un défaut par ligne. Ni votre secret Technas ni la valeur d'un secret de fonction ne sont affichés.
+un défaut par ligne, puis `fix:` et quoi faire (en `--json` : `error.fix`). Ni votre secret Technas ni la valeur d'un secret de
+fonction ne sont affichés.
+
+Après une commande, au plus une fois par jour, la commande lit les étiquettes du dépôt public et écrit sur stderr
+`technas X.Y.Z is available (you have A.B.C). Update: technas upgrade` quand une version plus récente existe. Rien
+n'est envoyé sur l'utilisateur. Jamais avec `--json`, jamais quand stderr n'est pas un terminal, jamais pour `guide` ;
+`TECHNAS_NO_UPDATE_CHECK=1` ou `CI` la coupe. `guide --json` a la même forme que celui de la commande python.
 
 Les erreurs sont des `TechnasError` (`import { TechnasError } from "technas/functions"`) : `invalid_function` (lisez `defects` ; levée
 avant tout appel quand le dossier lui-même est faux), `runtime_missing` (npm ou Python manque sur ce
@@ -468,7 +475,7 @@ un tel bot (un `handle(event, ctx)` nu avec un `technas.json` complet) se dépos
 
 | Événement | Votre code reçoit | Il rend |
 |---|---|---|
-| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 à 5], "etat"? }` avec `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
+| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 à 5], "etat"? }` (`etat` : un objet remplace la mémoire, `null` l'efface, absent la laisse) avec `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
 | `connector.tool` | `{ type, outil, arguments, from }` | `{ "contenu": texte, objet ou liste, "liens"?: [2 au plus] }` |
 
 `technas.json` porte alors tout : `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,

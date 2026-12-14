@@ -841,7 +841,8 @@ export function createTechnasFunctions(options = {}) {
       const { manifest } = checked;
       const archive = checked.archive.toString("base64");
       const fn = hostedFunction(await call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS }));
-      if (!checked.sdk || !key) return fn;
+      if (!checked.sdk) return fn;
+      if (!key) return { ...fn, keyStored: false };
       // The bot uses ctx.technas: it connects with the key of this account, kept as one of its secrets.
       const fs = await import("node:fs");
       const path = await import("node:path");

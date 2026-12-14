@@ -61,7 +61,9 @@ for (const [runtime, entry] of [["node", "bot.mjs"], ["python", "bot.py"]]) {
     const source = readFileSync(join(root, entry), "utf8");
     for (const word of ["Bot(\"suivi_commande\"", "Reply.text(", "etat_commande", "bot.handle", "fallback"]) assert.ok(source.includes(word), word);
     for (const word of ["\"actions\"", "type: \"texte\"", "whatsapp.message", "contenu", "memoire"]) assert.ok(!source.includes(word), `${word}: no wire format in the model`);
-    assert.ok(out.includes(`created ${join(root, "technas.json")}`) && out.includes("technas run") && out.includes("technas deploy") && out.includes("--more"));
+    assert.ok(out.includes(`created ${join(root, "technas.json")}`) && out.includes(`Try it here: technas run ${root} --message "42"`)
+      && out.includes(`Check it:    technas check ${root}`) && out.includes(`Deploy it:   technas deploy ${root}`) && out.trimEnd().endsWith("Everything:  technas guide"));
+    assert.equal(out.includes("First: pip install technas"), runtime === "python");
   });
 }
 
@@ -132,14 +134,15 @@ test("deploy lists the defects one per line and exits 1", async () => {
   let r = await run(["deploy", root]);
   assert.deepEqual([r.code, r.out, r.seen.length], [1, "", 0]);
   const lines = r.err.trimEnd().split("\n");
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 4);
   assert.ok(lines[0].startsWith("error: invalid_function:") && lines[1].startsWith("- `nom`") && lines[2].startsWith("- `runtime`"));
+  assert.equal(lines[3], "fix: Fix each line listed, then run: technas check.", "the last line says what to do");
 
   const defects = ["5 fonctions au plus par compte", "`entree` : `bot.mjs` n'exporte pas `handle`"];
   r = await run(["deploy", join(tmp, NAME), "--json"],
     { reply: () => ({ status: 422, body: { code: "invalid_function", message: "Function refused", defects } }) });
   assert.deepEqual([r.code, r.out], [1, ""]);
-  assert.deepEqual(JSON.parse(r.err), { error: { code: "invalid_function", message: "Function refused", defects } });
+  assert.deepEqual(JSON.parse(r.err), { error: { code: "invalid_function", message: "Function refused", defects, fix: "Fix each line listed, then run: technas check." } });
 });
 
 test("unavailable says the account is not in the pilot yet", async () => {
@@ -169,7 +172,7 @@ test("list, versions, rollback and remove", async () => {
   assert.deepEqual([r.code, r.out.trim(), r.seen[0].method], [0, `Removed ${NAME}`, "DELETE"]);
 
   r = await run(["versions", "inconnue"], { reply: () => ({ status: 404, body: { code: "not_found", message: "No such function" } }) });
-  assert.deepEqual([r.code, r.err.trim()], [1, "error: not_found: No such function"]);
+  assert.deepEqual([r.code, r.err.trim()], [1, "error: not_found: No such function\nfix: See the names: technas list."]);
 });
 
 test("logs", async () => {
@@ -247,12 +250,12 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
   // Plus de JSON à la main : un outil et ses arguments, un choix, une mémoire, un autre numéro.
   r = await run(["invoke", NAME, "--tool", "etat_commande", "--arg", "numero=42", "--arg", "note=a=b"], { reply });
   assert.deepEqual(r.seen[0].body, { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42", note: "a=b" }, from: "22890000000" } });
-  r = await run(["invoke", NAME, "--tool", "ping", "--from", "33612345678"], { reply });
+  r = await run(["invoke", NAME, "--tool", "ping", "--sender", "33612345678"], { reply });
   assert.deepEqual(r.seen[0].body, { event: { type: "connector.tool", outil: "ping", arguments: {}, from: "33612345678" } });
   r = await run(["invoke", NAME, "--choice", "oui"], { reply });
   assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "", from: "22890000000", name: "Test", choice: "oui" } });
-  r = await run(["invoke", NAME, "--message", "Oui", "--choice", "oui", "--state", '{"etape": 2}', "--from", "22891111111"], { reply });
-  assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "Oui", from: "22891111111", name: "Test", choice: "oui", state: { etape: 2 } } });
+  r = await run(["invoke", NAME, "--message", "Oui", "--choice", "oui", "--state", '{"etape": 2}', "--sender", "22891111111", "--sender-name", "Awa"], { reply });
+  assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "Oui", from: "22891111111", name: "Awa", choice: "oui", state: { etape: 2 } } });
 
   // Le JSON brut reste accepté.
   const event = { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" };
@@ -267,10 +270,10 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
   for (const argv of [["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"],
     ["invoke", NAME, "--message", "x", "--tool", "etat_commande"], ["invoke", NAME, "--message", "x", "--arg", "a=1"], ["invoke", NAME, "--tool", "t", "--arg", "sans_valeur"],
     ["invoke", NAME, "--tool", "t", "--state", "{}"], ["invoke", NAME, "--message", "x", "--state", "[1]"], ["invoke", NAME, "--message", "x", "--state", "{"],
-    ["invoke", NAME, "--message", "x", "--from", "+228 90"], ["invoke", NAME, "--tool"]]) {
+    ["invoke", NAME, "--message", "x", "--sender", "+228 90"], ["invoke", NAME, "--tool"]]) {
     r = await run(argv);
     assert.deepEqual([r.code, r.out, r.seen.length], [2, "", 0], argv.join(" "));
-    assert.ok(r.err.startsWith("error: usage:"));
+    assert.ok(r.err.startsWith("error: usage:") && r.err.trimEnd().endsWith("fix: See the examples: technas invoke --help."), r.err);
   }
 });
 
@@ -300,7 +303,7 @@ test("the package installs the command: bin/technas.js runs, --help names every 
   const bin = fileURLToPath(new URL("../bin/technas.js", import.meta.url));
   assert.equal(execFileSync(process.execPath, [bin, "--version"], { encoding: "utf8" }).trim(), `technas ${pkg.version}`);
   const help = execFileSync(process.execPath, [bin, "--help"], { encoding: "utf8" });
-  for (const command of ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
+  for (const command of ["upgrade", "guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
     assert.ok(help.includes(`  ${command}`), command);
   }
   assert.ok(help.split("\n").find((line) => line && !line.startsWith("usage:")).includes("technas guide"), "the first line after the usage names the guide");

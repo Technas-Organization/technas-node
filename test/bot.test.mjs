@@ -232,10 +232,9 @@ test("handle: a whatsapp.message event from the launcher gives the object of the
   const ctx = { function: "suivi_commande", version: 3, deadline: Date.now() + 3000, log: (...parts) => lines.push(parts.join(" ")) };
   Object.defineProperty(ctx, "secrets", { value: { CLE_API: "k" }, enumerable: false });
   assert.deepEqual(await bot.handle({ type: "whatsapp.message", text: "42", from: "22890000000", name: "Awa" }, ctx), { actions: [
-    { type: "texte", texte: "Commande 42 : en préparation." }, { type: "lien", texte: "Suivre ma commande", bouton: "Ouvrir", url: "https://exemple.com/c/42" }],
-  etat: null });
+    { type: "texte", texte: "Commande 42 : en préparation." }, { type: "lien", texte: "Suivre ma commande", bouton: "Ouvrir", url: "https://exemple.com/c/42" }] });
   assert.deepEqual(await bot.handle({ type: "whatsapp.message", text: "Bonjour", from: "228", name: "Awa" }, ctx),
-    { actions: [{ type: "texte", texte: "Bonjour ! Écrivez votre numéro de commande." }], etat: null });
+    { actions: [{ type: "texte", texte: "Bonjour ! Écrivez votre numéro de commande." }] });
   assert.deepEqual(lines, ["message 42", "message Bonjour"]);
 });
 
@@ -346,7 +345,11 @@ test("ctx.state: what it holds when the handler returns leaves in `etat`", async
   assert.deepEqual((await bot.handle(event("a", { compte: 4, autre: "x" }), {})).etat, { compte: 5, autre: "x" });
   assert.deepEqual((await bot.handle(event("rien", { compte: 4 }), {})).etat, { compte: 4 }, "untouched: sent back as it was");
   assert.equal((await bot.handle(event("oublie", { compte: 4 }), {})).etat, null, "cleared: null forgets it");
-  assert.equal((await bot.handle(event("rien"), {})).etat, null);
+  // Vide avant, vide après : `etat` n'est pas envoyé du tout (rien à garder, rien à oublier).
+  assert.ok(!("etat" in await bot.handle(event("rien"), {})));
+  assert.ok(!("etat" in await bot.handle(event("oublie"), {})));
+  assert.ok(!("etat" in await bot.handle(event("rien", {}), {})));
+  assert.ok("etat" in await bot.handle(event("oublie", { compte: 4 }), {}));
   assert.deepEqual((await bot.handle(event("remplace", { compte: 4 }), {})).etat, { neuf: true });
   const given = { compte: 1 };
   await bot.handle(event("a", given), {});

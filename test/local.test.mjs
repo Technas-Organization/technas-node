@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { TechnasError, check, messageEvent, pack, readManifest, responseDefects, run, toolEvent } from "../src/functions.js";
 import { GUIDE, commandHelp, guideText } from "../src/guide.js";
+import { installedGlobally, latestVersion, parseVersion } from "../src/update.js";
 import { SECRET, technas, unzip } from "./helpers.mjs";
 
 const REPO = fileURLToPath(new URL("../", import.meta.url));
@@ -125,11 +126,13 @@ test("the archive REALLY works: unzipped where no SDK is installed, the launcher
   let r = hosted(archive, { type: "whatsapp.message", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG",
     language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} });
   assert.deepEqual(r.answer, { actions: [{ type: "texte", texte: "Commande 42 : en préparation." },
-    { type: "choix", texte: "On vous livre ?", options: [{ id: "oui", titre: "Oui" }, { id: "non", titre: "Non" }] }], etat: null });
+    { type: "choix", texte: "On vous livre ?", options: [{ id: "oui", titre: "Oui" }, { id: "non", titre: "Non" }] }] });
   assert.ok(r.lines.includes("LOG message 42 de 22890000000"));
   assert.deepEqual(responseDefects("whatsapp.message", r.answer), []);
   r = hosted(archive, { type: "whatsapp.message", text: "Oui", choice: "oui", from: "22890000000", name: "Awa", state: {} });
-  assert.deepEqual(r.answer, { actions: [{ type: "texte", texte: "C'est noté." }], etat: null });
+  assert.deepEqual(r.answer, { actions: [{ type: "texte", texte: "C'est noté." }] });
+  r = hosted(archive, { type: "whatsapp.message", text: "oublie", from: "22890000000", name: "Awa", state: { n: 2 } });
+  assert.deepEqual(r.answer, { actions: [{ type: "texte", texte: "oublié" }], etat: null });
   r = hosted(archive, { type: "whatsapp.message", text: "compte", from: "22890000000", name: "Awa", state: { n: 2 } });
   assert.deepEqual(r.answer, { actions: [{ type: "texte", texte: "tour 3" }], etat: { n: 3 } });
   r = hosted(archive, { type: "whatsapp.message", text: "cle", from: "228", name: "Awa" }, { CLE_API: "sk_1" });
@@ -171,7 +174,7 @@ test("a 0.5.0 bot (bare handle, complete technas.json) still checks, runs and de
   r = await technas(["run", root, "--tool", "etat_commande", "--arg", "numero=42", "--secret", "CLE=k", "--json"]);
   assert.deepEqual(JSON.parse(r.out).response, { contenu: { numero: "42", etat: "en préparation", cle: "k" } });
   r = await technas(["check", root]);
-  assert.ok(r.code === 0 && r.out.includes("bare handle(event, ctx)"));
+  assert.ok(r.code === 0 && r.out.includes("a bare handle(event, ctx)"));
 });
 
 // ---- technas run ----------------------------------------------------------------------------------
@@ -185,7 +188,7 @@ test("run: a message, a tool, a choice, on this machine, without a key and witho
   assert.deepEqual([JSON.parse(r.out).response, JSON.parse(r.out).version, JSON.parse(r.out).state], [{ contenu: { numero: "42", colis: 3, etat: "en préparation" } }, null, null]);
   r = await technas(["run", root, "--choice", "oui", "--json"]);
   assert.deepEqual(JSON.parse(r.out).response.actions, [{ type: "texte", texte: "C'est noté." }]);
-  r = await technas(["run", root, "--message", "heure", "--from", "33612345678", "--json"]);
+  r = await technas(["run", root, "--message", "heure", "--sender", "33612345678", "--json"]);
   assert.equal(JSON.parse(r.out).response.actions[0].texte, "Africa/Lome fr true");
   r = await technas(["run", root, "--tool", "etat_commande", "--json"]);
   assert.ok(r.code === 0 && JSON.parse(r.out).response.contenu.includes("`numero` is required"), "wrong arguments are told to the AI");
@@ -200,7 +203,13 @@ test("run keeps the memory of the conversation in .technas/state.json, per numbe
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);
   assert.deepEqual((await play("--message", "compte")).state, { n: 1 });
   assert.equal((await play("--message", "compte")).response.actions[0].texte, "tour 2");
-  assert.equal((await play("--message", "compte", "--from", "33612345678")).response.actions[0].texte, "tour 1", "another number, another memory");
+  assert.equal((await play("--message", "compte", "--sender", "33612345678")).response.actions[0].texte, "tour 1", "another number, another memory");
+  let said = await technas(["run", root, "--message", "compte", "--sender", "33600000000"]);
+  assert.ok(said.out.trimEnd().endsWith(`memory kept in ${join(root, ".technas", "state.json")} for the next run (start over: --state '{}')`), said.out);
+  said = await technas(["run", root, "--message", "oublie", "--sender", "33600000000"]);
+  assert.ok(said.out.trimEnd().endsWith("memory of the conversation: forgotten"), said.out);
+  said = await technas(["run", root, "--message", "oublie", "--sender", "33600000000"]);
+  assert.ok(!said.out.includes("memory"), "nothing kept, nothing forgotten: nothing said");
   assert.deepEqual(JSON.parse(readFileSync(join(root, ".technas/state.json"), "utf8")), { 22890000000: { n: 2 }, 33612345678: { n: 1 } });
   assert.equal(readFileSync(join(root, ".technas/.gitignore"), "utf8"), "*\n");
   assert.equal((await play("--message", "compte", "--state", '{"n": 40}')).response.actions[0].texte, "tour 41", "--state starts from this memory");
@@ -229,6 +238,7 @@ test("run: a crash, an answer Technas would refuse and a run that is too slow ex
   let r = await technas(["run", root, "--message", "boum"]);
   assert.equal(r.code, 1);
   assert.ok(r.out.startsWith("crash  local") && r.out.includes("RangeError: le code est tombé") && r.out.includes("message boum"));
+  assert.ok(r.out.trimEnd().endsWith("fix: read the last line above, correct the code, run the same command again."));
   const bare = (body) => folder({ "technas.json": JSON.stringify({ nom: "nu", runtime: "node", entree: "bot.mjs", delai_s: 1 }), "bot.mjs": `export async function handle(event) { ${body} }\n` });
   r = await technas(["run", bare('return { actions: [{ type: "lien", texte: "Seul", bouton: "Ouvrir", url: "https://a.b" }] };'), "--message", "a", "--json"]);
   assert.deepEqual([r.code, JSON.parse(r.out).outcome], [1, "invalid_response"]);
@@ -278,16 +288,19 @@ test("check: everything deploy checks, nothing sent, exit 0 or 1", async () => {
   const root = folder({ "bot.mjs": BOT });
   let r = await technas(["check", root]);
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
-  for (const word of ["suivi_commande is ready to deploy. Nothing was sent.", "written with a Bot object", "events: whatsapp.message, connector.tool",
-    "tools: etat_commande", "timeout: 2 s", "time zone: Africa/Lome", "archive: 4 files", `technas deploy ${root}`]) assert.ok(r.out.includes(word), word);
+  for (const word of ["suivi_commande is ready to deploy. Nothing was sent.", "  runtime   node (bot.mjs)", "  events    whatsapp.message, connector.tool",
+    "  tools     etat_commande(numero, colis)", "  timeout   2 s", "  network   no host named", "  clock     Africa/Lome, language fr", "  fallback  Un instant.",
+    "  sdk       technas/bot only", "  archive   4 files, ", " of 10.0 MB", `Next: technas deploy ${root}`]) assert.ok(r.out.includes(word), word);
   r = await technas(["check", root, "--json"]);
   const data = JSON.parse(r.out);
-  assert.deepEqual([data.ok, data.bot, data.sdk, data.manifest.nom, data.files.length, data.bytes > 1000, "archive" in data], [true, true, false, "suivi_commande", 4, true, false]);
+  assert.deepEqual([data.ok, data.bot, data.sdk, data.manifest.nom, data.files.length, data.bytes > 1000, data.archive, data.warnings],
+    [true, true, false, "suivi_commande", 4, true, { bytes: data.bytes, files: 4 }, []]);
 
   const broken = folder({ "bot.mjs": BOT.replace("export const handle = bot.handle;", "") });
   r = await technas(["check", broken]);
   assert.deepEqual([r.code, r.out, r.seen.length], [1, "", 0]);
-  assert.ok(r.err.startsWith("error: invalid_function:") && r.err.includes("- bot.mjs builds a Bot but does not export its handle"));
+  assert.ok(r.err.startsWith("error: invalid_function:") && r.err.includes("- bot.mjs builds a Bot but does not export its handle")
+    && r.err.trimEnd().endsWith("fix: Fix each line listed, then run: technas check."));
   r = await technas(["check", broken, "--json"]);
   assert.equal(JSON.parse(r.err).error.code, "invalid_function");
   assert.equal(JSON.parse(r.err).error.defects.length, 1);
@@ -297,38 +310,69 @@ test("check: everything deploy checks, nothing sent, exit 0 or 1", async () => {
 
 // ---- technas guide, et l'aide ---------------------------------------------------------------------
 
-test("guide --json: commands, options, classes, limits and errors, as data", async () => {
+test("guide --json: the same shape as the guide of the python command", async () => {
   const r = await technas(["guide", "--json"]);
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
   const guide = JSON.parse(r.out);
   assert.deepEqual(guide, JSON.parse(JSON.stringify(GUIDE)));
-  assert.deepEqual(Object.keys(guide), ["package", "version", "summary", "steps", "commands", "globalOptions", "exitCodes", "classes", "runtime", "limits", "errors", "wire"]);
+  // Les clés du guide python, dans son ordre ; `update` s'y ajoute.
+  assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
+    "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
+  assert.equal(guide.steps.length, 11);
+  for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
-    "secrets list", "logs", "invoke", "remove"]);
+    "secrets list", "logs", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
-    assert.ok(command.usage.startsWith(`technas ${command.name}`) && command.summary && command.examples.length >= 1 && typeof command.network === "boolean", command.name);
+    assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
+    assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json]`) && command.summary && command.examples.length >= 1, command.name);
     for (const example of command.examples) assert.ok(example.includes(`technas ${command.name}`), example);
-    for (const option of command.options) assert.ok(option.flag && option.description, command.name);
+    for (const option of command.options) assert.ok(Array.isArray(option.flags) && option.help && typeof option.takes_value === "boolean" && typeof option.repeatable === "boolean");
+    for (const argument of command.arguments) assert.deepEqual(Object.keys(argument), ["name", "help", "required"]);
+    assert.equal(command.needs_secret, !["guide", "init", "run", "check", "upgrade"].includes(command.name), command.name);
   }
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Reply", "Context", "t", "ToolResult", "Choice / Link", "Errors"]);
-  for (const error of guide.errors) assert.ok(error.code && error.where && error.meaning && error.remedy, error.code);
-  for (const code of ["invalid_function", "runtime_missing", "not_found", "unavailable", "invalid_secret", "usage", "invalid_reply", "invalid_tool", "invalid_state",
-    "missing_secret", "sdk_off", "outcome crash", "outcome timeout", "outcome invalid_response"]) assert.ok(guide.errors.some((e) => e.code === code), code);
-  const limits = Object.fromEntries(guide.limits.map((l) => [l.name, l.value]));
-  assert.ok(limits.archive.includes("10 MB") && limits.archive.includes("5,000 files") && limits.memory.includes("128 MB") && limits["conversation state"].includes("4,096"));
-  const where = guide.runtime.join(" ");
-  for (const word of ["Node 22", "Python 3.13", "128 MB", "Standard library only", "universal time", "ctx.now()", ".technas/deps", "sdk: true", "same quotas, same credits",
-    "30 seconds at most, 6 seconds when it has tools", "technas mcp", "python"]) assert.ok(where.includes(word), word);
+  const run = guide.commands.find((c) => c.name === "run");
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", "--secret"]);
+  assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
+  assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
+  assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "MessageResult", "Param", "LocalTime"]);
+  for (const cls of guide.classes) {
+    assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
+    for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
+  }
+  assert.deepEqual(guide.exceptions.map((e) => e.name), ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret"]);
+  assert.deepEqual(Object.keys(guide.tool_parameters), ["types", "rule"]);
+  assert.deepEqual(guide.flow.map((way) => [Object.keys(way), way.action]), [[["want", "node", "action", "note"], { type: "ia", fonction: "suivi_commande" }],
+    [["want", "node", "action", "note"], { type: "ia", fonctions: ["suivi_commande"] }]]);
+  assert.deepEqual(Object.keys(guide.server), ["python", "node", "architecture", "memory_mb", "clock", "packages", "module", "sdk"]);
+  assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
+  assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
+    "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code"]);
+  for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
+  const value = (name) => guide.limits.find((l) => l.name === name).value;
+  assert.deepEqual([value("archive"), value("archive_unzipped"), value("archive_files"), value("timeout"), value("timeout_with_tools"), value("state"), value("answer")],
+    [10, 50, 5000, [1, 30], 6, 4096, 64]);
+  assert.deepEqual(guide.errors.map((e) => e.code), ["usage", "invalid_secret", "invalid_function", "runtime_missing", "not_found", "unavailable", "invalid_request",
+    "rate_limited", "io", "upgrade_failed"]);
+  for (const error of guide.errors) assert.deepEqual(Object.keys(error), ["code", "where", "meaning", "fix"]);
+  assert.deepEqual(guide.outcomes.map((o) => o.outcome), ["ok", "crash", "timeout", "memory", "invalid_response", "suspended", "unavailable"]);
+  assert.deepEqual(Object.keys(guide.wire), ["note", "technas.json", "manifest", "events", "ctx"]);
+  assert.ok(guide.wire.events[0].rules.includes("an object replaces the memory, null erases it, absent leaves it"));
+  assert.deepEqual(Object.keys(guide.mcp), ["command", "config", "note"]);
+  assert.ok(guide.mcp.note.includes("python command only"));
+  const where = Object.values(guide.server).join(" ");
+  for (const word of [".technas/deps", "sdk: true", "same quotas, same credits", "30 seconds at most (6 with tools)", "--no-key", "npm install --omit=dev"]) assert.ok(where.includes(word), word);
 });
 
 test("guide: the text names every class, command, limit and error, and reads without a network", async () => {
-  const r = await technas(["guide"]);
-  assert.deepEqual([r.code, r.out, r.seen.length], [0, `${guideText()}\n`, 0]);
-  for (const word of ["technas init my_bot --more", "bot.onMessage(", "bot.onChoice(", "bot.tool(", "export const handle = bot.handle;", "Reply.choices(", "ctx.state",
-    "ctx.now()", "ctx.secret(name)", "ctx.technas", "t.enum(", "ToolResult", "MissingSecret", "technas rollback", "technas secrets set", "--no-key", "--no-cache",
-    "invalid_function", "Do: ", "WIRE FORMAT", "\"etat\"", "exit codes"]) assert.ok(r.out.includes(word), word);
-  assert.ok(Math.max(...r.out.split("\n").filter((l) => !/^ {2}(technas\.json:|receives|returns|technas |context|new Bot\(|exit codes)|^Errors:/.test(l)).map((l) => l.length)) <= 110);
+  const r = await technas(["guide"], { errTty: true });
+  assert.deepEqual([r.code, r.out, r.err, r.seen.length], [0, `${guideText()}\n`, "", 0]);
+  for (const word of ["1. FROM THE EMPTY FOLDER TO THE ROLLBACK", "technas init suivi_commande", "bot.onMessage(", "bot.onChoice(", "bot.tool(", "export const handle = bot.handle;",
+    "Reply.choices(", ".state: object", ".now()", ".secret(name)", ".technas", "t.enum(", "ToolResult", "MissingSecret", "technas rollback", "technas secrets set", "--no-key",
+    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "9. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13"]) assert.ok(r.out.includes(word), word);
+  const long = r.out.split("\n").filter((l) => l.length > 120 && !/^(Receives|Answers|technas\.json): |^The manifest sent | {4}\{"mcpServers"/.test(l));
+  assert.deepEqual(long, []);
   assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((w) => r.out.includes(w)), []);
 });
 
@@ -338,11 +382,148 @@ test("each command has its own --help, with examples; `technas mcp` says where i
     assert.deepEqual([r.code, r.err, r.out], [0, "", commandHelp(name)], name);
     assert.ok(r.out.startsWith(`usage: technas ${name}`) && r.out.includes("examples:") && r.out.includes(examples[0]), name);
   }
-  assert.ok((await technas(["run", "--help"])).out.includes("--secret KEY=VALUE") && (await technas(["deploy", "-h"])).out.includes("--no-key"));
+  assert.ok((await technas(["run", "--help"])).out.includes("--secret") && (await technas(["deploy", "-h"])).out.includes("--no-key"));
   let r = await technas(["--help"]);
   assert.ok(r.out.includes("New here? Run: technas guide") && r.out.indexOf("technas guide") < r.out.indexOf("commands") + 400);
   r = await technas(["mcp"]);
   assert.ok(r.code === 1 && r.err.includes("python command") && r.err.includes("pip install") && r.err.includes("technas guide --json"));
+  r = await technas(["frobnicate"]);
+  assert.deepEqual([r.code, r.err.trimEnd().split("\n").at(-1)], [2, "fix: See: technas --help, or technas guide."]);
+});
+
+// ---- Une version plus récente : l'avis, et `technas upgrade` --------------------------------------
+
+test("versions: only vX.Y.Z tags count, compared as numbers", async () => {
+  assert.deepEqual([parseVersion("v0.6.1"), parseVersion("0.10.0"), parseVersion("v1.0.0-rc1"), parseVersion("nightly"), parseVersion(7)], [[0, 6, 1], [0, 10, 0], null, null, null]);
+  const fetch = async () => new Response(JSON.stringify([{ name: "v0.9.0" }, { name: "v0.10.0" }, { name: "0.99.0" }, { name: "v2.0.0-beta" }, {}, null]), { status: 200 });
+  assert.equal(await latestVersion({ fetch }), "0.10.0", "0.10 is after 0.9; a tag without v, or a pre-release, is not a version");
+  assert.equal(await latestVersion({ fetch: async () => new Response("[]", { status: 200 }) }), null);
+  assert.equal(await latestVersion({ fetch: async () => { throw new Error("down"); } }), null);
+  assert.equal(await installedGlobally(REPO), false, "run from the package itself: not a global install");
+});
+
+const HERE = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version;
+const [MAJOR, MINOR, PATCH] = HERE.split(".").map(Number);
+const NEXT = `${MAJOR}.${MINOR}.${PATCH + 1}`;
+// Les étiquettes du dépôt, comme GitHub les rend : la plus grande `vX.Y.Z` est la dernière version.
+function tags(names, seen = []) {
+  return async (url, init) => {
+    seen.push({ url: String(url), headers: init.headers, hasBody: "body" in init, signal: init.signal });
+    return new Response(JSON.stringify(names.map((name) => ({ name, commit: { sha: "abc" } }))), { status: 200 });
+  };
+}
+
+test("the notice: after the command, on stderr, once a day, and nothing about the developer is sent", async () => {
+  const home = mkdtempSync(join(tmp, "home-"));
+  const env = { HOME: home };
+  const seen = [];
+  const fetch = tags(["v0.1.0", `v${NEXT}`, "v0.0.9", "nightly", `v${MAJOR}.${MINOR}.${PATCH + 1}-rc1`, HERE], seen);
+  const root = folder({ "bot.mjs": BOT });
+  let r = await technas(["check", root], { env, io: { fetch }, errTty: true });
+  assert.equal(r.code, 0);
+  assert.ok(r.out.includes("is ready to deploy"), "the command first");
+  assert.equal(r.err, `\ntechnas ${NEXT} is available (you have ${HERE}).\nUpdate: technas upgrade\n`);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, "https://api.github.com/repos/Technas-Organization/technas-node/tags");
+  assert.deepEqual([seen[0].headers, seen[0].hasBody, seen[0].signal instanceof AbortSignal], [{ "User-Agent": "technas-cli", Accept: "application/vnd.github+json" }, false, true]);
+  const cache = JSON.parse(readFileSync(join(home, ".technas/update-node.json"), "utf8"));
+  assert.deepEqual([Object.keys(cache), cache.latest, Math.abs(cache.checked_at - Date.now() / 1000) < 60], [["checked_at", "latest"], NEXT, true]);
+
+  r = await technas(["check", root], { env, io: { fetch }, errTty: true });
+  assert.deepEqual([r.err, seen.length], ["", 1], "at most one look a day");
+  writeFileSync(join(home, ".technas/update-node.json"), JSON.stringify({ checked_at: Math.floor(Date.now() / 1000) - 25 * 3600, latest: HERE }));
+  r = await technas(["list"], { env, io: { fetch }, errTty: true, reply: () => ({ status: 200, body: { functions: [] } }) });
+  assert.ok(r.err.includes(`technas ${NEXT} is available`) && seen.length === 2, "a day later, it looks again");
+});
+
+test("the notice stays silent: --json, no terminal, guide, upgrade, TECHNAS_NO_UPDATE_CHECK, CI, nothing newer, no network", async () => {
+  const root = folder({ "bot.mjs": BOT });
+  const fresh = () => ({ HOME: mkdtempSync(join(tmp, "home-")) });
+  const seen = [];
+  const fetch = tags([`v${NEXT}`], seen);
+  const quiet = async (argv, options) => {
+    const r = await technas(argv, { io: { fetch }, errTty: true, env: fresh(), ...options });
+    assert.ok(!r.err.includes("is available"), argv.join(" "));
+    return r;
+  };
+  await quiet(["check", root, "--json"]);
+  await quiet(["check", root], { errTty: false });
+  await quiet(["guide"]);
+  await quiet(["check", root], { env: { ...fresh(), TECHNAS_NO_UPDATE_CHECK: "1" } });
+  await quiet(["check", root], { env: { ...fresh(), CI: "true" } });
+  await quiet(["--version"]);
+  assert.equal(seen.length, 0, "none of them even looks");
+
+  let env = fresh();
+  let r = await quiet(["check", root], { env, io: { fetch: tags([`v${HERE}`, "v0.1.0"]) } });
+  assert.deepEqual([r.code, r.err], [0, ""], "up to date: nothing to say");
+  // Sans réseau, lent ou refusé : la commande a réussi, rien n'est dit, et on ne redemande pas avant un jour.
+  env = fresh();
+  let calls = 0;
+  const down = async () => { calls += 1; throw new TypeError("fetch failed"); };
+  r = await quiet(["check", root], { env, io: { fetch: down } });
+  assert.deepEqual([r.code, r.err, JSON.parse(readFileSync(join(env.HOME, ".technas/update-node.json"), "utf8")).latest], [0, "", null]);
+  await quiet(["check", root], { env, io: { fetch: down } });
+  assert.equal(calls, 1);
+  r = await quiet(["check", root], { io: { fetch: async () => new Response("rate limited", { status: 403 }) } });
+  assert.equal(r.code, 0);
+  r = await quiet(["check", root], { io: { fetch: async () => new Response("<html>proxy</html>", { status: 200 }) } });
+  assert.equal(r.code, 0);
+  // Un dossier personnel où l'on ne peut pas écrire ne casse rien non plus.
+  r = await quiet(["check", root], { env: { HOME: join(root, "bot.mjs") } });
+  assert.equal(r.code, 0);
+  // Une commande qui échoue garde son code de sortie.
+  r = await technas(["check", join(tmp, "nulle_part")], { env: fresh(), io: { fetch }, errTty: true });
+  assert.ok(r.code === 1 && r.err.startsWith("error: ") && r.err.includes(`technas ${NEXT} is available`));
+});
+
+test("upgrade --check says whether a newer version exists; already up to date is said too", async () => {
+  let r = await technas(["upgrade", "--check"], { io: { fetch: tags(["v0.1.0", `v${NEXT}`]) } });
+  assert.deepEqual([r.code, r.err, r.out], [0, "", `technas ${NEXT} is available (you have ${HERE}).\nUpdate: technas upgrade\n`]);
+  r = await technas(["upgrade", "--check", "--json"], { io: { fetch: tags([`v${NEXT}`]) } });
+  assert.deepEqual(JSON.parse(r.out), { current: HERE, latest: NEXT, update_available: true, upgraded: false });
+  for (const argv of [["upgrade"], ["upgrade", "--check"]]) {
+    r = await technas(argv, { io: { fetch: tags([`v${HERE}`, "v0.1.0"]) } });
+    assert.deepEqual([r.code, r.out], [0, `technas ${HERE} is up to date.\n`]);
+  }
+  r = await technas(["upgrade", "--json"], { io: { fetch: tags(["v0.1.0"]) } });
+  assert.deepEqual(JSON.parse(r.out), { current: HERE, latest: "0.1.0", update_available: false, upgraded: false });
+  r = await technas(["upgrade"]);
+  assert.deepEqual([r.code, r.out], [1, ""]);
+  assert.ok(r.err.startsWith("error: unavailable: The latest version could not be read from GitHub.") && r.err.includes("fix: Check your connection")
+    && r.err.includes("npm install github:Technas-Organization/technas-node#vX.Y.Z"));
+  r = await technas(["upgrade", "maintenant"]);
+  assert.equal(r.code, 2);
+});
+
+test("upgrade installs the latest version with npm: in the project, or with -g where the command is global", { skip: process.platform === "win32" }, async () => {
+  const npm = fakeNpm("process.exit(0);");
+  const fetch = tags(["v0.1.0", `v${NEXT}`]);
+  const spec = `github:Technas-Organization/technas-node#v${NEXT}`;
+  // Dans un projet où `technas` est installé : là, sans -g.
+  const project = join(tmp, "projet-maj");
+  mkdirSync(join(project, "node_modules"), { recursive: true });
+  mkdirSync(join(project, "src/deep"), { recursive: true });
+  symlinkSync(REPO, join(project, "node_modules/technas"));
+  let r = await technas(["upgrade"], { env: { TECHNAS_NPM: npm.file, PATH: process.env.PATH }, io: { fetch, cwd: join(project, "src/deep") } });
+  assert.deepEqual([r.code, r.err, r.out], [0, "", `technas ${NEXT} is installed (you had ${HERE}), in this project.\n`]);
+  assert.deepEqual(npm.calls().at(-1).args, ["install", spec]);
+  assert.ok(npm.calls().at(-1).cwd.endsWith(join("projet-maj", "src", "deep")));
+  // Ailleurs : la commande est celle de toute la machine.
+  const elsewhere = mkdtempSync(join(tmp, "ailleurs-"));
+  r = await technas(["upgrade", "--json"], { env: { TECHNAS_NPM: npm.file, PATH: process.env.PATH }, io: { fetch, cwd: elsewhere } });
+  assert.deepEqual(JSON.parse(r.out), { current: HERE, latest: NEXT, update_available: true, upgraded: true, global: true, command: `npm install -g ${spec}` });
+  assert.deepEqual(npm.calls().at(-1).args, ["install", "-g", spec]);
+  assert.equal(npm.calls().length, 2);
+  r = await technas(["upgrade", "--check"], { env: { TECHNAS_NPM: npm.file }, io: { fetch, cwd: elsewhere } });
+  assert.equal(npm.calls().length, 2, "--check installs nothing");
+
+  const failing = fakeNpm('console.error("npm ERR! code EACCES\\nnpm ERR! permission denied"); process.exit(243);');
+  r = await technas(["upgrade"], { env: { TECHNAS_NPM: failing.file, PATH: process.env.PATH }, io: { fetch, cwd: elsewhere } });
+  assert.deepEqual([r.code, r.out], [1, ""]);
+  assert.equal(r.err, `error: upgrade_failed: npm could not install technas ${NEXT}: npm ERR! permission denied\nfix: Run it yourself to see everything: npm install -g ${spec}\n`);
+  r = await technas(["upgrade"], { env: { TECHNAS_NPM: join(tmp, "pas-de-npm-ici") }, io: { fetch, cwd: elsewhere } });
+  assert.ok(r.code === 1 && r.err.includes("npm was not found on this machine"));
 });
 
 // ---- technas init --more --------------------------------------------------------------------------
@@ -541,7 +722,10 @@ test("deploy stores the key of the account as the secret TECHNAS_SECRET of an SD
   r = await technas(["deploy", root], { reply: reply(["TECHNAS_SECRET"]) });
   assert.equal(r.seen.length, 2, "from another machine, the key may have changed: stored again");
   r = await technas(["deploy", root, "--no-key"], { reply: reply([]) });
-  assert.ok(r.code === 0 && r.seen.length === 1 && !r.out.includes("TECHNAS_SECRET"), "--no-key leaves it to you");
+  assert.ok(r.code === 0 && r.seen.length === 1, "--no-key leaves it to you");
+  assert.ok(r.out.includes("TECHNAS_SECRET is not a secret of this bot yet, and ctx.technas needs it: technas secrets set avec_sdk TECHNAS_SECRET"));
+  r = await technas(["deploy", root, "--no-key"], { reply: reply(["TECHNAS_SECRET"]) });
+  assert.ok(!r.out.includes("TECHNAS_SECRET"), "already set by hand: nothing to say");
 
   r = await technas(["deploy", folder({ "bot.mjs": BOT })], { reply: reply([]) });
   assert.equal(r.seen.length, 1, "a bot without the SDK receives no key");
@@ -619,6 +803,30 @@ test("a python bot: its manifest is read with python, and `technas.bot` travels 
     const r = await technas(["check", py()]);
     assert.deepEqual([r.code, r.out], [1, ""]);
     assert.ok(r.err.startsWith("error: runtime_missing: Python 3 was not found") && r.err.includes("https://www.python.org/downloads/"));
+  });
+});
+
+// Le vrai module python, quand il est sur ce poste (le paquet installé, ou TECHNAS_PYTHON_SRC qui pointe sur ses sources) :
+// le modèle que la commande node écrit passe `check` et répond avec lui. Sans lui, l'essai est sauté, pas faux.
+const realSource = process.env.TECHNAS_PYTHON_SRC;
+const realPython = python && spawnSync("python3", ["-c", "import technas.bot as b; b.Bot; b.Reply"],
+  { env: { ...ENV, ...(realSource ? { PYTHONPATH: realSource } : {}), PYTHONDONTWRITEBYTECODE: "1" } }).status === 0;
+
+test("the python model of `init` checks and answers with the real python module", { skip: !realPython && "the python package technas is not on this machine" }, async () => {
+  await withEnv({ ...(realSource ? { PYTHONPATH: realSource } : {}), PYTHONDONTWRITEBYTECODE: "1" }, async () => {
+    const root = join(tmp, "py_reel");
+    await technas(["init", root, "--runtime", "python", "--name", "suivi_commande"]);
+    let r = await technas(["check", root, "--json"]);
+    assert.deepEqual([r.code, r.err], [0, ""]);
+    const found = JSON.parse(r.out);
+    assert.deepEqual(found.files, ["bot.py", "technas.json", "technas/__init__.py", "technas/bot.py"]);
+    assert.deepEqual([found.manifest.nom, found.manifest.runtime, found.manifest.evenements, found.manifest.outils.map((o) => o.nom), found.manifest.fuseau],
+      ["suivi_commande", "python", ["whatsapp.message", "connector.tool"], ["etat_commande"], "Africa/Lome"]);
+    r = await technas(["run", root, "--message", "42", "--json"]);
+    assert.deepEqual(JSON.parse(r.out).response.actions[0], { type: "texte", texte: "Commande 42 : en préparation." });
+    assert.ok(!("etat" in JSON.parse(r.out).response), "the same rule in both languages: no memory, no `etat`");
+    r = await technas(["run", root, "--tool", "etat_commande", "--arg", "numero=42", "--json"]);
+    assert.deepEqual(JSON.parse(r.out).response, { contenu: { numero: "42", etat: "en préparation" } });
   });
 });
 

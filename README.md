@@ -324,7 +324,7 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 |---|---|
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
 | `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: a complete bot (state, choices, tools, secret, SDK) with its tests. Never replaces a file. `--name` sets the name (default: the folder's) |
-| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--from 228…`. The memory of the conversation is kept in `.technas/state.json` |
+| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. The memory of the conversation is kept in `.technas/state.json` |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
@@ -335,10 +335,16 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 | `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
 | `technas invoke <name> --message "42"` | Runs the hosted version once. Also `--choice`, `--tool … --arg …`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
+| `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |
 
 Every command takes `--json` (for a program) and exits 0 when it worked, 1 on an error, 2 on a
-wrong command line. An error prints `error: <code>: <message>`, then one defect per line. Neither
-your Technas secret nor the value of a function secret is ever printed.
+wrong command line. An error prints `error: <code>: <message>`, then one defect per line, then
+`fix:` and what to do. Neither your Technas secret nor the value of a function secret is ever printed.
+
+Like `git` or `gh`, the command says when a newer version exists: after a command, at most once a
+day, it reads the tags of the public repository and prints `technas X.Y.Z is available (you have
+A.B.C). Update: technas upgrade` on stderr. Nothing about you is sent. It stays silent with `--json`,
+when stderr is not a terminal, for `guide`, and with `TECHNAS_NO_UPDATE_CHECK=1` or `CI` set.
 
 Errors are `TechnasError` (`import { TechnasError } from "technas/functions"`): `invalid_function` (read `defects`; raised before any call
 when the folder itself is wrong), `runtime_missing` (npm or Python is not on this machine),
@@ -354,7 +360,7 @@ a bot (a bare `handle(event, ctx)` with a complete `technas.json`) still deploys
 
 | Event | Your code receives | It returns |
 |---|---|---|
-| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 to 5], "etat"? }` with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
+| `whatsapp.message` | `{ type, id, text, choice, from, name, country, language, timezone, now, state }` | `{ "actions": [1 to 5], "etat"? }` (`etat`: an object replaces the memory, `null` erases it, absent leaves it) with `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "humain", "texte"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` |
 | `connector.tool` | `{ type, outil, arguments, from }` | `{ "contenu": text, object or list, "liens"?: [2 at most] }` |
 
 `technas.json` then holds everything: `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`,

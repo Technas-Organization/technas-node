@@ -14,7 +14,8 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { MANIFEST, RUNTIMES, VERSION, TechnasError, check, createTechnasFunctions, messageEvent, run, toolEvent } from "./functions.js";
-import { GUIDE, commandHelp, guideText } from "./guide.js";
+import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
+import { installSpec, notice, upgrade } from "./update.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const ENTRIES = { node: "bot.mjs", python: "bot.py" };
@@ -38,6 +39,7 @@ on this machine (no secret, nothing sent):
                                   create technas.json and a bot (never replaces a file); --more: every case, commented
   run [directory] --message "42"  play the bot once here (also --choice ID, --tool NAME --arg KEY=VALUE)
   check [directory]               everything deploy checks, without sending
+  upgrade [--check]               install the latest version of technas (--check: only say whether one exists)
 
 at Technas:
   deploy [directory]              put the code of a folder in service, as a new version
@@ -60,14 +62,14 @@ options:
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { guide: [0, 0], init: [0, 1], run: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1] };
 // Commands that work on this machine, without a secret.
-const LOCAL = new Set(["guide", "init", "run", "check"]);
+const LOCAL = new Set(["guide", "init", "run", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--from": "from" };
+  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName" };
 const REPEATED = { "--arg": "args", "--secret": "secrets" };
-const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey" };
+const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check" };
 
 function parse(argv) {
   const flags = { args: [], secrets: [] };
@@ -95,7 +97,7 @@ function pairs(list, option) {
   for (const item of list) {
     const at = item.indexOf("=");
     // Not echoed: with --secret, the item holds a value.
-    if (at < 1) throw new Usage(`${option} takes KEY=VALUE, e.g. ${option} ${option === "--secret" ? "CLE_API=test" : "numero=42"}`);
+    if (at < 1) throw new Usage(`${option} is written key=value, e.g. ${option} ${option === "--secret" ? "CLE_API=test" : "numero=42"}`);
     found[item.slice(0, at)] = item.slice(at + 1);
   }
   return found;
@@ -117,9 +119,11 @@ function eventOf(flags, json, command) {
     if (state === null || typeof state !== "object" || Array.isArray(state)) throw new Usage("--state is a JSON object, e.g. --state '{\"step\": \"waiting_number\"}' ('{}' forgets the memory)");
   }
   const from = flags.from === undefined ? {} : { from: flags.from };
-  if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--from is a number with its country code, digits only, e.g. 22890000000");
+  if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--sender is a number with its country code, digits only, e.g. 22890000000");
   if (flags.tool !== undefined) return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
-  if (json === undefined) return messageEvent(flags.message ?? "", { ...from, choice: flags.choice, state });
+  if (json === undefined) {
+    return messageEvent(flags.message ?? "", { ...from, ...(flags.senderName === undefined ? {} : { name: flags.senderName }), choice: flags.choice, state });
+  }
   let event;
   try {
     event = JSON.parse(json);
@@ -145,9 +149,10 @@ function output(io, asJson) {
     say(text, data) {
       io.stdout.write(`${clean(asJson ? JSON.stringify(data, null, 2) : text)}\n`);
     },
-    fail(code, message, defects = []) {
-      const text = asJson ? JSON.stringify({ error: { code, message, defects } }, null, 2)
-        : [`error: ${code}: ${message}`, ...defects.map((d) => `- ${d}`)].join("\n");
+    /** What is wrong (the code, the message, one defect per line), then what to do. */
+    fail(code, message, defects = [], fix = null) {
+      const text = asJson ? JSON.stringify({ error: { code, message, defects, fix } }, null, 2)
+        : [`error: ${code}: ${message}`, ...defects.map((d) => `- ${d}`), ...(fix ? [`fix: ${fix}`] : [])].join("\n");
       io.stderr.write(`${clean(text)}\n`);
       return 1;
     },
@@ -198,19 +203,24 @@ async function init(flags, [directory = "."], out) {
   const lines = [...created.map((f) => `created ${path.join(directory, f)}`),
     ...kept.map((f) => `kept ${path.join(directory, f)} (already there)`)];
   if (created.length) {
-    lines.push(`Try it here: technas run ${directory} --message "42"`, `Put it in service: technas deploy ${directory}`,
-      flags.more ? "Its tests: node --test (in the folder, with technas installed in the project)" : "Every case, commented: technas init <directory> --more. The whole guide: technas guide");
+    if (runtime === "python") lines.push("First: pip install technas   (the python package: the bot imports technas.bot)");
+    lines.push(`Try it here: technas run ${directory} --message "42"`, `Check it:    technas check ${directory}`,
+      `Deploy it:   technas deploy ${directory}`, ...(flags.more ? ["Its tests:   node --test   (in the folder, with technas installed in the project)"] : []),
+      "Everything:  technas guide");
   }
-  out.say(lines.join("\n"), { directory, name, runtime, created, kept });
+  out.say(lines.join("\n"), { directory, name, runtime, entry: ENTRIES[runtime], created, kept });
   return 0;
 }
 
-function showRun(result, where, out) {
-  const lines = [`${result.outcome ?? (result.ok ? "ok" : "failed")}  ${where}  ${result.ms ?? "-"} ms`, JSON.stringify(result.response, null, 2)];
+function showRun(result, where, out, more = []) {
+  const lines = [`${result.outcome ?? (result.ok ? "ok" : "failed")}  ${where}  ${result.ms ?? "-"} ms`];
+  if (result.response != null) lines.push(JSON.stringify(result.response, null, 2));
   if (result.logs) lines.push("logs:", ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => `  ${line}`));
-  out.say(lines.join("\n"), result);
+  out.say([...lines, ...more].join("\n"), result);
   return result.ok ? 0 : 1;
 }
+
+const size = (bytes) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
 
 // The commands that need neither a secret nor Technas.
 const LOCAL_COMMANDS = {
@@ -224,20 +234,54 @@ const LOCAL_COMMANDS = {
     const secrets = pairs(flags.secrets, "--secret");
     for (const value of Object.values(secrets)) out.hide(value);
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
-    return showRun(await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined }), "local", out);
+    const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined });
+    const more = [];
+    if (result.ok && event.type === "whatsapp.message" && result.response && "etat" in result.response) {
+      const path = await import("node:path");
+      more.push(result.response.etat && Object.keys(result.response.etat).length
+        ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten");
+    }
+    if (!result.ok && !out.asJson) more.push("fix: read the last line above, correct the code, run the same command again.");
+    return showRun(result, "local", out, more);
+  },
+  async upgrade(flags, args, out, io) {
+    const result = await upgrade({ check: Boolean(flags.check), fetch: io.fetch, env: io.env, cwd: io.cwd, global: io.global });
+    if (result.latest === null) {
+      return out.fail("unavailable", "The latest version could not be read from GitHub.", [],
+        "Check your connection and run the same command again. By hand: npm install github:Technas-Organization/technas-node#vX.Y.Z.");
+    }
+    if (!result.update_available) {
+      out.say(`technas ${VERSION} is up to date.`, result);
+      return 0;
+    }
+    if (flags.check) {
+      out.say(`technas ${result.latest} is available (you have ${VERSION}).\nUpdate: technas upgrade`, result);
+      return 0;
+    }
+    if (!result.upgraded) {
+      return out.fail("upgrade_failed", `npm could not install technas ${result.latest}: ${result.failure}`, [],
+        `Run it yourself to see everything: npm install ${result.global ? "-g " : ""}${installSpec(result.latest)}`);
+    }
+    out.say(`technas ${result.latest} is installed (you had ${VERSION}), ${result.global ? "for the whole machine (npm -g)" : "in this project"}.`, result);
+    return 0;
   },
   async check(flags, [directory = "."], out) {
     const found = await check(directory, { cache: !flags.noCache });
     const { manifest } = found;
-    const tools = (manifest.outils ?? []).map((tool) => tool.nom);
-    out.say([`${manifest.nom} is ready to deploy. Nothing was sent.`,
-      `  runtime: ${manifest.runtime}  entry: ${manifest.entree}  ${found.bot ? "written with a Bot object" : "bare handle(event, ctx)"}${found.sdk ? ", with the SDK (ctx.technas)" : ""}`,
-      `  events: ${(manifest.evenements ?? ["whatsapp.message"]).join(", ")}`,
-      `  tools: ${tools.join(", ") || "none"}`,
-      `  timeout: ${manifest.delai_s ?? 3} s${manifest.fuseau ? `  time zone: ${manifest.fuseau}` : ""}${manifest.langue ? `  language: ${manifest.langue}` : ""}`,
-      `  archive: ${found.files.length} files, ${(found.bytes / 1024).toFixed(1)} KB zipped (10 MB and 5,000 files at most)`,
+    const tools = (manifest.outils ?? []).map((tool) => `${tool.nom}(${Object.keys(tool.parametres?.properties ?? {}).join(", ")})`);
+    const rows = [["runtime", `${manifest.runtime} (${manifest.entree})${found.bot ? "" : ", a bare handle(event, ctx)"}`],
+      ["events", (manifest.evenements ?? ["whatsapp.message"]).join(", ")],
+      ["tools", tools.join(", ") || "none"],
+      ["timeout", `${manifest.delai_s ?? 3} s`],
+      ["network", (manifest.reseau ?? []).join(", ") || "no host named"],
+      ["clock", `${manifest.fuseau ?? "the time zone of each number"}, language ${manifest.langue ?? "not set"}`],
+      ["fallback", manifest.repli ?? "the default sentence of Technas"],
+      ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/bot only (new Bot(name, { sdk: true }) adds ctx.technas)"],
+      ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(10 * 1024 * 1024)}`]];
+    out.say([`${manifest.nom} is ready to deploy. Nothing was sent.`, ...rows.map(([name, value]) => `  ${name.padEnd(9)} ${value}`),
       `Next: technas deploy ${directory}`].join("\n"),
-    { ok: true, manifest, bot: found.bot, sdk: found.sdk, files: found.files, bytes: found.bytes, unpackedBytes: found.unpackedBytes });
+    { ok: true, manifest, archive: { bytes: found.bytes, files: found.files.length }, bot: found.bot, sdk: found.sdk, files: found.files,
+      bytes: found.bytes, unpackedBytes: found.unpackedBytes, warnings: [] });
     return 0;
   },
 };
@@ -287,6 +331,8 @@ const COMMANDS = {
     const fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey });
     out.say([`Deployed ${summary(fn)}`,
       ...(fn.keyStored ? ["TECHNAS_SECRET stored as a secret of this bot, so ctx.technas works"] : []),
+      ...(fn.keyStored === false && !fn.secrets.includes("TECHNAS_SECRET")
+        ? [`TECHNAS_SECRET is not a secret of this bot yet, and ctx.technas needs it: technas secrets set ${fn.name} TECHNAS_SECRET`] : []),
       `Try it: technas invoke ${fn.name} --message "42"`].join("\n"), fn);
     return 0;
   },
@@ -352,6 +398,14 @@ const COMMANDS = {
  */
 export async function main(argv, io = {}) {
   io = { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, env: process.env, ...io };
+  const code = await command(argv, io);
+  // After the command, never before: say when a newer version exists (at most one look a day).
+  const named = argv.filter((a) => !a.startsWith("-"));
+  await notice(named[0] === "secrets" ? "secrets" : named[0], { json: argv.includes("--json"), stderr: io.stderr, env: io.env, fetch: io.fetch });
+  return code;
+}
+
+async function command(argv, io) {
   const out = output(io, argv.includes("--json"));
   out.hide(io.env.TECHNAS_SECRET);
   out.hide(io.env.TECHNAS_PAY_SECRET);
@@ -382,18 +436,14 @@ export async function main(argv, io = {}) {
     return await COMMANDS[command](functions, flags, args, out, io);
   } catch (error) {
     if (error instanceof Usage) {
-      out.fail("usage", error.message);
+      const named = argv.find((a) => !a.startsWith("-"));
+      const known = GUIDE.commands.some((c) => c.name === named || c.name.startsWith(`${named} `)) ? named : null;
+      out.fail("usage", error.message, [], known ? `See the examples: technas ${known} --help.` : "See: technas --help, or technas guide.");
       return 2;
     }
-    if (error instanceof TechnasError) {
-      let { message } = error;
-      if (error.code === "unavailable" && error.status) {
-        message = `${message ? `${message} ` : ""}(hosted functions are a pilot: this account may not be in it yet. Ask Technas for access.)`;
-      }
-      return out.fail(error.code, message, error.defects);
-    }
+    if (error instanceof TechnasError) return out.fail(error.code, error.message, error.defects, remedy(error.code, error.status));
     if (error?.code && typeof error.code === "string" && error.syscall) {
-      return out.fail("io", `the file or folder could not be read or written (${error.code})`);
+      return out.fail("io", `the file or folder could not be read or written (${error.code})`, [], remedy("io"));
     }
     throw error;
   }

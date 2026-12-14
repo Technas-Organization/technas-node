@@ -29,11 +29,12 @@ export function unzip(buffer) {
 
 export function sink() {
   let text = "";
-  return { write: (chunk) => { text += chunk; return true; }, get text() { return text; } };
+  return { isTTY: false, write(chunk) { text += chunk; return true; }, get text() { return text; } };
 }
 
 // Joue la commande contre un faux serveur : aucun appel réseau. `stdin` : le texte reçu sur l'entrée standard.
-export async function technas(argv, { reply = () => ({ status: 200, body: {} }), stdin = "", tty = false, ask, env = {} } = {}) {
+// `io`: what else the command receives (a fake `fetch` for the tags of the repository, `cwd`, `global`, a terminal for stderr).
+export async function technas(argv, { reply = () => ({ status: 200, body: {} }), stdin = "", tty = false, ask, env = {}, io = {}, errTty = false } = {}) {
   const seen = [];
   const fetch = async (url, init) => {
     const u = new URL(url);
@@ -46,6 +47,9 @@ export async function technas(argv, { reply = () => ({ status: 200, body: {} }),
   input.isTTY = tty;
   const stdout = sink();
   const stderr = sink();
-  const code = await main(argv, { stdin: input, stdout, stderr, env, ask, functions: createTechnasFunctions({ secret: SECRET, fetch }) });
+  if (errTty) stderr.isTTY = true;
+  // Never the real network: a test that does not give the tags of the repository gets none.
+  const offline = async () => { throw new Error("no network in tests"); };
+  const code = await main(argv, { stdin: input, stdout, stderr, env, ask, fetch: offline, functions: createTechnasFunctions({ secret: SECRET, fetch }), ...io });
   return { code, out: stdout.text, err: stderr.text, seen };
 }

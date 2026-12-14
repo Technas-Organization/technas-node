@@ -67,7 +67,7 @@ test("AGENTS.md: seven recipes by need, each saying what works in test and what 
 
 
 // Les fonctions hébergées : du dossier vide au retour en arrière, dans chaque fichier que lit un développeur ou son agent.
-const COMMANDS = ["technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
+const COMMANDS = ["technas guide", "technas run", "technas check", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
   "technas secrets unset", "technas secrets list", "technas logs", "technas invoke", "technas remove"];
 const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).functions).filter((k) => k !== "testMode" && k !== "secrets");
 

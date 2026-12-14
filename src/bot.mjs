@@ -987,7 +987,9 @@ export class Bot {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     if (event.type === MESSAGE) {
       const { wire, state } = await this.#answerMessage(event, raw);
-      return { ...wire, etat: Object.keys(state).length ? state : null };
+      // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
+      if (Object.keys(state).length) return { ...wire, etat: state };
+      return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
     }
     if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
     throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives "${MESSAGE}" and "${TOOL}".`);
