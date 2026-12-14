@@ -61,7 +61,9 @@ for (const [runtime, entry] of [["node", "bot.mjs"], ["python", "bot.py"]]) {
     const source = readFileSync(join(root, entry), "utf8");
     for (const word of ["Bot(\"suivi_commande\"", "Reply.text(", "etat_commande", "bot.handle", "fallback"]) assert.ok(source.includes(word), word);
     for (const word of ["\"actions\"", "type: \"texte\"", "whatsapp.message", "contenu", "memoire"]) assert.ok(!source.includes(word), `${word}: no wire format in the model`);
-    assert.ok(out.includes(`created ${join(root, "technas.json")}`) && out.includes(`Try it here: technas run ${root} --message "42"`)
+    // L'arbre des fichiers créés, puis les commandes suivantes dans leur encadré.
+    assert.deepEqual(out.split("\n").slice(2, 5), [`${root}/`, "├─ technas.json", `└─ ${entry}`]);
+    assert.ok(out.includes(`Try it here: technas run ${root} --message "42"`) && out.includes(`│ Talk to it:  technas chat ${root}`)
       && out.includes(`Check it:    technas check ${root}`) && out.includes(`Deploy it:   technas deploy ${root}`) && out.trimEnd().endsWith("Everything:  technas guide"));
     assert.equal(out.includes("First: pip install technas"), runtime === "python");
   });
@@ -92,14 +94,14 @@ test("init never replaces a file; --name is checked", async () => {
   writeFileSync(join(root, "technas.json"), "mine");
   writeFileSync(join(root, "bot.mjs"), "mine too");
   let r = await run(["init", root]);
-  assert.ok(r.code === 0 && r.out.includes("kept") && !r.out.includes("created"));
+  assert.ok(r.code === 0 && r.out.includes("├─ technas.json   kept (already there)") && r.out.includes("└─ bot.mjs   kept (already there)") && !r.out.includes("Next"));
   assert.equal(readFileSync(join(root, "technas.json"), "utf8"), "mine");
   assert.equal(readFileSync(join(root, "bot.mjs"), "utf8"), "mine too");
   rmSync(join(root, "bot.mjs"));
   r = await run(["init", root, "--json"]);
   assert.deepEqual([JSON.parse(r.out).created, JSON.parse(r.out).kept], [["bot.mjs"], ["technas.json"]]);
   r = await run(["init", root, "--more"]);
-  assert.ok(r.out.includes(`kept ${join(root, "bot.mjs")}`) && r.out.includes(`created ${join(root, "bot.test.mjs")}`));
+  assert.ok(r.out.includes("├─ bot.mjs   kept (already there)") && r.out.includes("├─ bot.test.mjs\n") && r.out.includes("│  └─ livraison.mjs\n"));
   assert.equal(readFileSync(join(root, "technas.json"), "utf8"), "mine");
 
   await run(["init", join(tmp, "a"), "--name", "stock"]);
@@ -123,7 +125,11 @@ test("deploy sends the folder and says what is in service", async () => {
   assert.deepEqual([code, err], [0, ""]);
   assert.deepEqual([seen[0].method, seen[0].path], ["PUT", `/v1/functions/${NAME}`]);
   assert.deepEqual(Object.keys(seen[0].body).sort(), ["archive", "manifest"]);
-  assert.ok(out.startsWith(`Deployed ${NAME}  v3  node`) && out.includes("tools: etat_commande"));
+  // Les étapes d'abord (hors terminal : une ligne chacune, une fois le dépôt réussi), puis ce qui est en service.
+  const lines = out.split("\n");
+  assert.ok(/^✓ Read the bot · suivi_commande · node \(bot\.mjs\) · \d+ ms$/.test(lines[0]) && lines[1] === "✓ Install the packages · none to install", out);
+  assert.ok(/^✓ Pack · █░{7} [\d.]+ KB of 10\.0 MB · 4 files · \d+ ms$/.test(lines[2]) && /^✓ Send · [\d.]+ KB · \d+ ms$/.test(lines[3]) && lines[4] === "✓ Put in service · v3", out);
+  assert.ok(out.includes(`\n✓ Deployed ${NAME} · v3 · node\n`) && out.includes("  tools     etat_commande\n") && out.includes(`Try it: technas invoke ${NAME} --message "42"`));
   assert.ok(!out.includes("TECHNAS_SECRET"), "a bot without the SDK needs no key");
 });
 
@@ -245,7 +251,8 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
   assert.deepEqual([r.code, r.err], [0, ""]);
   assert.deepEqual([r.seen[0].method, r.seen[0].path], ["POST", `/v1/functions/${NAME}/invoke`]);
   assert.deepEqual(r.seen[0].body, { event: { type: "whatsapp.message", text: "42", from: "22890000000", name: "Test" } });
-  assert.ok(r.out.startsWith("ok  v3  41 ms\n") && r.out.includes("Commande 42 : en préparation.") && r.out.includes("  message 42"));
+  // La réponse comme une conversation, puis l'état et le journal.
+  assert.equal(r.out, "Test › 42\nBot › Commande 42 : en préparation.\nok · v3 · 41 ms\nlogs:\n  message 42\n");
 
   // Plus de JSON à la main : un outil et ses arguments, un choix, une mémoire, un autre numéro.
   r = await run(["invoke", NAME, "--tool", "etat_commande", "--arg", "numero=42", "--arg", "note=a=b"], { reply });
@@ -285,7 +292,7 @@ test("invoke with a message, a choice, a tool or JSON; exit 1 when the code fail
 
   const crash = { ok: false, outcome: "crash", version: 3, ms: 9, response: null, logs: "TypeError: x" };
   r = await run(["invoke", NAME, "--message", "42"], { reply: () => ({ status: 200, body: crash }) });
-  assert.ok(r.code === 1 && r.out.startsWith("crash  v3  9 ms\n") && r.out.includes("TypeError"));
+  assert.deepEqual([r.code, r.out], [1, "Test › 42\ncrash · v3 · 9 ms\nlogs:\n  TypeError: x\n"]);
 
   for (const argv of [["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"],
     ["invoke", NAME, "--message", "x", "--tool", "etat_commande"], ["invoke", NAME, "--message", "x", "--arg", "a=1"], ["invoke", NAME, "--tool", "t", "--arg", "sans_valeur"],
@@ -323,7 +330,7 @@ test("the package installs the command: bin/technas.js runs, --help names every 
   const bin = fileURLToPath(new URL("../bin/technas.js", import.meta.url));
   assert.equal(execFileSync(process.execPath, [bin, "--version"], { encoding: "utf8" }).trim(), `technas ${pkg.version}`);
   const help = execFileSync(process.execPath, [bin, "--help"], { encoding: "utf8" });
-  for (const command of ["upgrade", "guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
+  for (const command of ["upgrade", "guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove"]) {
     assert.ok(help.includes(`  ${command}`), command);
   }
   assert.ok(help.split("\n").find((line) => line && !line.startsWith("usage:")).includes("technas guide"), "the first line after the usage names the guide");

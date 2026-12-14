@@ -5,80 +5,112 @@
 //   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
 //   technas run my_bot --call-speech "Où est ma commande ?"       # one turn of a voice call
 //   technas run my_bot --tool-call rembourser --arg montant=150   # the AI is about to call a tool
+//   technas chat my_bot                      # talk to it on this machine, live
 //   technas check my_bot                     # everything deploy checks, nothing sent
 //   technas deploy my_bot                    # a new version in service
 //   technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
 //   technas invoke my_bot --message "42"     # run the hosted version once, as WhatsApp would
-//   technas logs my_bot -n 20
+//   technas logs my_bot -n 20                # --follow keeps watching
 //   technas rollback my_bot
 //
 // The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints data, for a program.
+// What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { MANIFEST, RUNTIMES, VERSION, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
-  createTechnasFunctions, messageEvent, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
+import { LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
+  createTechnasFunctions, messageEvent, readManifest, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
+import * as tui from "./tui.js";
 import { installSpec, notice, upgrade } from "./update.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
+const NAME_RULE = "a lowercase letter, then 1 to 31 lowercase letters, digits or underscores";
 const ENTRIES = { node: "bot.mjs", python: "bot.py" };
+/** The name of the bot of the complete model, when none is given. */
+const COMPLETE_NAME = "mon_bot_exhaustif";
 // What `init` writes, by runtime and by model: [template, file created].
 const TEMPLATES = {
   node: [["node/bot.mjs", "bot.mjs"]],
   python: [["python/bot.py", "bot.py"]],
-  "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
+  "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/boutique/livraison.mjs", "boutique/livraison.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
 };
+/** Milliseconds between two looks of `logs --follow`: the server has no stream. */
+const FOLLOW_EVERY_MS = 2000;
 
-const HELP = `usage: technas [--json] <command>
+// The commands of the help, by what one does with them: [name and arguments, what it does].
+const GROUPS = [
+  ["Write", "on this machine, no secret", [
+    ["guide", "the whole guide: steps, classes, commands, limits, errors"],
+    ["init [directory] [--runtime node|python] [--name NAME] [--more]", "create technas.json and a bot (never replaces a file); --more: every case, commented.\nWithout argument, on a terminal: it asks"],
+  ]],
+  ["Try", "on this machine, no secret (invoke: the version in service)", [
+    ["run [directory] --message \"42\"", "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
+      + "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
+      + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
+      + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]"],
+    ["chat [directory]", "talk to the bot here, live: write, pick a button, see its memory and its journal"],
+    ["check [directory]", "everything deploy checks, without sending"],
+    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same --call-* and AI options as run)"],
+  ]],
+  ["Ship", "at Technas, with TECHNAS_SECRET", [
+    ["deploy [directory]", "put the code of a folder in service, as a new version"],
+    ["secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"],
+    ["secrets unset <name> <KEY>", "remove a secret"],
+    ["secrets list <name>", "the names of the secrets (never their values)"],
+    ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
+    ["remove <name>", "delete a bot, its versions and its secrets"],
+  ]],
+  ["Watch", "at Technas, with TECHNAS_SECRET", [
+    ["list", "your bots"],
+    ["versions <name>", "the versions kept for a bot"],
+    ["logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"],
+    ["upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"],
+  ]],
+];
+const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+  "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot", "technas logs my_bot --follow"];
+const OPTIONS = [
+  ["--json", "print data as JSON (errors too): never coloured"],
+  ["--no-color", "no colour (also: NO_COLOR, TERM=dumb, CI, or an output that is not a terminal)"],
+  ["--version", "print the version"],
+  ["-h, --help", "print this help; after a command, its options and examples: technas run --help"],
+];
 
-New here? Run: technas guide   (everything, offline; \`technas guide --json\` for a program or a coding agent)
-
-Host the code of your WhatsApp bot at Technas. The secret is read from TECHNAS_SECRET.
-Pilot: access opens on request.
-
-on this machine (no secret, nothing sent):
-  guide                           the whole guide: steps, classes, commands, limits, errors
-  init [directory] [--runtime node|python] [--name NAME] [--more]
-                                  create technas.json and a bot (never replaces a file); --more: every case, commented
-  run [directory] --message "42"  play the bot once here (also --choice ID, --tool NAME --arg KEY=VALUE)
-                                  a voice call: --call-start, --call-speech "TEXT", --call-end [--reason silence]
-                                  around the AI: --before-reply "TEXT", --tool-call NAME --arg KEY=VALUE,
-                                  --after-reply "ANSWER" [--message "QUESTION"], --unknown "TEXT" [--reason off]
-  check [directory]               everything deploy checks, without sending
-  upgrade [--check]               install the latest version of technas (--check: only say whether one exists)
-
-at Technas:
-  deploy [directory]              put the code of a folder in service, as a new version
-  list                            your functions
-  versions <name>                 the versions kept for a function
-  rollback <name> [version]       put an earlier version back in service (default: the previous one)
-  secrets set <name> <KEY>        set a secret: the value is read on standard input, never an argument
-  secrets unset <name> <KEY>      remove a secret
-  secrets list <name>             the names of the secrets (never their values)
-  logs <name> [-n 20]             the last runs of a function
-  invoke <name> --message "42"    run the hosted function once (also --choice ID, --tool NAME --arg KEY=VALUE, or '<json>',
-                                  and the same --call-* and AI options as run)
-  remove <name>                   delete a function, its versions and its secrets
-
-options:
-  --json       print data as JSON (errors too)
-  --version    print the version
-  -h, --help   print this help; after a command, its options and examples: technas run --help
-`;
+/** The help of the command itself: a short header, the commands by group, examples, options. */
+function help(paint = tui.PLAIN) {
+  const lines = [`${tui.state(`${paint.bold("Technas")} ${VERSION}`, "host the code of your WhatsApp bot", "New here? Run: technas guide")}`,
+    `${paint.bold("usage:")} technas [--json] [--no-color] <command>`,
+    paint.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent). Pilot: access opens on request.")];
+  const columns = 30;
+  for (const [title, where, commands] of GROUPS) {
+    lines.push("", `${paint.bold(title)}  ${paint.dim(where)}`);
+    for (const [usage, text] of commands) {
+      const [first, ...more] = text.split("\n");
+      const wide = usage.length > columns;
+      // The name of the command in bold: one word, two for `secrets set`.
+      const name = usage.split(" ").slice(0, usage.startsWith("secrets ") ? 2 : 1).join(" ");
+      lines.push(`  ${paint.bold(name)}${usage.slice(name.length)}${wide ? "" : `${" ".repeat(columns - usage.length)}  ${first}`}`);
+      for (const next of wide ? [first, ...more] : more) lines.push(`  ${" ".repeat(columns)}  ${next}`);
+    }
+  }
+  lines.push("", paint.bold("Examples"), ...EXAMPLES.map((example) => paint.dim(`  ${example}`)),
+    "", paint.bold("Options"), ...OPTIONS.map(([flag, text]) => `  ${flag.padEnd(12)} ${text}`), "");
+  return lines.join("\n");
+}
 
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1] };
 // Commands that work on this machine, without a secret.
-const LOCAL = new Set(["guide", "init", "run", "check", "upgrade"]);
+const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--reason": "reason",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown" };
 const REPEATED = { "--arg": "args", "--secret": "secrets" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
-  "--call-start": "callStart", "--call-end": "callEnd" };
+  "--no-color": "noColor", "--raw": "raw", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd" };
 
 function parse(argv) {
   const flags = { args: [], secrets: [] };
@@ -117,6 +149,11 @@ const UNKNOWN_REASONS = ["unknown", "unavailable", "no_credits", "off"];
 // An argument of --tool-call, as the AI would send it: a number, true, false or null is read as such, the rest is text.
 const typed = (value) => (/^(-?(0|[1-9]\d*)(\.\d+)?|true|false|null)$/.test(value) ? JSON.parse(value) : value);
 
+function senderOf(flags) {
+  if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--sender is a number with its country code, digits only, e.g. 22890000000");
+  return flags.from === undefined ? {} : { from: flags.from };
+}
+
 // The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
 function eventOf(flags, json, command) {
   // With --after-reply and --tool-call, --message is the question of the person, not an event of its own.
@@ -146,8 +183,7 @@ function eventOf(flags, json, command) {
     } catch { /* said below */ }
     if (state === null || typeof state !== "object" || Array.isArray(state)) throw new Usage("--state is a JSON object, e.g. --state '{\"step\": \"waiting_number\"}' ('{}' forgets the memory)");
   }
-  const from = flags.from === undefined ? {} : { from: flags.from };
-  if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--sender is a number with its country code, digits only, e.g. 22890000000");
+  const from = senderOf(flags);
   const who = { ...from, state };
   if (kind === "tool") return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
   if (kind === "message") {
@@ -173,25 +209,39 @@ function eventOf(flags, json, command) {
   return event;
 }
 
-function output(io, asJson) {
+function output(io, ui) {
+  const asJson = ui.json;
   const hidden = [];
   const clean = (text) => hidden.reduce((t, value) => t.split(value).join("***"), text);
+  const red = ui.paintError;
   return {
     asJson,
+    ui,
+    /** The styles of what `say` writes. */
+    paint: ui.paint,
     /** A value given here never leaves, whatever the server answers. */
     hide(value) {
       // Shorter than 4 characters, it is no secret, and hiding it would eat the output.
       if (typeof value === "string" && value.length >= 4) hidden.push(value);
       hidden.sort((a, b) => b.length - a.length);
     },
+    clean,
     /** Human lines, or the data as JSON with --json. */
     say(text, data) {
       io.stdout.write(`${clean(asJson ? JSON.stringify(data, null, 2) : text)}\n`);
     },
+    /** A text written as it is, with or without --json. */
+    raw(text) {
+      io.stdout.write(`${clean(text)}\n`);
+    },
+    /** Steps shown as they run; nothing with --json. `onlyLive`: nothing either when no line can be redrawn. */
+    steps({ onlyLive = false } = {}) {
+      return tui.progress({ stream: io.stdout, live: ui.live, paint: ui.paint, quiet: asJson || (onlyLive && !ui.live) });
+    },
     /** What is wrong (the code, the message, one defect per line), then what to do. */
     fail(code, message, defects = [], fix = null) {
       const text = asJson ? JSON.stringify({ error: { code, message, defects, fix } }, null, 2)
-        : [`error: ${code}: ${message}`, ...defects.map((d) => `- ${d}`), ...(fix ? [`fix: ${fix}`] : [])].join("\n");
+        : [`${red.red("error:")} ${red.bold(`${code}:`)} ${message}`, ...defects.map((d) => `- ${d}`), ...(fix ? [`${red.bold("fix:")} ${fix}`] : [])].join("\n");
       io.stderr.write(`${clean(text)}\n`);
       return 1;
     },
@@ -200,74 +250,253 @@ function output(io, asJson) {
 
 const when = (epoch) => (typeof epoch === "number" ? `${new Date(epoch * 1000).toISOString().slice(0, 19).replace("T", " ")}Z` : "-");
 
-function summary(fn) {
+function summary(fn, paint = tui.PLAIN) {
   const parts = [fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-"];
   if (fn.events.length) parts.push(`events: ${fn.events.join(", ")}`);
   if (fn.tools.length) parts.push(`tools: ${fn.tools.join(", ")}`);
-  return `${fn.name}  ${parts.join("  ")}`;
+  return `${paint.bold(fn.name)}  ${parts.join("  ")}`;
 }
 
-async function init(flags, [directory = "."], out) {
+// The three questions of `technas init`, asked on a terminal when the command is given nothing.
+async function askInit(io, paint) {
+  const keys = tui.keyboard(io.stdin);
+  try {
+    const name = await tui.ask(keys, io.stdout, "Name of the bot", { fallback: "my_bot", paint,
+      check: (answer) => (NAME_RE.test(answer) ? null : NAME_RULE) });
+    const runtime = ["node", "python"][await tui.pick(keys, io.stdout, "Language", ["node", "python"], { paint })];
+    // The complete python model is written by the python command: here it is not offered.
+    const more = runtime === "node" && await tui.pick(keys, io.stdout, "Model", ["simple", "complete"], { paint }) === 1;
+    return { name, runtime, more };
+  } catch (error) {
+    if (error instanceof tui.Cancelled) throw new Usage("cancelled");
+    throw error;
+  } finally {
+    keys.close();
+  }
+}
+
+async function init(flags, args, out, io) {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const runtime = flags.runtime ?? "node";
+  const { paint } = out;
+  // Questions only when nothing was given, and only where they can be answered.
+  const bare = !args.length && flags.runtime === undefined && flags.name === undefined && !flags.more;
+  const answers = bare && out.ui.interactive ? (io.stdout.write(`${tui.state(paint.bold("Technas"), "a new bot")}\n`), await askInit(io, paint)) : null;
+  const more = answers ? answers.more : Boolean(flags.more);
+  const runtime = answers?.runtime ?? flags.runtime ?? "node";
+  // The complete model without a name: its own folder, under its own name.
+  const directory = answers?.name ?? args[0] ?? (more && flags.name === undefined ? COMPLETE_NAME : ".");
   if (!RUNTIMES.includes(runtime)) throw new Usage("--runtime is node or python");
-  if (flags.more && runtime !== "node") {
-    throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.0\", then technas init --more");
+  if (more && runtime !== "node") {
+    throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.1\", then technas init --more");
   }
-  let name = flags.name ?? path.basename(path.resolve(directory)).toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  let name = answers?.name ?? flags.name ?? path.basename(path.resolve(directory)).toLowerCase().replace(/[^a-z0-9_]/g, "_");
   if (!NAME_RE.test(name)) {
-    if (flags.name !== undefined) throw new Usage("--name is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores");
+    if (flags.name !== undefined) throw new Usage(`--name is ${NAME_RULE}`);
     name = "my_bot";
   }
   const read = (template) => fs.readFileSync(new URL(`./templates/${template}`, import.meta.url), "utf8").replaceAll("__NAME__", name);
   // The manifest holds only what the code cannot say: everything else is read from the Bot object.
   const files = [[MANIFEST, `${JSON.stringify({ runtime, entree: ENTRIES[runtime] }, null, 2)}\n`],
-    ...TEMPLATES[flags.more ? `${runtime} more` : runtime].map(([template, file]) => [file, read(template)])];
+    ...TEMPLATES[more ? `${runtime} more` : runtime].map(([template, file]) => [file, read(template)])];
   // Where the packages of the bot are listed: deploy installs its `dependencies` in the archive.
-  if (flags.more) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
-  fs.mkdirSync(directory, { recursive: true });
+  if (more) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
   const created = [];
   const kept = [];
   for (const [file, content] of files) {
+    const target = path.join(directory, ...file.split("/"));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     try {
       // "wx": the file is created only if it does not exist. An existing file is never replaced.
-      fs.writeFileSync(path.join(directory, file), content, { flag: "wx" });
+      fs.writeFileSync(target, content, { flag: "wx" });
       created.push(file);
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
       kept.push(file);
     }
   }
-  const lines = [...created.map((f) => `created ${path.join(directory, f)}`),
-    ...kept.map((f) => `kept ${path.join(directory, f)} (already there)`)];
+  const lines = [];
+  if (!answers) lines.push(tui.state(paint.bold("Technas"), `bot ${paint.bold(name)}`, `${runtime}${more ? ", the complete model" : ""}`));
+  lines.push("", ...tui.tree(directory, files.map(([file]) => ({ path: file, note: kept.includes(file) ? "kept (already there)" : "" })), paint));
   if (created.length) {
-    if (runtime === "python") lines.push("First: pip install technas   (the python package: the bot imports technas.bot)");
-    lines.push(`Try it here: technas run ${directory} --message "42"`, `Check it:    technas check ${directory}`,
-      `Deploy it:   technas deploy ${directory}`, ...(flags.more ? ["Its tests:   node --test   (in the folder, with technas installed in the project)"] : []),
-      "Everything:  technas guide");
+    const first = more ? "livraison" : "42";
+    const next = [...(runtime === "python" ? ["First: pip install technas   (the python package: the bot imports technas.bot)"] : []),
+      `Try it here: ${paint.bold(`technas run ${directory} --message "${first}"`)}`,
+      `Talk to it:  ${paint.bold(`technas chat ${directory}`)}`,
+      `Check it:    ${paint.bold(`technas check ${directory}`)}`,
+      `Deploy it:   ${paint.bold(`technas deploy ${directory}`)}`,
+      ...(more ? [`Its tests:   ${paint.bold("node --test")}   ${paint.dim("(in the folder, with technas installed in the project)")}`] : []),
+      `Everything:  ${paint.bold("technas guide")}`];
+    lines.push("", ...tui.box("Next", next, paint));
   }
   out.say(lines.join("\n"), { directory, name, runtime, entry: ENTRIES[runtime], created, kept });
   return 0;
 }
 
-function showRun(result, where, out, more = []) {
-  const lines = [`${result.outcome ?? (result.ok ? "ok" : "failed")}  ${where}  ${result.ms ?? "-"} ms`];
-  if (result.response != null) lines.push(JSON.stringify(result.response, null, 2));
-  if (result.logs) lines.push("logs:", ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => `  ${line}`));
+// One run, as the person lives it: who spoke, what the bot answered, then the state and the journal.
+function showRun(result, where, out, { event = null, raw = false, more = [] } = {}) {
+  if (raw) {
+    // What travels to Technas, and nothing else: already data, whatever --json says.
+    out.raw(JSON.stringify(result.response ?? null, null, 2));
+    return result.ok ? 0 : 1;
+  }
+  const { paint } = out;
+  const lines = [...tui.asked(event, paint), ...tui.answered(result.response, paint, event),
+    tui.state(tui.outcome(result.outcome ?? (result.ok ? "ok" : "failed"), paint), where, result.ms == null ? "" : paint.dim(`${result.ms} ms`))];
+  if (result.logs) lines.push(paint.dim("logs:"), ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`)));
   out.say([...lines, ...more].join("\n"), result);
   return result.ok ? 0 : 1;
 }
 
 const size = (bytes) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+const ARCHIVE_MOST = 10 * 1024 * 1024;
+const STEPS = { read: "Read the bot", install: "Install the packages", pack: "Pack", send: "Send", serve: "Put in service", key: "Store the key",
+  latest: "Read the latest version", upgrade: "Install with npm" };
+
+/** What `check`, `deploy` and `upgrade` tell as they go, drawn as steps. */
+function watcher(out, { onlyLive = false, labels = STEPS } = {}) {
+  const steps = out.steps({ onlyLive });
+  const { paint } = out;
+  let step = null;
+  let turning = null;
+  const settle = () => {
+    if (turning) clearInterval(turning);
+    turning = null;
+  };
+  const detail = (name, d) => {
+    if (name === "read") return d.manifest ? tui.state(paint.bold(d.manifest.nom), `${d.manifest.runtime} (${d.manifest.entree})`) : "";
+    if (name === "install") return !d.packages?.length ? "none to install" : `${d.packages.join(", ")}${d.cached ? " (kept from the last time)" : ""}`;
+    if (name === "pack") return tui.state(`${tui.bar(d.bytes ?? 0, ARCHIVE_MOST)} ${size(d.bytes ?? 0)} of ${size(ARCHIVE_MOST)}`, `${d.files} files`);
+    if (name === "send") return size(d.bytes ?? 0);
+    if (name === "serve") return d.version == null ? "" : `v${d.version}`;
+    if (name === "key") return "TECHNAS_SECRET, for ctx.technas";
+    if (name === "latest") return d.latest ?? "";
+    if (name === "upgrade") return d.latest ? `technas ${d.latest}` : "";
+    return "";
+  };
+  return {
+    stop() {
+      settle();
+      steps.stop();
+    },
+    /** The command worked: the steps held (when nothing could be redrawn) are written now. */
+    shown() {
+      steps.flush();
+    },
+    onStep(name, state, details = {}) {
+      if (state === "start") {
+        step = steps.start(labels[name] ?? name);
+        // The names of the packages pass one by one while npm works.
+        const names = details.packages ?? [];
+        if (names.length) {
+          let at = 0;
+          step.note(names[0]);
+          turning = setInterval(() => step?.note(names[++at % names.length]), 600);
+          turning.unref?.();
+        } else if (details.command) step.note(details.command);
+        return;
+      }
+      settle();
+      const mine = step ?? steps.start(labels[name] ?? name);
+      step = null;
+      if (state === "done") mine.done(detail(name, details), { timed: name !== "serve" && !(name === "install" && !details.packages?.length) });
+      else mine.fail();
+    },
+  };
+}
+
+// The closing line of a deploy: one of these, never the same joke twice in a row by design of chance.
+const CLOSING = [
+  "It is live. WhatsApp will not know what hit it.",
+  "In service. Go write it a message, it gets lonely.",
+  "Shipped. The bot says thanks, in under three seconds.",
+  "Deployed. No server was harmed: there was none to mind.",
+  "Up and answering. You may now take the credit.",
+  "Live. If it misbehaves: technas rollback, and nobody saw a thing.",
+];
+
+/** The memory `run` keeps for local conversations: forget the one of this number. */
+async function forget(directory, sender) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const file = path.join(directory, LOCAL_DIRECTORY, "state.json");
+  try {
+    const kept = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete kept[sender];
+    fs.writeFileSync(file, `${JSON.stringify(kept, null, 2)}\n`);
+  } catch { /* nothing kept yet */ }
+}
+
+// `technas chat`: the bot of a folder, played here message after message, until the person leaves.
+async function chat(flags, [directory = "."], out, io) {
+  const { paint, ui } = out;
+  if (!ui.interactive) {
+    return out.fail("not_a_terminal", "`technas chat` is a live conversation: it needs a terminal, on the input and on the output, and no --json.", [],
+      `Play one message instead: technas run ${directory} --message "…" (add --json for a program).`);
+  }
+  const secrets = pairs(flags.secrets, "--secret");
+  for (const value of Object.values(secrets)) out.hide(value);
+  const { from = "22890000000" } = senderOf(flags);
+  const who = flags.senderName ?? "Test";
+  const key = io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined;
+  // Read once before the first word: a bot that does not load says so now.
+  const manifest = await readManifest(directory);
+  const write = (lines) => io.stdout.write(`${out.clean(lines.join("\n"))}\n`);
+  write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
+    paint.dim("Write a message and press enter. /reset forgets the memory, Ctrl-C leaves."), ""]);
+  const keys = tui.keyboard(io.stdin);
+  const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
+  let buttons = [];
+  let turns = 0;
+  try {
+    for (;;) {
+      const typed = await tui.line(keys, io.stdout, who, buttons.map((button) => button.titre), { paint });
+      if (typed === null) break;
+      if (typed.text === "/quit" || typed.text === "/exit") break;
+      if (typed.text === "/reset") {
+        await forget(directory, from);
+        buttons = [];
+        write(tui.margin([tui.state("memory", "forgotten")], paint));
+        continue;
+      }
+      const picked = typed.choice === undefined ? null : buttons[typed.choice];
+      // As WhatsApp sends a button: its title as the text, its id as the choice.
+      const event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id });
+      const waiting = steps.start(`${tui.BOT} is writing`);
+      let result;
+      try {
+        result = await run(directory, event, { secrets, key });
+      } finally {
+        waiting.clear();
+      }
+      turns += 1;
+      const options = result.response?.actions?.at?.(-1);
+      buttons = result.ok && options?.type === "choix" && Array.isArray(options.options) ? options.options : [];
+      const answer = tui.answered(result.response, paint);
+      // The memory goes to the margin with the journal: what the person reads stays on its own.
+      const said = result.response && "etat" in result.response ? answer.slice(0, -1) : answer;
+      const aside = [...(result.response && "etat" in result.response ? [tui.strip(tui.memory(result.response.etat))] : []),
+        ...result.logs.split(/\r?\n/).filter(Boolean).map((text) => tui.state("log", text))];
+      write([...said, ...tui.margin(aside, paint),
+        `  ${paint.dim("│")} ${tui.state(tui.outcome(result.outcome, paint), result.ms == null ? "" : paint.dim(`${result.ms} ms`))}`,
+        ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(`${tui.WARNING} the person would receive the fallback: ${manifest.repli ?? "the default sentence of Technas"}`)}`]), ""]);
+    }
+  } finally {
+    steps.stop();
+    keys.close();
+  }
+  write([paint.dim(tui.state("Conversation over", `${turns} message${turns === 1 ? "" : "s"}`, `next: technas check ${directory}`))]);
+  return 0;
+}
 
 // The commands that need neither a secret nor Technas.
 const LOCAL_COMMANDS = {
   async guide(flags, args, out) {
-    out.say(guideText(), GUIDE);
+    out.say(guideText(out.paint), GUIDE);
     return 0;
   },
   init,
+  chat,
   async run(flags, [directory = "."], out, io) {
     const event = eventOf(flags, undefined, "run");
     const secrets = pairs(flags.secrets, "--secret");
@@ -277,14 +506,21 @@ const LOCAL_COMMANDS = {
     const more = [];
     if (result.ok && event.type !== "connector.tool" && result.response && "etat" in result.response) {
       const path = await import("node:path");
-      more.push(result.response.etat && Object.keys(result.response.etat).length
-        ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten");
+      more.push(out.paint.dim(result.response.etat && Object.keys(result.response.etat).length
+        ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten"));
     }
-    if (!result.ok && !out.asJson) more.push("fix: read the last line above, correct the code, run the same command again.");
-    return showRun(result, "local", out, more);
+    if (!result.ok && !out.asJson) more.push(`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`);
+    return showRun(result, "local", out, { event, raw: flags.raw, more });
   },
   async upgrade(flags, args, out, io) {
-    const result = await upgrade({ check: Boolean(flags.check), fetch: io.fetch, env: io.env, cwd: io.cwd, global: io.global });
+    const watch = watcher(out, { onlyLive: true, labels: { latest: STEPS.latest, install: STEPS.upgrade } });
+    let result;
+    try {
+      result = await upgrade({ check: Boolean(flags.check), fetch: io.fetch, env: io.env, cwd: io.cwd, global: io.global,
+        onStep: (name, state, details) => watch.onStep(name, state, name === "install" ? { latest: details.latest, command: details.command } : details) });
+    } finally {
+      watch.stop();
+    }
     if (result.latest === null) {
       return out.fail("unavailable", "The latest version could not be read from GitHub.", [],
         "Check your connection and run the same command again. By hand: npm install github:Technas-Organization/technas-node#vX.Y.Z.");
@@ -294,7 +530,7 @@ const LOCAL_COMMANDS = {
       return 0;
     }
     if (flags.check) {
-      out.say(`technas ${result.latest} is available (you have ${VERSION}).\nUpdate: technas upgrade`, result);
+      out.say(`technas ${result.latest} is available (you have ${VERSION}).\nUpdate: ${out.paint.bold("technas upgrade")}`, result);
       return 0;
     }
     if (!result.upgraded) {
@@ -305,7 +541,15 @@ const LOCAL_COMMANDS = {
     return 0;
   },
   async check(flags, [directory = "."], out) {
-    const found = await check(directory, { cache: !flags.noCache });
+    const watch = watcher(out);
+    let found;
+    try {
+      found = await check(directory, { cache: !flags.noCache, onStep: watch.onStep });
+      watch.shown();
+    } finally {
+      watch.stop();
+    }
+    const { paint } = out;
     const { manifest } = found;
     const tools = (manifest.outils ?? []).map((tool) => `${tool.nom}(${Object.keys(tool.parametres?.properties ?? {}).join(", ")})`);
     const calls = (manifest.evenements ?? []).filter((e) => e.startsWith("call."));
@@ -320,11 +564,11 @@ const LOCAL_COMMANDS = {
       ...(calls.length ? [["calls", `${calls.includes("call.start") ? "your greeting" : "the greeting of Technas"}, then your code answers each turn `
         + "(voice calls are opened account by account by Technas)"]] : []),
       ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
-      ...(manifest.consignes ? [["ai rules", `${manifest.consignes.length} characters of instructions, added after those of Technas`]] : []),
+      ...(manifest.consignes ? [["instructions", "yes"]] : []),
       ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/bot only (new Bot(name, { sdk: true }) adds ctx.technas)"],
-      ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(10 * 1024 * 1024)}`]];
-    out.say([`${manifest.nom} is ready to deploy. Nothing was sent.`, ...rows.map(([name, value]) => `  ${name.padEnd(9)} ${value}`),
-      `Next: technas deploy ${directory}`].join("\n"),
+      ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(ARCHIVE_MOST)}`]];
+    out.say(["", `${paint.green(tui.CHECK)} ${paint.bold(manifest.nom)} is ready to deploy. Nothing was sent.`, ...tui.table(rows, paint),
+      paint.dim(`Next: technas deploy ${directory}`)].join("\n"),
     { ok: true, manifest, archive: { bytes: found.bytes, files: found.files.length }, bot: found.bot, sdk: found.sdk, files: found.files,
       bytes: found.bytes, unpackedBytes: found.unpackedBytes, warnings: [] });
     return 0;
@@ -371,36 +615,65 @@ function askHidden(prompt, io) {
   });
 }
 
+// One run of the journal: when, which version, what happened, how long; then what the code wrote, indented.
+function logBlock(l, paint) {
+  return [`${paint.dim(when(l.at))}  v${l.version}  ${l.event ?? "-"}  ${tui.outcome(l.outcome, paint)}  ${paint.dim(`${l.ms ?? "-"} ms`)}`,
+    ...l.lines.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`))].join("\n");
+}
+
+/** Waits, or stops waiting when the person leaves. */
+function pause(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
 const COMMANDS = {
-  async deploy(functions, flags, [directory = "."], out) {
-    const fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey });
-    out.say([`Deployed ${summary(fn)}`,
+  async deploy(functions, flags, [directory = "."], out, io) {
+    const watch = watcher(out);
+    let fn;
+    try {
+      fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey, onStep: watch.onStep });
+      watch.shown();
+    } finally {
+      watch.stop();
+    }
+    const { paint } = out;
+    const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...(fn.tools.length ? [["tools", fn.tools.join(", ")]] : []),
+      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]])];
+    const closing = out.ui.humor ? CLOSING[Math.floor((io.random ?? Math.random)() * CLOSING.length) % CLOSING.length] : null;
+    out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
+      ...tui.table(rows, paint),
       ...(fn.keyStored ? ["TECHNAS_SECRET stored as a secret of this bot, so ctx.technas works"] : []),
       ...(fn.keyStored === false && !fn.secrets.includes("TECHNAS_SECRET")
-        ? [`TECHNAS_SECRET is not a secret of this bot yet, and ctx.technas needs it: technas secrets set ${fn.name} TECHNAS_SECRET`] : []),
-      `Try it: technas invoke ${fn.name} --message "42"`].join("\n"), fn);
+        ? [`${paint.yellow(tui.WARNING)} TECHNAS_SECRET is not a secret of this bot yet, and ctx.technas needs it: technas secrets set ${fn.name} TECHNAS_SECRET`] : []),
+      `Try it: ${paint.bold(`technas invoke ${fn.name} --message "42"`)}`, ...(closing ? [paint.dim(closing)] : [])].join("\n"), fn);
     return 0;
   },
   async list(functions, flags, args, out) {
     const found = await functions.list();
-    out.say(found.map(summary).join("\n") || "No function yet. Start with: technas init", found);
+    out.say(found.map((fn) => summary(fn, out.paint)).join("\n") || "No function yet. Start with: technas init", found);
     return 0;
   },
   async versions(functions, flags, [name], out) {
     const fn = await functions.get(name);
-    const lines = fn.versions.map((v) => `v${v.version}  ${when(v.createdAt)}  ${(v.digest ?? "-").slice(0, 12)}${v.active ? "  in service" : ""}`);
+    const lines = fn.versions.map((v) => `v${v.version}  ${when(v.createdAt)}  ${(v.digest ?? "-").slice(0, 12)}${v.active ? `  ${out.paint.green("in service")}` : ""}`);
     out.say(lines.join("\n") || `${fn.name} has no version`, fn.versions);
     return 0;
   },
   async rollback(functions, flags, [name, version], out) {
     if (version !== undefined && !/^[0-9]+$/.test(version)) throw new Usage("version is a whole number, as listed by `technas versions`");
     const fn = await functions.rollback(name, version === undefined ? undefined : Number(version));
-    out.say(`${fn.name} is back on v${fn.version}`, fn);
+    out.say(`${out.paint.bold(fn.name)} is back on v${fn.version}`, fn);
     return 0;
   },
   async remove(functions, flags, [name], out) {
     const done = await functions.remove(name);
-    out.say(`Removed ${name}`, done);
+    out.say(`Removed ${out.paint.bold(name)}`, done);
     return 0;
   },
   async "secrets list"(functions, flags, [name], out) {
@@ -421,17 +694,44 @@ const COMMANDS = {
     out.say(`${key} unset on ${name}. Secrets: ${secrets.join(", ") || "none"}`, { secrets });
     return 0;
   },
-  async logs(functions, flags, [name], out) {
+  async logs(functions, flags, [name], out, io) {
     if (flags.n !== undefined && !/^[0-9]+$/.test(flags.n)) throw new Usage("-n is a whole number");
-    const logs = await functions.logs(name, { limit: flags.n === undefined ? 20 : Number(flags.n) });
-    const blocks = logs.map((l) => [`${when(l.at)}  v${l.version}  ${l.event ?? "-"}  ${l.outcome ?? "-"}  ${l.ms ?? "-"} ms`,
-      ...l.lines.split(/\r?\n/).filter(Boolean).map((line) => `  ${line}`)].join("\n"));
-    out.say(blocks.join("\n") || `${name} has not run yet`, logs);
+    const limit = flags.n === undefined ? 20 : Number(flags.n);
+    const logs = await functions.logs(name, { limit });
+    if (!flags.follow) {
+      out.say(logs.map((l) => logBlock(l, out.paint)).join("\n") || `${name} has not run yet`, logs);
+      return 0;
+    }
+    // The server has no stream: read again every 2 seconds, print what is new, oldest first, until Ctrl-C.
+    const stop = io.stop ?? new AbortController();
+    const onInterrupt = () => stop.abort();
+    if (!io.stop) process.once("SIGINT", onInterrupt);
+    const mark = (l) => JSON.stringify([l.at, l.version, l.event, l.outcome, l.ms, l.lines]);
+    const seen = new Set();
+    const show = (list) => {
+      for (const l of [...list].reverse()) {
+        if (seen.has(mark(l))) continue;
+        seen.add(mark(l));
+        io.stdout.write(`${out.clean(out.asJson ? JSON.stringify(l) : logBlock(l, out.paint))}\n`);
+      }
+    };
+    try {
+      show(logs);
+      if (!out.asJson) io.stderr.write(`${out.ui.paintError.dim(`Watching ${name}: read again every ${FOLLOW_EVERY_MS / 1000} s. Ctrl-C stops.`)}\n`);
+      while (!stop.signal.aborted) {
+        await (io.sleep ?? pause)(FOLLOW_EVERY_MS, stop.signal);
+        if (stop.signal.aborted) break;
+        show(await functions.logs(name, { limit }));
+      }
+    } finally {
+      if (!io.stop) process.off("SIGINT", onInterrupt);
+    }
     return 0;
   },
   async invoke(functions, flags, [name, json], out) {
-    const result = await functions.invoke(name, eventOf(flags, json, "invoke"));
-    return showRun(result, `v${result.version}`, out);
+    const event = eventOf(flags, json, "invoke");
+    const result = await functions.invoke(name, event);
+    return showRun(result, `v${result.version}`, out, { event, raw: flags.raw });
   },
 };
 
@@ -439,7 +739,8 @@ const COMMANDS = {
  * Runs the command and returns its exit code.
  *
  * @param {string[]} argv
- * @param {{ stdin?: any, stdout?: any, stderr?: any, env?: Record<string, string | undefined>, functions?: any, ask?: Function }} [io] for tests
+ * @param {{ stdin?: any, stdout?: any, stderr?: any, env?: Record<string, string | undefined>, functions?: any, ask?: Function,
+ *   platform?: string, random?: () => number, sleep?: Function, stop?: AbortController }} [io] for tests
  */
 export async function main(argv, io = {}) {
   io = { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, env: process.env, ...io };
@@ -451,7 +752,9 @@ export async function main(argv, io = {}) {
 }
 
 async function command(argv, io) {
-  const out = output(io, argv.includes("--json"));
+  const ui = tui.createTui({ stdout: io.stdout, stderr: io.stderr, stdin: io.stdin, env: io.env, json: argv.includes("--json"),
+    noColor: argv.includes("--no-color"), platform: io.platform });
+  const out = output(io, ui);
   out.hide(io.env.TECHNAS_SECRET);
   out.hide(io.env.TECHNAS_PAY_SECRET);
   try {
@@ -461,7 +764,7 @@ async function command(argv, io) {
       return 0;
     }
     if (flags.help) {
-      io.stdout.write(commandHelp(command) ?? HELP);
+      io.stdout.write(commandHelp(command, ui.paint) ?? help(ui.paint));
       return 0;
     }
     if (command === "mcp") {
@@ -484,6 +787,8 @@ async function command(argv, io) {
       const named = argv.find((a) => !a.startsWith("-"));
       const known = GUIDE.commands.some((c) => c.name === named || c.name.startsWith(`${named} `)) ? named : null;
       out.fail("usage", error.message, [], known ? `See the examples: technas ${known} --help.` : "See: technas --help, or technas guide.");
+      // `technas` alone: the help follows, where the error went.
+      if (named === undefined && !ui.json && !argv.length) io.stderr.write(`\n${help(ui.paintError)}`);
       return 2;
     }
     if (error instanceof TechnasError) return out.fail(error.code, error.message, error.defects, remedy(error.code, error.status));

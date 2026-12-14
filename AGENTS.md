@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node#v0.7.0` (les appels vocaux et les points de reprise sur notre IA arrivent avec la 0.7.0 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install github:Technas-Organization/technas-node#v0.7.0` (les appels vocaux et les points de reprise sur notre IA arrivent avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -256,9 +256,14 @@ chaque message. Aucun serveur à tenir, aucun webhook à recevoir. Vous l'écriv
 
 ```js
 // suivi_commande/bot.mjs
-import { Bot, Reply, t } from "technas/bot";
+import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 
-const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
+// "suivi_commande" est le nom du bot sur votre compte : les personnes ne le voient jamais.
+const bot = new Bot("suivi_commande", {
+  fallback: "Un conseiller vous répond dans un instant.",   // ce que la personne reçoit si ce code échoue
+  timezone: Timezone.AfricaLome,                            // une constante : l'éditeur la complète, une faute est refusée
+  language: Language.Fr,
+});
 
 bot.onMessage((message, ctx) => {
   if (!/^\d+$/.test(message.text)) return "Bonjour ! Écrivez votre numéro de commande.";
@@ -278,8 +283,9 @@ Du dossier vide au bot qui répond :
 
 ```bash
 npx technas guide                                          # tout sur un écran, sans réseau (--json pour un programme)
-npx technas init suivi_commande                            # le bot ci-dessus ; --more en écrit un complet, avec ses essais
+npx technas init suivi_commande                            # le bot ci-dessus (`npx technas init --more` : le modèle complet, dans mon_bot_exhaustif)
 npx technas run suivi_commande --message "42"              # le joue sur ce poste : ni clé, ni réseau, rien de déposé
+npx technas chat suivi_commande                            # une conversation en direct avec lui, sur ce poste
 npx technas check suivi_commande                           # tout ce que deploy vérifie, sans rien envoyer
 export TECHNAS_SECRET=tps_test_…                           # le même secret que le reste du SDK
 npx technas deploy suivi_commande                          # met la version 1 en service
@@ -313,25 +319,27 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow);
 Suivez-le, et revenez en arrière quand une version se comporte mal :
 
 ```bash
-npx technas logs suivi_commande -n 20   # les derniers appels : issue, durée, ce que ctx.log a écrit
+npx technas logs suivi_commande -n 20   # les derniers appels : issue, durée, ce que ctx.log a écrit (--follow continue de regarder)
 npx technas versions suivi_commande
 npx technas rollback suivi_commande     # la version précédente (ou : rollback suivi_commande 2)
 ```
 
 ### Les objets
 
-`import { Bot, Reply, ToolResult, Choice, Link, t, MissingSecret } from "technas/bot"`. Types
+`import { Bot, Reply, ToolResult, Choice, Link, Timezone, Language, Model, t, MissingSecret } from "technas/bot"`. Types
 fournis ; chaque erreur est refusée à la construction de l'objet, par une phrase qui dit quoi écrire.
 
 | Objet | Ce qu'il donne |
 |---|---|
-| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | Le bot. `fallback` : ce que la personne lit quand le code échoue. `timeout` : 1 à 30 secondes (3), 6 au plus quand le bot a des outils, répond aux appels vocaux ou reprend la main sur l'IA. `timezone` : nom IANA (`"Africa/Lome"`). `language` : `"fr"`. `network` : les hôtes que votre code appelle. `sdk: true` : tout le SDK dans le bot |
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | Le bot. `name` : comment VOUS appelez ce bot sur votre compte, dans `technas deploy/invoke/logs <nom>` et dans un parcours ; les personnes ne le voient jamais. Le changer puis déposer crée UN AUTRE bot : l'ancien reste en service, avec ses secrets et sa mémoire. `fallback` : ce que la personne lit quand le code échoue ou répond trop tard. `timeout` : le temps qu'une réponse peut prendre, en secondes : vous choisissez, de 1 à 30 (3 par défaut) ; au-delà, la personne reçoit le repli. Avec au moins un outil appelé par notre IA (`bot.tool`), 6 au plus, pour tout le bot (messages compris) : l'IA attend l'outil pendant une conversation en direct ; les mêmes 6 quand le bot répond aux appels vocaux ou reprend la main sur l'IA. `network` : les hôtes que votre code appelle. `sdk: true` : tout le SDK dans le bot |
+| `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | Le `timezone` du bot, en constante : une par ville de la liste IANA, complétée par l'éditeur, une faute refusée. Préférez une ville : elle suit l'heure d'été. `Timezone.offset(1)` est un décalage fixe, une heure EN AVANCE sur le temps universel (envoyé `Etc/GMT-1` : la norme écrit le signe à l'envers, la constante le cache) |
+| `Language.Fr`, `Language.En`, `Language.FrFR` | Le `language` du bot, en constante. Une chaîne est encore lue ; une inconnue est refusée par `technas check`, avec la constante la plus proche |
 | `bot.onMessage((message, ctx) => …)` | Répond à chaque message. Rendez un `Reply`, ou un texte |
 | `bot.onChoice("oui", (message, ctx) => …)` | Répond à la personne qui a pris le choix `oui` |
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | Un outil que l'IA du parcours peut appeler. Rendez un texte, un objet, une liste ou un `ToolResult` |
 | `export const handle = bot.handle` | La ligne qui rend le fichier déposable |
 | `message` | `.text`, `.choice`, `.sender` (chiffres), `.name`, `.country` (`"TG"`), `.language`, `.id` |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, { oui: "Oui", non: "Non" })` | La réponse : 5 actions au plus, 2 liens (https, bouton de 20 caractères), 3 choix ; `handoff` et `choices` la terminent |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | La réponse : 5 actions au plus, 2 liens (https, bouton de 20 caractères), 3 choix ; `handoff` et `choices` la terminent. Chaque `.text(…)` est un message WhatsApp SÉPARÉ, envoyés dans l'ordre écrit ; pour un seul message sur plusieurs lignes, un seul `Reply.text("Ligne une\nLigne deux")`. Chaque appel rend un NOUVEAU `Reply` et laisse le précédent tel quel |
 | `ctx.secret("CLE_API")` | Un secret, ou `MissingSecret` dont le message donne la commande à lancer |
 | `ctx.state` | La mémoire de la conversation avec cette personne : un objet simple, 4 096 octets, gardé 24 heures. `ctx.clearState()` l'oublie |
 | `ctx.now()` | L'heure là où vit le bot (`.hour`, `.weekday`, `.isoDate`, `.format()`) : le serveur tourne en temps universel |
@@ -346,13 +354,20 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 Une conversation en deux tours, avec mémoire et choix :
 
 ```js
+const Pick = Object.freeze({ Yes: "oui", No: "non" });    // un nom utilisé deux fois a sa constante
+
 bot.onMessage((message, ctx) => {
-  if (ctx.state.order) return Reply.choices(`On livre la commande ${ctx.state.order} ?`, { oui: "Oui", non: "Non" });
+  if (ctx.state.order) return Reply.choices(`On livre la commande ${ctx.state.order} ?`, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"));
   ctx.state.order = message.text;
   return `Commande ${message.text} notée. Écrivez « livraison » pour la suite.`;
 });
-bot.onChoice("oui", (message, ctx) => { const { order } = ctx.state; ctx.clearState(); return `La commande ${order} part.`; });
+bot.onChoice(Pick.Yes, (message, ctx) => { const { order } = ctx.state; ctx.clearState(); return `La commande ${order} part.`; });
 ```
+
+Un bot peut tenir en plusieurs fichiers et dossiers : tout le dossier voyage. Importez vos fichiers
+par un chemin relatif, avec leur extension, `import { deliveryFees } from "./boutique/livraison.mjs"`.
+`npx technas init --more` écrit un tel bot dans `mon_bot_exhaustif` : chaque cas, chaque paramètre
+commenté, des constantes à la place des chaînes, un second fichier, et ses essais.
 
 ### Tout le SDK dans le bot
 
@@ -424,6 +439,21 @@ npx technas run . --call-speech "Où est ma commande ?"
 npx technas run . --call-end --reason silence
 ```
 
+`technas run` et `technas invoke` montrent l'appel comme une conversation : l'appelant, puis ce que dit
+la voix (`Bot (voice) ›`), puis chaque message WhatsApp envoyé (`Bot ›`), puis `hangs up` ou `handed over
+to a person of your team` quand l'appel s'arrête là. `--call-end` montre `Call ended · silence · 0 s ·
+0 turns`, puis les messages, ou `nothing sent`.
+
+```text
+$ npx technas run . --call-speech "Où est ma commande ?"
+Caller › Où est ma commande ?
+Bot (voice) › Votre commande part demain.
+Bot › Le suivi de votre commande :
+Bot › Suivre
+      [Ouvrir] https://example.com/c/42
+ok · local · 6 ms
+```
+
 À savoir avant de bâtir dessus :
 
 - La voix est un modèle qui dit ce que votre code rend. Elle peut reformuler un mot : ne comptez pas
@@ -452,6 +482,7 @@ déclare un de ces gestionnaires ; il n'a besoin d'aucun outil à lui.
 ```js
 import { Bot, Reply } from "technas/bot";
 
+const Tool = Object.freeze({ Refund: "rembourser" });      // un nom à vous prend une constante : l'éditeur la complète, une faute est refusée
 const bot = new Bot("boutique", { fallback: "Un instant, je vous passe quelqu'un." });
 
 bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
@@ -461,7 +492,7 @@ bot.beforeReply((message, ctx) => {                        // rien rendu : l'IA 
 });
 
 bot.onToolCall((call, ctx) => {
-  if (call.tool === "rembourser" && call.arguments.montant > 100) {
+  if (call.tool === Tool.Refund && call.arguments.montant > 100) {
     return call.deny("Un remboursement de plus de 100 est fait par une personne.");
   }
   return call.allow();                                     // ou call.replace({ montant: 50 })
@@ -478,7 +509,7 @@ export const handle = bot.handle;
 |---|---|
 | `bot.instructions("…")` | Vos consignes pour l'IA, **ajoutées** après les règles de Technas, jamais à leur place. Une fois par bot, 1 à 2 000 signes |
 | `bot.beforeReply((message, ctx) => …)` | Avant que l'IA réponde. Rendez un `Reply` ou une chaîne : le bot répond, l'IA n'est pas appelée, aucun crédit IA n'est dépensé. Ne rendez rien : l'IA répond |
-| `bot.onToolCall((call, ctx) => …)` | L'IA va appeler un outil, le vôtre ou celui d'un connecteur de Technas. `call` : `.tool`, `.arguments` (en lecture), `.text` (la question), `.sender`. Rendez `call.allow()`, `call.deny("…")` (l'IA lit la raison, 300 signes au plus) ou `call.replace({ … })` (vos arguments remplacent ceux du même nom). Ne rendez rien : permis |
+| `bot.onToolCall((call, ctx) => …)` | L'IA va appeler un outil, le vôtre ou celui d'un connecteur de Technas. `call` : `.tool`, `.arguments` (en lecture), `.text` (la question), `.sender`. Rendez `call.allow()`, `call.deny("…")` (l'IA lit la raison, 300 signes au plus) ou `call.replace({ … })` (vos arguments se posent par-dessus ceux de l'IA : ils remplacent ceux du même nom, les autres restent). Ne rendez rien : permis |
 | `bot.afterReply((reply, ctx) => …)` | L'IA a écrit sa réponse. `reply` : `.text`, `.question`, `.tools`, `.sender`. Rendez un `Reply` ou une chaîne à envoyer à sa place ; rien la laisse telle quelle |
 | `bot.onUnknown((message, ctx) => …)` | L'IA ne répond pas. `message.reason` : `"unknown"`, `"unavailable"`, `"no_credits"` ou `"off"`. Rendez un `Reply` ou une chaîne : le bot prend la suite. Ne rendez rien : le renvoi de Technas à votre équipe part |
 | `await bot.testBeforeReply("…")`, `await bot.testAfterReply("…", { question, tools })`, `await bot.testUnknown("…", { reason })` | Jouer une reprise dans vos propres essais : `{ reply, passed, state }`. `passed` est vrai quand le gestionnaire n'a rien rendu |
@@ -489,6 +520,17 @@ npx technas run . --before-reply "horaires"
 npx technas run . --tool-call rembourser --arg montant=150
 npx technas run . --after-reply "Votre commande part demain." --message "Où est ma commande ?"
 npx technas run . --unknown "Vous livrez sur Mars ?"
+```
+
+Chaque reprise se lit comme elle se passe : `AI › outil(arguments)` puis `✓ allowed`, `✗ denied · raison`
+ou `! replaced · arguments` ; pour les trois autres, ce que le bot envoie (`Bot ›`), ou ce que fait Technas
+quand votre code ne rend rien : `left to the Technas AI`, `sent as it is`, `the Technas handover is sent`.
+
+```text
+$ npx technas run . --tool-call rembourser --arg montant=150
+AI › rembourser(montant=150)
+✗ denied · Un remboursement de plus de 100 est fait par une personne.
+ok · local · 6 ms
 ```
 
 À savoir avant de bâtir dessus :
@@ -540,8 +582,7 @@ propres replis : voir les deux tableaux plus haut.
   `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` et les liens.
   Un dossier `node_modules` est **inclus** quand `package.json` ne nomme aucune dépendance.
 - 5 fonctions par compte, 10 versions gardées par fonction, 20 secrets de 4 Ko chacun.
-- Un appel du bot : 30 secondes au plus (3 par défaut), et 6 au plus pour un bot qui a des outils, répond
-  aux appels vocaux ou reprend la main sur l'IA ; 128 Mo, une réponse de 64 Ko au plus.
+- `timeout` : le temps qu'une réponse peut prendre, vous choisissez, de 1 à 30 secondes (3 par défaut) ; 6 au plus, pour tout le bot, quand il a un outil appelé par notre IA, répond aux appels vocaux ou reprend la main sur l'IA. 128 Mo, une réponse de 64 Ko au plus.
 - Un appel vocal : la voix dit 1 à 600 signes par tour (3 à 400 pour l'accueil), avec 3 messages
   WhatsApp au plus ; un seul bot par compte répond aux appels.
 - Autour de l'IA : des consignes de 2 000 signes au plus, une raison de 300 signes pour `call.deny`, pas de choix dans la réponse d'une reprise.
@@ -583,8 +624,9 @@ porte `instructions: true` quand son bot ajoute des consignes à l'IA ; le texte
 | Commande | Ce qu'elle fait |
 |---|---|
 | `technas guide` | Tout le chemin, chaque commande, classe, limite et erreur, sur un écran. `--json` le donne en données. Sans réseau |
-| `technas init [dossier] [--more] [--runtime node\|python]` | Crée `technas.json` et un bot. `--more` : un bot complet (mémoire, choix, outils, secret, SDK, un appel vocal, les reprises sur l'IA) avec ses essais. Ne remplace jamais un fichier. `--name` fixe le nom (défaut : celui du dossier) |
-| `technas run [dossier] --message "42"` | Joue le code sur ce poste. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. Un appel vocal : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Autour de l'IA : `--before-reply "…"`, `--tool-call NOM --arg CLE=VALEUR`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason off]`. La mémoire de la conversation est gardée dans `.technas/state.json` |
+| `technas init [dossier] [--more] [--runtime node\|python]` | Crée `technas.json` et un bot. `--more` : le modèle complet (mémoire, choix, outils, secret, SDK, un second fichier, un appel vocal, les reprises sur l'IA) avec ses essais ; sans dossier, il va dans `mon_bot_exhaustif`. Sur un terminal, `technas init` seul demande le nom, le langage et le modèle. Ne remplace jamais un fichier. `--name` fixe le nom (défaut : celui du dossier) |
+| `technas run [dossier] --message "42"` | Joue le code sur ce poste et montre la conversation. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. Un appel vocal : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Autour de l'IA : `--before-reply "…"`, `--tool-call NOM --arg CLE=VALEUR`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw` : la réponse telle qu'elle voyage, et rien d'autre. La mémoire de la conversation est gardée dans `.technas/state.json` |
+| `technas chat [dossier]` | Une conversation en direct avec le bot sur ce poste : écrire, choisir un bouton avec les flèches, lire la mémoire et le journal à côté de chaque réponse. `/reset` oublie la mémoire. Demande un terminal |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1 |
 | `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key` |
 | `technas list` | Vos fonctions |
@@ -592,8 +634,8 @@ porte `instructions: true` quand son bot ajoute des consignes à l'IA ; le texte
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho sur un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
-| `technas logs <nom> [-n 20]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit |
-| `technas invoke <nom> --message "42"` | Joue une fois la version hébergée. Aussi `--choice`, `--tool … --arg …`, les mêmes options `--call-*` et d'IA que `run`, ou l'événement en `'<json>'`. N'envoie rien à personne |
+| `technas logs <nom> [-n 20] [--follow]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit. `--follow` relit toutes les 2 secondes et affiche ce qui est nouveau, jusqu'à Ctrl-C |
+| `technas invoke <nom> --message "42"` | Joue une fois la version hébergée et montre la conversation. Aussi `--choice`, `--tool … --arg …`, les mêmes options `--call-*` et d'IA que `run`, `--raw`, ou l'événement en `'<json>'`. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime la fonction, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec npm : dans ce projet, ou avec `-g` là où la commande est installée pour toute la machine. `--check` dit seulement s'il en existe une plus récente |
 
@@ -601,6 +643,12 @@ Chaque commande prend `--json` (pour un programme) et sort avec 0 quand tout s'e
 une erreur, 2 sur une ligne de commande fausse. Une erreur s'écrit `error: <code>: <message>`, puis
 un défaut par ligne, puis `fix:` et quoi faire (en `--json` : `error.fix`). Ni votre secret Technas ni la valeur d'un secret de
 fonction ne sont affichés.
+
+Sur un terminal la commande dessine : des couleurs, des étapes qui se cochent pendant `check` et
+`deploy`, une conversation pour `run` et `invoke`. Dans un tube, un fichier ou en CI elle écrit des
+lignes simples, sans couleur ni animation, et `--json` n'est jamais touché : un agent lit `--json`.
+Les couleurs sont coupées par `--no-color`, `NO_COLOR`, `TERM=dumb` et `CI` ; `FORCE_COLOR=1` les
+remet dans un tube ; `TECHNAS_PLAIN=1` coupe couleurs, animation et la phrase de fin d'un dépôt.
 
 Après une commande, au plus une fois par jour, la commande lit les étiquettes du dépôt public et écrit sur stderr
 `technas X.Y.Z is available (you have A.B.C). Update: technas upgrade` quand une version plus récente existe. Rien

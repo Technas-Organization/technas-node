@@ -488,7 +488,7 @@ async function installDependencies(root, useCache) {
   for (const name of carried) hash.update(name).update("\0").update(fs.readFileSync(path.join(root, name))).update("\0");
   const home = path.join(root, LOCAL_DIRECTORY, "deps", hash.digest("hex").slice(0, 24));
   const installed = path.join(home, "node_modules");
-  if (useCache && fs.existsSync(installed)) return installed;
+  if (useCache && fs.existsSync(installed)) return { installed, cached: true };
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "technas-deps-"));
   try {
@@ -507,7 +507,7 @@ async function installDependencies(root, useCache) {
     if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
     if (fs.existsSync(path.join(work, "node_modules"))) fs.cpSync(path.join(work, "node_modules"), installed, { recursive: true, verbatimSymlinks: true });
     else fs.mkdirSync(installed);
-    return installed;
+    return { installed, cached: false };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -532,7 +532,7 @@ function sdkFiles(fs, path, fileURLToPath) {
   found.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: own.name, version: own.version, license: own.license,
     type: own.type, main: own.main, exports: own.exports, dependencies: own.dependencies }, null, 2)}\n`));
   for (const name of fs.readdirSync(path.join(home, "src"))) {
-    if (/\.m?js$/.test(name) && name !== "cli.js" && name !== "guide.js") found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
+    if (/\.m?js$/.test(name) && !["cli.js", "guide.js", "tui.js"].includes(name)) found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
   }
   const skipped = (name) => /\.(md|map)$|\.d\.m?ts$/.test(name) || name === "llms.txt";
   const add = (name, from) => {
@@ -567,8 +567,22 @@ function sdkFiles(fs, path, fileURLToPath) {
   return found;
 }
 
+// A step of `check` or `deploy`, told to who watches: onStep(name, "start" | "done" | "fail", details).
+async function staged(onStep, name, details, work, told = () => ({})) {
+  onStep?.(name, "start", details);
+  let result;
+  try {
+    result = await work();
+  } catch (error) {
+    onStep?.(name, "fail", details);
+    throw error;
+  }
+  onStep?.(name, "done", { ...details, ...told(result) });
+  return result;
+}
+
 /** The files of the archive, in order: [{ name, data }]. `sdk`: the whole SDK instead of the bot module alone. */
-async function collect(directory, { cache = true, sdk = false } = {}) {
+async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const root = String(directory);
@@ -591,7 +605,10 @@ async function collect(directory, { cache = true, sdk = false } = {}) {
   const dependencies = isObject(pkg?.dependencies) && Object.keys(pkg.dependencies).length > 0;
   // With dependencies, node_modules is the one installed for the hosted machine, not the one of this machine.
   walk(root, "", dependencies ? (relative) => relative === "node_modules" : undefined);
-  if (dependencies) walk(await installDependencies(root, cache), "node_modules/");
+  if (dependencies) {
+    const { installed } = await staged(onStep, "install", { packages: Object.keys(pkg.dependencies) }, () => installDependencies(root, cache), (found) => ({ cached: found.cached }));
+    walk(installed, "node_modules/");
+  } else onStep?.("install", "done", { packages: [] });
 
   let declared = null;
   try {
@@ -679,12 +696,14 @@ async function wantsSdk(directory) {
  * `invalid_function` with `defects`.
  *
  * @param {string} [directory]
- * @param {{ cache?: boolean }} [options]
+ * @param {{ cache?: boolean, onStep?: (step: string, state: "start" | "done" | "fail", details: Record<string, unknown>) => void }} [options]
+ *   onStep: told as each step starts and ends: "read" (the bot), "install" (the packages), "pack" (the archive)
  */
 export async function check(directory = ".", options = {}) {
-  const { manifest, bot, sdk } = await load(directory);
+  const { onStep } = options;
+  const { manifest, bot, sdk } = await staged(onStep, "read", {}, () => load(directory), (found) => ({ manifest: found.manifest }));
   const files = await collect(directory, { ...options, sdk });
-  const { archive, unpacked } = await archiveOf(files);
+  const { archive, unpacked } = await staged(onStep, "pack", { files: files.length }, () => archiveOf(files), (packed) => ({ bytes: packed.archive.length }));
   return { manifest, bot, sdk, files: files.map((file) => file.name), bytes: archive.length, unpackedBytes: unpacked, archive };
 }
 
@@ -942,11 +961,13 @@ export function createTechnasFunctions(options = {}) {
      * its secret TECHNAS_SECRET (when it is not there yet, or has changed), and `keyStored` says so.
      * `key: false` leaves that to you.
      */
-    async deploy(directory = ".", { cache = true, key = true } = {}) {
-      const checked = await check(directory, { cache });
+    async deploy(directory = ".", { cache = true, key = true, onStep } = {}) {
+      const checked = await check(directory, { cache, onStep });
       const { manifest } = checked;
       const archive = checked.archive.toString("base64");
-      const fn = hostedFunction(await call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS }));
+      const fn = hostedFunction(await staged(onStep, "send", { bytes: checked.bytes },
+        () => call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS })));
+      onStep?.("serve", "done", { version: fn.version });
       if (!checked.sdk) return fn;
       if (!key) return { ...fn, keyStored: false };
       // The bot uses ctx.technas: it connects with the key of this account, kept as one of its secrets.
@@ -961,7 +982,7 @@ export function createTechnasFunctions(options = {}) {
         known = fs.readFileSync(note, "utf8").trim();
       } catch { /* never stored from this folder */ }
       if (fn.secrets.includes(SDK_SECRET) && known === print) return { ...fn, keyStored: false };
-      const d = await call("PUT", pathOf(fn.name, "/secrets"), { body: { values: { [SDK_SECRET]: value } } });
+      const d = await staged(onStep, "key", {}, () => call("PUT", pathOf(fn.name, "/secrets"), { body: { values: { [SDK_SECRET]: value } } }));
       try {
         fs.mkdirSync(path.dirname(note), { recursive: true });
         if (!fs.existsSync(path.join(path.dirname(note), ".gitignore"))) fs.writeFileSync(path.join(path.dirname(note), ".gitignore"), "*\n");

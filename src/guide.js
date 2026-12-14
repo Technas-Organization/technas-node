@@ -6,11 +6,14 @@ import { MAX_ARCHIVE_BYTES, MAX_FILES, MAX_UNPACKED_BYTES, VERSION } from "./fun
 
 const MB = 1024 * 1024;
 const n = (value) => value.toLocaleString("en-US");
-const JSON_OPTION = { flags: ["--json"], help: "print the result as JSON, for a program", takes_value: false, repeatable: false };
+const JSON_OPTION = { flags: ["--json"], help: "print the result as JSON, for a program (never coloured, byte for byte the same on every machine)", takes_value: false, repeatable: false };
+const COLOR_OPTION = { flags: ["--no-color"], help: "no colour. Colours are written on a terminal only; also off with NO_COLOR, TERM=dumb or CI, "
+  + "forced with FORCE_COLOR=1; TECHNAS_PLAIN=1: no colour, no animation, no closing line", takes_value: false, repeatable: false };
 const option = (flag, help, { value = false, repeatable = false, choices } = {}) =>
   ({ flags: [flag], help, takes_value: value !== false, repeatable, ...(choices ? { choices } : {}), ...(value ? { value } : {}) });
 const NAME = { name: "name", help: "the name of the bot", required: true };
 const DIRECTORY = (help) => ({ name: "directory", help, required: false });
+const RAW_OPTION = option("--raw", "print only what the bot answered, as it travels to Technas (JSON), instead of the conversation");
 const EVENT_OPTIONS = (local) => [
   option("--message", "a person writes this text", { value: "TEXT" }),
   option("--choice", "a person picks this choice (the id given to Reply.choices)", { value: "ID" }),
@@ -34,7 +37,7 @@ const EVENT_OPTIONS = (local) => [
 ];
 
 function command(name, summary, { args = [], options = [], examples, secret = true }) {
-  const all = [JSON_OPTION, ...options];
+  const all = [JSON_OPTION, COLOR_OPTION, ...options];
   const usage = ["technas", name, "[-h]", ...all.map((o) => `[${o.flags[0]}${o.value ? ` ${o.value}` : ""}]`),
     ...args.map((a) => (a.required ? a.name : `[${a.name}]`))].join(" ");
   return { name, summary, usage, arguments: args, options: all.map(({ value, ...rest }) => rest), examples, needs_secret: secret };
@@ -43,23 +46,35 @@ function command(name, summary, { args = [], options = [], examples, secret = tr
 const COMMANDS = [
   command("guide", "print the whole guide, offline: classes, commands, limits, errors and what to do",
     { examples: ["technas guide", "technas guide --json"], secret: false }),
-  command("init", "create a bot to start from: technas.json and its code (never replaces a file)", {
-    args: [DIRECTORY("the folder to create or fill (default: here)")],
+  command("init", "create a bot to start from: technas.json and its code (never replaces a file). Without any argument, on a terminal, it asks: "
+    + "the name, node or python, the simple or the complete model", {
+    args: [DIRECTORY("the folder to create or fill (default: here; with --more and no name: mon_bot_exhaustif)")],
     options: [option("--runtime", "node (default) or python", { value: "RUNTIME", choices: ["node", "python"] }),
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
-        + "secret, logs, outbound call, error caught, the SDK inside the bot, a voice call, the four steps around the AI and its instructions, and its tests")],
-    examples: ["technas init my_bot", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python"],
+        + "secret, logs, outbound call, error caught, the SDK inside the bot, a second file imported, a voice call, the four steps around the AI and its "
+        + "instructions, and its tests")],
+    examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python"],
     secret: false }),
   command("run", "play the bot of a folder on THIS machine: no key, no deploy", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [...EVENT_OPTIONS(true),
-      option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true })],
+      option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true }),
+      RAW_OPTION],
     examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
-      "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown"],
+      "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
+      "technas run my_bot --message \"42\" --raw"],
+    secret: false }),
+  command("chat", "talk to the bot of a folder on THIS machine, live: write, pick a button with the arrows, see the memory and the journal after each answer, until Ctrl-C. "
+    + "Needs a terminal; `/reset` forgets the memory", {
+    args: [DIRECTORY("the folder of the bot (default: here)")],
+    options: [option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
+      option("--sender-name", "their first name (default Test)", { value: "NAME" }),
+      option("--secret", "a secret for this conversation only (repeat it). A test value", { value: "KEY=VALUE", repeatable: true })],
+    examples: ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test"],
     secret: false }),
   command("check", "verify everything deploy verifies (the bot loads, manifest, limits, the rules of calls and of the steps around the AI, packages, archive) and send nothing", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
@@ -82,10 +97,12 @@ const COMMANDS = [
     examples: ["technas secrets unset my_bot CLE_API"] }),
   command("secrets list", "the names of the secrets (never their values)", { args: [NAME], examples: ["technas secrets list my_bot"] }),
   command("logs", "the last runs of a bot: outcome, duration, what ctx.log wrote", {
-    args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" })], examples: ["technas logs my_bot", "technas logs my_bot -n 5 --json"] }),
+    args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" }),
+      option("--follow", "keep watching: read again every 2 seconds and print the new runs, until Ctrl-C")],
+    examples: ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"] }),
   command("invoke", "run the version in service once, as WhatsApp would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
-    options: EVENT_OPTIONS(false),
+    options: [...EVENT_OPTIONS(false), RAW_OPTION],
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
@@ -102,9 +119,19 @@ const method = (name, signature, summary = "") => member(name, "method", signatu
 
 const CLASSES = [
   { name: "Bot", summary: "The code of a WhatsApp bot, hosted by Technas.",
-    constructor: "new Bot(name, { fallback, timeout = 3, timezone = \"Africa/Lome\", language = \"fr\", network = [], sdk = false })",
+    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network, sdk })",
     members: [
-      attribute("name"), attribute("fallback"), attribute("timeout"), attribute("timezone"), attribute("language"), attribute("network"),
+      attribute("name", "The identifier of the bot on your account: the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names "
+        + "(\"fonction\": \"<name>\", \"fonctions\": [...]). Never shown to the people who write. Changing it then deploying creates ANOTHER bot: "
+        + "the old one stays in service, with its secrets and its memory (a bot, its secrets and its memory are kept by account and by name)."),
+      attribute("fallback", "The sentence the person receives when the code fails or answers too late."),
+      attribute("timeout", `How long one answer may take, in seconds: you choose, from ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax}. Past it, the person gets the fallback. `
+        + `If this bot has at least one tool called by our AI (bot.tool), the most you can choose is ${LIMITS.toolsTimeoutMax}, for the whole bot (messages included): `
+        + "the AI is waiting for the tool during a live conversation."),
+      attribute("timezone", "The time zone ctx.now() reads in: a Timezone constant. Prefer a city (Timezone.EuropeParis): it follows daylight saving time; "
+        + "a fixed offset (Timezone.offset(1)) does not."),
+      attribute("language", "The language of the bot: a Language constant (Language.Fr, Language.FrFR)."),
+      attribute("network", "The hosts your code calls, names only."),
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
@@ -138,6 +165,16 @@ const CLASSES = [
       method("testAfterReply", "await testAfterReply(reply, { question, tools, state, sender, … })", "Play afterReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the answer is unchanged), `.state`."),
       method("testUnknown", "await testUnknown(text, { reason, state, sender, … })", "Play onUnknown. Returns a `Hooked`: `.reply` (or null), `.passed` (the handoff of Technas is sent), `.state`."),
     ] },
+  { name: "Timezone", summary: "The time zones, as constants: the editor completes them and a typo is refused. Each one is the IANA name of the zone. "
+      + "A string is still read (as in 0.6.0); an unknown one is refused by `technas check`, with the closest constant.",
+    constructor: "Timezone.AfricaLome, Timezone.EuropeParis, Timezone.AmericaNewYork, Timezone.UTC…",
+    members: [attribute("AfricaLome", "\"Africa/Lome\". One constant per city of the IANA list: the name without its separators (Timezone.AmericaArgentinaBuenosAires)."),
+      attribute("UTC", "Universal time."),
+      method("offset", "Timezone.offset(hours)", "A fixed offset, in whole hours from -12 to 14: Timezone.offset(1) is one hour AHEAD of universal time. On the wire it is "
+        + "\"Etc/GMT-1\": the norm writes the sign backwards, and the constant hides it. It does not follow daylight saving time: prefer a city.")] },
+  { name: "Language", summary: "The languages, as constants: Language.Fr is \"fr\", Language.FrFR is \"fr-FR\" (the country, when dates and numbers differ).",
+    constructor: "Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.EnUS…",
+    members: [attribute("Fr", "\"fr\"."), attribute("FrFR", "\"fr-FR\".")] },
   { name: "Message", summary: "What a person sent to the bot.", constructor: "(given to your handlers)",
     members: [attribute("text", "", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
       attribute("id", "", "string | null"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
@@ -158,10 +195,13 @@ const CLASSES = [
       attribute("language", "The language of the bot."),
       method("now", "now()", "The time it is for the person, as a `LocalTime`: .hour, .minute, .weekday (1 Monday to 7 Sunday), .isoDate, .format(options), .date. Everything else on the server is UTC."),
     ] },
-  { name: "Reply", summary: "What the person receives. Start with `Reply.text(…)`, then chain: each call returns a new reply.", constructor: "Reply.text(text)",
+  { name: "Reply", summary: "What the person receives. Start with `Reply.text(…)`, then chain: each call returns a NEW reply and leaves the one before as it was "
+      + "(a reply never changes once built). Each `.text(…)` is a SEPARATE WhatsApp message, and they are sent in the order written. "
+      + "For one message on several lines, write ONE `Reply.text` with a line break in it: Reply.text(\"Line one\\nLine two\").", constructor: "Reply.text(text)",
     members: [
       attribute("actions"),
-      method("text", "Reply.text(text) or reply.text(text)", "Add one message. `Reply.text(\"…\")` starts a reply, `.text(\"…\")` adds a second message."),
+      method("text", "Reply.text(text) or reply.text(text)", "Add one WhatsApp message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
+        + "sent after the one before. One message on two lines: a single text with \\n."),
       method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply."),
       method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
@@ -239,8 +279,10 @@ const LIMIT_LIST = [
   { name: "functions", value: 5, unit: "per account", text: "5 hosted bots per account." },
   { name: "versions", value: 10, unit: "kept", text: "10 versions kept per bot, for rollback." },
   { name: "timeout", value: [LIMITS.timeoutMin, LIMITS.timeoutMax], unit: "seconds",
-    text: `A run: ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax} seconds (new Bot(name, { timeout }), 3 by default), ${LIMITS.toolsTimeoutMax} at most for a bot with tools (bot.tool), `
-      + "that answers calls or that steps in around the AI." },
+    text: `timeout: how long one answer may take, in seconds: you choose, from ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax} (new Bot(name, { timeout }), 3 by default). `
+      + `Past it, the person gets the fallback. With at least one tool called by our AI (bot.tool), ${LIMITS.toolsTimeoutMax} at most, for the whole bot (messages included); `
+      + "the same for a bot that answers calls or steps in around the AI. "
+      + "The timeout is ONE value per bot, and technas check refuses more with the value to write." },
   { name: "timeout_with_tools", value: LIMITS.toolsTimeoutMax, unit: "seconds", text: "The longest timeout of a bot that has tools." },
   { name: "memory", value: 128, unit: "MB", text: "Memory: 128 MB, fixed." },
   { name: "answer", value: LIMITS.responseBytes / 1024, unit: "KB", text: `One answer: ${LIMITS.responseBytes / 1024} KB of JSON at most.` },
@@ -284,10 +326,14 @@ export const GUIDE = Object.freeze({
   summary: "Host the code of your WhatsApp bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
     + "Pilot: access opens on request.",
   steps: [
-    { do: "Create the bot (never replaces a file; --more writes every case, commented, with its tests)", command: "technas init suivi_commande" },
-    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; voice calls with Say and bot.onCallSpeech; "
-      + "the steps around the AI with bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown", command: null },
-    { do: "Play it on your machine: no key, no deploy", command: "technas run suivi_commande --message \"42\"" },
+    { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; "
+      + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
+    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; voice calls with Say and bot.onCallSpeech; the steps around the AI with "
+      + "bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown. The bot may be split over several files and folders: the whole folder travels. "
+      + "Import your own files with a relative path and their extension: import { deliveryFees } from \"./boutique/livraison.mjs\"", command: null },
+    { do: "Play it on your machine: no key, no deploy. One message with run (shown as a conversation; a call with --call-speech, a step around the AI with "
+      + "--before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
+      command: "technas run suivi_commande --message \"42\"" },
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
     { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
     { do: "Put it in service, as a new version", command: "technas deploy suivi_commande" },
@@ -295,24 +341,34 @@ export const GUIDE = Object.freeze({
     { do: "Run the version in service once, as WhatsApp would", command: "technas invoke suivi_commande --message \"42\"" },
     { do: "Put the bot in a WhatsApp flow, in a step that waits for free text: replyWithFunction(\"suivi_commande\") (your code answers) "
       + "or aiWithFunctions(\"suivi_commande\") (the AI calls your tools)", command: null },
-    { do: "Watch the last runs", command: "technas logs suivi_commande -n 20" },
+    { do: "Watch the last runs (--follow keeps watching)", command: "technas logs suivi_commande -n 20" },
     { do: "Go back when a version misbehaves", command: "technas rollback suivi_commande" },
   ],
-  example: `import { Bot, Reply, t } from "technas/bot";
+  example: `import { Bot, Choice, Language, Reply, Timezone, t } from "technas/bot";
 
-const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", timeout: 3 });
+const Pick = Object.freeze({ Yes: "oui", No: "non" });      // a name used twice gets a constant
+const Tool = Object.freeze({ OrderState: "etat_commande" });
+
+// "suivi_commande" is the name of the bot on your account (technas deploy, a flow): people never see it.
+const bot = new Bot("suivi_commande", {
+  fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails
+  timeout: 3,                                               // seconds for one answer: 1 to 30 (6 with a tool)
+  timezone: Timezone.AfricaLome,                            // a city: it follows daylight saving time
+  language: Language.Fr,
+});
 
 bot.onMessage((message, ctx) => {
   if (!/^\\d+$/.test(message.text)) return Reply.text("Bonjour ! Écrivez votre numéro de commande.");
   ctx.state.order = message.text;                           // remembered for the next message
   return Reply.text(\`Commande \${message.text} : en préparation.\`)
+    .text("Elle part demain.")                              // a SECOND WhatsApp message, sent after the first
     .link("Suivre ma commande", { button: "Ouvrir", url: \`https://example.com/c/\${message.text}\` })
-    .choices("On vous la livre ?", { oui: "Oui", non: "Non" });
+    .choices("On vous la livre ?", new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"));
 });
 
-bot.onChoice("oui", (message, ctx) => Reply.text(\`C'est noté pour la commande \${ctx.state.order}.\`));
+bot.onChoice(Pick.Yes, (message, ctx) => Reply.text(\`C'est noté pour la commande \${ctx.state.order}.\`));
 
-bot.tool("etat_commande", {
+bot.tool(Tool.OrderState, {
   description: "L'état d'une commande, par son numéro.",
   params: { numero: t.string("Le numéro de la commande") },
 }, ({ numero }, ctx) => ({ numero, etat: "en préparation" }));
@@ -402,6 +458,7 @@ export const handle = bot.handle;
     ],
     example: `import { Bot, Reply } from "technas/bot";
 
+const Tool = Object.freeze({ Refund: "rembourser" });      // a name of yours gets a constant
 const bot = new Bot("boutique", { fallback: "Un instant, je vous passe quelqu'un." });
 
 bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
@@ -411,7 +468,7 @@ bot.beforeReply((message, ctx) => {                       // nothing returned: t
 });
 
 bot.onToolCall((call, ctx) => {
-  if (call.tool === "rembourser" && call.arguments.montant > 100) {
+  if (call.tool === Tool.Refund && call.arguments.montant > 100) {
     return call.deny("Un remboursement de plus de 100 est fait par une personne.");
   }
   return call.allow();                                    // or call.replace({ montant: 50 })
@@ -447,7 +504,9 @@ export const handle = bot.handle;
       + "(npm install --omit=dev --ignore-scripts --os=linux --cpu=x64, in a temporary copy: your folder is never changed; kept in .technas/deps until "
       + "package.json changes; --no-cache installs again). Without dependencies in package.json, a node_modules folder leaves with the code as it is. "
       + "`technas run` uses the packages of your own machine.",
-    module: "The hosted function has no SDK installed: `technas deploy` copies technas/bot (one file, nothing but the standard library) into the archive. "
+    module: "The whole folder is packed: a bot may be split over several files and folders, imported with a relative path and their extension "
+      + "(import { deliveryFees } from \"./boutique/livraison.mjs\"; `technas init --more` shows it). "
+      + "The hosted function has no SDK installed: `technas deploy` copies technas/bot (one file, nothing but the standard library) into the archive. "
       + "With new Bot(name, { sdk: true }) the whole technas package and what it needs go in instead.",
     sdk: "new Bot(name, { sdk: true }) gives ctx.technas: the Technas SDK already connected (ctx.technas.pay, ctx.technas.llm, ctx.technas.whatsapp…), "
       + "the same client as on your machine, created the first time you read it. It connects with the secret TECHNAS_SECRET of the bot, which "
@@ -564,55 +623,63 @@ const wrap = (text, indent, width = 100) => {
 };
 const label = (o) => `${o.flags.join(", ")}`;
 
-/** The help of one command: usage, arguments, options, examples. */
-export function commandHelp(name) {
+const NO_STYLE = { bold: (text) => text, dim: (text) => text };
+
+/** The help of one command: usage, arguments, options, examples. `paint`: the styles of a terminal (titles in bold, examples dim). */
+export function commandHelp(name, paint = NO_STYLE) {
   const found = GUIDE.commands.find((c) => c.name === name);
   if (!found) return null;
   const rows = [...found.arguments.map((a) => [a.name, a.help]), ...found.options.map((o) => [label(o), o.help])];
   const width = Math.max(0, ...rows.map(([left]) => left.length));
-  return [`usage: ${found.usage}`, "", wrap(found.summary, ""),
-    "", "arguments and options:", ...rows.map(([left, help]) => wrap(help, " ".repeat(width + 4)).replace(/^ +/, `  ${left.padEnd(width)}  `)),
-    "", "examples:", ...found.examples.map((e) => `  ${e}`), "",
+  return [`${paint.bold("usage:")} ${found.usage}`, "", wrap(found.summary, ""),
+    "", paint.bold("arguments and options:"), ...rows.map(([left, help]) => wrap(help, " ".repeat(width + 4)).replace(/^ +/, `  ${left.padEnd(width)}  `)),
+    "", paint.bold("examples:"), ...found.examples.map((e) => paint.dim(`  ${e}`)), "",
     found.needs_secret ? "Reads the secret from TECHNAS_SECRET." : "Works without a secret.", ""].join("\n");
 }
 
 // One of the two chapters that share a shape: voice calls, and the steps around the AI.
-function section(out, part, fallbacks) {
-  out.push(wrap(part.summary, ""), "", ...part.example.split("\n").map((line) => (line ? `    ${line}` : "")));
-  for (const h of part.handlers) out.push(wrap(`bot.${h.method} receives ${h.receives}. Returns: ${h.returns}.`, "    ").replace(/^ {4}/, "  "), `      $ ${h.try}`);
+function section(out, part, fallbacks, code) {
+  out.push(wrap(part.summary, ""), "", ...part.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")));
+  for (const h of part.handlers) out.push(wrap(`bot.${h.method} receives ${h.receives}. Returns: ${h.returns}.`, "    ").replace(/^ {4}/, "  "), code(`      $ ${h.try}`));
   if (part.rules) out.push("", ...part.rules.map((rule) => wrap(rule, "  ").replace(/^ {2}/, "- ")));
   out.push("", "To know before you build on it:", ...part.honest.map((line) => wrap(line, "  ").replace(/^ {2}/, "- ")),
     "", fallbacks, ...part.fallbacks.map((f) => wrap(`${f.when}: ${f.then}.`, "  ").replace(/^ {2}/, "- ")));
 }
 
-/** The whole guide, as text. */
-export function guideText() {
+/** The whole guide, as text. `paint`: the styles of a terminal (titles in bold, code dim). */
+export function guideText(paint = NO_STYLE) {
   const g = GUIDE;
-  const out = [`TECHNAS HOSTED BOTS, THE GUIDE (technas ${g.version}, node)`, "", wrap(g.summary, ""), ""];
-  const title = (name) => out.push("", name.toUpperCase(), "=".repeat(name.length));
+  const code = (line) => (line.trim() ? paint.dim(line) : line);
+  const out = [paint.bold(`TECHNAS HOSTED BOTS, THE GUIDE (technas ${g.version}, node)`), "", wrap(g.summary, ""), ""];
+  const title = (name) => out.push("", paint.bold(name.toUpperCase()), paint.bold("=".repeat(name.length)));
 
   title("1. From the empty folder to the rollback");
   g.steps.forEach((step, i) => {
     out.push(wrap(step.do, "    ").replace(/^ {4}/, `${String(i + 1).padStart(2)}. `));
-    if (step.command) out.push(`      ${step.command}`);
+    if (step.command) out.push(code(`      ${step.command}`));
   });
 
   title("2. The bot you write");
-  out.push("", ...g.example.split("\n").map((line) => (line ? `    ${line}` : "")), wrap(g.tool_parameters.rule, ""),
+  out.push("", ...g.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")), wrap(g.tool_parameters.rule, ""),
     wrap(`Types: ${Object.entries(g.tool_parameters.types).map(([js, schema]) => `${js} (${schema})`).join(", ")}.`, ""));
   for (const cls of g.classes) {
-    out.push("", `${cls.name}: ${cls.constructor}`, wrap(cls.summary, "    "));
+    out.push("", `${paint.bold(cls.name)}: ${cls.constructor}`, wrap(cls.summary, "    "));
     for (const m of cls.members) out.push(`  .${m.signature}`, ...(m.summary ? [wrap(m.summary, "        ")] : []));
   }
   out.push("", "Errors of technas/bot (each message says what is wrong and what to do):", ...g.exceptions.map((e) => wrap(`${e.name}: ${e.summary}`, "  ")));
 
   title("3. The commands");
   out.push(wrap("Every command takes --json (the result as data) and exits with 0 (worked), 1 (error) or 2 (wrong command line). "
-    + "`technas <command> --help` shows one command.", ""));
+    + "`technas <command> --help` shows one command.", ""),
+  wrap("A run is shown as a conversation: `Test › …` then `Bot › …` for a message; `Caller › …` then `Bot (voice) › …` for a call, with the WhatsApp messages it "
+    + "sends and how the call goes on; `AI › tool(arguments)` then allowed, denied or replaced for a tool call; and what Technas does when your code "
+    + "returns nothing (left to the Technas AI, sent as it is, the Technas handover is sent). --raw prints the answer as it travels.", ""),
+  wrap(`On a terminal the command draws: colours, steps that tick as they finish, a run shown as a conversation. --no-color: ${COLOR_OPTION.help.slice("no colour. ".length)}. `
+    + "In a pipe, a file or CI the same lines are written without any control character.", ""));
   for (const c of g.commands) {
-    out.push("", wrap(c.usage.replace(" [-h] [--json]", ""), "        ").replace(/^ {8}/, ""), wrap(c.summary, "    "));
-    for (const o of c.options) if (o.flags[0] !== "--json") out.push(wrap(`${label(o)}: ${o.help}`, "      ").replace(/^ {6}/, "    "));
-    out.push(...c.examples.map((e) => `    $ ${e}`));
+    out.push("", paint.bold(wrap(c.usage.replace(" [-h] [--json] [--no-color]", ""), "        ").replace(/^ {8}/, "")), wrap(c.summary, "    "));
+    for (const o of c.options) if (!["--json", "--no-color"].includes(o.flags[0])) out.push(wrap(`${label(o)}: ${o.help}`, "      ").replace(/^ {6}/, "    "));
+    out.push(...c.examples.map((e) => code(`    $ ${e}`)));
   }
 
   title("4. In a WhatsApp flow");
@@ -620,10 +687,10 @@ export function guideText() {
   for (const way of g.flow) out.push(wrap(`${way.want}: ${way.node}. ${way.note}`, "    ").replace(/^ {4}/, "  "));
 
   title("5. Voice calls");
-  section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):");
+  section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):", code);
 
   title("6. Around the Technas AI");
-  section(out, g.ai_hooks, "What happens when your code is slow or crashes:");
+  section(out, g.ai_hooks, "What happens when your code is slow or crashes:", code);
 
   title("7. On the server");
   const s = g.server;
@@ -639,7 +706,7 @@ export function guideText() {
     ...g.outcomes.map((o) => wrap(`${o.outcome}: ${o.meaning}${o.fix ? ` Do: ${o.fix}.` : ""}`, "  ").replace(/^ {2}/, "- ")));
 
   title("10. From an agent (MCP), and staying up to date");
-  out.push(wrap(g.mcp.note, ""), `    ${JSON.stringify(g.mcp.config)}`, wrap(g.update.notice, ""), `    ${g.update.command}`);
+  out.push(wrap(g.mcp.note, ""), code(`    ${JSON.stringify(g.mcp.config)}`), wrap(g.update.notice, ""), code(`    ${g.update.command}`));
 
   title("11. The wire format");
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,

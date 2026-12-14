@@ -1,0 +1,507 @@
+// What the `technas` command draws on a terminal: colours, steps, conversations, tables, questions.
+// No dependency: ANSI sequences written by hand, the keyboard read from stdin in raw mode.
+//
+// THE CONVENTIONS (the python command draws the same; change one here, change it there):
+//
+//   check          ✓            a step or a thing that worked (green)
+//   cross          ✗            a step that failed (red)
+//   warning        !            something to look at (yellow)
+//   separator      " · "        between the parts of a state:  ok · v1 · 470 ms
+//   a person       Test › text  the name, " › ", what was written; the bot answers as  Bot › text
+//   a link         [Button] https://…
+//   choices        [ Title ]  [ Title ]
+//   spinner        ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏   one frame every 80 ms, on a terminal only
+//   bar            ████░░░░     8 cells
+//   ANSI codes     green 32, red 31, yellow 33, dim 2, bold 1, reset 0. Nothing else.
+//
+//   green = it worked, red = "error:", yellow = a warning or a fallback, dim = hints ("Next: …",
+//   durations, paths), bold = names (a bot, a tool, a command to run). No emoji, no heavy frame.
+//
+// WHEN COLOURS ARE WRITTEN (`colorEnabled`), first rule that matches:
+//   1. --json                      never (the output is data, byte for byte)
+//   2. TECHNAS_PLAIN=1             never: no colour, no animation, no closing line of a deploy
+//   3. NO_COLOR set, or --no-color never
+//   4. FORCE_COLOR=1               always
+//   5. TERM=dumb, or CI set        never
+//   6. the output is not a terminal (a pipe, a file, a program): never
+//   7. Windows without a terminal that reads ANSI: never
+//   else: yes.
+// An animation (spinner, question with arrows) needs a real terminal as well: never in a pipe, in CI,
+// with TERM=dumb or with TECHNAS_PLAIN=1. Without colour the same lines are written, without any
+// control character.
+
+export const CHECK = "✓";
+export const CROSS = "✗";
+export const WARNING = "!";
+export const SEPARATOR = " · ";
+export const SAYS = "›";
+export const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+export const FULL = "█";
+export const EMPTY = "░";
+export const BAR_CELLS = 8;
+export const FRAME_MS = 80;
+export const ANSI = Object.freeze({ green: 32, red: 31, yellow: 33, dim: 2, bold: 1, reset: 0 });
+/** What the bot is called in a conversation. */
+export const BOT = "Bot";
+
+const ESC = "\u001b";
+const ERASE_LINE = `\r${ESC}[2K`;
+const given = (value) => value !== undefined && value !== "" && value !== "0";
+
+/** True when the terminal of this Windows machine reads ANSI sequences. Elsewhere: always true. */
+const readsAnsi = (env, platform) => platform !== "win32" || Boolean(env.WT_SESSION || env.TERM || env.TERM_PROGRAM || env.ANSICON || env.ConEmuANSI);
+
+/**
+ * Are colours written on this stream? See the rules at the top of this file.
+ *
+ * @param {{ stream?: { isTTY?: boolean }, env?: Record<string, string | undefined>, json?: boolean, noColor?: boolean, platform?: string }} [where]
+ */
+export function colorEnabled({ stream, env = {}, json = false, noColor = false, platform = process.platform } = {}) {
+  if (json || given(env.TECHNAS_PLAIN)) return false;
+  if (noColor || (env.NO_COLOR !== undefined && env.NO_COLOR !== "")) return false;
+  if (given(env.FORCE_COLOR)) return true;
+  if (env.TERM === "dumb" || given(env.CI)) return false;
+  return Boolean(stream?.isTTY) && readsAnsi(env, platform);
+}
+
+/** May this stream be animated (spinner, line redrawn, question with arrows)? Only a real terminal. */
+export function animationEnabled({ stream, env = {}, json = false, platform = process.platform } = {}) {
+  if (json || given(env.TECHNAS_PLAIN) || env.TERM === "dumb" || given(env.CI)) return false;
+  return Boolean(stream?.isTTY) && readsAnsi(env, platform);
+}
+
+/** The closing line of a deploy: never as data, and off with TECHNAS_PLAIN=1. */
+export const humorEnabled = ({ env = {}, json = false } = {}) => !json && !given(env.TECHNAS_PLAIN);
+
+/**
+ * The five styles. With `on` false each one returns its text unchanged: the plain output is the
+ * coloured one minus the sequences.
+ *
+ * @param {boolean} on
+ */
+export function painter(on) {
+  const style = (code) => (on ? (text) => (text === "" ? "" : `${ESC}[${code}m${text}${ESC}[${ANSI.reset}m`) : (text) => text);
+  return Object.freeze({ on, green: style(ANSI.green), red: style(ANSI.red), yellow: style(ANSI.yellow), dim: style(ANSI.dim), bold: style(ANSI.bold) });
+}
+
+/** The painter that writes nothing: what a function draws with when no terminal is given. */
+export const PLAIN = painter(false);
+
+/** A text without its ANSI sequences. */
+// eslint-disable-next-line no-control-regex
+export const strip = (text) => String(text).replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
+
+/** How many columns a text takes once its colours are removed. */
+export const width = (text) => [...strip(text)].length;
+
+const pad = (text, columns) => text + " ".repeat(Math.max(0, columns - width(text)));
+
+/** "470 ms" under a second, "3.2 s" above. */
+export const duration = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+/** The parts of a state, joined: `ok · v1 · 470 ms`. Empty parts are left out. */
+export const state = (...parts) => parts.filter((part) => part !== null && part !== undefined && part !== "").join(SEPARATOR);
+
+/** `████░░░░`: how much of `most` is used. Anything above nothing shows one cell. */
+export function bar(value, most, cells = BAR_CELLS) {
+  const share = most > 0 ? Math.min(1, Math.max(0, value / most)) : 0;
+  const full = share === 0 ? 0 : Math.max(1, Math.round(share * cells));
+  return FULL.repeat(full) + EMPTY.repeat(cells - full);
+}
+
+/** The colour of the outcome of a run: ok green, crash and timeout red, everything else yellow. */
+export function outcome(name, paint = PLAIN) {
+  const text = String(name ?? "-");
+  if (text === "ok") return paint.green(text);
+  return ["crash", "timeout", "failed"].includes(text) ? paint.red(text) : paint.yellow(text);
+}
+
+/**
+ * Rows of [label, value], aligned: dim labels, plain values.
+ *
+ * @param {Array<[string, string]>} rows
+ * @returns {string[]}
+ */
+export function table(rows, paint = PLAIN, { indent = 2, least = 9 } = {}) {
+  const columns = Math.max(least, ...rows.map(([label]) => width(label)));
+  return rows.map(([label, value]) => `${" ".repeat(indent)}${paint.dim(pad(label, columns))} ${value}`);
+}
+
+/**
+ * The files of a folder as a tree. `entries`: [{ path: "boutique/livraison.mjs", note?: "kept (already there)" }].
+ *
+ * @returns {string[]}
+ */
+export function tree(root, entries, paint = PLAIN) {
+  const top = { children: new Map() };
+  for (const { path, note } of entries) {
+    let at = top;
+    const parts = path.split("/");
+    parts.forEach((part, i) => {
+      if (!at.children.has(part)) at.children.set(part, { children: new Map(), folder: i < parts.length - 1 });
+      at = at.children.get(part);
+    });
+    at.note = note;
+  }
+  const lines = [paint.bold(`${root.replace(/[\\/]+$/, "")}/`)];
+  const draw = (node, prefix) => {
+    const names = [...node.children.keys()];
+    names.forEach((name, i) => {
+      const child = node.children.get(name);
+      const last = i === names.length - 1;
+      lines.push(`${paint.dim(prefix + (last ? "└─ " : "├─ "))}${child.folder ? `${name}/` : name}${child.note ? `   ${paint.dim(child.note)}` : ""}`);
+      draw(child, prefix + (last ? "   " : "│  "));
+    });
+  };
+  draw(top, "");
+  return lines;
+}
+
+/** A light frame: a title, then each line behind a thin rule. No box around. */
+export const box = (title, lines, paint = PLAIN) => [paint.bold(title), ...lines.map((line) => `${paint.dim("│")} ${line}`)];
+
+// ---- A conversation ------------------------------------------------------------------------------
+
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const short = (value, most = 120) => {
+  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
+  return text.length > most ? `${text.slice(0, most - 1)}…` : text;
+};
+
+/** One sentence of one speaker: `Test › text`. The next lines of the same text are aligned under it. */
+export function says(who, text, paint = PLAIN) {
+  const [first = "", ...rest] = String(text).split(/\r?\n/);
+  const under = " ".repeat(width(who) + 3);
+  return [`${paint.bold(who)} ${paint.dim(SAYS)} ${first}`, ...rest.map((line) => under + line)];
+}
+
+/** A link, as the button the person sees: `[Ouvrir] https://…`. */
+export const link = (button, url, paint = PLAIN) => `${paint.bold(`[${button}]`)} ${url}`;
+
+/** Choices, as the buttons the person sees: `[ Oui ]  [ Non ]`. `picked`: the index drawn as selected. */
+export const choices = (titles, paint = PLAIN, picked = -1) =>
+  titles.map((title, i) => (i === picked ? paint.bold(`[▸${title} ]`) : picked < 0 ? paint.bold(`[ ${title} ]`) : paint.dim(`[ ${title} ]`))).join("  ");
+
+/** The memory of a conversation in one line: `memory · step=waiting_number, order=42`, or `memory · forgotten`. */
+export function memory(kept, paint = PLAIN) {
+  const fields = isObject(kept) ? Object.entries(kept) : [];
+  return paint.dim(state("memory", fields.length ? short(fields.map(([key, value]) => `${key}=${short(value, 40)}`).join(", ")) : "forgotten"));
+}
+
+/** What the event shows of the one who speaks: a person writing or picking a button, or the AI calling a tool. */
+export function asked(event, paint = PLAIN) {
+  if (!isObject(event)) return [];
+  if (event.type === "connector.tool") {
+    const args = isObject(event.arguments) ? Object.entries(event.arguments).map(([key, value]) => `${key}=${short(value, 40)}`).join(", ") : "";
+    return says("AI", `${event.outil ?? "?"}(${args})`, paint);
+  }
+  const text = String(event.text ?? "");
+  const picked = event.choice == null ? "" : `[ ${event.choice} ]`;
+  return says(event.name || "Test", text && picked ? `${text}  ${picked}` : text || picked, paint);
+}
+
+/**
+ * The answer of a bot as the person lives it: each message on its line, a link as `[Button] url`,
+ * choices as buttons, a hand-off said, the memory in one dim line; the result of a tool as `key: value`.
+ * An answer in a shape Technas does not know is shown as JSON.
+ *
+ * @param {unknown} response the answer on the wire: { actions, etat } or { contenu, liens }
+ * @returns {string[]}
+ */
+export function answered(response, paint = PLAIN) {
+  if (response === null || response === undefined) return [];
+  const under = " ".repeat(BOT.length + 3);
+  const raw = () => JSON.stringify(response, null, 2).split("\n");
+  if (!isObject(response)) return raw();
+  const lines = [];
+  const links = (list) => {
+    for (const one of Array.isArray(list) ? list : []) {
+      if (!isObject(one)) continue;
+      lines.push(...says(BOT, one.texte ?? "", paint), under + link(one.bouton ?? "", one.url ?? "", paint));
+    }
+  };
+  if (Array.isArray(response.actions)) {
+    for (const action of response.actions) {
+      if (!isObject(action)) return raw();
+      if (action.type === "lien") links([action]);
+      else if (action.type === "choix") {
+        lines.push(...says(BOT, action.texte ?? "", paint),
+          under + choices((Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? "")), paint));
+      } else if (action.type === "humain") {
+        lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow("handed over to a person of your team"));
+      } else if (action.type === "texte") lines.push(...says(BOT, action.texte ?? "", paint));
+      else return raw();
+    }
+    if ("etat" in response) lines.push(memory(response.etat, paint));
+    return lines;
+  }
+  if ("contenu" in response) {
+    const content = response.contenu;
+    if (typeof content === "string") lines.push(...content.split(/\r?\n/).map((line) => `  ${line}`));
+    else if (Array.isArray(content)) lines.push(...content.map((item) => `  - ${short(item)}`));
+    else if (isObject(content)) lines.push(...Object.entries(content).map(([key, value]) => `  ${paint.dim(`${key}:`)} ${short(value)}`));
+    else return raw();
+    links(response.liens);
+    return lines;
+  }
+  return raw();
+}
+
+// ---- Steps, live -----------------------------------------------------------------------------------
+
+/**
+ * Steps shown one per line. On a terminal (`live`) a spinner turns while the step runs, then the line
+ * becomes `✓ label · detail · 212 ms`, or `✗ label` in red when it failed. Elsewhere nothing can be
+ * redrawn: the finished lines are held, and `flush()` writes them once the command has worked. A
+ * command that fails there writes its error and nothing else, as a program expects.
+ *
+ * @param {{ stream: { write: Function }, live?: boolean, paint?: ReturnType<typeof painter>, quiet?: boolean, now?: () => number }} options
+ *   quiet: write nothing at all (--json)
+ */
+export function progress({ stream, live = false, paint = PLAIN, quiet = false, now = () => performance.now() }) {
+  let running = null;
+  const held = [];
+  return {
+    live: live && !quiet,
+    /** Writes the lines held while nothing could be redrawn. */
+    flush() {
+      for (const text of held.splice(0)) stream.write(text);
+    },
+    /** Stops the spinner of the step that runs, and erases its line. */
+    stop() {
+      running?.clear();
+    },
+    start(label) {
+      const began = now();
+      let note = "";
+      let frame = 0;
+      let timer = null;
+      const draw = () => stream.write(`${ERASE_LINE}${FRAMES[frame++ % FRAMES.length]} ${label}${note ? SEPARATOR + paint.dim(note) : ""}`);
+      if (live && !quiet) {
+        draw();
+        timer = setInterval(draw, FRAME_MS);
+        timer.unref?.();
+      }
+      const clear = () => {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+          stream.write(ERASE_LINE);
+        }
+        if (running === step) running = null;
+      };
+      const end = (mark, detail, timed) => {
+        clear();
+        if (quiet) return;
+        const text = `${state(`${mark} ${label}`, detail, timed ? paint.dim(duration(now() - began)) : "")}\n`;
+        if (live) stream.write(text);
+        else held.push(text);
+      };
+      const step = {
+        /** What the spinner says next to the label, while the step runs. */
+        note(text) {
+          note = String(text ?? "");
+        },
+        clear,
+        done(detail = "", { timed = true } = {}) {
+          end(paint.green(CHECK), detail, timed);
+        },
+        warn(detail = "") {
+          end(paint.yellow(WARNING), detail, false);
+        },
+        fail(detail = "") {
+          if (live && !quiet) end(paint.red(CROSS), paint.red(detail), true);
+          else clear();
+        },
+      };
+      running = step;
+      return step;
+    },
+  };
+}
+
+// ---- The keyboard ----------------------------------------------------------------------------------
+
+const KEYS = { "\r": "enter", "\n": "enter", "\u007f": "backspace", "\b": "backspace", "\u0003": "ctrl-c", "\u0004": "ctrl-d", "\t": "tab" };
+const ARROWS = { A: "up", B: "down", C: "right", D: "left" };
+
+/** What a chunk read from a raw terminal holds, key by key: { name } for a named key, { text } for a character. */
+export function readKeys(chunk) {
+  const keys = [];
+  const text = String(chunk);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === ESC) {
+      if ((text[i + 1] === "[" || text[i + 1] === "O") && text[i + 2] in ARROWS) keys.push({ name: ARROWS[text[i + 2]] });
+      // Any other sequence (a function key, a mouse report) is skipped whole.
+      const rest = /^(\[[0-9;?]*[ -/]*[@-~]|O.|.)?/.exec(text.slice(i + 1))[0];
+      i += rest.length;
+    } else if (ch in KEYS) keys.push({ name: KEYS[ch] });
+    else if (ch >= " ") {
+      const point = String.fromCodePoint(text.codePointAt(i));
+      keys.push({ text: point });
+      i += point.length - 1;
+    }
+  }
+  return keys;
+}
+
+/**
+ * The keys typed on a terminal, one at a time. Raw mode is set only when stdin is a terminal; `close`
+ * gives the terminal back as it was. Keys typed while nobody waits are kept.
+ *
+ * @param {any} stdin
+ */
+export function keyboard(stdin) {
+  if (!stdin?.isTTY || typeof stdin.setRawMode !== "function") throw new Error("the keyboard is read on a terminal only");
+  const queue = [];
+  let waiting = null;
+  let ended = false;
+  const give = (key) => {
+    if (waiting) {
+      const resolve = waiting;
+      waiting = null;
+      resolve(key);
+    } else queue.push(key);
+  };
+  const onData = (chunk) => readKeys(chunk).forEach(give);
+  const onEnd = () => {
+    ended = true;
+    give({ name: "ctrl-d" });
+  };
+  stdin.setRawMode(true);
+  stdin.setEncoding?.("utf8");
+  stdin.on("data", onData);
+  stdin.on("end", onEnd);
+  stdin.resume();
+  return {
+    /** The next key. After the end of the input: ctrl-d, for ever. */
+    next: () => (queue.length ? Promise.resolve(queue.shift()) : ended ? Promise.resolve({ name: "ctrl-d" }) : new Promise((resolve) => { waiting = resolve; })),
+    close() {
+      stdin.off("data", onData);
+      stdin.off("end", onEnd);
+      stdin.setRawMode(false);
+      stdin.pause();
+    },
+  };
+}
+
+/** Thrown when the person leaves a question with Ctrl-C or Ctrl-D. */
+export class Cancelled extends Error {
+  constructor() {
+    super("cancelled");
+    this.name = "Cancelled";
+  }
+}
+
+/**
+ * A question answered by typing: `? Name (my_bot) `. Enter alone takes the default. `check` returns a
+ * sentence when the answer is refused, and the question is asked again.
+ *
+ * @returns {Promise<string>}
+ */
+export async function ask(keys, stream, question, { fallback = "", check = () => null, paint = PLAIN } = {}) {
+  let typed = "";
+  let refused = "";
+  const draw = () => stream.write(`${ERASE_LINE}${paint.bold("?")} ${question}${fallback ? ` ${paint.dim(`(${fallback})`)}` : ""} ${typed}${refused && !typed ? paint.yellow(`  ${WARNING} ${refused}`) : ""}`);
+  for (;;) {
+    draw();
+    const key = await keys.next();
+    if (key.name === "ctrl-c" || key.name === "ctrl-d") {
+      stream.write("\n");
+      throw new Cancelled();
+    }
+    if (key.name === "backspace") typed = [...typed].slice(0, -1).join("");
+    else if (key.text) typed += key.text;
+    else if (key.name === "enter") {
+      const answer = typed.trim() || fallback;
+      refused = check(answer) ?? "";
+      if (!refused) {
+        stream.write(`${ERASE_LINE}${state(`${paint.green(CHECK)} ${question}`, paint.bold(answer))}\n`);
+        return answer;
+      }
+      typed = "";
+    }
+  }
+}
+
+/**
+ * A question answered with the arrows: `? Runtime  [▸node ]  [ python ]`. Left, right, up, down and
+ * tab move, a digit picks, enter confirms.
+ *
+ * @param {string[]} options
+ * @returns {Promise<number>} the index picked
+ */
+export async function pick(keys, stream, question, options, { paint = PLAIN, first = 0 } = {}) {
+  let at = first;
+  for (;;) {
+    stream.write(`${ERASE_LINE}${paint.bold("?")} ${question}  ${choices(options, paint, at)}  ${paint.dim("(arrows, then enter)")}`);
+    const key = await keys.next();
+    if (key.name === "ctrl-c" || key.name === "ctrl-d") {
+      stream.write("\n");
+      throw new Cancelled();
+    }
+    if (key.name === "right" || key.name === "down" || key.name === "tab") at = (at + 1) % options.length;
+    else if (key.name === "left" || key.name === "up") at = (at + options.length - 1) % options.length;
+    else if (key.text && /^[1-9]$/.test(key.text) && Number(key.text) <= options.length) at = Number(key.text) - 1;
+    else if (key.name === "enter") {
+      stream.write(`${ERASE_LINE}${state(`${paint.green(CHECK)} ${question}`, paint.bold(options[at]))}\n`);
+      return at;
+    }
+  }
+}
+
+/**
+ * One line of a live conversation: the person types a message, or picks one of the buttons of the last
+ * answer (arrows or tab while nothing is typed, then enter). Returns { text }, { choice: index }, or
+ * null when the person leaves (Ctrl-C, Ctrl-D).
+ *
+ * @param {string[]} buttons the titles offered, or []
+ */
+export async function line(keys, stream, who, buttons = [], { paint = PLAIN } = {}) {
+  let typed = "";
+  let at = 0;
+  const prompt = `${paint.bold(who)} ${paint.dim(SAYS)} `;
+  for (;;) {
+    stream.write(`${ERASE_LINE}${prompt}${typed || !buttons.length ? typed : `${choices(buttons, paint, at)}  ${paint.dim("(arrows, enter; or write)")}`}`);
+    const key = await keys.next();
+    if (key.name === "ctrl-c" || key.name === "ctrl-d") {
+      stream.write(`${ERASE_LINE}`);
+      return null;
+    }
+    if (key.name === "backspace") typed = [...typed].slice(0, -1).join("");
+    else if (key.text) typed += key.text;
+    else if (!typed && buttons.length && ["right", "down", "tab"].includes(key.name)) at = (at + 1) % buttons.length;
+    else if (!typed && buttons.length && ["left", "up"].includes(key.name)) at = (at + buttons.length - 1) % buttons.length;
+    else if (key.name === "enter" && typed.trim()) {
+      stream.write(`${ERASE_LINE}${prompt}${typed.trim()}\n`);
+      return { text: typed.trim() };
+    } else if (key.name === "enter" && buttons.length) {
+      stream.write(`${ERASE_LINE}${prompt}${choices([buttons[at]], paint)}\n`);
+      return { choice: at };
+    }
+  }
+}
+
+/** Lines in a margin, behind a thin rule: the memory and the journal of a live conversation. */
+export const margin = (lines, paint = PLAIN) => lines.map((text) => `  ${paint.dim(`│ ${text}`)}`);
+
+/**
+ * Everything a command needs to draw, decided once from where it writes.
+ *
+ * @param {{ stdout: any, stderr: any, stdin?: any, env?: Record<string, string | undefined>, json?: boolean, noColor?: boolean, platform?: string }} where
+ */
+export function createTui({ stdout, stderr, stdin, env = {}, json = false, noColor = false, platform = process.platform }) {
+  const live = animationEnabled({ stream: stdout, env, json, platform });
+  return Object.freeze({
+    /** The styles of what goes to stdout, and of what goes to stderr. */
+    paint: painter(colorEnabled({ stream: stdout, env, json, noColor, platform })),
+    paintError: painter(colorEnabled({ stream: stderr, env, json, noColor, platform })),
+    /** True when lines may be redrawn: a spinner turns, a question takes the arrows. */
+    live,
+    /** True when questions may be asked: a terminal on both sides. */
+    interactive: live && Boolean(stdin?.isTTY) && typeof stdin?.setRawMode === "function",
+    humor: humorEnabled({ env, json }),
+    json,
+  });
+}

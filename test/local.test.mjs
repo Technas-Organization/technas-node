@@ -184,7 +184,7 @@ test("run: a message, a tool, a choice, on this machine, without a key and witho
   const root = folder({ "bot.mjs": BOT });
   let r = await technas(["run", root, "--message", "42"]);
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
-  assert.ok(r.out.startsWith("ok  local  ") && r.out.includes('"texte": "Commande 42 : en préparation."') && r.out.includes("logs:\n  message 42 de 22890000000"));
+  assert.ok(r.out.startsWith("Test › 42\nBot › Commande 42 : en préparation.\nBot › On vous livre ?\n      [ Oui ]  [ Non ]\nok · local · ") && r.out.includes(" ms\nlogs:\n  message 42 de 22890000000"), r.out);
   r = await technas(["run", root, "--tool", "etat_commande", "--arg", "numero=42", "--arg", "colis=3", "--json"]);
   assert.deepEqual([JSON.parse(r.out).response, JSON.parse(r.out).version, JSON.parse(r.out).state], [{ contenu: { numero: "42", colis: 3, etat: "en préparation" } }, null, null]);
   r = await technas(["run", root, "--choice", "oui", "--json"]);
@@ -229,7 +229,7 @@ test("run: a secret for this run, never printed; a missing one names the command
   assert.ok(!(r.out + r.err).includes("sk_tres_secret_9f3a"));
   r = await technas(["run", root, "--message", "cle"]);
   assert.equal(r.code, 1);
-  assert.ok(r.out.startsWith("crash  local") && r.out.includes("MissingSecret") && r.out.includes("technas secrets set suivi_commande CLE_API"));
+  assert.ok(r.out.startsWith("Test › cle\ncrash · local\n") && r.out.includes("MissingSecret") && r.out.includes("technas secrets set suivi_commande CLE_API"));
   r = await technas(["run", root, "--message", "cle", "--secret", "sk_tres_secret_9f3a"]);
   assert.ok(r.code === 2 && !(r.out + r.err).includes("sk_tres_secret_9f3a"));
 });
@@ -238,7 +238,7 @@ test("run: a crash, an answer Technas would refuse and a run that is too slow ex
   const root = folder({ "bot.mjs": BOT });
   let r = await technas(["run", root, "--message", "boum"]);
   assert.equal(r.code, 1);
-  assert.ok(r.out.startsWith("crash  local") && r.out.includes("RangeError: le code est tombé") && r.out.includes("message boum"));
+  assert.ok(r.out.startsWith("Test › boum\ncrash · local\n") && r.out.includes("RangeError: le code est tombé") && r.out.includes("message boum"));
   assert.ok(r.out.trimEnd().endsWith("fix: read the last line above, correct the code, run the same command again."));
   const bare = (body) => folder({ "technas.json": JSON.stringify({ nom: "nu", runtime: "node", entree: "bot.mjs", delai_s: 1 }), "bot.mjs": `export async function handle(event) { ${body} }\n` });
   r = await technas(["run", bare('return { actions: [{ type: "lien", texte: "Seul", bouton: "Ouvrir", url: "https://a.b" }] };'), "--message", "a", "--json"]);
@@ -364,27 +364,27 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
-  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
+  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
     "secrets list", "logs", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
-    assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json]`) && command.summary && command.examples.length >= 1, command.name);
+    assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
     for (const example of command.examples) assert.ok(example.includes(`technas ${command.name}`), example);
     for (const option of command.options) assert.ok(Array.isArray(option.flags) && option.help && typeof option.takes_value === "boolean" && typeof option.repeatable === "boolean");
     for (const argument of command.arguments) assert.deepEqual(Object.keys(argument), ["name", "help", "required"]);
-    assert.equal(command.needs_secret, !["guide", "init", "run", "check", "upgrade"].includes(command.name), command.name);
+    assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
   const events = ["--call-start", "--call-speech", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason"];
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret"]);
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw"]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
-  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events]);
-  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--call-start", "--call-end"]);
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw"]);
+  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--raw"]);
   for (const flag of events.slice(0, 7)) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Timezone", "Language", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -567,7 +567,7 @@ test("the notice stays silent: --json, no terminal, guide, upgrade, TECHNAS_NO_U
   r = await quiet(["check", root], { env: { HOME: join(root, "bot.mjs") } });
   assert.equal(r.code, 0);
   // Une commande qui échoue garde son code de sortie.
-  r = await technas(["check", join(tmp, "nulle_part")], { env: fresh(), io: { fetch }, errTty: true });
+  r = await technas(["check", join(tmp, "nulle_part")], { env: { ...fresh(), NO_COLOR: "1" }, io: { fetch }, errTty: true });
   assert.ok(r.code === 1 && r.err.startsWith("error: ") && r.err.includes(`technas ${NEXT} is available`));
 });
 
@@ -630,7 +630,8 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const root = join(project, "boutique");
   let r = await technas(["init", root, "--more"]);
   assert.deepEqual([r.code, r.err], [0, ""]);
-  assert.deepEqual(readdirSync(root).sort(), ["bot.mjs", "bot.test.mjs", "package.json", "technas.json"]);
+  assert.deepEqual(readdirSync(root).sort(), ["bot.mjs", "bot.test.mjs", "boutique", "package.json", "technas.json"]);
+  assert.deepEqual(readdirSync(join(root, "boutique")), ["livraison.mjs"], "a bot on several files: a second one, imported with a relative path");
   assert.deepEqual(JSON.parse(readFileSync(join(root, "technas.json"), "utf8")), { runtime: "node", entree: "bot.mjs" });
   assert.deepEqual(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies, {});
   const source = readFileSync(join(root, "bot.mjs"), "utf8");
@@ -686,7 +687,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 12\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 16\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------
@@ -1016,7 +1017,57 @@ test("run: a voice call from the greeting to the message after it, on this machi
   assert.ok(r.code === 1 && r.outcome === "crash" && r.logs.includes("RangeError: le code est tombé"));
 
   const text = await technas(["run", root, "--call-speech", "Bonjour", "--state", "{}"]);
-  assert.ok(text.code === 0 && text.out.startsWith("ok  local  ") && text.out.includes('"dire": "Tour 1 : Bonjour"') && text.out.includes("memory kept in"), text.out);
+  assert.ok(text.code === 0 && text.out.startsWith("Caller › Bonjour\nBot (voice) › Tour 1 : Bonjour\n") && text.out.includes("memory kept in"), text.out);
+});
+
+test("run shows a call and the steps around the AI as a conversation: who speaks, what is sent, what Technas does when the code returns nothing", async () => {
+  const root = folder({ "bot.mjs": VOICE });
+  // Ce que la personne lit, sans la durée ni la ligne qui dit où la mémoire est gardée.
+  const shown = async (...argv) => {
+    const r = await technas(["run", root, ...argv]);
+    assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0], argv.join(" "));
+    assert.ok(!/"\w+":/.test(r.out) && !r.out.includes("\u001b"), `no JSON, no colour in a pipe: ${r.out}`);
+    return r.out.replace(/ · \d+ ms\n/, "\n").split("\n").filter((line) => line && !line.startsWith("memory kept in") && !line.startsWith("memory of the conversation"));
+  };
+  const state = ["--state", "{}"];
+  const under = "      ";
+  assert.deepEqual(await shown("--call-start", ...state), ["Bot (voice) › Bonjour, ici la boutique. Je vous écoute.", "ok · local", "logs:", "  call essai from 22890000000"]);
+  assert.deepEqual(await shown("--call-speech", "Où est ma commande ?", ...state), ["Caller › Où est ma commande ?", "Bot (voice) › Tour 1 : Où est ma commande ?",
+    "Bot › Le suivi :", "Bot › Suivre", `${under}[Ouvrir] https://exemple.com/c/42`, "memory · turns=1", "ok · local"]);
+  assert.deepEqual(await shown("--call-speech", "au revoir", ...state), ["Caller › au revoir", "Bot (voice) › Merci, à bientôt.", `${under}hangs up`, "memory · turns=1", "ok · local"]);
+  assert.deepEqual(await shown("--call-end", "--reason", "limit", ...state), ["Call ended · limit · 0 s · 0 turns", "Bot › Merci (limit, 0 s, 0 lignes, 0 tours).", "ok · local"]);
+  assert.deepEqual(await shown("--call-end", "--reason", "silence", ...state), ["Call ended · silence · 0 s · 0 turns", `${under}nothing sent`, "ok · local"]);
+
+  assert.deepEqual(await shown("--before-reply", "horaires", ...state), ["Test › horaires", "Bot › Ouvert de 8 h à 18 h.", "ok · local"]);
+  assert.deepEqual(await shown("--before-reply", "Bonjour", ...state), ["Test › Bonjour", `${under}left to the Technas AI`, "ok · local"]);
+  assert.deepEqual(await shown("--tool-call", "rembourser", "--arg", "montant=20", ...state), ["AI › rembourser(montant=20)", "✓ allowed", "ok · local"]);
+  assert.deepEqual(await shown("--tool-call", "rembourser", "--arg", "montant=150", ...state),
+    ["AI › rembourser(montant=150)", "✗ denied · Une personne s'en charge.", "ok · local"]);
+  // call.replace pose ses arguments par-dessus ceux de l'IA : `commande` reste, `montant` change.
+  assert.deepEqual(await shown("--tool-call", "rembourser", "--arg", "montant=80", "--arg", "commande=A-42", ...state),
+    ["AI › rembourser(montant=80, commande=A-42)", "! replaced · montant=50, commande=A-42", "ok · local"]);
+  assert.deepEqual(await shown("--after-reply", "Elle part demain.", "--message", "Où est ma commande ?", ...state),
+    ["AI › Elle part demain.", "Bot › Elle part demain. [Où est ma commande ?] []", "ok · local"]);
+  assert.deepEqual(await shown("--unknown", "Vous livrez sur Mars ?", ...state), ["Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Je note.",
+    "Bot › Un conseiller vous écrit.", `${under}handed over to a person of your team`, "ok · local"]);
+  assert.deepEqual(await shown("--unknown", "Bonjour", "--reason", "off", ...state),
+    ["Test › Bonjour", "AI › does not know (off)", `${under}the Technas handover is sent`, "ok · local"]);
+
+  // Une réponse d'IA laissée telle quelle, une main passée pendant l'appel : d'autres bots, les mêmes formes.
+  const quiet = folder({ "bot.mjs": 'import { Bot, Say } from "technas/bot";\nconst bot = new Bot("accueil", { timeout: 2 });\n'
+    + 'bot.onCallSpeech(() => new Say("Je préviens l\'équipe.").handoff());\nbot.afterReply(() => undefined);\nexport const handle = bot.handle;\n' });
+  let r = await technas(["run", quiet, "--after-reply", "Bonjour !"]);
+  assert.ok(r.out.startsWith(`AI › Bonjour !\n${under}sent as it is\n`), r.out);
+  r = await technas(["run", quiet, "--call-speech", "Un conseiller"]);
+  assert.ok(r.out.startsWith(`Caller › Un conseiller\nBot (voice) › Je préviens l'équipe.\n${under}handed over to a person of your team\n`), r.out);
+
+  // Sur un terminal : les mêmes mots, la décision en couleur. --raw : la réponse telle qu'elle voyage. --json : le résultat entier, sans dessin.
+  r = await technas(["run", root, "--tool-call", "rembourser", "--arg", "montant=150", ...state], { outTty: true });
+  assert.ok(r.out.includes("\u001b[31m✗\u001b[0m denied · Une personne s'en charge."), JSON.stringify(r.out));
+  r = await technas(["run", root, "--call-speech", "au revoir", ...state, "--raw"]);
+  assert.deepEqual(JSON.parse(r.out), { dire: "Merci, à bientôt.", fin: "raccrocher", etat: { turns: 1 } });
+  r = await technas(["run", root, "--call-speech", "au revoir", ...state, "--json"], { outTty: true });
+  assert.ok(!r.out.includes("›") && JSON.parse(r.out).response.fin === "raccrocher");
 });
 
 test("run: the four steps around the AI; --message is the question, --arg reads numbers", async () => {
@@ -1074,9 +1125,10 @@ test("check: calls, the steps around the AI and the instructions are shown, and 
   const root = folder({ "bot.mjs": VOICE });
   let r = await technas(["check", root]);
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
-  for (const word of ["accueil is ready to deploy.", "  events    call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown",
-    "  calls     your greeting, then your code answers each turn", "opened account by account by Technas", "  ai        your code steps in: before_reply, tool_call, after_reply, unknown",
-    "  ai rules  17 characters of instructions, added after those of Technas"]) assert.ok(r.out.includes(word), word);
+  // Les trois lignes entrent dans le tableau final, alignées avec les autres.
+  for (const word of ["accueil is ready to deploy.", "  events       call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown\n",
+    "  calls        your greeting, then your code answers each turn", "opened account by account by Technas",
+    "  ai           your code steps in: before_reply, tool_call, after_reply, unknown\n", "  instructions yes\n"]) assert.ok(r.out.includes(word), word);
   assert.ok(!r.out.includes("Vouvoie"), "the text of the instructions is not printed");
   const found = JSON.parse((await technas(["check", root, "--json"])).out);
   assert.deepEqual([found.manifest.evenements, found.manifest.consignes, found.manifest.delai_s],

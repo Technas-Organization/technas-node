@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import { bot } from "./bot.mjs";
+import { CallReason, Detail, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
+
+// The value a test gives to the secret of the bot: never a real one.
+const SECRETS = { [Secret.OrdersApiKey]: "test" };
 
 // The bot calls an API: the tests answer in its place.
 const realFetch = globalThis.fetch;
@@ -17,13 +21,13 @@ test("a greeting is answered with one text", async () => {
 
 test("a conversation in two turns, then a button", async () => {
   let turn = await bot.testMessage("livraison");
-  assert.deepEqual(turn.state, { step: "waiting_number" });
+  assert.deepEqual(turn.state, { step: Step.WaitingNumber });
 
   turn = await bot.testMessage("42", { state: turn.state });            // the memory of the first turn
-  assert.deepEqual(turn.reply.options.map((choice) => choice.id), ["oui", "non"]);
-  assert.deepEqual(turn.state, { step: "waiting_confirmation", order: "42" });
+  assert.deepEqual(turn.reply.options.map((choice) => choice.id), [Pick.Yes, Pick.No]);
+  assert.deepEqual(turn.state, { step: Step.WaitingConfirmation, order: "42" });
 
-  turn = await bot.testMessage("Oui, livrez-moi", { choice: "oui", state: turn.state });
+  turn = await bot.testMessage("Oui, livrez-moi", { choice: Pick.Yes, state: turn.state });
   assert.equal(turn.reply.texts[0], "C'est noté : la commande 42 part en livraison.");
   assert.deepEqual(turn.state, {});                                     // forgotten
 });
@@ -38,14 +42,14 @@ test("the opening hours follow the local time", async () => {
 
 test("an order number is read at the API, and a link follows", async () => {
   api(200, { etat: "expédiée" });
-  const { reply } = await bot.testMessage("42", { secrets: { CLE_API: "test" } });
+  const { reply } = await bot.testMessage("42", { secrets: SECRETS });
   assert.equal(reply.texts[0], "Commande 42 : expédiée.");
   assert.equal(reply.links[0].url, "https://example.com/c/42");
 });
 
 test("when the API fails, or the secret is missing, the person is handed to the team", async () => {
   api(500, {});
-  assert.ok((await bot.testMessage("42", { secrets: { CLE_API: "test" } })).reply.handsOff);
+  assert.ok((await bot.testMessage("42", { secrets: SECRETS })).reply.handsOff);
   assert.ok((await bot.testMessage("42")).reply.handsOff);              // no secret: MissingSecret, caught by the bot
 });
 
@@ -70,13 +74,18 @@ test("« conseiller » hands over", async () => {
 
 test("the tools", async () => {
   api(200, { etat: "expédiée" });
-  const state = await bot.testTool("etat_commande", { numero: "42" }, { secrets: { CLE_API: "test" } });
+  const state = await bot.testTool(Tool.OrderState, { numero: "42" }, { secrets: SECRETS });
   assert.deepEqual(state.content, { numero: "42", etat: "expédiée" });
   assert.equal(state.links.length, 1);
 
-  const fees = await bot.testTool("frais_livraison", { ville: "Lomé", express: true, colis: 2 });
+  const fees = await bot.testTool(Tool.DeliveryFees, { ville: "Lomé", express: true, colis: 2 });
   assert.deepEqual(fees.content, { ville: "Lomé", frais: 4000, devise: "XOF" });
-  await assert.rejects(bot.testTool("frais_livraison", {}), /`ville` is required/);
+  await assert.rejects(bot.testTool(Tool.DeliveryFees, {}), /`ville` is required/);
+});
+
+test("the second file of the bot is plain code, tested alone", () => {
+  assert.equal(deliveryFees("Kpalimé").frais, 1000);
+  assert.ok(isOpen({ weekday: 1, hour: 9 }) && !isOpen({ weekday: 7, hour: 9 }));
 });
 
 test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff, a hangup", async () => {
@@ -95,30 +104,44 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
 });
 
 test("after the call: a message, a word about the silence, or nothing", async () => {
-  const ended = await bot.testCallEnd({ reason: "hangup", duration: 95, turns: 6, state: { order: "42" } });
+  const ended = await bot.testCallEnd({ reason: CallReason.Hangup, duration: 95, turns: 6, state: { order: "42" } });
   assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
-  const silent = await bot.testCallEnd({ reason: "silence", duration: 30 });
+  const silent = await bot.testCallEnd({ reason: CallReason.Silence, duration: 30 });
   assert.ok(silent.reply.texts[0].startsWith("Nous ne vous avons pas entendu"));
-  assert.equal((await bot.testCallEnd({ reason: "handoff", turns: 2 })).reply, null);
+  const handed = await bot.testCallEnd({ reason: CallReason.Handoff, turns: 2 });
+  assert.ok(handed.passed && handed.reply === null);                            // nothing is sent
 });
 
-test("around the Technas AI: answer before it, guard a tool, sign its answer, take over", async () => {
+test("before our AI answers: the bot answers the hours itself, and leaves the rest to the AI", async () => {
   const before = await bot.testBeforeReply("Horaires");
   assert.deepEqual(before.reply.texts, ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
   assert.ok((await bot.testBeforeReply("Où est ma commande ?")).passed);        // the AI answers
+});
 
-  const denied = await bot.testToolCall("frais_livraison", { ville: "Lomé", colis: 12 });
-  assert.deepEqual([denied.decision, denied.reason], ["deny", "Au-delà de 10 colis, un conseiller établit le devis."]);
-  const replaced = await bot.testToolCall("etat_commande", { numero: "42", detail: "complet" });
-  assert.deepEqual([replaced.decision, replaced.arguments], ["replace", { numero: "42", detail: "court" }]);
-  assert.ok((await bot.testToolCall("frais_livraison", { ville: "Lomé" })).passed);
+test("our AI calls a function: allowed, refused with a reason, or called with something else", async () => {
+  const allowed = await bot.testToolCall(Tool.DeliveryFees, { ville: "Lomé", colis: MOST_PARCELS });
+  assert.ok(allowed.passed);
+  const denied = await bot.testToolCall(Tool.DeliveryFees, { ville: "Lomé", colis: MOST_PARCELS + 2 });
+  assert.deepEqual([denied.decision, denied.reason], ["deny", `Au-delà de ${MOST_PARCELS} colis, un conseiller établit le devis.`]);
+  // call.replace lays what the bot gives over what the AI chose: `numero` stays, `detail` changes.
+  const replaced = await bot.testToolCall(Tool.OrderState, { numero: "42", detail: Detail.Full });
+  assert.deepEqual([replaced.decision, replaced.arguments], ["replace", { numero: "42", detail: Detail.Short }]);
+});
 
-  const signed = await bot.testAfterReply("Elle part demain.", { question: "Où est ma commande ?", tools: ["etat_commande"] });
-  assert.ok(signed.reply.texts[0].startsWith("Elle part demain.") && signed.reply.texts[0].includes("conseiller"));
+test("our AI wrote its answer: one line is added when it is about an order, sent as it is otherwise", async () => {
+  const looked = await bot.testAfterReply("Elle part demain.", { tools: [Tool.OrderState] });     // the AI read the order
+  assert.ok(looked.reply.texts[0].startsWith("Elle part demain.") && looked.reply.texts[0].includes("conseiller"));
+  const asked = await bot.testAfterReply("Elle part demain.", { question: "Où est ma commande ?" });   // the person spoke of one
+  assert.deepEqual(asked.reply.texts, looked.reply.texts);
   assert.ok((await bot.testAfterReply("Bonjour !")).passed);                    // unchanged
+});
 
+test("our AI has no answer: the bot hands over itself, or lets Technas do it", async () => {
   assert.ok((await bot.testUnknown("Vous livrez sur Mars ?")).reply.handsOff);
-  assert.ok((await bot.testUnknown("Bonjour", { reason: "no_credits" })).passed);   // the handoff of Technas is sent
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: NoAnswer.Unknown })).reply.handsOff);
+  for (const reason of [NoAnswer.Unavailable, NoAnswer.NoCredits, NoAnswer.Off]) {
+    assert.ok((await bot.testUnknown("Bonjour", { reason })).passed, reason);   // the handoff of Technas is sent
+  }
 });
 
 test("what Technas receives: the events of the handlers, and the instructions", () => {
@@ -127,4 +150,5 @@ test("what Technas receives: the events of the handlers, and the instructions", 
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);
+  assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls
 });
