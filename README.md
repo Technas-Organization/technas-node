@@ -550,7 +550,7 @@ import { Bot, Reply, Team } from "technas/bot";
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
-  team: new Team({ email: "equipe@exemple.com" }),         // who is told at each hand-off
+  team: new Team({ email: "equipe@example.com" }),         // who is told at each hand-off
 });
 
 bot.onMessage((message, ctx) =>
@@ -573,7 +573,7 @@ npx technas handback --all              # the bot answers everyone again
 
 ```text
 +22890000001  2026-12-14 08:13:20Z  bot  Je veux parler à un conseiller  with your team · bot silent for 1 h 30 more
-  2026-12-14 08:14:20Z  Vous êtes là ?
+    2026-12-14 08:14:20Z  Vous êtes là ?
 +22890000002  2026-12-14 07:40:00Z  AI  Vous livrez sur Mars ?  bot answers
 Hand a conversation back: technas handback +22890000001
 ```

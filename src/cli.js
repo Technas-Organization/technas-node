@@ -50,8 +50,6 @@ const NO_MEDIA = "this bot does not receive files: add bot.onMedia (node) or @bo
  * because these commands do not ask Technas: `technas handoffs` reads the real duration (`pause_s`) instead.
  */
 const LOCAL_PAUSE = "2 hours";
-/** The number of a person on a command line: the country code then the number, with or without a "+". */
-const NUMBER_RE = /^\+?[0-9]{6,15}$/;
 /** Who handed a conversation over, as `technas handoffs` writes it. */
 const BY = Object.freeze({ [HandoffBy.Bot]: "bot", [HandoffBy.AI]: "AI", [HandoffBy.Call]: "call", [HandoffBy.Failure]: "failure" });
 /** What `check` and `deploy` say of the team of a bot. */
@@ -92,8 +90,8 @@ const GROUPS = [
     ["list", "your bots"],
     ["versions <name>", "the versions kept for a bot"],
     ["logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"],
-    ["handoffs", "who is with your team after a hand-off, and for how long the bot stays silent"],
-    ["handback <number> | --all", "give a conversation back to the bot: it answers that person again (--all: everyone)"],
+    ["handoffs", "who the bot handed over to your team, and whether it is silent for them"],
+    ["handback <number> | --all", "give a conversation back to the bot: it answers this person again"],
     ["upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"],
   ]],
 ];
@@ -422,8 +420,8 @@ function showRun(result, where, out, { event = null, raw = false, more = [], han
 const handsOver = (response) => response !== null && typeof response === "object"
   && ((Array.isArray(response.actions) && response.actions.some((action) => action?.type === "humain")) || response.fin === "humain");
 
-/** The number of the person of an event, when it is one: digits only. */
-const personOf = (event) => (typeof event?.from === "string" && /^[0-9]{6,15}$/.test(event.from) ? event.from : null);
+/** The sender of an event, without a "+" in front; null when the event has none. */
+const personOf = (event) => String(event?.from ?? "").replace(/^\++/, "") || null;
 
 /** What `check` and `deploy` say of the team: its address, or, in yellow, that nobody is told. */
 const teamRow = (manifest, paint) => ["team", typeof manifest?.equipe?.email === "string" ? `${manifest.equipe.email} ${TEAM_TOLD}` : paint.yellow(TEAM_NONE)];
@@ -542,7 +540,7 @@ async function chat(flags, [directory = "."], out, io) {
         continue;
       }
       if (typed.text === CHAT.Handback) {
-        write([...tui.margin([tui.state("handback", handed ? "the bot answers again" : "the bot was already answering")], paint), ""]);
+        write(tui.margin([handed ? tui.state("handed back", "the bot answers again") : "no one is with your team: the bot answers"], paint));
         handed = false;
         continue;
       }
@@ -595,7 +593,6 @@ async function chat(flags, [directory = "."], out, io) {
         ...result.logs.split(/\r?\n/).filter(Boolean).map((text) => tui.state("log", text))];
       write([...said, ...tui.margin(aside, paint),
         `  ${paint.dim("│")} ${tui.state(tui.outcome(result.outcome, paint), result.ms == null ? "" : paint.dim(`${result.ms} ms`), handed ? paint.yellow(tui.WITH_TEAM) : "")}`,
-        ...(handed ? [`  ${paint.dim(`│ in production the bot then stays silent for this person for ${LOCAL_PAUSE}  (${CHAT.Handback} gives it back)`)}`] : []),
         ...(handed && !manifest.equipe ? [`  ${paint.dim("│")} ${paint.yellow(tui.NO_TEAM)}`] : []),
         ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(`${tui.WARNING} the person would receive the fallback: ${manifest.repli ?? "the default sentence of Technas"}`)}`]), ""]);
     }
@@ -682,12 +679,12 @@ const LOCAL_COMMANDS = {
       ["network", (manifest.reseau ?? []).join(", ") || "no host named"],
       ["clock", `${manifest.fuseau ?? "the time zone of each number"}, language ${manifest.langue ?? "not set"}`],
       ["fallback", manifest.repli ?? "the default sentence of Technas"],
-      teamRow(manifest, paint),
       ...(calls.length ? [["calls", `${calls.includes("call.start") ? "your greeting" : "the greeting of Technas"}, then your code answers each turn `
         + "(voice calls are opened account by account by Technas)"]] : []),
       ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
       ...(manifest.consignes ? [["instructions", "yes"]] : []),
       ...(manifest.medias === true ? [["media", MEDIA_KEPT]] : []),
+      teamRow(manifest, paint),
       ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/bot only (new Bot(name, { sdk: true }) adds ctx.technas)"],
       ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(ARCHIVE_MOST)}`]];
     out.say(["", `${paint.green(tui.CHECK)} ${paint.bold(manifest.nom)} is ready to deploy. Nothing was sent.`, ...tui.table(rows, paint),
@@ -747,10 +744,9 @@ function logBlock(l, paint) {
 // One person handed to the team: the number, when, by whom, what the person wrote, then where the conversation is;
 // what the person wrote since, indented.
 function handoffBlock(handoff, paint) {
-  const one = (text) => text.split(/\s*\r?\n\s*/).join(" ").trim();
   const where = handoff.waiting ? paint.yellow(tui.state(tui.WITH_TEAM, `bot silent for ${tui.span(handoff.silentFor)} more`)) : paint.dim("bot answers");
-  return [[paint.bold(`+${handoff.number}`), paint.dim(when(handoff.at.getTime() / 1000)), BY[handoff.by] ?? handoff.by, one(handoff.said), where].filter(Boolean).join("  "),
-    ...handoff.since.map((message) => paint.dim(`  ${when(message.at.getTime() / 1000)}  ${one(message.said)}`))];
+  return [[paint.bold(`+${handoff.number}`), paint.dim(when(handoff.at.getTime() / 1000)), BY[handoff.by] ?? (handoff.by || "-"), tui.oneLine(handoff.said), where].join("  "),
+    ...handoff.since.map((message) => `    ${paint.dim(when(message.at.getTime() / 1000))}  ${tui.oneLine(message.said)}`)];
 }
 
 /** Waits, or stops waiting when the person leaves. */
@@ -872,23 +868,22 @@ const COMMANDS = {
     const lines = found.handoffs.flatMap((handoff) => handoffBlock(handoff, paint));
     if (!lines.length) lines.push("No one is with your team.");
     const first = found.handoffs.find((handoff) => handoff.waiting);
-    if (first) lines.push(paint.dim(`Hand a conversation back: technas handback +${first.number}`));
     if (!found.team) lines.push(paint.yellow(NO_TEAM_ADDRESS));
+    if (first) lines.push(paint.dim(`Hand a conversation back: technas handback +${first.number}`));
     out.say(lines.join("\n"), found.toWire());
     return 0;
   },
   async handback(functions, flags, [number], out) {
     const { paint } = out;
     if (flags.all ? number !== undefined : number === undefined) {
-      throw new Usage("give the number of one person, e.g. technas handback +22890000001, or --all for everyone your team has");
+      throw new Usage("say who the bot answers again: technas handback +22890000001, or everyone: technas handback --all");
     }
     if (flags.all) {
       const returned = await functions.handBackAll();
       out.say(returned ? `${paint.green(tui.CHECK)} The bot answers ${returned} ${returned === 1 ? "person" : "people"} again.` : "No one was with your team.", { returned });
       return 0;
     }
-    // Not echoed, like every argument that is refused.
-    if (!NUMBER_RE.test(number)) throw new Usage("the number is the country code then the number, digits only, e.g. technas handback +22890000001");
+    // A malformed number is refused by the client before any call, and is not echoed.
     const returned = await functions.handBack(number);
     const whom = `+${number.replace(/^\+/, "")}`;
     out.say(returned ? `${paint.green(tui.CHECK)} The bot answers ${whom} again.` : `The bot was already answering ${whom}.`, { returned });

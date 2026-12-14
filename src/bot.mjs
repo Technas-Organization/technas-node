@@ -4,7 +4,7 @@
 //
 //   const bot = new Bot("suivi_commande", {
 //     fallback: "Un conseiller vous répond dans un instant.",
-//     team: new Team({ email: "equipe@exemple.com" }),   // who is told when the bot hands a conversation over
+//     team: new Team({ email: "equipe@example.com" }),   // who is told when the bot hands a conversation over
 //     timezone: Timezone.AfricaLome,          // a constant, never a string: the editor completes it
 //     language: Language.Fr,
 //   });
@@ -1832,7 +1832,7 @@ function stateOf(state) {
 /**
  * The people behind the bot: who is told when it hands a conversation over.
  *
- *   new Bot("suivi_commande", { team: new Team({ email: "equipe@exemple.com" }) })
+ *   new Bot("suivi_commande", { team: new Team({ email: "equipe@example.com" }) })
  *
  * At each hand-off (`Reply.handoff`, `say.handoff()`, the Technas AI that has no answer) Technas writes to this
  * address: the first name of the person, the number, what the person wrote, a link to answer on WhatsApp, and how
@@ -1842,19 +1842,19 @@ function stateOf(state) {
 export class Team {
   /** @param {{ email: string }} fields email: one e-mail address, 254 characters at most */
   constructor(fields) {
-    if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@exemple.com" }), received ${show(fields)}.`);
+    if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@example.com" }), received ${show(fields)}.`);
     const unknown = Object.keys(fields).find((key) => key !== "email");
-    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, e.g. new Team({ email: "equipe@exemple.com" }).`);
+    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, e.g. new Team({ email: "equipe@example.com" }).`);
     const { email } = fields;
     if (typeof email !== "string" || !email.trim()) {
-      throw new BotError("invalid_bot", `\`email\` is the e-mail address of your team, e.g. new Team({ email: "equipe@exemple.com" }), received ${show(email)}.`);
+      throw new BotError("invalid_bot", `\`email\` is the e-mail address of your team, e.g. new Team({ email: "equipe@example.com" }), received ${show(email)}.`);
     }
     const address = email.trim();
     if (address.length > LIMITS.emailLength) {
       throw new BotError("invalid_bot", `\`email\` has ${address.length} characters, ${LIMITS.emailLength} at most: give a shorter address.`);
     }
     if (!EMAIL_RE.test(address)) {
-      throw new BotError("invalid_bot", `\`email\` is ONE e-mail address, e.g. "equipe@exemple.com" (no name, no list), received ${show(email)}. `
+      throw new BotError("invalid_bot", `\`email\` is ONE e-mail address, e.g. "equipe@example.com" (no name, no list), received ${show(email)}. `
         + "To tell several people, give the address of a group or a shared mailbox.");
     }
     /** The address Technas writes to at each hand-off. */
@@ -1906,7 +1906,7 @@ export class Bot {
       throw new BotError("invalid_bot", `\`media\` is true or false: write media: true to receive the files people send, received ${show(media)}.`);
     }
     if (team !== null && team !== undefined && !(team instanceof Team)) {
-      throw new BotError("invalid_bot", `\`team\` is a Team object: write team: new Team({ email: "equipe@exemple.com" }), received ${show(team)}.`);
+      throw new BotError("invalid_bot", `\`team\` is a Team object: write team: new Team({ email: "equipe@example.com" }), received ${show(team)}.`);
     }
     if (fallback !== undefined) {
       try {

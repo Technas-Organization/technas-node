@@ -68,7 +68,7 @@ export const bot = new Bot("__NAME__", {
   // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
   // what they wrote. Put the address of your team here. Without this line nobody is told, and
   // `technas check` says so. See who is with your team:   technas handoffs
-  team: new Team({ email: "equipe@exemple.com" }),
+  team: new Team({ email: "equipe@example.com" }),
 
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can

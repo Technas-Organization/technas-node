@@ -431,7 +431,7 @@ test("technas check: the media line, only for a bot that reads files", async () 
   const rows = r.out.split("\n");
   const at = rows.findIndex((row) => row.startsWith("  media "));
   assert.equal(rows[at], "  media     received (kept 24 h, link valid 15 min)");
-  assert.ok(rows[at + 1].startsWith("  sdk "), "after what the bot does, before what travels");
+  assert.ok(rows[at + 1].startsWith("  team ") && rows[at + 2].startsWith("  sdk "), "after what the bot does, then who is told, before what travels");
   r = await technas(["check", folder({ "bot.mjs": BOT }), "--json"]);
   assert.equal(JSON.parse(r.out).manifest.medias, true);
   r = await technas(["check", folder({ "bot.mjs": PLAIN })]);

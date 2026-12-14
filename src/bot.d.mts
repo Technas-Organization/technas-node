@@ -1,7 +1,7 @@
 // `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
 //   import { Bot, Language, Reply, Team, Timezone, t } from "technas/bot";
-//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", team: new Team({ email: "equipe@exemple.com" }), timezone: Timezone.AfricaLome, language: Language.Fr });
+//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", team: new Team({ email: "equipe@example.com" }), timezone: Timezone.AfricaLome, language: Language.Fr });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
 //
@@ -1282,7 +1282,7 @@ export interface BotOptions {
    */
   media?: boolean;
   /**
-   * Who is told by e-mail when the bot hands a conversation over: `new Team({ email: "equipe@exemple.com" })`.
+   * Who is told by e-mail when the bot hands a conversation over: `new Team({ email: "equipe@example.com" })`.
    * Default: no team, and nobody is told (`technas handoffs` still lists who waits).
    */
   team?: Team | null;
@@ -1291,7 +1291,7 @@ export interface BotOptions {
 /**
  * The people behind the bot: who is told when it hands a conversation over.
  *
- *   new Bot("suivi_commande", { team: new Team({ email: "equipe@exemple.com" }) })
+ *   new Bot("suivi_commande", { team: new Team({ email: "equipe@example.com" }) })
  *
  * At each hand-off Technas writes to this address: the first name of the person, the number, what the person
  * wrote, a link to answer on WhatsApp, and how to give the conversation back to the bot. The address is checked

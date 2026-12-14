@@ -187,7 +187,7 @@ function manifestDefects(m) {
   }
   if ("equipe" in m && !(isObject(m.equipe) && Object.keys(m.equipe).length === 1 && typeof m.equipe.email === "string"
     && m.equipe.email.length <= MAX_EMAIL && EMAIL_RE.test(m.equipe.email))) {
-    defects.push(`\`equipe\` is { "email": "equipe@exemple.com" }: one e-mail address, ${MAX_EMAIL} characters at most, and nothing else `
+    defects.push(`\`equipe\` is { "email": "equipe@example.com" }: one e-mail address, ${MAX_EMAIL} characters at most, and nothing else `
       + "(the Bot object writes it for new Bot(name, { team: new Team({ email }) }))");
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
@@ -1055,7 +1055,7 @@ export class Handoff {
     /** When the conversation was handed over. */
     this.at = dateOf(d.at);
     /** Who handed it over: a `HandoffBy` constant. */
-    this.by = String(d.by ?? HandoffBy.Bot);
+    this.by = String(d.by ?? "");
     /** What the person wrote when the conversation was handed over. */
     this.said = String(d.said ?? "");
     /** Seconds the bot stays silent for this person. 0: the bot answers again. */
@@ -1077,7 +1077,7 @@ export class Handoff {
 // The number as it goes in the address of a call: digits only. Refused before any call, as the server would (422).
 function numberOf(number) {
   if (typeof number !== "string" || !NUMBER_RE.test(number)) {
-    throw new TechnasError("invalid_request", "a number is the country code then the number, digits only, e.g. +22890000001");
+    throw new TechnasError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without the +: +22890000001");
   }
   return number.replace(/^\+/, "");
 }

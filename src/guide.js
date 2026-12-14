@@ -651,7 +651,7 @@ export const handle = bot.handle;
       + "It starts when your code returns Reply.handoff(…), when a call ends with say.handoff(), or when the Technas AI has no answer.",
     what_happens: [
       "The person receives the sentence of the hand-off.",
-      "Your team is told by e-mail, at the address the bot declares: new Bot(name, { team: new Team({ email: \"equipe@exemple.com\" }) }). The e-mail gives the first name, "
+      "Your team is told by e-mail, at the address the bot declares: new Bot(name, { team: new Team({ email: \"equipe@example.com\" }) }). The e-mail gives the first name, "
         + "the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. 30 e-mails an hour per account at most.",
       "The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the conversation back. What the person writes meanwhile "
         + "is kept (20 messages) and sent to your team by e-mail.",
@@ -670,7 +670,7 @@ export const handle = bot.handle;
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
-  team: new Team({ email: "equipe@exemple.com" }),         // who is told at each hand-off
+  team: new Team({ email: "equipe@example.com" }),         // who is told at each hand-off
 });
 
 bot.onMessage((message, ctx) =>
@@ -762,7 +762,7 @@ await functions.handBackAll();                              // how many people t
     "technas.json": { runtime: "python | node", entree: "bot.py | bot.mjs" },
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
-      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@exemple.com" } },
+      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
     manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
       + "needs call.speech; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [

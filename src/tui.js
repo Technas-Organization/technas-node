@@ -208,6 +208,9 @@ const short = (value, most = 120) => {
   return text.length > most ? `${text.slice(0, most - 1)}…` : text;
 };
 
+/** What a person wrote, on one line of a list: line breaks become spaces, 120 characters at most, `-` when empty. */
+export const oneLine = (text) => short(String(text ?? "").split(/\s+/).filter(Boolean).join(" ")) || "-";
+
 /** One sentence of one speaker: `Test › text`. The next lines of the same text are aligned under it. */
 export function says(who, text, paint = PLAIN) {
   const [first = "", ...rest] = String(text).split(/\r?\n/);
@@ -242,7 +245,7 @@ export const replying = (id, paint = PLAIN, under = UNDER) => under + paint.dim(
  * @returns {string[]}
  */
 export function handedOver({ number = null, pause, team = null }, paint = PLAIN, under = UNDER) {
-  const whom = number ? `+${String(number).replace(/^\+/, "")}` : "<number>";
+  const whom = number ? `+${String(number).replace(/^\++/, "")}` : "<number>";
   return [under + paint.dim(state(HANDED_TO_TEAM, `in production the bot then stays silent for this person for ${pause}, or until: technas handback ${whom}`)),
     ...(team === false ? [under + paint.yellow(NO_TEAM)] : [])];
 }
