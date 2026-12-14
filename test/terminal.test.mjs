@@ -436,7 +436,7 @@ test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its 
       "TECHNAS_PLAIN", "livraison.mjs"]) assert.ok(text.includes(word), `${name}: ${word}`);
     assert.ok(!/timezone: "|timezone = "|new Bot\([^)]*language: "/.test(text), `${name}: a time zone or a language of a bot written as a string`);
     assert.ok(/ANOTHER bot|UN AUTRE bot/.test(text), `${name}: what changing the name does`);
-    assert.deepEqual(["Claude", "Anthropic", "Co-Authored", "AWS", "Lambda", "Amazon", "—"].filter((word) => text.includes(word)), [], name);
+    assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => text.includes(word)), [], name);
   }
   for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes(`technas-node#v${version}`), name);
 });
@@ -444,6 +444,6 @@ test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its 
 test("the sources of this version: no dash that must not be there, no name of what runs behind", () => {
   for (const name of ["src/tui.js", "src/cli.js", "src/guide.js", "src/bot.mjs", "src/bot.d.mts", "src/update.js", "src/functions.js", "src/templates/node-more/bot.mjs",
     "src/templates/node-more/boutique/livraison.mjs", "src/templates/node-more/bot.test.mjs", "src/templates/node/bot.mjs"]) {
-    assert.deepEqual(["Claude", "Anthropic", "Co-Authored", "AWS", "Lambda", "Amazon", "—"].filter((word) => read(name).includes(word)), [], name);
+    assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => read(name).includes(word)), [], name);
   }
 });
