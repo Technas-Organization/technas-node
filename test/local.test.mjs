@@ -183,7 +183,7 @@ test("run: a message, a tool, a choice, on this machine, without a key and witho
   const root = folder({ "bot.mjs": BOT });
   let r = await technas(["run", root, "--message", "42"]);
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
-  assert.ok(r.out.startsWith("ok  local  ") && r.out.includes('"texte": "Commande 42 : en préparation."') && r.out.includes("logs:\n  message 42 de 22890000000"));
+  assert.ok(r.out.startsWith("Test › 42\nBot › Commande 42 : en préparation.\nBot › On vous livre ?\n      [ Oui ]  [ Non ]\nok · local · ") && r.out.includes(" ms\nlogs:\n  message 42 de 22890000000"), r.out);
   r = await technas(["run", root, "--tool", "etat_commande", "--arg", "numero=42", "--arg", "colis=3", "--json"]);
   assert.deepEqual([JSON.parse(r.out).response, JSON.parse(r.out).version, JSON.parse(r.out).state], [{ contenu: { numero: "42", colis: 3, etat: "en préparation" } }, null, null]);
   r = await technas(["run", root, "--choice", "oui", "--json"]);
@@ -228,7 +228,7 @@ test("run: a secret for this run, never printed; a missing one names the command
   assert.ok(!(r.out + r.err).includes("sk_tres_secret_9f3a"));
   r = await technas(["run", root, "--message", "cle"]);
   assert.equal(r.code, 1);
-  assert.ok(r.out.startsWith("crash  local") && r.out.includes("MissingSecret") && r.out.includes("technas secrets set suivi_commande CLE_API"));
+  assert.ok(r.out.startsWith("Test › cle\ncrash · local\n") && r.out.includes("MissingSecret") && r.out.includes("technas secrets set suivi_commande CLE_API"));
   r = await technas(["run", root, "--message", "cle", "--secret", "sk_tres_secret_9f3a"]);
   assert.ok(r.code === 2 && !(r.out + r.err).includes("sk_tres_secret_9f3a"));
 });
@@ -237,7 +237,7 @@ test("run: a crash, an answer Technas would refuse and a run that is too slow ex
   const root = folder({ "bot.mjs": BOT });
   let r = await technas(["run", root, "--message", "boum"]);
   assert.equal(r.code, 1);
-  assert.ok(r.out.startsWith("crash  local") && r.out.includes("RangeError: le code est tombé") && r.out.includes("message boum"));
+  assert.ok(r.out.startsWith("Test › boum\ncrash · local\n") && r.out.includes("RangeError: le code est tombé") && r.out.includes("message boum"));
   assert.ok(r.out.trimEnd().endsWith("fix: read the last line above, correct the code, run the same command again."));
   const bare = (body) => folder({ "technas.json": JSON.stringify({ nom: "nu", runtime: "node", entree: "bot.mjs", delai_s: 1 }), "bot.mjs": `export async function handle(event) { ${body} }\n` });
   r = await technas(["run", bare('return { actions: [{ type: "lien", texte: "Seul", bouton: "Ouvrir", url: "https://a.b" }] };'), "--message", "a", "--json"]);
@@ -321,22 +321,22 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
-  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
+  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
     "secrets list", "logs", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
-    assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json]`) && command.summary && command.examples.length >= 1, command.name);
+    assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
     for (const example of command.examples) assert.ok(example.includes(`technas ${command.name}`), example);
     for (const option of command.options) assert.ok(Array.isArray(option.flags) && option.help && typeof option.takes_value === "boolean" && typeof option.repeatable === "boolean");
     for (const argument of command.arguments) assert.deepEqual(Object.keys(argument), ["name", "help", "required"]);
-    assert.equal(command.needs_secret, !["guide", "init", "run", "check", "upgrade"].includes(command.name), command.name);
+    assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", "--secret"]);
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--state", "--tool", "--arg", "--sender", "--sender-name", "--secret", "--raw"]);
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "MessageResult", "Param", "LocalTime"]);
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Timezone", "Language", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "MessageResult", "Param", "LocalTime"]);
   for (const cls of guide.classes) {
     assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
     for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
@@ -473,7 +473,7 @@ test("the notice stays silent: --json, no terminal, guide, upgrade, TECHNAS_NO_U
   r = await quiet(["check", root], { env: { HOME: join(root, "bot.mjs") } });
   assert.equal(r.code, 0);
   // Une commande qui échoue garde son code de sortie.
-  r = await technas(["check", join(tmp, "nulle_part")], { env: fresh(), io: { fetch }, errTty: true });
+  r = await technas(["check", join(tmp, "nulle_part")], { env: { ...fresh(), NO_COLOR: "1" }, io: { fetch }, errTty: true });
   assert.ok(r.code === 1 && r.err.startsWith("error: ") && r.err.includes(`technas ${NEXT} is available`));
 });
 
@@ -536,7 +536,8 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const root = join(project, "boutique");
   let r = await technas(["init", root, "--more"]);
   assert.deepEqual([r.code, r.err], [0, ""]);
-  assert.deepEqual(readdirSync(root).sort(), ["bot.mjs", "bot.test.mjs", "package.json", "technas.json"]);
+  assert.deepEqual(readdirSync(root).sort(), ["bot.mjs", "bot.test.mjs", "boutique", "package.json", "technas.json"]);
+  assert.deepEqual(readdirSync(join(root, "boutique")), ["livraison.mjs"], "a bot on several files: a second one, imported with a relative path");
   assert.deepEqual(JSON.parse(readFileSync(join(root, "technas.json"), "utf8")), { runtime: "node", entree: "bot.mjs" });
   assert.deepEqual(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies, {});
   const source = readFileSync(join(root, "bot.mjs"), "utf8");
@@ -566,7 +567,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 8\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 9\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------

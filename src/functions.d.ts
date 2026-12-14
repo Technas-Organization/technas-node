@@ -183,6 +183,11 @@ export interface Invocation {
 export interface PackOptions {
   /** `false` installs the dependencies of package.json again instead of reusing `.technas/deps`. Default true. */
   cache?: boolean;
+  /**
+   * Told as each step of `check` or `deploy` starts and ends, to show progress: "read" (the bot), "install"
+   * (the packages), "pack" (the archive), then for a deploy "send", "serve" and "key".
+   */
+  onStep?: (step: "read" | "install" | "pack" | "send" | "serve" | "key", state: "start" | "done" | "fail", details: Record<string, unknown>) => void;
 }
 
 /** What `check` found: what `deploy` would send. */

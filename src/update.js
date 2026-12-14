@@ -105,9 +105,12 @@ export async function installedGlobally(cwd = process.cwd()) {
  *
  * @returns {Promise<{ current: string, latest: string | null, update_available: boolean, upgraded: boolean,
  *   global?: boolean, command?: string, failure?: string }>}
+ * `onStep(name, "start" | "done" | "fail", details)` is told of the two steps, "latest" and "install", to show progress.
  */
-export async function upgrade({ check = false, fetch: doFetch, env = process.env, cwd = process.cwd(), global: isGlobal } = {}) {
+export async function upgrade({ check = false, fetch: doFetch, env = process.env, cwd = process.cwd(), global: isGlobal, onStep } = {}) {
+  onStep?.("latest", "start", {});
   const latest = await latestVersion({ fetch: doFetch, timeoutMs: UPGRADE_TIMEOUT_MS });
+  onStep?.("latest", latest === null ? "fail" : "done", { latest });
   const result = { current: VERSION, latest, update_available: false, upgraded: false };
   if (latest === null) return result;
   result.update_available = newer(parseVersion(latest), parseVersion(VERSION)) > 0;
@@ -116,6 +119,7 @@ export async function upgrade({ check = false, fetch: doFetch, env = process.env
   result.global = isGlobal ?? await installedGlobally(cwd);
   const args = ["install", ...(result.global ? ["-g"] : []), installSpec(latest)];
   result.command = `npm ${args.join(" ")}`;
+  onStep?.("install", "start", { latest, command: result.command });
   const npm = env.TECHNAS_NPM || (process.platform === "win32" ? "npm.cmd" : "npm");
   const done = await new Promise((resolve) => {
     let text = "";
@@ -131,6 +135,7 @@ export async function upgrade({ check = false, fetch: doFetch, env = process.env
     child.on("close", (code) => resolve({ code, text }));
     return undefined;
   });
+  onStep?.("install", done.code === 0 ? "done" : "fail", { latest });
   if (done.code === 0) result.upgraded = true;
   else result.failure = done.text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "no reason given";
   return result;
