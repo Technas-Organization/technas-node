@@ -41,7 +41,7 @@ export async function latestVersion({ fetch: doFetch = globalThis.fetch, timeout
 }
 
 /** What `npm install` takes for this version. */
-export const installSpec = (version) => `github:${REPOSITORY}#v${version}`;
+export const installSpec = (version) => `technas@${version}`;
 
 async function cachePath(env) {
   const os = await import("node:os");

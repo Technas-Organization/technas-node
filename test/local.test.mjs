@@ -491,7 +491,7 @@ test("upgrade --check says whether a newer version exists; already up to date is
   r = await technas(["upgrade"]);
   assert.deepEqual([r.code, r.out], [1, ""]);
   assert.ok(r.err.startsWith("error: unavailable: The latest version could not be read from GitHub.") && r.err.includes("fix: Check your connection")
-    && r.err.includes("npm install github:Technas-Organization/technas-node#vX.Y.Z"));
+    && r.err.includes("npm install technas@latest"));
   r = await technas(["upgrade", "maintenant"]);
   assert.equal(r.code, 2);
 });
@@ -499,7 +499,7 @@ test("upgrade --check says whether a newer version exists; already up to date is
 test("upgrade installs the latest version with npm: in the project, or with -g where the command is global", { skip: process.platform === "win32" }, async () => {
   const npm = fakeNpm("process.exit(0);");
   const fetch = tags(["v0.1.0", `v${NEXT}`]);
-  const spec = `github:Technas-Organization/technas-node#v${NEXT}`;
+  const spec = `technas@${NEXT}`;
   // Dans un projet où `technas` est installé : là, sans -g.
   const project = join(tmp, "projet-maj");
   mkdirSync(join(project, "node_modules"), { recursive: true });

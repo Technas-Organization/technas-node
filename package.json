@@ -22,8 +22,8 @@
   "engines": { "node": ">=18.19" },
   "scripts": { "test": "node --test test/*.test.mjs" },
   "dependencies": {
-    "@technas/accounts": "github:Technas-Organization/technas-accounts-node#v0.1.0",
-    "@technas/pay": "github:Technas-Organization/technas-pay-node#v0.14.0"
+    "@technas/accounts": "~0.1.0",
+    "@technas/pay": "~0.14.0"
   },
   "keywords": ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot", "functions", "bot", "cli", "llm", "ai", "speech-to-text", "text-to-speech", "voice"],
   "repository": { "type": "git", "url": "git+https://github.com/Technas-Organization/technas-node.git" },

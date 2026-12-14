@@ -248,7 +248,7 @@ const LOCAL_COMMANDS = {
     const result = await upgrade({ check: Boolean(flags.check), fetch: io.fetch, env: io.env, cwd: io.cwd, global: io.global });
     if (result.latest === null) {
       return out.fail("unavailable", "The latest version could not be read from GitHub.", [],
-        "Check your connection and run the same command again. By hand: npm install github:Technas-Organization/technas-node#vX.Y.Z.");
+        "Check your connection and run the same command again. By hand: npm install technas@latest.");
     }
     if (!result.update_available) {
       out.say(`technas ${VERSION} is up to date.`, result);
