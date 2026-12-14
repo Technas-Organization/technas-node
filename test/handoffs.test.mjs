@@ -140,10 +140,10 @@ test("deploy: the same `team` line in its table, the address sent in the manifes
   const reply = () => ({ status: 200, body: hosted });
   let r = await technas(["deploy", folder({ "bot.mjs": WITH_TEAM })], { reply, env: { TECHNAS_PLAIN: "1" } });
   assert.equal(r.code, 0);
-  assert.ok(r.out.includes("\n  timeout   3 s\n  team      equipe@example.com (told by e-mail at each hand-off)\nTry it:"), r.out);
+  assert.ok(r.out.includes("\n  timeout   3 s\n  calls     your code answers each turn (onCallSpeech)\n  team      equipe@example.com (told by e-mail at each hand-off)\nTry it:"), r.out);
   assert.deepEqual(r.seen[0].body.manifest.equipe, { email: "equipe@example.com" });
   r = await technas(["deploy", folder({ "bot.mjs": WITHOUT_TEAM })], { reply, env: { TECHNAS_PLAIN: "1" } });
-  assert.ok(r.out.includes("\n  timeout   3 s\n  team      none: nobody is told when the bot hands over\nTry it:"), r.out);
+  assert.ok(r.out.includes("\n  timeout   3 s\n  calls     your code answers each turn (onCallSpeech)\n  team      none: nobody is told when the bot hands over\nTry it:"), r.out);
   assert.ok(!("equipe" in r.seen[0].body.manifest));
   r = await technas(["deploy", folder({ "bot.mjs": WITH_TEAM }), "--json"], { reply });
   assert.deepEqual(Object.keys(JSON.parse(r.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "instructions", "media", "updatedAt", "versions", "secrets"]);

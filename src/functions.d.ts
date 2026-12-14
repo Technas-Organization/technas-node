@@ -322,6 +322,8 @@ export interface HostedFunction {
   instructions: boolean;
   /** True when the function reads the files people send (`bot.onMedia`, or `{ media: true }`). */
   media: boolean;
+  /** Present, and "ia", only when our AI leads the voice calls of this bot (`calls: Calls.AI`). */
+  calls?: "ia";
   /** Epoch seconds. */
   updatedAt: number | null;
   /** The versions kept (10 at most), for `rollback`. */

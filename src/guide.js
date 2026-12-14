@@ -154,7 +154,7 @@ const method = (name, signature, summary = "") => member(name, "method", signatu
 
 const CLASSES = [
   { name: "Bot", summary: "The code of a bot, hosted by Technas.",
-    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk, media, team })",
+    constructor: "new Bot(name, { fallback, timeout = 3, timezone, language, network, sdk, media, team, calls })",
     members: [
       attribute("name", "The identifier of the bot on your account: the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names "
         + "(\"fonction\": \"<name>\", \"fonctions\": [...]). Never shown to the people who write. Changing it then deploying creates ANOTHER bot: "
@@ -230,6 +230,10 @@ const CLASSES = [
   { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. Other channels will be added here; "
       + "the same bot.onMessage answers them all.", constructor: "Channel.WhatsApp",
     members: [attribute("WhatsApp", "\"whatsapp\".")] },
+  { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
+      + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 5 tools at most, no bot.onCallSpeech. "
+      + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
+    members: [attribute("AI", "\"ia\": our AI answers the phone with your tools and your instructions."), attribute("Code", "\"code\": your code answers each turn (onCallSpeech).")] },
   { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
     constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
@@ -415,6 +419,10 @@ const LIMIT_LIST = [
   { name: "call_messages", value: LIMITS.callActions, unit: "per turn",
     text: `Written messages during a call turn or after the call: ${LIMITS.callActions} at most, texts, links and files (${LIMITS.links} links at most). No choices; a hand-off is say.handoff().` },
   { name: "call_functions", value: 1, unit: "per account", text: "One bot per account answers the calls: a second one that declares a call handler is refused at deploy." },
+  { name: "call_tools", value: LIMITS.callTools, unit: "tools",
+    text: `A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most: the voice carries no more during a call. It needs at least one tool, or instructions.` },
+  { name: "call_tool_calls", value: LIMITS.callToolCalls, unit: "per call",
+    text: `During one call led by our AI (calls: Calls.AI), the tools of the bot are called ${LIMITS.callToolCalls} times at most. Past it, our AI answers with what it has.` },
   { name: "hook_timeout", value: LIMITS.hooksTimeoutMax, unit: "seconds",
     text: `A bot that answers calls or steps in around the AI: a timeout of ${LIMITS.hooksTimeoutMax} seconds at most. Technas never waits longer.` },
   { name: "hook_reply", value: LIMITS.actions, unit: "per reply",
@@ -564,6 +572,37 @@ export const handle = bot.handle;
       "One bot per account answers the calls.",
       "The timeout of the bot is 6 seconds at most.",
     ],
+    modes: {
+      summary: "Two ways to answer the phone. new Bot(name, { calls: Calls.Code }), or nothing: your code answers each turn, with bot.onCallSpeech. "
+        + "new Bot(name, { calls: Calls.AI }): our AI leads the call with the tools of the bot (bot.tool) and its instructions (bot.instructions).",
+      choose: [
+        { mode: "Calls.Code", when: "every sentence must be yours: a script, a menu, a fixed path" },
+        { mode: "Calls.AI", when: "the caller asks freely and the answer is in your tools: an order, a price, a slot" },
+      ],
+      example: `import { Bot, Calls, t } from "technas/bot";
+
+const bot = new Bot("accueil", { calls: Calls.AI, timeout: 5 });
+
+bot.instructions("Vouvoie toujours. Ne promets jamais une date de livraison.");
+bot.tool("etat_commande", {
+  description: "L'état d'une commande, par son numéro.",
+  params: { numero: t.string("Le numéro de la commande") },
+}, async ({ numero }, ctx) => ({ numero, etat: "expédiée" }));
+
+export const handle = bot.handle;
+`,
+      rules: [
+        "The tools are declared once, for writing and for voice: the same bot.tool, called with the same checked arguments.",
+        "The same guard runs: bot.onToolCall decides before each tool call. During a call, call.text is empty.",
+        "bot.instructions are ADDED to the instructions of Technas for the voice, as in writing. They never replace them.",
+        "A link a tool returns leaves on WhatsApp during the call.",
+        "Our AI hands the caller to your team by itself when it cannot help.",
+        "bot.onCallStart (your greeting) and bot.onCallEnd stay possible. bot.onCallSpeech is refused with Calls.AI: nobody would call it.",
+        "5 tools at most (the voice carries no more), at least one tool or instructions, 6 seconds per tool, 40 tool calls per call (past it, our AI answers with what it has).",
+        "On your machine a tool is played with `technas run . --tool NAME --arg KEY=VALUE`, or bot.testTool(name, args). The voice itself is not simulated.",
+        "`technas check` and `technas deploy` say who answers, in the row `calls`.",
+      ],
+    },
     fallbacks: [
       { when: "onCallStart crashes, is too slow or answers wrong", then: "the voice says the greeting of Technas (\"Bonjour, je vous écoute.\", or in English by the country of the number)" },
       { when: "onCallSpeech crashes, is too slow or answers wrong", then: "the voice says the fallback of the bot and the call goes on" },
@@ -1064,6 +1103,11 @@ export function guideText(paint = NO_STYLE) {
 
   title("5. Voice calls");
   section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):", code);
+  const { modes } = g.calls;
+  out.push("", paint.bold("Your code, or our AI with your tools"), wrap(modes.summary, ""),
+    ...modes.choose.map((one) => wrap(`${one.mode}: choose it when ${one.when}.`, "    ").replace(/^ {4}/, "  ")),
+    "", ...modes.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    ...modes.rules.map((rule) => wrap(rule, "    ").replace(/^ {4}/, "  - ")));
 
   title("6. Around the Technas AI");
   section(out, g.ai_hooks, "What happens when your code is slow or crashes:", code);

@@ -80,6 +80,10 @@ const WEB_HEADERS = ["accept-language", "content-type", "user-agent"];
 const PREFLIGHT_MAX_AGE_S = 600;
 /** A bot that answers calls, or steps in around the AI: someone waits for the answer, 6 seconds at most. */
 const MAX_HOOKS_TIMEOUT_S = 6;
+/** Who answers a voice call, in the manifest: the code (as when the key is left out), or our AI. */
+const CALL_MODES = ["code", "ia"];
+/** Tools of a bot whose calls are led by our AI: the voice carries no more during a call. */
+const MAX_CALL_TOOLS = 5;
 const MAX_SAY = 600;
 const MIN_GREETING = 3;
 const MAX_GREETING = 400;
@@ -139,6 +143,8 @@ function hostedFunction(d) {
     instructions: Boolean(d.instructions),
     // Whether the bot reads the files people send (bot.onMedia, or { media: true }).
     media: Boolean(d.media),
+    // Only when our AI leads the calls of this bot (`calls: Calls.AI`): "ia". Left out otherwise.
+    ...((d.calls ?? d.appels) === "ia" ? { calls: "ia" } : {}),
     updatedAt: d.updated_at ?? null,
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
       createdAt: v.created_at ?? null, active: Boolean(v.active) })),
@@ -171,9 +177,24 @@ function manifestDefects(m) {
   }
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${EVENTS.map((e) => `"${e}"`).join(", ")}`);
-  } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech")) {
+  } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
+  }
+  // Who answers a voice call. Left out, or "code": the code, by "call.speech". "ia": our AI, with the tools and the instructions.
+  const byAi = isObject(m.appels) && m.appels.mode === "ia";
+  if ("appels" in m && !(isObject(m.appels) && Object.keys(m.appels).length === 1 && CALL_MODES.includes(m.appels.mode))) {
+    defects.push("`appels` is { \"mode\": \"ia\" } (our AI answers the phone with your tools and your instructions) or { \"mode\": \"code\" } "
+      + "(your code answers each turn, by \"call.speech\"). The Bot object writes it for new Bot(name, { calls: Calls.AI })");
+  } else if (byAi) {
+    const tools = Array.isArray(m.outils) ? m.outils.length : 0;
+    if (Array.isArray(m.evenements) && m.evenements.includes("call.speech")) {
+      defects.push("`appels`: with { \"mode\": \"ia\" } our AI answers the caller: remove \"call.speech\" from `evenements` (bot.onCallSpeech in the code), or use { \"mode\": \"code\" }");
+    }
+    if (!tools && !(typeof m.consignes === "string" && m.consignes.trim())) {
+      defects.push("`appels`: with { \"mode\": \"ia\" } declare at least one tool or instructions. Without them our AI has nothing to say on the phone");
+    }
+    if (tools > MAX_CALL_TOOLS) defects.push(`\`appels\`: with { "mode": "ia" } a bot has ${MAX_CALL_TOOLS} tools at most (the voice carries no more during a call), and this one has ${tools}`);
   }
   defects.push(...webDefects(m));
   if ("outils" in m) {
@@ -1001,8 +1022,9 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
   const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
   let logs = hide.reduce((text, value) => text.split(value).join("***"), output);
-  const result = (outcome, response = null, ms = null) => ({ ok: outcome === "ok", outcome, version: null, ms, response, logs,
-    state: isMessage ? played.state : null });
+  // `calls` is for the command only ("ia" when our AI leads the calls of this bot): never listed, never written as JSON.
+  const result = (outcome, response = null, ms = null) => Object.defineProperty({ ok: outcome === "ok", outcome, version: null, ms, response, logs,
+    state: isMessage ? played.state : null }, "calls", { value: isObject(manifest.appels) ? manifest.appels.mode ?? null : null });
   if (timedOut) return result("timeout");
   if (!out || out.error) {
     if (!out) logs += `${logs && !logs.endsWith("\n") ? "\n" : ""}the code stopped the process before answering\n`;

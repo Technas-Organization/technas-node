@@ -568,6 +568,24 @@ const handsOver = (response) => response !== null && typeof response === "object
 /** The sender of an event, without a "+" in front; null when the event has none. */
 const personOf = (event) => String(event?.from ?? "").replace(/^\++/, "") || null;
 
+/** True when our AI leads the voice calls of this bot: it was built with `calls: Calls.AI`. */
+const ledByAi = (manifest) => manifest?.appels?.mode === "ia";
+
+/** What `check` and `deploy` say of voice calls: who answers the phone. No row for a bot that takes no call. */
+function callsRow(manifest) {
+  if (ledByAi(manifest)) {
+    const tools = (manifest.outils ?? []).length;
+    const parts = [...(tools ? [`your ${tools} tool${tools === 1 ? "" : "s"}`] : []), ...(manifest.consignes ? ["your instructions"] : [])];
+    return [["calls", `our AI answers the phone with ${parts.join(" and ")}`]];
+  }
+  return (manifest?.evenements ?? []).includes("call.speech") ? [["calls", "your code answers each turn (onCallSpeech)"]] : [];
+}
+
+/** What `run` and `chat` say, once, of a bot whose calls are led by our AI: what is played on this machine. */
+const callsHere = (directory) => `calls: our AI answers the phone with the tools of this bot. Play a tool here: technas run ${directory} --tool NAME --arg KEY=VALUE. The voice itself is not simulated.`;
+/** The same for `invoke`, said when Technas refuses a call turn: the bot in service may be one whose calls are led by our AI. */
+const callsInService = (name) => `When our AI answers the phone (calls: Calls.AI), no call turn reaches your code. Play a tool of the version in service: technas invoke ${name} --tool NAME --arg KEY=VALUE. The voice itself is not simulated.`;
+
 /** What `check` and `deploy` say of the team: its address, or, in yellow, that nobody is told. */
 const teamRow = (manifest, paint) => ["team", typeof manifest?.equipe?.email === "string" ? `${manifest.equipe.email} ${TEAM_TOLD}` : paint.yellow(TEAM_NONE)];
 
@@ -679,7 +697,8 @@ async function chat(flags, [directory = "."], out, io) {
   const manifest = await readManifest(directory);
   const write = (lines) => io.stdout.write(`${out.clean(lines.join("\n"))}\n`);
   write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
-    paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`), ""]);
+    paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`),
+    ...(ledByAi(manifest) ? [paint.dim(callsHere(directory))] : []), ""]);
   const keys = tui.keyboard(io.stdin);
   const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
   let buttons = [];
@@ -794,6 +813,7 @@ const LOCAL_COMMANDS = {
         ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten"));
     }
     if (!result.ok && !out.asJson) more.push(`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`);
+    if (result.calls === "ia") more.push(out.paint.dim(callsHere(directory)));
     // A hand-off: what happens next in production, and whether a team is told. The bot is read once more for its team.
     const handoff = result.ok && handsOver(result.response) && !out.asJson && !flags.raw
       ? { number: personOf(event), pause: LOCAL_PAUSE, team: Boolean((await readManifest(directory)).equipe) } : null;
@@ -855,7 +875,6 @@ const LOCAL_COMMANDS = {
       return 0;
     }
     const tools = (manifest.outils ?? []).map((tool) => `${tool.nom}(${Object.keys(tool.parametres?.properties ?? {}).join(", ")})`);
-    const calls = (manifest.evenements ?? []).filter((e) => e.startsWith("call."));
     const hooks = (manifest.evenements ?? []).filter((e) => e.startsWith("ai."));
     const rows = [["runtime", `${manifest.runtime} (${manifest.entree})${found.bot ? "" : ", a bare handle(event, ctx)"}`],
       ["events", (manifest.evenements ?? ["whatsapp.message"]).join(", ")],
@@ -864,8 +883,7 @@ const LOCAL_COMMANDS = {
       ["network", (manifest.reseau ?? []).join(", ") || "no host named"],
       ["clock", `${manifest.fuseau ?? "the time zone of each number"}, language ${manifest.langue ?? "not set"}`],
       ["fallback", manifest.repli ?? "the default sentence of Technas"],
-      ...(calls.length ? [["calls", `${calls.includes("call.start") ? "your greeting" : "the greeting of Technas"}, then your code answers each turn `
-        + "(voice calls are opened account by account by Technas)"]] : []),
+      ...callsRow(manifest),
       ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
       ...(manifest.consignes ? [["instructions", "yes"]] : []),
       ...(manifest.medias === true ? [["media", MEDIA_KEPT]] : []),
@@ -981,7 +999,7 @@ const COMMANDS = {
       return 0;
     }
     const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...(fn.tools.length ? [["tools", fn.tools.join(", ")]] : []),
-      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...(manifest ? [teamRow(manifest, paint)] : [])];
+      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...callsRow(manifest), ...(manifest ? [teamRow(manifest, paint)] : [])];
     const closing = out.ui.humor ? CLOSING[Math.floor((io.random ?? Math.random)() * CLOSING.length) % CLOSING.length] : null;
     out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
       ...tui.table(rows, paint),
@@ -1094,7 +1112,15 @@ const COMMANDS = {
   },
   async invoke(functions, flags, [name, json], out) {
     const event = await eventOf(flags, json, "invoke");
-    const result = await functions.invoke(name, event);
+    let result;
+    try {
+      result = await functions.invoke(name, event);
+    } catch (error) {
+      // A call turn Technas refuses to play: say what is played instead when our AI leads the calls.
+      const refused = error instanceof TechnasError && event.type === "call.speech" && error.status >= 400 && error.status < 500 && ![401, 403, 404].includes(error.status);
+      if (!refused) throw error;
+      return out.fail(error.code, error.message, error.defects, callsInService(name));
+    }
     if (event.type === WEB_EVENT) return showRequest(result, `v${result.version}`, out, { event, raw: flags.raw });
     // The hosted bot does not say whether it declares a team: `technas handoffs` does.
     const handoff = result.ok && handsOver(result.response) ? { number: personOf(event), pause: LOCAL_PAUSE } : null;

@@ -447,6 +447,39 @@ To know before you build on it:
 - `onCallStart` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller.
   One bot per account answers the calls. Its `timeout` is 6 seconds at most.
 
+#### Two ways to answer the phone: your code, or our AI with your tools
+
+| | `calls: Calls.Code` (or nothing) | `calls: Calls.AI` |
+|---|---|---|
+| Who answers each turn | Your code: `bot.onCallSpeech` returns the sentence the voice says | Our AI: it leads the call and calls the tools of the bot |
+| What you write | `onCallSpeech`, and `onCallStart`, `onCallEnd` if you want | `bot.tool(…)` and `bot.instructions("…")`; no `onCallSpeech` |
+| Choose it when | Every sentence must be yours: a script, a menu, a fixed path | The caller asks freely and the answer is in your tools: an order, a price, a slot |
+
+```js
+import { Bot, Calls, t } from "technas/bot";
+
+const bot = new Bot("accueil", { calls: Calls.AI, timeout: 5 });
+
+bot.instructions("Vouvoie toujours. Ne promets jamais une date de livraison.");
+bot.tool("etat_commande", {
+  description: "L'état d'une commande, par son numéro.",
+  params: { numero: t.string("Le numéro de la commande") },
+}, async ({ numero }, ctx) => ({ numero, etat: "expédiée" }));
+
+export const handle = bot.handle;
+```
+
+- The tools are declared once, for writing and for voice: the same `bot.tool`, called with the same checked arguments.
+- The same guard runs: `bot.onToolCall` decides before each tool call. During a call `call.text` is empty.
+- `bot.instructions` are ADDED to the instructions of Technas for the voice, as in writing. They never replace them.
+- A link a tool returns (`new ToolResult(…).link(…)`) leaves on WhatsApp during the call.
+- Our AI hands the caller to your team by itself when it cannot help (see "Hand-offs to your team").
+- `bot.onCallStart` (your greeting) and `bot.onCallEnd` stay possible. `bot.onCallSpeech` is refused: nobody would call it.
+- The limits: 5 tools at most (the voice carries no more), at least one tool or instructions, 6 seconds per tool,
+  40 tool calls per call (past it, our AI answers with what it has).
+- On your machine: a tool is played with `technas run . --tool etat_commande --arg numero=42`, or `bot.testTool(name, args)`
+  in your tests. The voice itself is not simulated. `technas check` says who answers: `calls   our AI answers the phone with your 1 tool and your instructions`.
+
 When your code is slow or crashes, Technas decides, and the caller never hears silence:
 
 | What fails | What happens |
@@ -725,7 +758,7 @@ technas logs garage_api                   # the method, the route, the status, w
 |---|---|
 | `new App(name, { origins, timeout, timezone, language, network, sdk })` | The app. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (also `put`, `patch`; without `{ body }` the JSON arrives as it came). `app.testRequest(Method.Get, "/api/tarifs")` plays a request in your tests |
 | `Request` | `.id`, `.method` (a `Method` constant), `.path`, `.route` (as declared), `.params` (the parameters of the path), `.query` (read only; `request.queryAs(Type)` for a typed object), `.headers` (`accept-language`, `content-type`, `user-agent` and nothing else), `.body`, `.visitor` (an opaque id, the same for one visitor during one day, never an address), `.origin` |
-| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. The object may be one of your own classes: `new Json(new Confirmation(request.id, booking))` is written with its own fields, by the same rule as a `ToolResult` of `technas/bot` (nested objects and lists, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the `Json` is built. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
+| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. The object may be one of your own classes: `new Json(new Booked(request.id, booking))` is written with its own fields, by the same rule as a `ToolResult` of `technas/bot` (nested objects and lists, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the `Json` is built. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
 | `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | The fields of a typed body: a class with `static fields = { … }`. A field missing, one too many or of the wrong type: 422 with `fields`, and your handler is not called |
 | `new Origin("https://example.com")` | A site whose pages may read the answers from a browser. `Origin.Any`: every site (a public API). `Origin.local(5173)`: a page served by your machine. None: no page of another site reads the answers |
 | `Status`, `Method` | Constants: `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable`; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |

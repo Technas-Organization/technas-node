@@ -58,6 +58,10 @@ export declare const LIMITS: Readonly<{
   instructionsLength: number;
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI: 6. */
   hooksTimeoutMax: number;
+  /** Tools of a bot built with `calls: Calls.AI`. */
+  callTools: number;
+  /** Tool calls our AI makes during one call led by it. */
+  callToolCalls: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
   /** Characters of the caption of an image, a video or a document: 1,000. */
@@ -83,6 +87,20 @@ export declare const MEDIA_USER_AGENT: "technas-bot";
 export declare const Channel: {
   readonly WhatsApp: "whatsapp";
 };
+/**
+ * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
+ * `Calls.AI`: our AI leads the call with the tools of the bot (`bot.tool`, declared once for writing and for
+ * voice), behind the same guard (`bot.onToolCall`), with `bot.instructions` ADDED to the instructions of
+ * Technas; 5 tools at most, no `bot.onCallSpeech`. `Calls.Code`: your code answers each turn
+ * (`bot.onCallSpeech`), which is also what happens when `calls` is left out.
+ */
+export declare const Calls: {
+  readonly AI: "ia";
+  readonly Code: "code";
+};
+/** A `Calls` constant. */
+export type CallsMode = (typeof Calls)[keyof typeof Calls];
+
 /** A channel known today, or one added since this version. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
 
@@ -1319,6 +1337,11 @@ export interface BotOptions {
    * Default: no team, and nobody is told (`technas handoffs` still lists who waits).
    */
   team?: Team | null;
+  /**
+   * Who answers a voice call: `Calls.AI` (our AI, with the tools and the instructions of this bot: 5 tools at
+   * most, no `onCallSpeech`) or `Calls.Code` (your code, with `onCallSpeech`). Left out: as `Calls.Code`.
+   */
+  calls?: CallsMode | null;
 }
 
 /**
@@ -1577,6 +1600,8 @@ export declare class Bot {
   readonly media: boolean;
   /** Who is told when the bot hands a conversation over, or null: nobody is told. */
   readonly team: Team | null;
+  /** Who answers a voice call: a `Calls` constant, or null when `calls` was left out. */
+  readonly calls: CallsMode | null;
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
   readonly receivesMedia: boolean;
   /** The names of the tools declared, in order. */

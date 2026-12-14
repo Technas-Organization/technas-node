@@ -549,6 +549,39 @@ ok · local · 6 ms
 - `onCallStart` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait. Un seul bot
   par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
 
+#### Deux façons de répondre au téléphone : votre code, ou notre IA avec vos outils
+
+| | `calls: Calls.Code` (ou rien) | `calls: Calls.AI` |
+|---|---|---|
+| Qui répond à chaque tour | Votre code : `bot.onCallSpeech` rend la phrase que dit la voix | Notre IA : elle mène l'appel et appelle les outils du bot |
+| Ce que vous écrivez | `onCallSpeech`, et `onCallStart`, `onCallEnd` si vous voulez | `bot.tool(…)` et `bot.instructions("…")` ; pas de `onCallSpeech` |
+| À choisir quand | Chaque phrase doit être la vôtre : un script, un menu, un parcours fixe | La personne demande librement et la réponse est dans vos outils : une commande, un prix, un créneau |
+
+```js
+import { Bot, Calls, t } from "technas/bot";
+
+const bot = new Bot("accueil", { calls: Calls.AI, timeout: 5 });
+
+bot.instructions("Vouvoie toujours. Ne promets jamais une date de livraison.");
+bot.tool("etat_commande", {
+  description: "L'état d'une commande, par son numéro.",
+  params: { numero: t.string("Le numéro de la commande") },
+}, async ({ numero }, ctx) => ({ numero, etat: "expédiée" }));
+
+export const handle = bot.handle;
+```
+
+- Les outils sont déclarés une seule fois, pour l'écrit et pour la voix : le même `bot.tool`, appelé avec les mêmes arguments vérifiés.
+- La même garde joue : `bot.onToolCall` décide avant chaque appel d'outil. Pendant un appel, `call.text` est vide.
+- `bot.instructions` s'AJOUTENT aux consignes de Technas pour la voix, comme à l'écrit. Elles ne les remplacent jamais.
+- Un lien rendu par un outil (`new ToolResult(…).link(…)`) part sur WhatsApp pendant l'appel.
+- Notre IA passe d'elle-même la personne à votre équipe quand elle ne peut pas aider (voir les renvois à l'équipe).
+- `bot.onCallStart` (votre accueil) et `bot.onCallEnd` restent possibles. `bot.onCallSpeech` est refusé : personne ne l'appellerait.
+- Les limites : 5 outils au plus (la voix n'en porte pas davantage), au moins un outil ou des consignes, 6 secondes par outil,
+  40 appels d'outil par appel (au-delà, notre IA répond avec ce qu'elle a).
+- Sur votre machine : un outil se joue avec `technas run . --tool etat_commande --arg numero=42`, ou `bot.testTool(name, args)`
+  dans vos essais. La voix elle-même n'est pas simulée. `technas check` dit qui répond : `calls   our AI answers the phone with your 1 tool and your instructions`.
+
 Quand votre code est lent ou tombe, Technas décide, et l'appelant n'entend jamais le silence :
 
 | Ce qui tombe | Ce qui se passe |
@@ -831,7 +864,7 @@ technas logs garage_api                   # la méthode, la route, le statut, ce
 |---|---|
 | `new App(name, { origins, timeout, timezone, language, network, sdk })` | L'appli. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (aussi `put`, `patch` ; sans `{ body }` le JSON arrive tel quel). `app.testRequest(Method.Get, "/api/tarifs")` joue une requête dans vos essais |
 | `Request` | `.id`, `.method` (une constante `Method`), `.path`, `.route` (telle que déclarée), `.params` (les paramètres du chemin), `.query` (en lecture seule ; `request.queryAs(Type)` pour un objet typé), `.headers` (`accept-language`, `content-type`, `user-agent` et rien d'autre), `.body`, `.visitor` (un identifiant opaque, le même pour un visiteur pendant un jour, jamais une adresse), `.origin` |
-| `new Json(value, { status: Status.Created })` | La réponse : un objet, une liste, un texte, un nombre, `true`, `false` ou `null`. L'objet peut être celui d'une de vos classes : `new Json(new Confirmation(request.id, booking))` est écrit avec ses propres champs, par la même règle qu'un `ToolResult` de `technas/bot` (objets et listes imbriqués, une `Date` en texte ISO, un `Money` en `{ amount, currency }`, `toJSON` quand l'objet en a un). Le fil reste du JSON, et l'objet ne coûte rien de mesurable. Ce qui ne s'écrit pas (une fonction, un symbole, un bigint, un objet qui se contient lui-même) est refusé à la construction du `Json`. `Json.error(Status.NotFound, "unknown service")` donne `{ "error": "not_found", "message": "unknown service" }`. Rendre une donnée simple répond avec `Status.Ok` |
+| `new Json(value, { status: Status.Created })` | La réponse : un objet, une liste, un texte, un nombre, `true`, `false` ou `null`. L'objet peut être celui d'une de vos classes : `new Json(new Booked(request.id, booking))` est écrit avec ses propres champs, par la même règle qu'un `ToolResult` de `technas/bot` (objets et listes imbriqués, une `Date` en texte ISO, un `Money` en `{ amount, currency }`, `toJSON` quand l'objet en a un). Le fil reste du JSON, et l'objet ne coûte rien de mesurable. Ce qui ne s'écrit pas (une fonction, un symbole, un bigint, un objet qui se contient lui-même) est refusé à la construction du `Json`. `Json.error(Status.NotFound, "unknown service")` donne `{ "error": "not_found", "message": "unknown service" }`. Rendre une donnée simple répond avec `Status.Ok` |
 | `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | Les champs d'un corps typé : une classe avec `static fields = { … }`. Un champ manquant, en trop ou du mauvais type : 422 avec `fields`, et votre fonction n'est pas appelée |
 | `new Origin("https://example.com")` | Un site dont les pages peuvent lire les réponses depuis un navigateur. `Origin.Any` : tous les sites (une API publique). `Origin.local(5173)` : une page servie par votre poste. Aucune : aucune page d'un autre site ne lit les réponses |
 | `Status`, `Method` | Des constantes : `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable` ; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |

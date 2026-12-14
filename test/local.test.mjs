@@ -388,7 +388,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Team", "Timezone", "Language", "Channel", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Team", "Timezone", "Language", "Channel", "Calls", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -411,7 +411,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
-    "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions",
+    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "hook_timeout", "hook_reply", "deny_reason", "instructions",
     "media_sent", "media_caption", "media_received", "handoff_silence", "handoff_emails", "web_request", "quote"]);
   assert.deepEqual(["media_sent", "media_caption", "media_received", "quote"].map((name) => guide.limits.find((l) => l.name === name).value), [3, 1000, 16, 200]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
@@ -423,7 +423,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
 
   // Les appels et les reprises : ce qu'on écrit, ce qui se passe quand le code tombe, et ce qui n'existe pas encore.
   for (const part of [guide.calls, guide.ai_hooks, guide.media]) {
-    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules"), ["summary", "honest", "example", "handlers", "fallbacks"]);
+    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules" && k !== "modes"), ["summary", "honest", "example", "handlers", "fallbacks"]);
     for (const handler of part.handlers) assert.deepEqual(Object.keys(handler), ["method", "receives", "returns", "try"]);
     for (const fallback of part.fallbacks) assert.deepEqual(Object.keys(fallback), ["when", "then"]);
     assert.equal(part.fallbacks.length, 4);
@@ -1143,7 +1143,7 @@ test("check: calls, the steps around the AI and the instructions are shown, and 
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
   // Les trois lignes entrent dans le tableau final, alignées avec les autres.
   for (const word of ["accueil is ready to deploy.", "  events       call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown\n",
-    "  calls        your greeting, then your code answers each turn", "opened account by account by Technas",
+    "  calls        your code answers each turn (onCallSpeech)\n",
     "  ai           your code steps in: before_reply, tool_call, after_reply, unknown\n", "  instructions yes\n"]) assert.ok(r.out.includes(word), word);
   assert.ok(!r.out.includes("Vouvoie"), "the text of the instructions is not printed");
   const found = JSON.parse((await technas(["check", root, "--json"])).out);

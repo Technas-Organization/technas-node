@@ -71,6 +71,8 @@ export const bot = new Bot("__NAME__", {
   // `technas check` says so. See who is with your team:   technas handoffs
   team: new Team({ email: "equipe@example.com" }),
 
+  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (5 at most): import Calls, and remove bot.onCallSpeech
+
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
   // choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a live

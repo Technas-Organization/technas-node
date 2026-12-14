@@ -114,6 +114,10 @@ export const LIMITS = Object.freeze({
   instructionsLength: 2000,
   /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI. */
   hooksTimeoutMax: 6,
+  /** Tools of a bot built with `calls: Calls.AI`: the voice carries no more during a call. */
+  callTools: 5,
+  /** Tool calls our AI makes during ONE call led by it (`calls: Calls.AI`). Past it, it answers with what it has. */
+  callToolCalls: 40,
   /** Files (image, audio, video, document) sent in one reply. Each one counts among the actions. */
   attachments: 3,
   /** Characters of the caption under an image, a video or a document. */
@@ -473,6 +477,18 @@ function languageOf(value) {
 
 /** Where a message comes from: `message.channel === Channel.WhatsApp`. Other channels will be added here. */
 export const Channel = Object.freeze({ WhatsApp: "whatsapp" });
+
+/**
+ * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
+ *
+ * - `Calls.AI`: our AI leads the call. It calls the tools of the bot (`bot.tool`, declared once, the same
+ *   as in writing), behind the same guard (`bot.onToolCall`), with the `bot.instructions` ADDED to ours.
+ *   Your code is never asked what to say: no `bot.onCallSpeech`. `bot.onCallStart` (your greeting) and
+ *   `bot.onCallEnd` stay possible.
+ * - `Calls.Code`: your code answers each turn, with `bot.onCallSpeech`. It is what a bot does when
+ *   `calls` is left out: writing it changes nothing.
+ */
+export const Calls = Object.freeze({ AI: "ia", Code: "code" });
 
 /**
  * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
@@ -1975,21 +1991,27 @@ export class Bot {
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
-   *   media?: boolean, team?: Team }} [options]
+   *   media?: boolean, team?: Team, calls?: string }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
-   *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told)
+   *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told);
+   *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
+   *   (5 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`)
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null } = options;
+    if (calls !== null && calls !== undefined && !Object.values(Calls).includes(calls)) {
+      throw new BotError("invalid_bot", "`calls` is a Calls constant: Calls.AI (our AI answers the phone with the tools and the instructions of this bot) "
+        + `or Calls.Code (your code answers each turn, with bot.onCallSpeech), received ${show(calls)}.`);
+    }
     if (typeof withSdk !== "boolean") throw new BotError("invalid_bot", `\`sdk\` is true or false, received ${show(withSdk)}.`);
     if (typeof media !== "boolean") {
       throw new BotError("invalid_bot", `\`media\` is true or false: write media: true to receive the files people send, received ${show(media)}.`);
@@ -2031,6 +2053,8 @@ export class Bot {
     this.media = media;
     /** Who is told when the bot hands a conversation over: a `Team`, or null (nobody is told). */
     this.team = team ?? null;
+    /** Who answers a voice call: `Calls.AI`, `Calls.Code`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
+    this.calls = calls ?? null;
     /**
      * The function Technas calls for each event. Already bound: export it as is.
      *
@@ -2111,6 +2135,10 @@ export class Bot {
         + `(the AI is waiting for the tool during a live conversation), and this one has a timeout of ${this.timeout}: `
         + `build it with { timeout: ${LIMITS.toolsTimeoutMax} } or less, or put the tool ${name} in a second bot.`);
     }
+    if (this.calls === Calls.AI && this.#tools.size >= LIMITS.callTools) {
+      throw new ToolError(`A bot built with calls: Calls.AI has ${LIMITS.callTools} tools at most (the voice carries no more during a call): ${name} is one too many. `
+        + "Join two tools, or put the others in a second bot.");
+    }
     if (this.#tools.size >= LIMITS.tools) throw new ToolError(`A bot has ${LIMITS.tools} tools at most: ${name} is one too many. Join two tools, or make a second bot.`);
     if (!isObject(definition) || typeof handler !== "function") {
       throw new ToolError(`bot.tool("${name}", { description, params }, handler): a definition, then the function that answers.`);
@@ -2150,6 +2178,10 @@ export class Bot {
     const [method, shape] = HOOKS[event];
     if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.${method} takes a function ${shape}, received ${show(handler)}.`);
     if (this.#hooks.has(event)) throw new BotError("invalid_bot", `bot.${method} is already set: a bot has one ${method} handler. Route inside it.`);
+    if (event === CALL_SPEECH && this.calls === Calls.AI) {
+      throw new BotError("invalid_bot", "bot.onCallSpeech does not go with calls: Calls.AI: our AI answers the caller, so your code is never asked what to say. "
+        + "Remove bot.onCallSpeech, or build the bot with calls: Calls.Code.");
+    }
     if (this.timeout > LIMITS.hooksTimeoutMax) {
       throw new BotError("invalid_bot", `A bot that ${event.startsWith("call.") ? "answers calls" : "steps in around the AI"} has ${LIMITS.hooksTimeoutMax} seconds at most `
         + `(the caller or the AI waits for the answer), and this one has a timeout of ${this.timeout}: build it with { timeout: ${LIMITS.hooksTimeoutMax} } or less.`);
@@ -2261,6 +2293,15 @@ export class Bot {
    */
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
+    const byAi = this.calls === Calls.AI;
+    if (byAi && !this.#tools.size && this.#instructions === null) {
+      throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
+        + "Add bot.tool(...) or bot.instructions(\"...\").");
+    }
+    if (byAi && !hears && !this.#tools.size && !this.#hooks.size) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has instructions and nothing else: add bot.tool(...) (our AI calls it on the phone and in writing), `
+        + "bot.onMessage((message, ctx) => Reply.text(\"...\")) or bot.onCallStart(...).");
+    }
     if (!hears && !this.#tools.size && !this.#hooks.size) {
       throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.onMedia(...), bot.tool(...), `
         + "bot.onCallSpeech(...) or bot.beforeReply(...).");
@@ -2270,7 +2311,7 @@ export class Bot {
         + "or bot.onMessage(...) and read message.media in it.");
     }
     const alone = [CALL_START, CALL_END].find((event) => this.#hooks.has(event));
-    if (alone && !this.#hooks.has(CALL_SPEECH)) {
+    if (alone && !byAi && !this.#hooks.has(CALL_SPEECH)) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.${HOOKS[alone][0]} but no bot.onCallSpeech: nobody would answer the caller. `
         + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")).");
     }
@@ -2284,6 +2325,8 @@ export class Bot {
       reseau: [...this.network],
       ...(this.fallback === undefined ? {} : { repli: this.fallback }),
       ...(this.#instructions === null ? {} : { consignes: this.#instructions }),
+      // Our AI leads the calls, with the tools and the instructions above. Left out otherwise: the code answers, as before.
+      ...(byAi ? { appels: { mode: Calls.AI } } : {}),
       // Only a bot that reads files asks for them: Technas keeps no file for the others.
       ...(this.receivesMedia ? { medias: true } : {}),
       // Who is told at each hand-off. Left out without a team: nobody is told.
@@ -2356,6 +2399,10 @@ export class Bot {
   async #answerHook(event, raw) {
     const [method] = HOOKS[event.type];
     const handler = this.#hooks.get(event.type);
+    if (!handler && event.type === CALL_SPEECH && this.calls === Calls.AI) {
+      throw new BotError("no_handler", `The bot ${this.name} is built with calls: Calls.AI: our AI answers the caller, so no call turn reaches your code. `
+        + "Play one of its tools instead (bot.testTool(name, args), or technas run . --tool NAME). The voice itself is not simulated.");
+    }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
