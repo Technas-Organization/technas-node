@@ -20,7 +20,7 @@
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
 
 // A bot may be split over several files and folders: the whole folder travels with it.
 // Import your own files with a relative path and their extension, as here.
@@ -64,6 +64,11 @@ const MENU = `Écrivez votre numéro de commande, « ${Word.Delivery} », « ${W
 export const bot = new Bot("__NAME__", {
   // fallback: the sentence the person receives if this code fails or answers too late.
   fallback: "Un conseiller vous répond dans un instant.",
+
+  // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
+  // what they wrote. Put the address of your team here. Without this line nobody is told, and
+  // `technas check` says so. See who is with your team:   technas handoffs
+  team: new Team({ email: "equipe@exemple.com" }),
 
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
@@ -152,7 +157,11 @@ bot.onMessage(async (message, ctx) => {
       .text(HOURS);
   }
 
-  // Give the conversation to a person of your team. Nothing can follow in the reply.
+  // Give the conversation to a person of your team. Nothing can follow in the reply. In production the
+  // person receives this sentence, your team is told by e-mail (the `team` above), and the bot stops
+  // answering THIS person for 2 hours, or until your team gives the conversation back to the bot:
+  //   technas handback <number>
+  // Here, `technas chat .` shows that silence, and /handback ends it.
   if (word === Word.Adviser) return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.");
 
   try {
@@ -282,8 +291,9 @@ bot.onCallSpeech((turn, ctx) => {
   const said = turn.text.toLowerCase();
   ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s");   // turn.turn counts from 1; turn.elapsed is in seconds
 
-  // Give the call to your team: the voice says the sentence, the call ends, your team is told.
-  // The call is NOT passed to another phone.
+  // Give the call to your team: the voice says the sentence, the call ends, your team is told by e-mail,
+  // and the bot stops answering the WRITTEN messages of this person, as after a written hand-off (calls
+  // are still answered). The call is NOT passed to another phone.
   if (said.includes(Word.Adviser)) return new Say("Je préviens l'équipe, on vous rappelle très vite.").handoff();
 
   // End the call: the voice says the sentence, then hangs up.
@@ -357,7 +367,8 @@ bot.afterReply((reply, ctx) => {
 });
 
 // Our AI has no answer (message.reason says why: the NoAnswer names above). This function may take
-// over with a Reply. Give back nothing: Technas hands the conversation to your team with its own sentence.
+// over with a Reply. Give back nothing: Technas hands the conversation to your team with its own sentence
+// (your team is told and the bot goes silent for this person, as after Reply.handoff).
 bot.onUnknown((message, ctx) => {
   if (message.reason !== NoAnswer.Unknown) return undefined; // the AI is off or out of credits: Technas hands over
   return Reply.text("Je n'ai pas la réponse à cette question.").handoff("Un conseiller vous répond ici.");

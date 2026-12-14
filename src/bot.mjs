@@ -1,9 +1,10 @@
 // `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
-//   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
+//   import { Bot, Language, Reply, Team, Timezone, t } from "technas/bot";
 //
 //   const bot = new Bot("suivi_commande", {
 //     fallback: "Un conseiller vous répond dans un instant.",
+//     team: new Team({ email: "equipe@exemple.com" }),   // who is told when the bot hands a conversation over
 //     timezone: Timezone.AfricaLome,          // a constant, never a string: the editor completes it
 //     language: Language.Fr,
 //   });
@@ -60,6 +61,8 @@ const BEFORE_REPLY = "ai.before_reply";
 const TOOL_CALL = "ai.tool_call";
 const AFTER_REPLY = "ai.after_reply";
 const UNKNOWN = "ai.unknown";
+// One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
+const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 const CALL_REASONS = Object.freeze(["hangup", "silence", "bot", "handoff", "limit", "error"]);
 const UNKNOWN_REASONS = Object.freeze(["unknown", "unavailable", "no_credits", "off"]);
 
@@ -90,6 +93,8 @@ export const LIMITS = Object.freeze({
   toolsTimeoutMax: 6,
   /** Characters of the fallback sentence. */
   fallbackLength: 300,
+  /** Characters of the e-mail address of the team. */
+  emailLength: 254,
   /** Hosts declared in `network`. */
   hosts: 20,
   /** Bytes of the conversation state, as JSON. Kept one day. */
@@ -999,7 +1004,22 @@ export class Reply {
     return new Reply(BUILD, []).text(text);
   }
 
-  /** Hands the conversation to a person of your team, with this sentence. Ends the reply. */
+  /**
+   * Hands the conversation to a person of your team, with this sentence. Ends the reply.
+   *
+   * What happens in production, exactly:
+   * 1. The person receives the sentence.
+   * 2. Your team is told by e-mail, at the address the bot declares (`new Bot(name, { team: new Team({ email }) })`):
+   *    the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the conversation
+   *    back. 30 e-mails an hour per account at most. Without `team`, nobody is told.
+   * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
+   *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
+   * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
+   *    itself after the 2 hours. `technas handoffs` lists who is with your team.
+   *
+   * A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your
+   * team is told, but the bot does not go silent. Voice calls are still answered during the silence.
+   */
   static handoff(text) {
     return new Reply(BUILD, []).handoff(text);
   }
@@ -1138,7 +1158,7 @@ export class Reply {
     return this.#add({ kind: "link", text: link.text, button: link.button, url: link.url });
   }
 
-  /** Hands the conversation to a person of your team, with this sentence. Ends the reply. */
+  /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text) {
     return this.#add({ kind: "handoff", text: textOf(ReplyError, "The text of a handoff", text, LIMITS.textLength) });
   }
@@ -1396,7 +1416,10 @@ export class Say {
   }
 
   /**
-   * The voice says the sentence, the call ends, and your team is told, as for a written handoff.
+   * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
+   * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
+   * nobody is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is not transferred to a phone. Ends the turn: nothing can follow.
    */
   handoff(...rest) {
@@ -1807,6 +1830,45 @@ function stateOf(state) {
 }
 
 /**
+ * The people behind the bot: who is told when it hands a conversation over.
+ *
+ *   new Bot("suivi_commande", { team: new Team({ email: "equipe@exemple.com" }) })
+ *
+ * At each hand-off (`Reply.handoff`, `say.handoff()`, the Technas AI that has no answer) Technas writes to this
+ * address: the first name of the person, the number, what the person wrote, a link to answer on WhatsApp, and how
+ * to give the conversation back to the bot. Without a team nobody is told. The address is checked here, when the
+ * object is built, and is never shown to the people who write.
+ */
+export class Team {
+  /** @param {{ email: string }} fields email: one e-mail address, 254 characters at most */
+  constructor(fields) {
+    if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@exemple.com" }), received ${show(fields)}.`);
+    const unknown = Object.keys(fields).find((key) => key !== "email");
+    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, e.g. new Team({ email: "equipe@exemple.com" }).`);
+    const { email } = fields;
+    if (typeof email !== "string" || !email.trim()) {
+      throw new BotError("invalid_bot", `\`email\` is the e-mail address of your team, e.g. new Team({ email: "equipe@exemple.com" }), received ${show(email)}.`);
+    }
+    const address = email.trim();
+    if (address.length > LIMITS.emailLength) {
+      throw new BotError("invalid_bot", `\`email\` has ${address.length} characters, ${LIMITS.emailLength} at most: give a shorter address.`);
+    }
+    if (!EMAIL_RE.test(address)) {
+      throw new BotError("invalid_bot", `\`email\` is ONE e-mail address, e.g. "equipe@exemple.com" (no name, no list), received ${show(email)}. `
+        + "To tell several people, give the address of a group or a shared mailbox.");
+    }
+    /** The address Technas writes to at each hand-off. */
+    this.email = address;
+    Object.freeze(this);
+  }
+
+  /** The team as it travels in the manifest: `{ email }`. */
+  toWire() {
+    return { email: this.email };
+  }
+}
+
+/**
  * The code of a bot hosted by Technas. Declare what it does with `onMessage`, `onMedia`, `onChoice`
  * and `tool`, then end the file with `export const handle = bot.handle;`.
  */
@@ -1824,23 +1886,27 @@ export class Bot {
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
-   *   media?: boolean }} [options]
+   *   media?: boolean, team?: Team }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
-   *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway)
+   *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
+   *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told)
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null } = options;
     if (typeof withSdk !== "boolean") throw new BotError("invalid_bot", `\`sdk\` is true or false, received ${show(withSdk)}.`);
     if (typeof media !== "boolean") {
       throw new BotError("invalid_bot", `\`media\` is true or false: write media: true to receive the files people send, received ${show(media)}.`);
+    }
+    if (team !== null && team !== undefined && !(team instanceof Team)) {
+      throw new BotError("invalid_bot", `\`team\` is a Team object: write team: new Team({ email: "equipe@exemple.com" }), received ${show(team)}.`);
     }
     if (fallback !== undefined) {
       try {
@@ -1874,6 +1940,8 @@ export class Bot {
     this.sdk = withSdk;
     /** True when the bot was built with `{ media: true }`. See `receivesMedia`. */
     this.media = media;
+    /** Who is told when the bot hands a conversation over: a `Team`, or null (nobody is told). */
+    this.team = team ?? null;
     /**
      * The function Technas calls for each event. Already bound: export it as is.
      *
@@ -2100,7 +2168,7 @@ export class Bot {
 
   /**
    * What `technas deploy` sends with the code: name, events, tools and their parameters, timeout,
-   * time zone, language, hosts, fallback. Built from this object: you write none of it by hand.
+   * time zone, language, hosts, fallback, team. Built from this object: you write none of it by hand.
    */
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
@@ -2129,6 +2197,8 @@ export class Bot {
       ...(this.#instructions === null ? {} : { consignes: this.#instructions }),
       // Only a bot that reads files asks for them: Technas keeps no file for the others.
       ...(this.receivesMedia ? { medias: true } : {}),
+      // Who is told at each hand-off. Left out without a team: nobody is told.
+      ...(this.team ? { equipe: this.team.toWire() } : {}),
     };
   }
 

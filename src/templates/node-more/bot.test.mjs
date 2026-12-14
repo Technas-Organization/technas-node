@@ -201,4 +201,5 @@ test("what Technas receives: the events of the handlers, and the instructions", 
   assert.ok(bot.hasInstructions);
   assert.ok(bot.receivesMedia && manifest.medias);                              // the bot has onMedia: Technas hands it the files
   assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls
+  assert.equal(manifest.equipe.email, bot.team.email);                          // who is told at each hand-off
 });

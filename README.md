@@ -58,7 +58,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.8.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.9.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -218,6 +218,8 @@ Watch it, and go back when a version misbehaves:
 npx technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote (--follow keeps watching)
 npx technas versions suivi_commande
 npx technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
+npx technas handoffs                    # who is with your team after a hand-off
+npx technas handback +22890000001       # the bot answers that person again (--all: everyone)
 ```
 
 ### The objects
@@ -227,7 +229,8 @@ included; every mistake is refused when the object is built, with a sentence tha
 
 | Object | What it gives |
 |---|---|
-| `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot. `media: true`: the files people send reach `onMessage` (below) |
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media, team })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot. `media: true`: the files people send reach `onMessage` (below) |
+| `new Team({ email })` | The `team` of the bot: who is told by e-mail when it hands a conversation over. One address, checked when the object is built. Without it nobody is told (see "Hand-offs to your team") |
 | `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
 | `Language.Fr`, `Language.En`, `Language.FrFR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
@@ -328,7 +331,7 @@ export const handle = bot.handle;
 | `new Say("…")` or `Say.text("…")` | What the voice says: 1 to 600 characters |
 | `.text("…")`, `.link(text, { button, url })` | A WhatsApp message sent to the caller during the call: 3 at most per turn, 2 links |
 | `.hangup()` | The voice says the sentence, then hangs up. Nothing follows it |
-| `.handoff()` | The voice says the sentence, the call ends, and your team is told as for a written hand-over. Nothing follows it |
+| `.handoff()` | The voice says the sentence, the call ends, and what a written hand-off does happens: your team is told by e-mail, and the bot stops answering the written messages of this person for 2 hours, or until `technas handback <number>` (calls are still answered). Nothing follows it |
 | `await bot.testCallStart()`, `await bot.testCallSpeech("…", { turn, elapsed, state })`, `await bot.testCallEnd({ reason, duration, turns, transcript })` | Play a call in your own tests: `{ say, state }`, then `{ reply, passed, state }` for the end |
 
 ```bash
@@ -356,7 +359,8 @@ To know before you build on it:
 
 - The voice is a model that says what your code returns. It may rephrase a word: do not count on a
   word-for-word reading.
-- A call is not transferred to a phone. `.handoff()` ends the call and tells your team.
+- A call is not transferred to a phone. `.handoff()` ends the call and tells your team, as a written hand-off does
+  (see "Hand-offs to your team").
 - Silence is not an event during the call. A long silence ends the call, and `onCallEnd` receives it
   with the reason `"silence"`.
 - `onCallStart` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller.
@@ -526,6 +530,74 @@ To know before you build on it:
 - A sticker is received, never sent.
 - When a file of the reply cannot be sent, the other messages are sent and the logs say which file failed.
 
+### Hand-offs to your team
+
+Since 0.9.0 a hand-off does what it says. It starts when your code returns `Reply.handoff(…)`, when
+a call ends with `new Say(…).handoff()`, or when the Technas AI has no answer. Then, in production:
+
+1. The person receives the sentence of the hand-off.
+2. Your team is told by e-mail, at the address the bot declares (`team`, below): the first name, the
+   number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation
+   back. 30 e-mails an hour per account at most.
+3. The bot stops answering **this** person (the others are not touched) for 2 hours, or until your
+   team gives the conversation back. What the person writes meanwhile is kept (20 messages) and sent
+   to your team by e-mail.
+4. The bot answers again when your team gives the conversation back (`technas handback <number>`),
+   or by itself after the 2 hours.
+
+```js
+import { Bot, Reply, Team } from "technas/bot";
+
+const bot = new Bot("accueil", {
+  fallback: "Un instant, je vous passe quelqu'un.",
+  team: new Team({ email: "equipe@exemple.com" }),         // who is told at each hand-off
+});
+
+bot.onMessage((message, ctx) =>
+  message.text.toLowerCase().includes("conseiller")
+    ? Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.")
+    : Reply.text("Bonjour ! Écrivez « conseiller » pour parler à une personne."));
+
+export const handle = bot.handle;
+```
+
+`new Team({ email })` takes ONE e-mail address (254 characters at most), checked when the object is
+built; for several people, give the address of a group or of a shared mailbox. The address is never
+shown to the people who write, and never comes back from Technas.
+
+```bash
+npx technas handoffs                    # who is with your team, and for how long the bot stays silent
+npx technas handback +22890000001       # the bot answers this person again
+npx technas handback --all              # the bot answers everyone again
+```
+
+```text
++22890000001  2026-12-14 08:13:20Z  bot  Je veux parler à un conseiller  with your team · bot silent for 1 h 30 more
+  2026-12-14 08:14:20Z  Vous êtes là ?
++22890000002  2026-12-14 07:40:00Z  AI  Vous livrez sur Mars ?  bot answers
+Hand a conversation back: technas handback +22890000001
+```
+
+From code, with objects: `const { handoffs, pauseS, team } = await t.functions.handoffs()`. Each
+`Handoff` has `.number`, `.at` (a `Date`), `.by` (a `HandoffBy` constant: `HandoffBy.Bot`,
+`HandoffBy.AI`, `HandoffBy.Call`, `HandoffBy.Failure`), `.said`, `.silentFor` (seconds; 0: the bot
+answers), `.waiting` and `.since` (what the person wrote since: `.at`, `.said`). `pauseS` is how long
+the silence lasts, in seconds; `team` is true when an address is declared.
+`await t.functions.handBack("+22890000001")` gives `true` (or `false`: the bot was already
+answering), `await t.functions.handBackAll()` how many people the bot answers again.
+
+To know before you build on it:
+
+- Without `team`, nobody is told. `technas check` and `technas deploy` say so on their `team` line,
+  and `technas handoffs` still lists who waits.
+- A failure is not a hand-off: when the code crashes or is too slow, the person receives the
+  `fallback` and your team is told (the e-mail says "a failure"), but the bot does not go silent.
+- Voice calls are still answered during the silence: only the written messages go to your team.
+- The 2 hours may change: read `pauseS`, or `technas handoffs`.
+- On your machine nothing is silent: `technas run` plays every message and says, under a hand-off,
+  what happens in production. `technas chat` shows the silence: after a hand-off the messages are
+  not played until `/handback`.
+
 ### Where your code runs, and packages
 
 Node 22 (or Python 3.13), 128 MB, the standard library. Packages named in the `dependencies` of
@@ -545,7 +617,8 @@ packages installed on your machine. `technas/bot` itself travels in the archive:
 
 If the code crashes, takes too long or returns something Technas refuses, the person receives the
 `fallback` of the bot, and the run shows in `logs` with its outcome (`crash`, `timeout`, `memory`,
-`invalid_response`). The bot does not stay mute. A voice call and the steps around the AI have their
+`invalid_response`), and your team is told by e-mail when the bot declares one (`team`). A failure
+is not a hand-off: the bot keeps answering. The bot does not stay mute. A voice call and the steps around the AI have their
 own fallbacks: see the two tables above.
 
 ### Limits
@@ -587,6 +660,9 @@ await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE:
 await t.functions.invoke(fn.name, toolEvent("etat_commande", { numero: "42" }));            // { ok, outcome, version, ms, response, logs }
 for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
 await t.functions.rollback(fn.name);                     // or rollback(fn.name, 2)
+const { handoffs } = await t.functions.handoffs();       // who is with your team: Handoff objects (.number, .by, .said, .waiting…)
+if (handoffs[0]?.waiting) await t.functions.handBack(handoffs[0].number);       // the bot answers that person again
+await t.functions.handBackAll();                         // everyone: how many people the bot answers again
 await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
 ```
 
@@ -601,8 +677,8 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
 | `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: the complete model (state, choices, tools, secret, SDK, a second file, a voice call, the steps around the AI, a file received and files sent, a quote, a place) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
 | `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A file, a quote, a place: `--media ./photo.jpg [--message "caption"]`, `--reply-to ID`, `--location 6.13,1.22`. A voice call: `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
-| `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. Needs a terminal |
-| `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
+| `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. After a hand-off the bot stays silent, as in production, until `/handback`. Needs a terminal |
+| `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1. Its `team` line says who is told at each hand-off, or, in yellow, that nobody is |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
 | `technas versions <name>` | The versions kept, and the one in service |
@@ -610,6 +686,8 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
+| `technas handoffs` | Who is with your team after a hand-off, most recent first: the number, when, by whom (`bot`, `AI`, `call`, `failure`), what the person wrote, then `with your team · bot silent for 1 h 30 more` or `bot answers` |
+| `technas handback <number>` / `technas handback --all` | Gives a conversation (or all of them) back to the bot: it answers again, without waiting for the end of the silence |
 | `technas invoke <name> --message "42"` | Runs the hosted version once and shows the conversation. Also `--choice`, `--tool … --arg …`, `--media https://…` (the hosted bot downloads the file from there), `--reply-to`, `--location`, the same `--call-*` and AI options as `run`, `--raw`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |

@@ -74,7 +74,8 @@ const COMMANDS = [
       "technas run my_bot --message \"42\" --raw"],
     secret: false }),
   command("chat", "talk to the bot of a folder on THIS machine, live: write, pick a button with the arrows, see the memory and the journal after each answer, until Ctrl-C. "
-    + "Needs a terminal; `/media FILE` sends a file of your machine (a caption may follow), `/reset` forgets the memory", {
+    + "Needs a terminal; `/media FILE` sends a file of your machine (a caption may follow), `/reset` forgets the memory. After a hand-off the bot stays silent, "
+    + "as in production (`with your team` in the margin): `/handback` gives the conversation back to it", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
       option("--sender-name", "their first name (default Test)", { value: "NAME" }),
@@ -105,6 +106,13 @@ const COMMANDS = [
     args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" }),
       option("--follow", "keep watching: read again every 2 seconds and print the new runs, until Ctrl-C")],
     examples: ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"] }),
+  command("handoffs", "who is with your team after a hand-off, most recent first: the number, when, by whom (bot, AI, call, failure), what the person wrote, "
+    + "then `with your team` and how long the bot stays silent for this person, or `bot answers`; what the person wrote since is listed under it", {
+    examples: ["technas handoffs", "technas handoffs --json"] }),
+  command("handback", "give a conversation back to the bot after a hand-off: it answers that person again, without waiting for the end of the silence", {
+    args: [{ name: "number", help: "the number of the person, with its country code, with or without + (as `technas handoffs` lists it)", required: false }],
+    options: [option("--all", "give every conversation back to the bot")],
+    examples: ["technas handback +22890000001", "technas handback --all", "technas handback +22890000001 --json"] }),
   command("invoke", "run the version in service once, as the channel would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
     options: [...EVENT_OPTIONS(false), RAW_OPTION],
@@ -125,7 +133,7 @@ const method = (name, signature, summary = "") => member(name, "method", signatu
 
 const CLASSES = [
   { name: "Bot", summary: "The code of a bot, hosted by Technas.",
-    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk, media })",
+    constructor: "new Bot(name, { fallback, timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk, media, team })",
     members: [
       attribute("name", "The identifier of the bot on your account: the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names "
         + "(\"fonction\": \"<name>\", \"fonctions\": [...]). Never shown to the people who write. Changing it then deploying creates ANOTHER bot: "
@@ -141,6 +149,8 @@ const CLASSES = [
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
       attribute("media", "True when the bot was built with { media: true }: the files people send then reach onMessage, in `message.media`."),
       attribute("receivesMedia", "True when files reach this bot: it has onMedia, or it was built with { media: true }. No other bot receives a file, and Technas keeps none for it."),
+      attribute("team", "Who is told by e-mail when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email }) }). "
+        + "Null: nobody is told (`technas check` says so, and `technas handoffs` still lists who waits)."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
       method("onMessage", "onMessage((message, ctx) => Reply | string)", "This function answers what a person writes. It returns a `Reply` (or a string). May be async."),
@@ -179,6 +189,12 @@ const CLASSES = [
       method("testAfterReply", "await testAfterReply(reply, { question, tools, state, sender, … })", "Play afterReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the answer is unchanged), `.state`."),
       method("testUnknown", "await testUnknown(text, { reason, state, sender, … })", "Play onUnknown. Returns a `Hooked`: `.reply` (or null), `.passed` (the handoff of Technas is sent), `.state`."),
     ] },
+  { name: "Team", summary: "The people behind the bot: who is told when it hands a conversation over. At each hand-off Technas writes to this address: the first name "
+      + "of the person, the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. The address is checked when the object "
+      + "is built, and is never shown to the people who write.",
+    constructor: "new Team({ email })",
+    members: [attribute("email", "ONE e-mail address, 254 characters at most. For several people: the address of a group or of a shared mailbox.", "string"),
+      method("toWire", "toWire()")] },
   { name: "Timezone", summary: "The time zones, as constants: the editor completes them and a typo is refused. Each one is the IANA name of the zone. "
       + "A string is still read (as in 0.6.0); an unknown one is refused by `technas check`, with the closest constant.",
     constructor: "Timezone.AfricaLome, Timezone.EuropeParis, Timezone.AmericaNewYork, Timezone.UTC…",
@@ -245,7 +261,10 @@ const CLASSES = [
       attribute("actions"),
       method("text", "Reply.text(text) or reply.text(text)", "Add one message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
         + "sent after the one before. One message on two lines: a single text with \\n."),
-      method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply."),
+      method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply. "
+        + "In production: the person receives the sentence; your team is told by e-mail at the address of the bot (new Bot(name, { team: new Team({ email }) }); without it "
+        + "nobody is told); the bot stops answering THIS person for 2 hours, or until your team gives the conversation back (technas handback <number>). "
+        + "A failure of the code is not a hand-off: the bot keeps answering. See the chapter on hand-offs."),
       method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
       method("image", "Reply.image(url, { caption }) or reply.image(url, { caption })", "Send an image, by its https address. `caption`: the text under it, 1,000 characters at most. "
@@ -281,7 +300,9 @@ const CLASSES = [
         + "each one counts among the 3 messages of the turn."),
       method("document", "say.document(url, { name, caption })"), method("audio", "say.audio(url)"), method("video", "say.video(url, { caption })"),
       method("hangup", "say.hangup()", "The voice says the sentence, then hangs up. Ends the turn."),
-      method("handoff", "say.handoff()", "The voice says the sentence, the call ends, your team is told as for a written handoff. The call is NOT transferred to a phone. Ends the turn."),
+      method("handoff", "say.handoff()", "The voice says the sentence, the call ends, and what a written hand-off does happens: your team is told by e-mail (without a team, nobody is), "
+        + "and the bot stops answering the WRITTEN messages of this person for 2 hours, or until technas handback <number>. Voice calls are still answered meanwhile. "
+        + "The call is NOT transferred to a phone. Ends the turn."),
       attribute("actions"), attribute("texts"), attribute("links"), attribute("attachments"), attribute("hangsUp"), attribute("handsOff"),
       method("from", "Say.from(value)", "What a call handler may return: a `Say`, or a string (the same as `new Say(string)`)."),
       method("toWire", "toWire()", "The turn in the format Technas reads: `{\"dire\": …, \"fin\": …, \"actions\": […]}`."),
@@ -384,6 +405,11 @@ const LIMIT_LIST = [
   { name: "media_received", value: LIMITS.mediaBytes / MB, unit: "MB",
     text: `A file a person sends: ${LIMITS.mediaBytes / MB} MB at most (heavier: message.media is null and message.mediaRefused says "too_large"). `
       + `Its link lives ${LIMITS.mediaLinkMinutes} minutes; Technas keeps the file ${LIMITS.mediaKeptHours} hours, then erases it. Only a bot with onMedia, or built with { media: true }, receives files.` },
+  { name: "handoff_silence", value: 2, unit: "hours",
+    text: "After a hand-off the bot stays silent for the person for 2 hours, or until `technas handback <number>`; 20 of the messages written meanwhile are kept "
+      + "and sent to your team. The duration may change: `technas handoffs` gives the real one." },
+  { name: "handoff_emails", value: 30, unit: "per hour",
+    text: `E-mails to your team: 30 an hour per account at most. The address of the team: one address, ${LIMITS.emailLength} characters at most.` },
   { name: "quote", value: LIMITS.quoteLength, unit: "characters",
     text: `reply.quote: one message quoted per reply, by the first message of the reply; an id of ${LIMITS.quoteLength} characters at most.` },
 ];
@@ -409,7 +435,8 @@ export const GUIDE = Object.freeze({
     { do: "Put the bot in a WhatsApp flow, in a step that waits for free text: replyWithFunction(\"suivi_commande\") (your code answers) "
       + "or aiWithFunctions(\"suivi_commande\") (the AI calls your tools)", command: null },
     { do: "Watch the last runs (--follow keeps watching)", command: "technas logs suivi_commande -n 20" },
-    { do: "Go back when a version misbehaves", command: "technas rollback suivi_commande" },
+    { do: "Go back when a version misbehaves; see who is with your team after a hand-off with `technas handoffs`, and give a conversation back to the bot "
+      + "with `technas handback <number>`", command: "technas rollback suivi_commande" },
   ],
   example: `import { Bot, Choice, Language, Reply, Timezone, t } from "technas/bot";
 
@@ -473,7 +500,8 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
       "Voice calls are opened account by account by Technas: until yours is open, no call reaches your code. Everything below already runs with "
         + "`technas run` and `technas invoke`.",
       "The voice is a model that says what your code returns. It may rephrase a word: do not count on a word-for-word reading.",
-      "A call is not transferred to a phone. say.handoff() says the sentence, ends the call and tells your team, as a written hand-off does.",
+      "A call is not transferred to a phone. say.handoff() says the sentence, ends the call and tells your team, as a written hand-off does: "
+        + "the bot then stays silent for the written messages of this person for 2 hours, or until `technas handback <number>`. Calls are still answered meanwhile.",
       "Silence is not an event during the call. A long silence ends the call, and onCallEnd receives it with the reason \"silence\".",
     ],
     example: `import { Bot, Reply, Say } from "technas/bot";
@@ -618,6 +646,68 @@ export const handle = bot.handle;
       { when: "media.download() is called after the link expired", then: "it throws MediaError (\"media_expired\"): if you do not catch it, the person receives the fallback" },
     ],
   },
+  handoffs: {
+    summary: "A hand-off does what it says: the person is told, your team is told, and the bot steps aside for this person until your team gives the conversation back. "
+      + "It starts when your code returns Reply.handoff(…), when a call ends with say.handoff(), or when the Technas AI has no answer.",
+    what_happens: [
+      "The person receives the sentence of the hand-off.",
+      "Your team is told by e-mail, at the address the bot declares: new Bot(name, { team: new Team({ email: \"equipe@exemple.com\" }) }). The e-mail gives the first name, "
+        + "the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. 30 e-mails an hour per account at most.",
+      "The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the conversation back. What the person writes meanwhile "
+        + "is kept (20 messages) and sent to your team by e-mail.",
+      "The bot answers again when your team gives the conversation back (technas handback <number>), or by itself after the 2 hours.",
+    ],
+    honest: [
+      "Without a team (no `team` given to the Bot), nobody is told: `technas check` and `technas deploy` say so in yellow. `technas handoffs` still lists who waits.",
+      "A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your team is told (the e-mail says \"a failure\"), "
+        + "but the bot does not go silent: the next message is played again.",
+      "Voice calls are still answered during the silence (nobody else would answer them): only the written messages go to your team.",
+      "The 2 hours may change: `technas handoffs` and functions.handoffs() give the real duration (pauseS, in seconds).",
+      "On your machine nothing is silent: `technas run` plays every message, and says under a hand-off what happens in production. `technas chat` shows the silence: "
+        + "after a hand-off the messages are not played until /handback.",
+    ],
+    example: `import { Bot, Reply, Team } from "technas/bot";
+
+const bot = new Bot("accueil", {
+  fallback: "Un instant, je vous passe quelqu'un.",
+  team: new Team({ email: "equipe@exemple.com" }),         // who is told at each hand-off
+});
+
+bot.onMessage((message, ctx) =>
+  message.text.toLowerCase().includes("conseiller")
+    ? Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.")   // then silent for this person
+    : Reply.text("Bonjour ! Écrivez « conseiller » pour parler à une personne."));
+
+export const handle = bot.handle;
+`,
+    commands: [
+      { command: "technas handoffs", does: "who is with your team: the number, when, by whom (bot, AI, call, failure), what the person wrote, then "
+        + "`with your team · bot silent for 1 h 30 more` or `bot answers`" },
+      { command: "technas handback +22890000001", does: "the bot answers this person again" },
+      { command: "technas handback --all", does: "the bot answers everyone again" },
+    ],
+    sdk: {
+      summary: "The same from code, with the client of technas/functions: objects, no JSON to read.",
+      example: `import { HandoffBy, createTechnasFunctions } from "technas/functions";
+
+const functions = createTechnasFunctions();                 // reads TECHNAS_SECRET
+const { handoffs, pauseS, team } = await functions.handoffs();
+for (const handoff of handoffs) {                           // one per person, most recent first
+  if (!handoff.waiting || handoff.by !== HandoffBy.Bot) continue;
+  console.log(handoff.number, handoff.at, handoff.said, handoff.silentFor);
+}
+await functions.handBack("+22890000001");                   // true: the bot answers again; false: it already did
+await functions.handBackAll();                              // how many people the bot answers again
+`,
+      members: [
+        "functions.handoffs(): { handoffs, pauseS, team, toWire() }. handoffs: Handoff objects; pauseS: how long the silence lasts, in seconds; team: true when an address is declared.",
+        "Handoff: .number (digits), .at (a Date), .by (a HandoffBy constant), .said, .silentFor (seconds; 0: the bot answers), .waiting (true while the bot is silent), "
+          + ".since (what the person wrote since: objects with .at and .said).",
+        "HandoffBy.Bot (your code), HandoffBy.AI (the Technas AI had no answer), HandoffBy.Call (a voice call), HandoffBy.Failure (the code failed: the team is told, the bot keeps answering).",
+        "functions.handBack(number): true or false. functions.handBackAll(): a number. A malformed number is refused before any call (invalid_request).",
+      ],
+    },
+  },
   server: {
     python: "3.13", node: "22", architecture: "Linux x86_64", memory_mb: 128,
     clock: "UTC everywhere, except ctx.now() which is the time of the person",
@@ -672,8 +762,8 @@ export const handle = bot.handle;
     "technas.json": { runtime: "python | node", entree: "bot.py | bot.mjs" },
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
-      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true },
-    manifest_rules: "medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
+      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@exemple.com" } },
+    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
       + "needs call.speech; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
@@ -802,7 +892,7 @@ export function guideText(paint = NO_STYLE) {
     + "a place as `[location 6.13, 1.22]`; a file the bot sends as `[image] https://…` with its caption under it; `replying to <id>` under a message that answers "
     + "one message in particular; `Caller › …` then `Bot (voice) › …` for a call, with the written messages it "
     + "sends and how the call goes on; `AI › tool(arguments)` then allowed, denied or replaced for a tool call; and what Technas does when your code "
-    + "returns nothing (left to the Technas AI, sent as it is, the Technas handover is sent). --raw prints the answer as it travels.", ""),
+    + "returns nothing (left to the Technas AI, sent as it is, the Technas handover is sent). Under a hand-off, `handed to your team` says what happens next in production. --raw prints the answer as it travels.", ""),
   wrap(`On a terminal the command draws: colours, steps that tick as they finish, a run shown as a conversation. --no-color: ${COLOR_OPTION.help.slice("no colour. ".length)}. `
     + "In a pipe, a file or CI the same lines are written without any control character.", ""));
   for (const c of g.commands) {
@@ -824,23 +914,32 @@ export function guideText(paint = NO_STYLE) {
   title("7. Files, quotes, places and channels");
   section(out, g.media, "What happens when a file fails:", code);
 
-  title("8. On the server");
+  title("8. Hand-offs to your team");
+  const h = g.handoffs;
+  out.push(wrap(h.summary, ""), "", "What happens in production, exactly:", ...h.what_happens.map((line, i) => wrap(line, "     ").replace(/^ {5}/, `  ${i + 1}. `)),
+    "", ...h.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    ...h.commands.flatMap((c) => [code(`    $ ${c.command}`), wrap(c.does, "        ")]),
+    "", "To know before you build on it:", ...h.honest.map((line) => wrap(line, "  ").replace(/^ {2}/, "- ")),
+    "", wrap(h.sdk.summary, ""), "", ...h.sdk.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    ...h.sdk.members.map((line) => wrap(line, "  ").replace(/^ {2}/, "- ")));
+
+  title("9. On the server");
   const s = g.server;
   out.push(`Node ${s.node} or Python ${s.python}, ${s.architecture}, ${s.memory_mb} MB.`, `The clock: ${s.clock}.`, wrap(s.packages, ""), wrap(s.module, ""), wrap(s.sdk, ""),
     wrap("When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence.", ""));
 
-  title("9. The limits");
+  title("10. The limits");
   out.push(...g.limits.filter((l) => l.text.split(" ").length > 5).map((l) => wrap(l.text, "  ").replace(/^ {2}/, "- ")));
 
-  title("10. Errors and what to do");
+  title("11. Errors and what to do");
   out.push(...g.errors.map((e) => wrap(`${e.code} (${e.where}): ${e.meaning} Do: ${e.fix}.`, "  ").replace(/^ {2}/, "- ")),
     "", "The outcome of a run (technas logs, technas invoke):",
     ...g.outcomes.map((o) => wrap(`${o.outcome}: ${o.meaning}${o.fix ? ` Do: ${o.fix}.` : ""}`, "  ").replace(/^ {2}/, "- ")));
 
-  title("11. From an agent (MCP), and staying up to date");
+  title("12. From an agent (MCP), and staying up to date");
   out.push(wrap(g.mcp.note, ""), code(`    ${JSON.stringify(g.mcp.config)}`), wrap(g.update.notice, ""), code(`    ${g.update.command}`));
 
-  title("12. The wire format");
+  title("13. The wire format");
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,
     wrap(g.wire.manifest_rules, ""));
   for (const exchange of g.wire.events) out.push(`Receives: ${JSON.stringify(exchange.event)}`, `Answers:  ${JSON.stringify(exchange.answer)}`, wrap(exchange.rules, "          "));

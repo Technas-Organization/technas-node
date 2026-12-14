@@ -8,6 +8,8 @@
 //   const run = await functions.invoke(fn.name, messageEvent("42"));
 //   await functions.logs(fn.name);                           // the last runs
 //   await functions.rollback(fn.name);                       // back to the previous version
+//   const { handoffs } = await functions.handoffs();         // who is with your team after a hand-off
+//   await functions.handBack(handoffs[0].number);            // the bot answers that person again
 //
 // A function is a folder: technas.json ({ "runtime": "node", "entree": "bot.mjs" }) and your code, written
 // with the objects of `technas/bot`. Everything else (name, tools, timeout…) is read from the Bot object.
@@ -21,7 +23,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.8.0";
+export const VERSION = "0.9.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -70,6 +72,11 @@ const MAX_CAPTION = LIMITS.captionLength;
 const MAX_MEDIA_URL = LIMITS.mediaUrlLength;
 const MAX_FILE_NAME = LIMITS.mediaNameLength;
 const MAX_QUOTE = LIMITS.quoteLength;
+/** The e-mail address of the team, in the manifest: one address, as `Team` of technas/bot checks it. */
+const MAX_EMAIL = LIMITS.emailLength;
+const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
+/** The number of a person: its country code then the number, digits only, with or without a "+" in front. */
+const NUMBER_RE = /^\+?[0-9]{6,15}$/;
 /** The kinds of file a bot sends (a sticker is received only). */
 const SENT_KINDS = [MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document];
 /** The id a message has when it is played on this machine: what `.quote(message)` quotes there. */
@@ -177,6 +184,11 @@ function manifestDefects(m) {
   }
   if ("medias" in m && typeof m.medias !== "boolean") {
     defects.push("`medias` is true or false: true when the bot reads the files people send (the Bot object sets it for bot.onMedia and { media: true })");
+  }
+  if ("equipe" in m && !(isObject(m.equipe) && Object.keys(m.equipe).length === 1 && typeof m.equipe.email === "string"
+    && m.equipe.email.length <= MAX_EMAIL && EMAIL_RE.test(m.equipe.email))) {
+    defects.push(`\`equipe\` is { "email": "equipe@exemple.com" }: one e-mail address, ${MAX_EMAIL} characters at most, and nothing else `
+      + "(the Bot object writes it for new Bot(name, { team: new Team({ email }) }))");
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
     defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most (memory is fixed at ${MAX_MEMORY_MB} MB: leave the key out)`);
@@ -1019,6 +1031,57 @@ export function unknownEvent(text, options = {}) {
   return tried("ai.unknown", { text, reason: options.reason }, options);
 }
 
+// ---- Hand-offs: who is with your team, and giving a conversation back -----------------------------
+
+/**
+ * Who handed a conversation over: `handoff.by === HandoffBy.Bot`. `Bot`: your code (`Reply.handoff`); `AI`: the
+ * Technas AI that had no answer; `Call`: a voice call (`say.handoff()`); `Failure`: your code crashed or was too
+ * slow (the team is told, the bot keeps answering).
+ */
+export const HandoffBy = Object.freeze({ Bot: "bot", AI: "ai", Call: "call", Failure: "failure" });
+
+const dateOf = (epoch) => new Date((typeof epoch === "number" && Number.isFinite(epoch) ? epoch : 0) * 1000);
+
+/** One person handed to your team: what `functions.handoffs()` lists. Never changes once built. */
+export class Handoff {
+  #wire;
+
+  /** @param {object} wire one entry of GET /v1/handoffs */
+  constructor(wire) {
+    const d = isObject(wire) ? wire : {};
+    this.#wire = d;
+    /** The number of the person, digits only: what `handBack` takes. */
+    this.number = String(d.number ?? "");
+    /** When the conversation was handed over. */
+    this.at = dateOf(d.at);
+    /** Who handed it over: a `HandoffBy` constant. */
+    this.by = String(d.by ?? HandoffBy.Bot);
+    /** What the person wrote when the conversation was handed over. */
+    this.said = String(d.said ?? "");
+    /** Seconds the bot stays silent for this person. 0: the bot answers again. */
+    this.silentFor = typeof d.silent_s === "number" && d.silent_s > 0 ? d.silent_s : 0;
+    /** True while the bot stays silent for this person: your team has the conversation. */
+    this.waiting = this.silentFor > 0;
+    /** What the person wrote since, oldest first: objects with `.at` (a Date) and `.said`. */
+    this.since = Object.freeze((Array.isArray(d.since) ? d.since : []).filter(isObject)
+      .map((one) => Object.freeze({ at: dateOf(one.at), said: String(one.said ?? "") })));
+    Object.freeze(this);
+  }
+
+  /** The entry as Technas sent it. */
+  toWire() {
+    return structuredClone(this.#wire);
+  }
+}
+
+// The number as it goes in the address of a call: digits only. Refused before any call, as the server would (422).
+function numberOf(number) {
+  if (typeof number !== "string" || !NUMBER_RE.test(number)) {
+    throw new TechnasError("invalid_request", "a number is the country code then the number, digits only, e.g. +22890000001");
+  }
+  return number.replace(/^\+/, "");
+}
+
 /**
  * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options]
  */
@@ -1171,6 +1234,38 @@ export function createTechnasFunctions(options = {}) {
       const d = await call("POST", path, { body: { event } });
       return { ok: Boolean(d.ok), outcome: d.outcome ?? null, version: d.version ?? null, ms: d.ms ?? null,
         response: d.response ?? null, logs: String(d.logs ?? "") };
+    },
+
+    /**
+     * Who was handed to your team, one entry per person, most recent first: `Handoff` objects (`.number`, `.at`,
+     * `.by`, `.said`, `.silentFor`, `.waiting`, `.since`). With them: `pauseS`, how long the bot stays silent after
+     * a hand-off, in seconds, and `team`, true when an e-mail address is declared on the account (false: nobody
+     * is told). `toWire()` is the answer as Technas sent it.
+     */
+    async handoffs() {
+      const d = await call("GET", "/v1/handoffs");
+      const wire = isObject(d) ? d : {};
+      return Object.freeze({
+        handoffs: Object.freeze((Array.isArray(wire.handoffs) ? wire.handoffs : []).map((one) => new Handoff(one))),
+        pauseS: typeof wire.pause_s === "number" ? wire.pause_s : null,
+        team: Boolean(wire.team),
+        toWire: () => structuredClone(wire),
+      });
+    },
+
+    /**
+     * Gives the conversation of this person back to the bot: it answers again. `number`: with or without "+".
+     * True when the bot was silent for this person; false when it was already answering.
+     */
+    async handBack(number) {
+      const d = await call("DELETE", `/v1/handoffs/${numberOf(number)}`);
+      return d?.returned === true;
+    },
+
+    /** Gives every conversation back to the bot. Returns how many people it answers again. */
+    async handBackAll() {
+      const d = await call("DELETE", "/v1/handoffs");
+      return typeof d?.returned === "number" ? d.returned : 0;
     },
   };
 }

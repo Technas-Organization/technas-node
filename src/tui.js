@@ -15,6 +15,9 @@
 //                        caption                                     its address, the caption under it
 //   a place        Test › [location 6.13, 1.22]
 //   a quote              replying to <id>                            six spaces, under the message that quotes
+//   a hand-off           handed over to a person of your team        yellow, under the sentence of the hand-off; then, dim,
+//                        handed to your team · in production …       what happens next in production (see `handedOver`)
+//   a duration           1 h 30, 2 h, 45 min                         how long the bot stays silent (see `span`)
 //   spinner        ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏   one frame every 80 ms, on a terminal only
 //   bar            ████░░░░     8 cells
 //   ANSI codes     green 32, red 31, yellow 33, dim 2, bold 1, reset 0. Nothing else.
@@ -54,6 +57,12 @@ export const CALLER = "Caller";
 export const AI = "AI";
 /** What is shown when a conversation or a call goes to a person of the team. */
 export const HANDED_OVER = "handed over to a person of your team";
+/** What is shown under a hand-off played on this machine, before what happens next in production. */
+export const HANDED_TO_TEAM = "handed to your team";
+/** The state of a conversation the team has: in `technas handoffs`, and in the margin of `technas chat`. */
+export const WITH_TEAM = "with your team";
+/** Said, in yellow, when the bot hands a conversation over and declares no team. */
+export const NO_TEAM = "no team declared: nobody is told";
 /** What is shown under a message that answers one message in particular, before the id of that message. */
 export const REPLYING_TO = "replying to";
 /** What is shown in place of a file that did not reach the bot, before the reason. */
@@ -120,6 +129,15 @@ export const duration = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1
 
 /** "120.4 KB" under a megabyte, "1.3 MB" above. */
 export const weight = (bytes) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+
+/** How long, for a person: "1 h 30", "2 h", "45 min". Seconds in; anything above nothing shows one minute. */
+export function span(seconds) {
+  const minutes = Math.max(1, Math.ceil((Number(seconds) || 0) / 60));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return `${minutes} min`;
+  return rest ? `${hours} h ${String(rest).padStart(2, "0")}` : `${hours} h`;
+}
 
 /** The parts of a state, joined: `ok · v1 · 470 ms`. Empty parts are left out. */
 export const state = (...parts) => parts.filter((part) => part !== null && part !== undefined && part !== "").join(SEPARATOR);
@@ -215,6 +233,20 @@ export const place = (latitude, longitude, paint = PLAIN) => paint.bold(`[${LOCA
 /** Under a message that answers one message in particular: `      replying to <id>`. */
 export const replying = (id, paint = PLAIN, under = UNDER) => under + paint.dim(`${REPLYING_TO} ${id}`);
 
+/**
+ * Under a hand-off played on this machine: what happens next in production, dim, then, in yellow, that nobody is
+ * told when the bot declares no team.
+ *
+ * @param {{ number?: string | null, pause: string, team?: boolean | null }} handoff number: the person, digits only;
+ *   pause: how long the bot stays silent, as words ("2 hours"); team: false when the bot declares no team
+ * @returns {string[]}
+ */
+export function handedOver({ number = null, pause, team = null }, paint = PLAIN, under = UNDER) {
+  const whom = number ? `+${String(number).replace(/^\+/, "")}` : "<number>";
+  return [under + paint.dim(state(HANDED_TO_TEAM, `in production the bot then stays silent for this person for ${pause}, or until: technas handback ${whom}`)),
+    ...(team === false ? [under + paint.yellow(NO_TEAM)] : [])];
+}
+
 /** Choices, as the buttons the person sees: `[ Oui ]  [ Non ]`. `picked`: the index drawn as selected. */
 export const choices = (titles, paint = PLAIN, picked = -1) =>
   titles.map((title, i) => (i === picked ? paint.bold(`[▸${title} ]`) : picked < 0 ? paint.bold(`[ ${title} ]`) : paint.dim(`[ ${title} ]`))).join("  ");
@@ -268,15 +300,18 @@ const LEFT = { "ai.before_reply": "left to the Technas AI", "ai.after_reply": "s
  *
  * @param {unknown} response the answer on the wire: { actions, etat }, { contenu, liens }, { dire, fin }, { passer }, { decision }
  * @param {unknown} [event] the event it answers: it tells a call and a step around the AI from a written message
+ * @param {{ number?: string | null, pause: string, team?: boolean | null } | null} [handoff] what to say under a hand-off
+ *   (see `handedOver`); null: nothing more
  * @returns {string[]}
  */
-export function answered(response, paint = PLAIN, event = null) {
+export function answered(response, paint = PLAIN, event = null, handoff = null) {
   if (response === null || response === undefined) return [];
   const under = UNDER;
   const raw = () => JSON.stringify(response, null, 2).split("\n");
   if (!isObject(response)) return raw();
   const type = isObject(event) ? event.type : undefined;
   const lines = [];
+  const next = () => (isObject(handoff) ? handedOver(handoff, paint, under) : []);
   const links = (list) => {
     for (const one of Array.isArray(list) ? list : []) {
       if (!isObject(one)) continue;
@@ -298,7 +333,7 @@ export function answered(response, paint = PLAIN, event = null) {
         lines.push(...says(BOT, action.texte ?? "", paint),
           under + choices((Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? "")), paint));
       } else if (action.type === "humain") {
-        lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow(HANDED_OVER));
+        lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow(HANDED_OVER), ...next());
       } else if (action.type === "texte") lines.push(...says(BOT, action.texte ?? "", paint));
       else return false;
     }
@@ -315,7 +350,7 @@ export function answered(response, paint = PLAIN, event = null) {
     lines.push(...says(VOICE, response.dire, paint));
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
-    else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER));
+    else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
     return kept();
   }
   if (type === "call.end") {

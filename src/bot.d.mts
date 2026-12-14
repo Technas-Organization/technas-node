@@ -1,7 +1,7 @@
 // `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
-//   import { Bot, Language, Reply, Timezone, t } from "technas/bot";
-//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", timezone: Timezone.AfricaLome, language: Language.Fr });
+//   import { Bot, Language, Reply, Team, Timezone, t } from "technas/bot";
+//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", team: new Team({ email: "equipe@exemple.com" }), timezone: Timezone.AfricaLome, language: Language.Fr });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
 //
@@ -37,6 +37,8 @@ export declare const LIMITS: Readonly<{
   toolsTimeoutMax: number;
   /** Characters of the fallback sentence: 300. */
   fallbackLength: number;
+  /** Characters of the e-mail address of the team: 254. */
+  emailLength: number;
   /** Hosts declared in `network`: 20. */
   hosts: number;
   /** Bytes of the conversation state, as JSON: 4,096. Kept one day. */
@@ -995,7 +997,22 @@ export declare class Reply {
   /** A text and a link. */
   static link(text: string, options: LinkOptions): Reply;
   static link(link: Link): Reply;
-  /** Hands the conversation to a person of your team, with this sentence. Ends the reply. */
+  /**
+   * Hands the conversation to a person of your team, with this sentence. Ends the reply.
+   *
+   * What happens in production, exactly:
+   * 1. The person receives the sentence.
+   * 2. Your team is told by e-mail, at the address the bot declares (`new Bot(name, { team: new Team({ email }) })`):
+   *    the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the conversation
+   *    back. 30 e-mails an hour per account at most. Without `team`, nobody is told.
+   * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
+   *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
+   * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
+   *    itself after the 2 hours. `technas handoffs` lists who is with your team.
+   *
+   * A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your
+   * team is told, but the bot does not go silent. Voice calls are still answered during the silence.
+   */
   static handoff(text: string): Reply;
   /** A question (1,000 characters at most) and 1 to 3 buttons. Ends the reply. */
   static choices(text: string, ...choices: Choices[]): Reply;
@@ -1030,7 +1047,7 @@ export declare class Reply {
   video(url: string, options?: CaptionOptions): Reply;
   /** The first message of the reply quotes this message. Once per reply. A message without an id quotes nothing. */
   quote(message: Message | Quoted | string): Reply;
-  /** Hands the conversation to a person of your team. Ends the reply: nothing can follow. */
+  /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
   /**
    * Asks a question with 1 to 3 buttons. Ends the reply: nothing can follow. The person's pick reaches
@@ -1117,7 +1134,10 @@ export declare class Say {
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
   hangup(): Say;
   /**
-   * The voice says the sentence, the call ends, and your team is told, as for a written handoff.
+   * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
+   * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
+   * nobody is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is NOT transferred to a phone. Ends the turn: nothing can follow.
    */
   handoff(): Say;
@@ -1261,6 +1281,29 @@ export interface BotOptions {
    * which asks for them by itself. Default false: no file reaches the bot, and Technas keeps none for it.
    */
   media?: boolean;
+  /**
+   * Who is told by e-mail when the bot hands a conversation over: `new Team({ email: "equipe@exemple.com" })`.
+   * Default: no team, and nobody is told (`technas handoffs` still lists who waits).
+   */
+  team?: Team | null;
+}
+
+/**
+ * The people behind the bot: who is told when it hands a conversation over.
+ *
+ *   new Bot("suivi_commande", { team: new Team({ email: "equipe@exemple.com" }) })
+ *
+ * At each hand-off Technas writes to this address: the first name of the person, the number, what the person
+ * wrote, a link to answer on WhatsApp, and how to give the conversation back to the bot. The address is checked
+ * when the object is built (`BotError` "invalid_bot") and is never shown to the people who write.
+ */
+export declare class Team {
+  /** The address Technas writes to at each hand-off. */
+  readonly email: string;
+  /** @param fields email: ONE e-mail address, 254 characters at most */
+  constructor(fields: { email: string });
+  /** The team as it travels in the manifest. */
+  toWire(): { email: string };
 }
 
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
@@ -1305,6 +1348,8 @@ export interface BotManifest {
   consignes?: string;
   /** True when the bot reads the files people send (`bot.onMedia`, or `{ media: true }`). Absent otherwise. */
   medias?: true;
+  /** Who is told by e-mail at each hand-off (`new Bot(name, { team })`). Absent without a team. */
+  equipe?: { email: string };
 }
 
 /** What `bot.testMessage` gives back. */
@@ -1497,6 +1542,8 @@ export declare class Bot {
   readonly handle: Handle;
   /** True when the bot was built with `{ media: true }`. */
   readonly media: boolean;
+  /** Who is told when the bot hands a conversation over, or null: nobody is told. */
+  readonly team: Team | null;
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
   readonly receivesMedia: boolean;
   /** The names of the tools declared, in order. */

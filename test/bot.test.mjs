@@ -517,7 +517,7 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 
 test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 3, choicesTextLength: 1000, tools: 8,
-    descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, hosts: 20, stateBytes: 4096,
+    descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, emailLength: 254, hosts: 20, stateBytes: 4096,
     responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6,
     attachments: 3, captionLength: 1000, mediaUrlLength: 2000, mediaNameLength: 200, quoteLength: 200, mediaBytes: 16 * 1024 * 1024, mediaLinkMinutes: 15, mediaKeptHours: 24 });
 });

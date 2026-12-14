@@ -65,6 +65,8 @@ export interface FunctionManifest {
   consignes?: string;
   /** `true`: the bot reads the files people send. Without it no file is kept nor sent to the code. */
   medias?: boolean;
+  /** Who is told by e-mail at each hand-off: one address, 254 characters at most. Without it nobody is told. */
+  equipe?: { email: string };
 }
 
 /** A file a person sent, as it travels. `url`: a signed link that lives until `expires` (epoch seconds). */
@@ -311,6 +313,69 @@ export interface Invocation {
   logs: string;
 }
 
+/** Who handed a conversation over. `handoff.by === HandoffBy.Bot`. */
+export declare const HandoffBy: {
+  /** Your code: `Reply.handoff`. */
+  readonly Bot: "bot";
+  /** The Technas AI, which had no answer. */
+  readonly AI: "ai";
+  /** A voice call: `say.handoff()`. */
+  readonly Call: "call";
+  /** Your code crashed or was too slow: the team is told, the bot keeps answering. */
+  readonly Failure: "failure";
+};
+export type HandoffByName = (typeof HandoffBy)[keyof typeof HandoffBy];
+
+/** One entry of GET /v1/handoffs, as it travels. */
+export interface HandoffWire {
+  number: string;
+  /** Epoch seconds. */
+  at: number;
+  by: HandoffByName;
+  said: string;
+  silent_s: number;
+  since: Array<{ at: number; said: string }>;
+}
+
+/** What the person wrote after the hand-off. */
+export interface HandoffMessage {
+  readonly at: Date;
+  readonly said: string;
+}
+
+/** One person handed to your team: what `functions.handoffs()` lists. Never changes once built. */
+export declare class Handoff {
+  /** The number of the person, digits only: what `handBack` takes. */
+  readonly number: string;
+  /** When the conversation was handed over. */
+  readonly at: Date;
+  /** Who handed it over: a `HandoffBy` constant. */
+  readonly by: HandoffByName;
+  /** What the person wrote when the conversation was handed over. */
+  readonly said: string;
+  /** Seconds the bot stays silent for this person. 0: the bot answers again. */
+  readonly silentFor: number;
+  /** True while the bot stays silent for this person: your team has the conversation. */
+  readonly waiting: boolean;
+  /** What the person wrote since, oldest first. */
+  readonly since: readonly HandoffMessage[];
+  constructor(wire: HandoffWire);
+  /** The entry as Technas sent it. */
+  toWire(): HandoffWire;
+}
+
+/** What `functions.handoffs()` returns. */
+export interface HandoffList {
+  /** One per person, most recent first. */
+  readonly handoffs: readonly Handoff[];
+  /** How long the bot stays silent for a person after a hand-off, in seconds. Null when Technas did not say. */
+  readonly pauseS: number | null;
+  /** True when an e-mail address is declared on the account. False: nobody is told at a hand-off. */
+  readonly team: boolean;
+  /** The answer as Technas sent it. */
+  toWire(): { handoffs: HandoffWire[]; pause_s: number; team: boolean };
+}
+
 export interface PackOptions {
   /** `false` installs the dependencies of package.json again instead of reusing `.technas/deps`. Default true. */
   cache?: boolean;
@@ -441,6 +506,16 @@ export interface TechnasFunctions {
   logs(name: string, options?: { limit?: number }): Promise<FunctionLog[]>;
   /** Never throws because the code failed: read `ok` and `outcome`. */
   invoke(name: string, event: FunctionEvent | Record<string, unknown>): Promise<Invocation>;
+  /** Who was handed to your team, one entry per person, most recent first. */
+  handoffs(): Promise<HandoffList>;
+  /**
+   * Gives the conversation of this person back to the bot. `number`: with or without "+". True when the bot was
+   * silent for this person; false when it was already answering. Throws TechnasError `invalid_request` for a
+   * malformed number.
+   */
+  handBack(number: string): Promise<boolean>;
+  /** Gives every conversation back to the bot. Returns how many people it answers again. */
+  handBackAll(): Promise<number>;
 }
 
 export declare function createTechnasFunctions(options?: TechnasFunctionsOptions): TechnasFunctions;

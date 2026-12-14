@@ -362,12 +362,12 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide, JSON.parse(JSON.stringify(GUIDE)));
   // Les clés du guide python, dans son ordre ; `update` s'y ajoute.
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
-    "calls", "ai_hooks", "media", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
+    "calls", "ai_hooks", "media", "handoffs", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
-    "secrets list", "logs", "invoke", "remove", "upgrade"]);
+    "secrets list", "logs", "handoffs", "handback", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
     assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
@@ -386,7 +386,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Timezone", "Language", "Channel", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Team", "Timezone", "Language", "Channel", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -410,7 +410,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "tools", "fallback", "network", "network_sent", "secrets", "calls", "not_from_code",
     "call_say", "call_greeting", "call_messages", "call_functions", "hook_timeout", "hook_reply", "deny_reason", "instructions",
-    "media_sent", "media_caption", "media_received", "quote"]);
+    "media_sent", "media_caption", "media_received", "handoff_silence", "handoff_emails", "quote"]);
   assert.deepEqual(["media_sent", "media_caption", "media_received", "quote"].map((name) => guide.limits.find((l) => l.name === name).value), [3, 1000, 16, 200]);
   for (const limit of guide.limits) assert.deepEqual(Object.keys(limit), ["name", "value", "unit", "text"]);
   const value = (name) => guide.limits.find((l) => l.name === name).value;
@@ -461,7 +461,7 @@ test("guide: the text names every class, command, limit and error, and reads wit
   assert.deepEqual([r.code, r.out, r.err, r.seen.length], [0, `${guideText()}\n`, "", 0]);
   for (const word of ["1. FROM THE EMPTY FOLDER TO THE ROLLBACK", "technas init suivi_commande", "bot.onMessage(", "bot.onChoice(", "bot.tool(", "export const handle = bot.handle;",
     "Reply.choices(", ".state: object", ".now()", ".secret(name)", ".technas", "t.enum(", "ToolResult", "MissingSecret", "technas rollback", "technas secrets set", "--no-key",
-    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "12. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13",
+    "--no-cache", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "invalid_function", " Do: ", "13. THE WIRE FORMAT", "\"etat\"", "Node 22 or Python 3.13",
     "5. VOICE CALLS", "6. AROUND THE TECHNAS AI", "bot.onCallStart(", "bot.onCallSpeech(", "bot.onCallEnd(", "new Say(", ".hangup()", ".handoff()", "bot.beforeReply(",
     "bot.onToolCall(", "call.deny(", "call.replace(", "bot.afterReply(", "bot.onUnknown(", "bot.instructions(", "--call-speech", "--tool-call", "--after-reply", "--unknown",
     "opened account by account by Technas", "The voice is a model", "not transferred to a phone", "the reason \"silence\"", "ADDS your instructions",
@@ -472,7 +472,7 @@ test("guide: the text names every class, command, limit and error, and reads wit
     "/media FILE", "kept 24 hours", "lives 15 minutes", "16 MB", "[image photo.jpg · 120.4 KB]", "[location 6.13, 1.22]", "replying to <id>", "MediaError", "media_expired",
     "\"citer\"", "\"genre\"", "\"medias\"", "\"reply_to\"", "put it online first"]) assert.ok(r.out.includes(word), word);
   // Le format du fil n'apparaît que dans sa section : avant elle, le guide ne montre que des objets.
-  const objects = r.out.slice(0, r.out.indexOf("12. THE WIRE FORMAT"));
+  const objects = r.out.slice(0, r.out.indexOf("13. THE WIRE FORMAT"));
   for (const word of ['"dire"', '"passer"', '"decision"', '"fin"', '"raison"', '"citer"', '"genre"', '"legende"', '"medias"']) assert.ok(!objects.replace(/toWire\(\)\n.*\n?.*/g, "").includes(word), `${word} before the wire format`);
   const long = r.out.split("\n").filter((l) => l.length > 120 && !/^(Receives|Answers|technas\.json): |^The manifest sent | {4}\{"mcpServers"/.test(l));
   assert.deepEqual(long, []);
@@ -1061,7 +1061,9 @@ test("run shows a call and the steps around the AI as a conversation: who speaks
   assert.deepEqual(await shown("--after-reply", "Elle part demain.", "--message", "Où est ma commande ?", ...state),
     ["AI › Elle part demain.", "Bot › Elle part demain. [Où est ma commande ?] []", "ok · local"]);
   assert.deepEqual(await shown("--unknown", "Vous livrez sur Mars ?", ...state), ["Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Je note.",
-    "Bot › Un conseiller vous écrit.", `${under}handed over to a person of your team`, "ok · local"]);
+    "Bot › Un conseiller vous écrit.", `${under}handed over to a person of your team`,
+    `${under}handed to your team · in production the bot then stays silent for this person for 2 hours, or until: technas handback +22890000000`,
+    `${under}no team declared: nobody is told`, "ok · local"]);
   assert.deepEqual(await shown("--unknown", "Bonjour", "--reason", "off", ...state),
     ["Test › Bonjour", "AI › does not know (off)", `${under}the Technas handover is sent`, "ok · local"]);
 
