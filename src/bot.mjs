@@ -18,6 +18,12 @@
 //
 // Try it without a network or a key: `await bot.testMessage("42")`, `await bot.testTool("etat_commande", { numero: "42" })`.
 //
+// The same bot can answer voice calls and step in around the Technas AI:
+//
+//   bot.onCallSpeech((turn, ctx) => new Say("Votre commande part demain."));      // said aloud by the voice
+//   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
+//   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
+//
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
 // function has no SDK installed. It is one file and imports nothing, not even from Node. Keep it so.
 // The one exception is asked for: `new Bot(name, { sdk: true })` loads the whole SDK, which then
@@ -31,6 +37,15 @@ const LANGUAGE_RE = /^[a-z]{2}(-[A-Z]{2})?$/;
 const SDK_SECRET = "TECHNAS_SECRET";
 const MESSAGE = "whatsapp.message";
 const TOOL = "connector.tool";
+const CALL_START = "call.start";
+const CALL_SPEECH = "call.speech";
+const CALL_END = "call.end";
+const BEFORE_REPLY = "ai.before_reply";
+const TOOL_CALL = "ai.tool_call";
+const AFTER_REPLY = "ai.after_reply";
+const UNKNOWN = "ai.unknown";
+const CALL_REASONS = Object.freeze(["hangup", "silence", "bot", "handoff", "limit", "error"]);
+const UNKNOWN_REASONS = Object.freeze(["unknown", "unavailable", "no_credits", "off"]);
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export const LIMITS = Object.freeze({
@@ -65,6 +80,19 @@ export const LIMITS = Object.freeze({
   stateBytes: 4096,
   /** Bytes of one answer, as JSON. */
   responseBytes: 64 * 1024,
+  /** Characters of what the voice says in one turn of a call. */
+  sayLength: 600,
+  /** Characters of the greeting of a call: least and most. */
+  greetingMin: 3,
+  greetingLength: 400,
+  /** WhatsApp messages (texts and links) sent during a call turn, or after the call. */
+  callActions: 3,
+  /** Characters of the reason given to the AI when a tool call is denied. */
+  denyLength: 300,
+  /** Characters of the instructions added to those of the Technas AI. */
+  instructionsLength: 2000,
+  /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI. */
+  hooksTimeoutMax: 6,
 });
 
 // ---- Errors: what is wrong, then what to do ------------------------------------------------------
@@ -162,9 +190,9 @@ function httpsOf(Failure, value) {
 export class Message {
   /**
    * @param {{ text?: string, sender?: string, name?: string, id?: string | null, choice?: string | null,
-   *   country?: string | null, language?: string | null }} [fields]
+   *   country?: string | null, language?: string | null, reason?: string | null }} [fields]
    */
-  constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null } = {}) {
+  constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null } = {}) {
     /** The id WhatsApp gave to this message, or null. */
     this.id = id ?? null;
     /** What the person wrote. With a choice: the title of the button. */
@@ -179,6 +207,92 @@ export class Message {
     this.country = country ?? null;
     /** The language of the bot ("fr", "fr-FR"), or null. */
     this.language = language ?? null;
+    /**
+     * In `bot.onUnknown` only: why the Technas AI did not answer. "unknown" (it does not know), "unavailable"
+     * (it could not be reached), "no_credits" (no AI credit left) or "off" (the AI is off). Null everywhere else.
+     */
+    this.reason = reason ?? null;
+    Object.freeze(this);
+  }
+}
+
+/** One line of the transcript of a call: who spoke ("caller" or "bot"), and what was said. */
+export class Line {
+  /**
+   * @param {"caller" | "bot"} who
+   * @param {string} text
+   */
+  constructor(who, text) {
+    this.who = who === "bot" ? "bot" : "caller";
+    this.text = String(text ?? "");
+    Object.freeze(this);
+  }
+}
+
+/** A person calls the number of the bot. Read only. `bot.onCallStart` receives one. */
+export class CallStart {
+  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null }} [fields] */
+  constructor({ id = "", sender = "", country = null, language = null } = {}) {
+    /** The id of the call: the same in every event of this call. */
+    this.id = String(id ?? "");
+    /** The caller's number, digits only: "22890000000". */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters ("TG"), or null when unknown. */
+    this.country = country ?? null;
+    /** The language of the bot ("fr", "fr-FR"), or null. */
+    this.language = language ?? null;
+    Object.freeze(this);
+  }
+}
+
+/** What the caller just said, in one turn of a call. Read only. `bot.onCallSpeech` receives one. */
+export class CallTurn {
+  /**
+   * @param {{ id?: string, text?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
+   *   language?: string | null }} [fields]
+   */
+  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null } = {}) {
+    /** The id of the call. */
+    this.id = String(id ?? "");
+    /** What the caller just said, as text (1,000 characters at most). */
+    this.text = String(text ?? "");
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** The number of this turn in the call, from 1. */
+    this.turn = Number(turn) || 1;
+    /** Seconds since the call started. */
+    this.elapsed = Number(elapsed) || 0;
+    /** The caller's number, digits only. */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country ?? null;
+    Object.freeze(this);
+  }
+}
+
+/** A call is over. Read only. `bot.onCallEnd` receives one. */
+export class CallEnd {
+  /**
+   * @param {{ id?: string, reason?: string, duration?: number, turns?: number, transcript?: Array<Line | { who: string, text: string }>,
+   *   sender?: string }} [fields]
+   */
+  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "" } = {}) {
+    /** The id of the call. */
+    this.id = String(id ?? "");
+    /**
+     * Why the call ended: "hangup" (the caller hung up), "silence" (nobody spoke for a long time), "bot" (your
+     * code hung up), "handoff" (your code handed over to your team), "limit" (the longest call allowed) or "error".
+     */
+    this.reason = String(reason ?? "hangup");
+    /** Seconds the call lasted. */
+    this.duration = Number(duration) || 0;
+    /** How many turns the caller spoke. */
+    this.turns = Number(turns) || 0;
+    /** The last 40 lines of the call, oldest first: `Line` objects (`.who`, `.text`, 300 characters each). */
+    this.transcript = Object.freeze((Array.isArray(transcript) ? transcript : []).filter(isObject)
+      .map((line) => (line instanceof Line ? line : new Line(line.who, line.text))));
+    /** The caller's number, digits only. */
+    this.sender = String(sender ?? "");
     Object.freeze(this);
   }
 }
@@ -603,6 +717,247 @@ export class ToolResult {
   }
 }
 
+// ---- Voice calls: what the voice says ------------------------------------------------------------
+
+function spokenOf(what, value, most) {
+  if (typeof value !== "string") throw new ReplyError(`${what} is a string, received ${show(value)}.`);
+  if (!value.trim()) throw new ReplyError(`${what} is empty: a call is never silent. Write the sentence the voice says.`);
+  if (value.length > most) {
+    throw new ReplyError(`${what} has ${value.length} characters, ${most} at most: say one or two sentences, and send the details with .text("...").`);
+  }
+  return value;
+}
+
+/**
+ * What the voice says in one turn of a call: `new Say("Votre commande part demain.")`, or `Say.text("...")`.
+ * Then chain: `.text(...)` and `.link(...)` send WhatsApp messages to the caller during the call (3 at most),
+ * `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
+ * Each call returns a NEW Say and checks the limits at once.
+ */
+export class Say {
+  #actions;
+
+  /** @param {string} text what the voice says, 1 to 600 characters */
+  constructor(text, token, more) {
+    const { ending = null, actions = [] } = token === BUILD ? more : {};
+    /** What the voice says. */
+    this.sentence = spokenOf("What the voice says", text, LIMITS.sayLength);
+    /** How the turn ends: "hangup", "handoff", or null when the call goes on. */
+    this.ending = ending;
+    this.#actions = Object.freeze(actions);
+    Object.freeze(this);
+  }
+
+  /** The same as `new Say(text)`. @param {string} text what the voice says, 1 to 600 characters */
+  static text(text) {
+    return new Say(text);
+  }
+
+  /**
+   * What a call handler may return, as a Say: a Say, or a string (the same as `new Say(string)`).
+   *
+   * @param {unknown} value
+   * @param {string} [where] named in the error
+   */
+  static from(value, where = "The handler") {
+    if (value instanceof Say) return value;
+    if (typeof value === "string") return new Say(value);
+    if (value === undefined || value === null) {
+      throw new ReplyError(`${where} returned ${show(value)}: a call is never silent. Return new Say("...") or a string, on every path.`);
+    }
+    throw new ReplyError(`${where} returned ${show(value)}: during a call, return a Say (new Say("...")) or a string.`
+      + (value instanceof Reply ? " A Reply is for written messages: send one during the call with new Say(\"...\").text(\"...\")." : ""));
+  }
+
+  #add(action) {
+    if (this.ending) {
+      throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .text(...) and .link(...) before it.`);
+    }
+    if (this.#actions.length >= LIMITS.callActions) {
+      throw new ReplyError(`A call turn sends ${LIMITS.callActions} WhatsApp messages at most: join two texts in one message.`);
+    }
+    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)] });
+  }
+
+  #end(ending) {
+    if (this.ending) throw new ReplyError(`This Say already ends with .${this.ending}(): a turn ends once.`);
+    return new Say(this.sentence, BUILD, { ending, actions: this.#actions });
+  }
+
+  /** Sends a WhatsApp message to the caller during the call. @param {string} text 3,500 characters at most */
+  text(text) {
+    return this.#add({ kind: "text", text: textOf(ReplyError, "The text sent during a call", text, LIMITS.textLength) });
+  }
+
+  /**
+   * Sends a link to the caller on WhatsApp during the call, as a button. 2 links at most.
+   *
+   * @param {string} text what the person reads above the button
+   * @param {{ button: string, url: string }} options the button (20 characters at most) and an https address
+   */
+  link(text, options) {
+    const link = text instanceof Link ? text : new Link(text, options);
+    if (this.links.length >= LIMITS.links) throw new ReplyError(`A call turn sends ${LIMITS.links} links at most: put the other address in a text.`);
+    return this.#add({ kind: "link", text: link.text, button: link.button, url: link.url });
+  }
+
+  /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
+  hangup(...rest) {
+    if (rest.length) throw new ReplyError("say.hangup() takes nothing: the voice says the sentence of the Say, then hangs up.");
+    return this.#end("hangup");
+  }
+
+  /**
+   * The voice says the sentence, the call ends, and your team is told, as for a written handoff.
+   * The call is not transferred to a phone. Ends the turn: nothing can follow.
+   */
+  handoff(...rest) {
+    if (rest.length) {
+      throw new ReplyError("say.handoff() takes nothing: the voice says the sentence of the Say, then the call ends and your team is told. "
+        + "Write new Say(\"Je préviens l'équipe, on vous rappelle.\").handoff().");
+    }
+    return this.#end("handoff");
+  }
+
+  /** The WhatsApp messages sent during the call, in order. Each has a `kind`: "text" or "link". */
+  get actions() {
+    return this.#actions;
+  }
+
+  /** The texts of the WhatsApp messages sent during the call, in order. */
+  get texts() {
+    return this.#actions.map((action) => action.text);
+  }
+
+  /** The links sent during the call. */
+  get links() {
+    return this.#actions.filter((action) => action.kind === "link").map(({ text, button, url }) => new Link(text, { button, url }));
+  }
+
+  /** True when the voice hangs up after the sentence. */
+  get hangsUp() {
+    return this.ending === "hangup";
+  }
+
+  /** True when the call ends and your team is told. */
+  get handsOff() {
+    return this.ending === "handoff";
+  }
+
+  /** The turn as Technas receives it. You never need to call it. */
+  toWire() {
+    return {
+      dire: this.sentence,
+      ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
+      ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
+        : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
+    };
+  }
+}
+
+// ---- Around the Technas AI: the tool call you guard, the answer you read again ------------------
+
+const frozen = (value) => {
+  if (value !== null && typeof value === "object") {
+    for (const inner of Object.values(value)) frozen(inner);
+    Object.freeze(value);
+  }
+  return value;
+};
+
+function plainData(Failure, what, value) {
+  if (!isPlain(value)) throw new Failure(`${what} are an object, e.g. { montant: 50 }, received ${show(value)}.`);
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    throw new Failure(`${what} hold something that is not plain data: keep texts, numbers, booleans, lists and objects.`);
+  }
+}
+
+/** What `bot.onToolCall` decides. Build it with `call.allow()`, `call.deny("...")` or `call.replace({ ... })`. */
+export class Decision {
+  /** @internal */
+  constructor(token, decision, reason = null, args = null) {
+    if (token !== BUILD) throw new ToolError("A decision is built with call.allow(), call.deny(\"...\") or call.replace({ ... }).");
+    /** "allow", "deny" or "replace". */
+    this.decision = decision;
+    /** With "deny": what the AI is told. Null otherwise. */
+    this.reason = reason;
+    /** With "replace": the arguments the tool is called with. Null otherwise. */
+    this.arguments = args === null ? null : frozen(args);
+    Object.freeze(this);
+  }
+
+  /** The decision as Technas receives it. You never need to call it. */
+  toWire() {
+    if (this.decision === "deny") return { decision: "refuser", raison: this.reason };
+    if (this.decision === "replace") return { decision: "modifier", arguments: this.arguments };
+    return { decision: "permettre" };
+  }
+}
+
+/** The Technas AI is about to call a tool. Read only. `bot.onToolCall` receives one, and decides. */
+export class ToolCall {
+  /** @param {{ tool?: string, arguments?: Record<string, unknown>, text?: string, sender?: string }} [fields] */
+  constructor({ tool = "", arguments: args = {}, text = "", sender = "" } = {}) {
+    /** The tool: the name of your own tool ("etat_commande"), or the full name of a tool of a Technas connector ("agenda__creer"). */
+    this.tool = String(tool ?? "");
+    /** The arguments the AI chose. Read only: change them with `replace`. */
+    this.arguments = frozen(isPlain(args) ? JSON.parse(JSON.stringify(args)) : {});
+    /** What the person asked. */
+    this.text = String(text ?? "");
+    /** The person's number, digits only. */
+    this.sender = String(sender ?? "");
+    Object.freeze(this);
+  }
+
+  /** The tool is called as the AI asked. Returning nothing from the handler means the same. */
+  allow() {
+    return new Decision(BUILD, "allow");
+  }
+
+  /**
+   * The tool is NOT called. The AI reads this reason and answers the person with it in mind.
+   *
+   * @param {string} reason 300 characters at most
+   */
+  deny(reason) {
+    if (typeof reason !== "string" || !reason.trim()) {
+      throw new ToolError(`call.deny takes the reason the AI reads, e.g. call.deny("Un remboursement de plus de 100 est fait par une personne."), received ${show(reason)}.`);
+    }
+    if (reason.length > LIMITS.denyLength) {
+      throw new ToolError(`The reason of call.deny has ${reason.length} characters, ${LIMITS.denyLength} at most: say it in one sentence.`);
+    }
+    return new Decision(BUILD, "deny", reason);
+  }
+
+  /**
+   * The tool is called with other arguments: the ones you give replace those of the same name, the
+   * others stay as the AI chose them. `call.replace({ montant: 50 })`.
+   *
+   * @param {Record<string, unknown>} args
+   */
+  replace(args) {
+    return new Decision(BUILD, "replace", null, { ...this.arguments, ...plainData(ToolError, "The arguments of call.replace", args) });
+  }
+}
+
+/** What the Technas AI is about to answer. Read only. `bot.afterReply` receives one. */
+export class AiReply {
+  /** @param {{ text?: string, question?: string, tools?: string[], sender?: string }} [fields] */
+  constructor({ text = "", question = "", tools = [], sender = "" } = {}) {
+    /** The answer of the AI. */
+    this.text = String(text ?? "");
+    /** What the person asked. */
+    this.question = String(question ?? "");
+    /** The tools the AI called to answer, in order. */
+    this.tools = Object.freeze((Array.isArray(tools) ? tools : []).map(String));
+    /** The person's number, digits only. */
+    this.sender = String(sender ?? "");
+    Object.freeze(this);
+  }
+}
+
 // ---- Tool parameters: t.string(), t.integer()… ---------------------------------------------------
 
 const KINDS = {
@@ -729,6 +1084,104 @@ export class MessageResult {
   }
 }
 
+/** What `bot.testCallStart` and `bot.testCallSpeech` give back: what the voice says, and the memory after it. */
+export class Spoken {
+  /**
+   * @param {Say} say
+   * @param {Record<string, unknown>} state
+   */
+  constructor(say, state) {
+    /** What the voice says, the messages sent meanwhile, and how the turn ends. */
+    this.say = say;
+    /** The memory after the handler: the same memory as the written messages of this person. */
+    this.state = state;
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testCallEnd` gives back: the messages sent after the call (or null), and the memory. */
+export class AfterCall {
+  /**
+   * @param {Reply | null} reply
+   * @param {Record<string, unknown>} state
+   */
+  constructor(reply, state) {
+    /** The WhatsApp messages sent after the call, or null when the handler sends nothing. */
+    this.reply = reply;
+    /** True when nothing is sent. */
+    this.passed = reply === null;
+    this.state = state;
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testBeforeReply`, `bot.testAfterReply` and `bot.testUnknown` give back. */
+export class Hooked {
+  /**
+   * @param {Reply | null} reply
+   * @param {Record<string, unknown>} state
+   */
+  constructor(reply, state) {
+    /** What the bot answers in place of Technas, or null when it lets Technas go on. */
+    this.reply = reply;
+    /** True when the handler returned nothing: the AI answers, its answer leaves as it is, or the handoff of Technas is sent. */
+    this.passed = reply === null;
+    this.state = state;
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testToolCall` gives back: what the bot decided for this tool call. */
+export class Guarded {
+  /**
+   * @param {Decision} decision
+   * @param {Record<string, unknown>} state
+   */
+  constructor(decision, state) {
+    /** "allow", "deny" or "replace". */
+    this.decision = decision.decision;
+    /** With "deny": what the AI is told. */
+    this.reason = decision.reason;
+    /** With "replace": the arguments the tool is called with. */
+    this.arguments = decision.arguments;
+    /** True when the tool is called as the AI asked. */
+    this.passed = decision.decision === "allow";
+    this.state = state;
+    Object.freeze(this);
+  }
+}
+
+// What each event is called in the code, for the messages: [the method that declares it, how its handler is written].
+const HOOKS = Object.freeze({
+  [CALL_START]: ["onCallStart", "(call, ctx) => new Say(\"Bonjour, je vous écoute.\")"],
+  [CALL_SPEECH]: ["onCallSpeech", "(turn, ctx) => new Say(\"...\")"],
+  [CALL_END]: ["onCallEnd", "(call, ctx) => Reply.text(\"Merci pour votre appel.\")"],
+  [BEFORE_REPLY]: ["beforeReply", "(message, ctx) => Reply.text(\"...\") or nothing"],
+  [TOOL_CALL]: ["onToolCall", "(call, ctx) => call.allow(), call.deny(\"...\") or call.replace({ ... })"],
+  [AFTER_REPLY]: ["afterReply", "(reply, ctx) => Reply.text(\"...\") or nothing"],
+  [UNKNOWN]: ["onUnknown", "(message, ctx) => Reply.text(\"...\") or nothing"],
+});
+
+// What a Reply may hold when it is not the answer to a written message.
+function afterCallWire(reply) {
+  const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link");
+  if (other) {
+    throw new ReplyError(`After a call the bot sends texts and links only: ${other.kind === "choices" ? "no choices" : "no handoff"}. `
+      + (other.kind === "handoff" ? "To hand over, end the call with new Say(\"...\").handoff()." : "Ask the question as a text."));
+  }
+  if (reply.actions.length > LIMITS.callActions) {
+    throw new ReplyError(`After a call the bot sends ${LIMITS.callActions} messages at most, this reply has ${reply.actions.length}: join two texts in one message.`);
+  }
+  return reply.toWire();
+}
+
+function hookWire(reply, method) {
+  if (reply.actions.some((action) => action.kind === "choices")) {
+    throw new ReplyError(`The reply of bot.${method} takes texts, links and a handoff, not choices: ask the question as a text.`);
+  }
+  return reply.toWire();
+}
+
 let createTechnas = null;
 
 // The whole SDK, loaded once, only for a bot built with { sdk: true }: it sits next to this file.
@@ -767,6 +1220,8 @@ export class Bot {
   #onMessage = null;
   #onChoice = new Map();
   #tools = new Map();
+  #hooks = new Map();
+  #instructions = null;
 
   /**
    * @param {string} name a lowercase letter, then 1 to 31 lowercase letters, digits or underscores
@@ -911,24 +1366,140 @@ export class Bot {
     return [...this.#tools.keys()];
   }
 
+  #hook(event, handler) {
+    const [method, shape] = HOOKS[event];
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.${method} takes a function ${shape}, received ${show(handler)}.`);
+    if (this.#hooks.has(event)) throw new BotError("invalid_bot", `bot.${method} is already set: a bot has one ${method} handler. Route inside it.`);
+    if (this.timeout > LIMITS.hooksTimeoutMax) {
+      throw new BotError("invalid_bot", `A bot that ${event.startsWith("call.") ? "answers calls" : "steps in around the AI"} has ${LIMITS.hooksTimeoutMax} seconds at most `
+        + `(the caller or the AI waits for the answer), and this one has a timeout of ${this.timeout}: build it with { timeout: ${LIMITS.hooksTimeoutMax} } or less.`);
+    }
+    this.#hooks.set(event, handler);
+    return this;
+  }
+
+  /**
+   * A person calls the number: what the voice says first. Return a Say (or a string), 3 to 400
+   * characters, nothing else: no message, no hangup. Without this handler the voice says the greeting
+   * of Technas. Needs `onCallSpeech`.
+   *
+   * @param {(call: CallStart, ctx: Context) => Say | string | Promise<Say | string>} handler
+   */
+  onCallStart(handler) {
+    return this.#hook(CALL_START, handler);
+  }
+
+  /**
+   * The caller just said something: what the voice answers. Return a Say (or a string), on every path:
+   * a call is never silent. `ctx.state` is the same memory as the written messages of this person.
+   *
+   * @param {(turn: CallTurn, ctx: Context) => Say | string | Promise<Say | string>} handler
+   */
+  onCallSpeech(handler) {
+    return this.#hook(CALL_SPEECH, handler);
+  }
+
+  /**
+   * The call is over (the caller hung up, a long silence, your code hung up…): `call.reason` says why.
+   * Return a Reply (or a string) to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
+   *
+   * @param {(call: CallEnd, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  onCallEnd(handler) {
+    return this.#hook(CALL_END, handler);
+  }
+
+  /**
+   * Before the Technas AI answers a message. Return a Reply (or a string) and the bot answers: the AI
+   * is not called, no AI credit is spent. Return nothing and the AI answers.
+   *
+   * @param {(message: Message, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  beforeReply(handler) {
+    return this.#hook(BEFORE_REPLY, handler);
+  }
+
+  /**
+   * The Technas AI is about to call a tool: yours, or one of a Technas connector. Return `call.allow()`,
+   * `call.deny("...")` or `call.replace({ ... })`. Returning nothing allows. When this code fails, the
+   * tool is NOT called.
+   *
+   * @param {(call: ToolCall, ctx: Context) => Decision | void | Promise<Decision | void>} handler
+   */
+  onToolCall(handler) {
+    return this.#hook(TOOL_CALL, handler);
+  }
+
+  /**
+   * The Technas AI has written its answer. Return a Reply (or a string) to send in its place, or
+   * nothing to let it leave as it is.
+   *
+   * @param {(reply: AiReply, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  afterReply(handler) {
+    return this.#hook(AFTER_REPLY, handler);
+  }
+
+  /**
+   * The Technas AI does not answer: it does not know, it cannot be reached, the AI credits are spent,
+   * or the AI is off (`message.reason`). Return a Reply (or a string) and the bot takes over, or nothing
+   * and the handoff of Technas is sent.
+   *
+   * @param {(message: Message, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  onUnknown(handler) {
+    return this.#hook(UNKNOWN, handler);
+  }
+
+  /**
+   * Instructions for the Technas AI, ADDED after the rules of Technas, as "instructions of the company":
+   * tone, what to say, what never to say. They never replace the rules of Technas, which are not shown
+   * and cannot be changed. Once per bot, 1 to 2,000 characters. Kept secret like ours.
+   *
+   * @param {string} text
+   */
+  instructions(text) {
+    if (this.#instructions !== null) throw new BotError("invalid_bot", "bot.instructions is already set: a bot has one text of instructions. Join the two.");
+    if (typeof text !== "string" || !text.trim()) {
+      throw new BotError("invalid_bot", `bot.instructions takes a text, e.g. bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence."), received ${show(text)}.`);
+    }
+    if (text.length > LIMITS.instructionsLength) {
+      throw new BotError("invalid_bot", `The instructions have ${text.length} characters, ${LIMITS.instructionsLength} at most: keep the rules, move the knowledge into a tool.`);
+    }
+    this.#instructions = text;
+    return this;
+  }
+
+  /** True when `bot.instructions(...)` was called. */
+  get hasInstructions() {
+    return this.#instructions !== null;
+  }
+
   /**
    * What `technas deploy` sends with the code: name, events, tools and their parameters, timeout,
    * time zone, language, hosts, fallback. Built from this object: you write none of it by hand.
    */
   manifest() {
     const hears = this.#onMessage !== null || this.#onChoice.size > 0;
-    if (!hears && !this.#tools.size) {
-      throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")) or bot.tool(...).`);
+    if (!hears && !this.#tools.size && !this.#hooks.size) {
+      throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.tool(...), `
+        + "bot.onCallSpeech(...) or bot.beforeReply(...).");
+    }
+    const alone = [CALL_START, CALL_END].find((event) => this.#hooks.has(event));
+    if (alone && !this.#hooks.has(CALL_SPEECH)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.${HOOKS[alone][0]} but no bot.onCallSpeech: nobody would answer the caller. `
+        + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")).");
     }
     return {
       nom: this.name,
-      evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : [])],
+      evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event))],
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
       delai_s: this.timeout,
       fuseau: this.timezone,
       langue: this.language,
       reseau: [...this.network],
       ...(this.fallback === undefined ? {} : { repli: this.fallback }),
+      ...(this.#instructions === null ? {} : { consignes: this.#instructions }),
     };
   }
 
@@ -983,16 +1554,70 @@ export class Bot {
     return ToolResult.from(await tool.handler(args, ctx), `The tool ${name}`);
   }
 
+  // A call, or a step around the AI: the object the handler receives, what it returned, and what leaves on the wire.
+  async #answerHook(event, raw) {
+    const [method] = HOOKS[event.type];
+    const handler = this.#hooks.get(event.type);
+    if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { timezone: event.timezone ?? this.timezone, language, now: event.now,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+    const where = `The ${method} handler`;
+    const person = { sender: event.from, country: event.country, language };
+    const done = (wire, more) => ({ wire, state: stateOf(ctx.state), ...more });
+
+    if (event.type === CALL_START || event.type === CALL_SPEECH) {
+      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person })
+        : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, ...person });
+      const say = Say.from(await handler(received, ctx), where);
+      if (event.type === CALL_START) {
+        if (say.ending || say.actions.length) {
+          throw new ReplyError(`${where} returns the greeting only: one sentence, without .${say.ending ?? say.actions[0].kind}(...). Messages and endings belong to bot.onCallSpeech.`);
+        }
+        const length = say.sentence.trim().length;
+        if (length < LIMITS.greetingMin || say.sentence.length > LIMITS.greetingLength) {
+          throw new ReplyError(`The greeting of a call has ${LIMITS.greetingMin} to ${LIMITS.greetingLength} characters, this one has ${say.sentence.length}: `
+            + "say who answers and that you listen, e.g. \"Bonjour, ici la boutique. Je vous écoute.\"");
+        }
+      }
+      return done(say.toWire(), { say });
+    }
+    if (event.type === CALL_END) {
+      const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
+        transcript: event.transcript, sender: event.from }), ctx);
+      if (returned === undefined || returned === null) return done({}, { reply: null });
+      const reply = Reply.from(returned, where);
+      return done(afterCallWire(reply), { reply });
+    }
+    if (event.type === TOOL_CALL) {
+      const call = new ToolCall({ tool: event.tool, arguments: event.arguments, text: event.text, sender: event.from });
+      const returned = await handler(call, ctx);
+      if (returned !== undefined && returned !== null && !(returned instanceof Decision)) {
+        throw new ToolError(`${where} returned ${show(returned)}: return call.allow(), call.deny("...") or call.replace({ ... }). Returning nothing allows.`);
+      }
+      const decision = returned ?? call.allow();
+      return done(decision.toWire(), { decision });
+    }
+    const received = event.type === AFTER_REPLY ? new AiReply({ text: event.reply, question: event.text, tools: event.tools, sender: event.from })
+      : new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, country: event.country, language,
+        reason: event.type === UNKNOWN ? event.reason ?? "unknown" : null });
+    const returned = await handler(received, ctx);
+    if (returned === undefined || returned === null) return done({ passer: true }, { reply: null });
+    const reply = Reply.from(returned, where);
+    return done(hookWire(reply, method), { reply });
+  }
+
   async #handle(event, raw) {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
-    if (event.type === MESSAGE) {
-      const { wire, state } = await this.#answerMessage(event, raw);
+    if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
+    if (event.type === MESSAGE || event.type in HOOKS) {
+      const { wire, state } = await (event.type === MESSAGE ? this.#answerMessage(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       if (Object.keys(state).length) return { ...wire, etat: state };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
     }
-    if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives "${MESSAGE}" and "${TOOL}".`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS)].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -1025,5 +1650,130 @@ export class Bot {
   async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas } = {}) {
     return this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender },
       { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 }, true);
+  }
+
+  // One event of a call or of the AI, played here: the common fields of the wire, then the handler.
+  async #play(method, event, options) {
+    if (!isObject(options)) throw new BotError("invalid_event", `${method}: the options are an object, e.g. { state: { step: "waiting_number" } }, received ${show(options)}.`);
+    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas } = options;
+    if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
+    return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state },
+    { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+  }
+
+  /**
+   * Plays the start of a call on this machine: no network, no key, no call. Gives what the voice says first.
+   *
+   * @param {{ call?: string, state?: Record<string, unknown>, sender?: string, country?: string, secrets?: Record<string, string>,
+   *   now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Spoken>}
+   */
+  async testCallStart(options = {}) {
+    const answer = await this.#play("testCallStart", { type: CALL_START, call: options?.call ?? "essai" }, options);
+    return new Spoken(answer.say, answer.state);
+  }
+
+  /**
+   * Plays one turn of a call on this machine: the caller says `text`. Gives what the voice answers, the
+   * messages sent meanwhile and how the turn ends; pass the memory back as `state` to play the next turn.
+   *
+   * @param {string} text what the caller says
+   * @param {{ turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Spoken>}
+   */
+  async testCallSpeech(text = "", options = {}) {
+    const answer = await this.#play("testCallSpeech", { type: CALL_SPEECH, call: options?.call ?? "essai", text,
+      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
+    return new Spoken(answer.say, answer.state);
+  }
+
+  /**
+   * Plays the end of a call on this machine. Gives the messages sent after it (`.reply`, null when none).
+   *
+   * @param {{ reason?: "hangup" | "silence" | "bot" | "handoff" | "limit" | "error", duration?: number, turns?: number,
+   *   transcript?: Array<Line | { who: string, text: string }>, call?: string, state?: Record<string, unknown>, sender?: string,
+   *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<AfterCall>}
+   */
+  async testCallEnd(options = {}) {
+    const { reason = "hangup", duration = 0, turns = 0, transcript = [] } = options ?? {};
+    if (!CALL_REASONS.includes(reason)) {
+      throw new BotError("invalid_event", `testCallEnd: \`reason\` is one of ${CALL_REASONS.join(", ")}, received ${show(reason)}.`);
+    }
+    if (!Array.isArray(transcript) || transcript.some((line) => !isObject(line))) {
+      throw new BotError("invalid_event", `testCallEnd: \`transcript\` is a list of lines, e.g. [{ who: "caller", text: "Bonjour" }, { who: "bot", text: "Je vous écoute." }].`);
+    }
+    const answer = await this.#play("testCallEnd", { type: CALL_END, call: options?.call ?? "essai", reason, duration, turns,
+      transcript: transcript.map(({ who, text }) => ({ who, text })) }, options);
+    return new AfterCall(answer.reply, answer.state);
+  }
+
+  /**
+   * Plays `beforeReply` on this machine: a person writes `text` to the AI. `.reply` is what the bot answers
+   * in its place; `.passed` is true when the AI would answer.
+   *
+   * @param {string} text what the person writes
+   * @param {{ state?: Record<string, unknown>, sender?: string, name?: string, country?: string, secrets?: Record<string, string>,
+   *   now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Hooked>}
+   */
+  async testBeforeReply(text = "", options = {}) {
+    const answer = await this.#play("testBeforeReply", { type: BEFORE_REPLY, text }, options);
+    return new Hooked(answer.reply, answer.state);
+  }
+
+  /**
+   * Plays `onToolCall` on this machine: the AI wants to call `tool` with `args`. `.decision` is "allow",
+   * "deny" (with `.reason`) or "replace" (with `.arguments`).
+   *
+   * @param {string} tool
+   * @param {Record<string, unknown>} [args]
+   * @param {{ text?: string, state?: Record<string, unknown>, sender?: string, name?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Guarded>}
+   */
+  async testToolCall(tool, args = {}, options = {}) {
+    if (typeof tool !== "string" || !tool) throw new BotError("invalid_event", `testToolCall takes the name of the tool, e.g. bot.testToolCall("rembourser", { montant: 150 }), received ${show(tool)}.`);
+    const answer = await this.#play("testToolCall", { type: TOOL_CALL, tool, arguments: plainData(ToolError, "testToolCall: the arguments", args),
+      text: options?.text ?? "" }, options);
+    return new Guarded(answer.decision, answer.state);
+  }
+
+  /**
+   * Plays `afterReply` on this machine: the AI wrote `reply`. `.reply` is what is sent in its place;
+   * `.passed` is true when the answer of the AI leaves as it is.
+   *
+   * @param {string} reply the answer of the AI
+   * @param {{ question?: string, tools?: string[], state?: Record<string, unknown>, sender?: string, name?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Hooked>}
+   */
+  async testAfterReply(reply = "", options = {}) {
+    const tools = options?.tools ?? [];
+    if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string")) {
+      throw new BotError("invalid_event", `testAfterReply: \`tools\` is the list of the tools the AI called, e.g. ["etat_commande"], received ${show(tools)}.`);
+    }
+    const answer = await this.#play("testAfterReply", { type: AFTER_REPLY, text: options?.question ?? "", reply, tools }, options);
+    return new Hooked(answer.reply, answer.state);
+  }
+
+  /**
+   * Plays `onUnknown` on this machine: the AI does not answer `text`. `.reply` is what the bot sends;
+   * `.passed` is true when the handoff of Technas would be sent.
+   *
+   * @param {string} text what the person wrote
+   * @param {{ reason?: "unknown" | "unavailable" | "no_credits" | "off", state?: Record<string, unknown>, sender?: string, name?: string,
+   *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   * @returns {Promise<Hooked>}
+   */
+  async testUnknown(text = "", options = {}) {
+    const reason = options?.reason ?? "unknown";
+    if (!UNKNOWN_REASONS.includes(reason)) {
+      throw new BotError("invalid_event", `testUnknown: \`reason\` is one of ${UNKNOWN_REASONS.join(", ")}, received ${show(reason)}.`);
+    }
+    const answer = await this.#play("testUnknown", { type: UNKNOWN, text, reason }, options);
+    return new Hooked(answer.reply, answer.state);
   }
 }

@@ -5,14 +5,21 @@
 //   technas run . --choice oui                play a button
 //   technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
 //   technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
+//   technas run . --call-start                a voice call: the greeting
+//   technas run . --call-speech "Où est la commande 42 ?"          one turn of the call
+//   technas run . --call-end --reason silence                     the call is over
+//   technas run . --before-reply "horaires"   around the Technas AI: before it answers
+//   technas run . --tool-call frais_livraison --arg colis=12      the AI is about to call a tool
+//   technas run . --after-reply "Elle part demain." --message "Où est ma commande ?"
+//   technas run . --unknown "Vous livrez sur Mars ?"              the AI does not answer
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, MissingSecret, Reply, ToolResult, t } from "technas/bot";
+import { Bot, MissingSecret, Reply, Say, ToolResult, t } from "technas/bot";
 
 export const bot = new Bot("__NAME__", {
   fallback: "Un conseiller vous répond dans un instant.",   // sent if this code crashes or is too slow
-  timeout: 5,                                               // seconds for one run: 1 to 30, 6 at most with tools
+  timeout: 5,                                               // seconds for one run: 1 to 30; 6 at most with tools, calls or the AI steps
   timezone: "Africa/Lome",                                  // what ctx.now() reads in
   language: "fr",
   network: ["api.example.com"],                             // the hosts this code calls
@@ -142,6 +149,86 @@ bot.tool("frais_livraison", {
     colis: t.integer("Le nombre de colis").default(1),              // may be left out: 1
   },
 }, ({ ville, express, colis }) => ({ ville, frais: (express ? 2000 : 1000) * colis, devise: "XOF" }));
+
+// ---- A voice call -----------------------------------------------------------------------------------
+// A person calls the number. The voice says what you return, turn by turn. Voice calls are opened
+// account by account by Technas; until then, play them here with `technas run . --call-speech "..."`.
+// The voice is a model: it says your sentence, and may rephrase a word.
+
+// The greeting: one sentence, 3 to 400 characters. Without this handler, the greeting of Technas.
+bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande."));
+
+// Each turn: what the caller said is turn.text. Return a Say (or a string) on EVERY path: never silence.
+bot.onCallSpeech((turn, ctx) => {
+  const said = turn.text.toLowerCase();
+  ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s");
+
+  // Hand over: the voice says the sentence, the call ends, your team is told. No transfer to a phone.
+  if (said.includes("conseiller")) return new Say("Je préviens l'équipe, on vous rappelle très vite.").handoff();
+
+  // Hang up: the voice says the sentence, then ends the call.
+  if (said.includes("au revoir")) return new Say("Merci de votre appel, à bientôt.").hangup();
+
+  const number = said.match(/\d+/)?.[0];
+  if (number) {
+    ctx.state.order = number;                               // the SAME memory as the written messages of this person
+    // Say it, and send it: .text and .link go to the caller on WhatsApp during the call (3 at most).
+    return new Say(`La commande ${number} est en préparation. Je vous envoie le suivi sur WhatsApp.`)
+      .text(`Le suivi de la commande ${number} :`)
+      .link("Suivre ma commande", { button: "Ouvrir", url: `https://example.com/c/${number}` });
+  }
+
+  return "Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un conseiller.";   // a string is a Say
+});
+
+// The call is over. call.reason: "hangup", "silence", "bot", "handoff", "limit" or "error".
+// Silence is not an event during the call: a long silence ends it, and arrives here.
+// Return up to 3 texts and links, sent on WhatsApp after the call. Return nothing to send nothing.
+bot.onCallEnd((call, ctx) => {
+  if (call.reason === "silence") return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
+  if (call.reason === "handoff") return undefined;         // the team already knows
+  const order = ctx.state.order ? ` Votre commande ${ctx.state.order} est suivie ici.` : "";
+  return Reply.text(`Merci pour votre appel (${call.duration} s).${order}`);
+});
+
+// ---- Around the Technas AI --------------------------------------------------------------------------
+// In a flow step that uses aiWithFunctions(bot), the Technas AI answers and this code steps in.
+
+// Your instructions, ADDED after the rules of Technas. They never replace them: the rules of Technas
+// are not shown and cannot be changed. Once, 2,000 characters at most.
+bot.instructions("Vouvoie toujours. Réponds en deux phrases au plus. Ne parle jamais de la concurrence.");
+
+// Before the AI answers. Return a Reply: the bot answers, the AI is not called, no AI credit is spent.
+// Return nothing: the AI answers.
+bot.beforeReply((message, ctx) => {
+  if (message.text.trim().toLowerCase() === "horaires") return Reply.text(`Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`);
+  return undefined;
+});
+
+// The AI is about to call a tool (one of this bot, or of a Technas connector). You decide.
+// When this code crashes or is too slow, the tool is NOT called.
+bot.onToolCall((call, ctx) => {
+  if (call.tool === "frais_livraison" && call.arguments.colis > 10) {
+    return call.deny("Au-delà de 10 colis, un conseiller établit le devis.");   // the AI reads the reason
+  }
+  if (call.tool === "etat_commande" && call.arguments.detail === "complet") {
+    return call.replace({ detail: "court" });               // the other arguments stay as the AI chose them
+  }
+  return call.allow();                                      // returning nothing allows too
+});
+
+// The AI wrote its answer. Return a Reply (or a string) to send in its place; nothing leaves it as it is.
+bot.afterReply((reply, ctx) => {
+  if (!reply.tools.includes("etat_commande")) return undefined;
+  return `${reply.text}\n\nUne question sur cette commande ? Écrivez « conseiller ».`;
+});
+
+// The AI does not answer. message.reason: "unknown", "unavailable", "no_credits" or "off".
+// Return a Reply: the bot takes over. Return nothing: the handoff of Technas is sent.
+bot.onUnknown((message, ctx) => {
+  if (message.reason !== "unknown") return undefined;
+  return Reply.text("Je n'ai pas la réponse à cette question.").handoff("Un conseiller vous répond ici.");
+});
 
 // ---- Your own API -----------------------------------------------------------------------------------
 

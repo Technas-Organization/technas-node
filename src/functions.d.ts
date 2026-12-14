@@ -16,7 +16,10 @@ export declare const INSTALL_TIMEOUT_MS: number;
 /** `.technas`: where `run` keeps the memory of local conversations and where installed dependencies are cached. Never in the archive. */
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
-export declare const EVENTS: readonly ["whatsapp.message", "connector.tool"];
+export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"];
+/** An event Technas sends to a function. A function receives only the events its manifest declares. */
+export type FunctionEventType = (typeof EVENTS)[number];
 export declare const DEPLOY_TIMEOUT_MS: number;
 
 // ---- The wire format ---------------------------------------------------------------------------------
@@ -43,10 +46,10 @@ export interface FunctionManifest {
   runtime: "python" | "node";
   /** The file that exports `handle`, at the root of the folder: `bot.py` or `bot.mjs`. */
   entree: string;
-  /** Default: `["whatsapp.message"]`. */
-  evenements?: Array<"whatsapp.message" | "connector.tool">;
+  /** Default: `["whatsapp.message"]`. `call.start` and `call.end` need `call.speech`. */
+  evenements?: FunctionEventType[];
   outils?: FunctionTool[];
-  /** Seconds, 1 to 30, and 6 at most with `outils`. Default 3. */
+  /** Seconds, 1 to 30, and 6 at most with `outils` or with a `call.*` or `ai.*` event. Default 3. */
   delai_s?: number;
   /** Fixed at 128: leave it out. */
   memoire_mo?: number;
@@ -58,6 +61,8 @@ export interface FunctionManifest {
   reseau?: string[];
   /** The sentence sent when the code crashes, is too slow or answers wrong: the bot never stays silent. */
   repli?: string;
+  /** 1 to 2,000 characters, added AFTER the instructions of the Technas AI, never in their place. Kept secret like ours. */
+  consignes?: string;
 }
 
 /** A person wrote to the bot. Your code answers with `MessageReply`. */
@@ -91,7 +96,97 @@ export interface ToolEvent {
   from: string;
 }
 
-export type FunctionEvent = MessageEvent | ToolEvent;
+/** What every event of a conversation carries, beside its own fields. Technas fills them in. */
+export interface EventCommon {
+  /** The person's number, digits only. */
+  from: string;
+  country?: string | null;
+  language?: string | null;
+  timezone?: string;
+  /** Epoch seconds. */
+  now?: number;
+  /** The memory of the conversation: the same for written messages, calls and the steps around the AI. */
+  state?: Record<string, unknown>;
+}
+
+/** A person calls the number. Your code answers with `{ dire }`: the greeting, 3 to 400 characters. */
+export interface CallStartEvent extends EventCommon {
+  type: "call.start";
+  /** The id of the call, opaque. */
+  call?: string;
+}
+
+/** The caller said something. Your code answers with `CallSpeechReply`. */
+export interface CallSpeechEvent extends EventCommon {
+  type: "call.speech";
+  call?: string;
+  /** What the caller just said, 1,000 characters at most. */
+  text: string;
+  turn?: number;
+  /** Seconds since the call started. */
+  elapsed?: number;
+}
+
+/** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
+export interface CallEndEvent extends EventCommon {
+  type: "call.end";
+  call?: string;
+  reason?: "hangup" | "silence" | "bot" | "handoff" | "limit" | "error";
+  duration?: number;
+  turns?: number;
+  /** The last 40 lines, 300 characters each. */
+  transcript?: Array<{ who: "caller" | "bot"; text: string }>;
+}
+
+/** Before the Technas AI answers. Your code answers with `HookReply`. */
+export interface BeforeReplyEvent extends EventCommon {
+  type: "ai.before_reply";
+  text: string;
+}
+
+/** The Technas AI is about to call a tool. Your code answers with `ToolCallReply`. */
+export interface ToolCallEvent extends EventCommon {
+  type: "ai.tool_call";
+  /** The name of your tool without prefix, or the full name of a tool of a Technas connector. */
+  tool: string;
+  arguments?: Record<string, unknown>;
+  /** What the person asked. */
+  text?: string;
+}
+
+/** The Technas AI wrote its answer. Your code answers with `HookReply`. */
+export interface AfterReplyEvent extends EventCommon {
+  type: "ai.after_reply";
+  /** What the person asked. */
+  text?: string;
+  /** The answer of the AI. */
+  reply: string;
+  tools?: string[];
+}
+
+/** The Technas AI does not answer. Your code answers with `HookReply`. */
+export interface UnknownEvent extends EventCommon {
+  type: "ai.unknown";
+  text: string;
+  reason?: "unknown" | "unavailable" | "no_credits" | "off";
+}
+
+export type FunctionEvent = MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallEndEvent
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent;
+
+type MemoryKey = {
+  /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
+  etat?: Record<string, unknown> | null;
+};
+type CallAction = Extract<ReplyAction, { type: "texte" | "lien" }>;
+
+/** `dire`: what the voice says, 1 to 600 characters. `fin`: hang up, or end the call and tell the team. `actions`: 3 texts or links at most. */
+export type CallSpeechReply = MemoryKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
+export type CallStartReply = MemoryKey & { dire: string };
+export type CallEndReply = MemoryKey & { actions?: CallAction[] };
+/** `passer: true` lets Technas go on; `actions` (1 to 5, no `choix`) answers in its place. */
+export type HookReply = MemoryKey & ({ passer: true } | { actions: Array<Exclude<ReplyAction, { type: "choix" }>> });
+export type ToolCallReply = MemoryKey & ({ decision: "permettre" } | { decision: "refuser"; raison: string } | { decision: "modifier"; arguments: Record<string, unknown> });
 
 export type ReplyAction =
   | { type: "texte"; texte: string }
@@ -148,6 +243,8 @@ export interface HostedFunction {
   timeoutS: number | null;
   memoryMb: number | null;
   fallback: string | null;
+  /** True when the function adds instructions to those of the Technas AI (`bot.instructions`). The text never comes back. */
+  instructions: boolean;
   /** Epoch seconds. */
   updatedAt: number | null;
   /** The versions kept (10 at most), for `rollback`. */
@@ -176,7 +273,7 @@ export interface Invocation {
   version: number | null;
   ms: number | null;
   /** What `handle` returned. */
-  response: MessageReply | ToolReply | Record<string, unknown> | null;
+  response: MessageReply | ToolReply | CallStartReply | CallSpeechReply | CallEndReply | HookReply | ToolCallReply | Record<string, unknown> | null;
   logs: string;
 }
 
@@ -204,7 +301,7 @@ export interface CheckResult {
 /** One run on this machine. `version` is always null. */
 export interface LocalRun extends Invocation {
   version: null;
-  /** For a message: the memory of the conversation after the run (`{}` when forgotten). Null for a tool. */
+  /** The memory of the conversation after the run (`{}` when forgotten). Null for a tool of the bot (`connector.tool`). */
   state: Record<string, unknown> | null;
 }
 
@@ -237,11 +334,31 @@ export declare function check(directory?: string, options?: PackOptions): Promis
  */
 export declare function run(directory: string, event: FunctionEvent | Record<string, unknown>, options?: RunOptions): Promise<LocalRun>;
 /** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
-export declare function responseDefects(eventType: FunctionEvent["type"] | (string & {}), response: unknown): string[];
+export declare function responseDefects(eventType: FunctionEventType | (string & {}), response: unknown): string[];
 /** A `whatsapp.message` event to give to `invoke` or `run`. */
 export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown> }): MessageEvent;
 /** A `connector.tool` event to give to `invoke` or `run`: the AI calling one of the bot's tools. */
 export declare function toolEvent(tool: string, args?: Record<string, unknown>, options?: { from?: string }): ToolEvent;
+
+/** What every event below accepts: the number of the person (default "22890000000") and the memory to start from. */
+export interface TryOptions {
+  from?: string;
+  state?: Record<string, unknown>;
+}
+/** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. */
+export declare function callStartEvent(options?: TryOptions): CallStartEvent;
+/** A `call.speech` event: the caller says this. */
+export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number }): CallSpeechEvent;
+/** A `call.end` event: the call is over. `reason` defaults to "hangup". */
+export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
+/** An `ai.before_reply` event: a person writes this to the Technas AI. */
+export declare function beforeReplyEvent(text: string, options?: TryOptions): BeforeReplyEvent;
+/** An `ai.tool_call` event: the Technas AI wants to call this tool. `text`: what the person asked. */
+export declare function toolCallEvent(tool: string, args?: Record<string, unknown>, options?: TryOptions & { text?: string }): ToolCallEvent;
+/** An `ai.after_reply` event: the Technas AI wrote this answer. `question`: what the person asked. */
+export declare function afterReplyEvent(reply: string, options?: TryOptions & { question?: string; tools?: string[] }): AfterReplyEvent;
+/** An `ai.unknown` event: the Technas AI does not answer this. `reason` defaults to "unknown". */
+export declare function unknownEvent(text: string, options?: TryOptions & { reason?: UnknownEvent["reason"] }): UnknownEvent;
 
 export interface TechnasFunctionsOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */

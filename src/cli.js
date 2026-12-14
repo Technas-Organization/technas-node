@@ -3,6 +3,8 @@
 //   technas guide                            # everything, offline: steps, classes, commands, limits, errors
 //   technas init my_bot                      # technas.json and a bot written with objects (never replaces a file)
 //   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
+//   technas run my_bot --call-speech "Où est ma commande ?"       # one turn of a voice call
+//   technas run my_bot --tool-call rembourser --arg montant=150   # the AI is about to call a tool
 //   technas check my_bot                     # everything deploy checks, nothing sent
 //   technas deploy my_bot                    # a new version in service
 //   technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
@@ -13,7 +15,8 @@
 // The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints data, for a program.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { MANIFEST, RUNTIMES, VERSION, TechnasError, check, createTechnasFunctions, messageEvent, run, toolEvent } from "./functions.js";
+import { MANIFEST, RUNTIMES, VERSION, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check,
+  createTechnasFunctions, messageEvent, run, toolCallEvent, toolEvent, unknownEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import { installSpec, notice, upgrade } from "./update.js";
 
@@ -38,6 +41,9 @@ on this machine (no secret, nothing sent):
   init [directory] [--runtime node|python] [--name NAME] [--more]
                                   create technas.json and a bot (never replaces a file); --more: every case, commented
   run [directory] --message "42"  play the bot once here (also --choice ID, --tool NAME --arg KEY=VALUE)
+                                  a voice call: --call-start, --call-speech "TEXT", --call-end [--reason silence]
+                                  around the AI: --before-reply "TEXT", --tool-call NAME --arg KEY=VALUE,
+                                  --after-reply "ANSWER" [--message "QUESTION"], --unknown "TEXT" [--reason off]
   check [directory]               everything deploy checks, without sending
   upgrade [--check]               install the latest version of technas (--check: only say whether one exists)
 
@@ -50,7 +56,8 @@ at Technas:
   secrets unset <name> <KEY>      remove a secret
   secrets list <name>             the names of the secrets (never their values)
   logs <name> [-n 20]             the last runs of a function
-  invoke <name> --message "42"    run the hosted function once (also --choice ID, --tool NAME --arg KEY=VALUE, or '<json>')
+  invoke <name> --message "42"    run the hosted function once (also --choice ID, --tool NAME --arg KEY=VALUE, or '<json>',
+                                  and the same --call-* and AI options as run)
   remove <name>                   delete a function, its versions and its secrets
 
 options:
@@ -67,9 +74,11 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], check
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName" };
+  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--reason": "reason",
+  "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown" };
 const REPEATED = { "--arg": "args", "--secret": "secrets" };
-const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check" };
+const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
+  "--call-start": "callStart", "--call-end": "callEnd" };
 
 function parse(argv) {
   const flags = { args: [], secrets: [] };
@@ -103,16 +112,35 @@ function pairs(list, option) {
   return found;
 }
 
-// The event the options describe: a message, a choice, a tool call, or the raw JSON.
+const CALL_REASONS = ["hangup", "silence", "bot", "handoff", "limit", "error"];
+const UNKNOWN_REASONS = ["unknown", "unavailable", "no_credits", "off"];
+// An argument of --tool-call, as the AI would send it: a number, true, false or null is read as such, the rest is text.
+const typed = (value) => (/^(-?(0|[1-9]\d*)(\.\d+)?|true|false|null)$/.test(value) ? JSON.parse(value) : value);
+
+// The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
 function eventOf(flags, json, command) {
-  const given = [flags.message !== undefined || flags.choice !== undefined, flags.tool !== undefined, json !== undefined].filter(Boolean).length;
-  if (given !== 1) {
-    throw new Usage(`give one event: --message "text", --choice ID, --tool NAME [--arg KEY=VALUE]${command === "invoke" ? ", or the event as JSON" : ""}. Try: technas ${command} --help`);
+  // With --after-reply and --tool-call, --message is the question of the person, not an event of its own.
+  const question = flags.afterReply !== undefined || flags.toolCall !== undefined;
+  const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined), tool: flags.tool !== undefined, json: json !== undefined,
+    callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
+    toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined };
+  const given = Object.keys(kinds).filter((kind) => kinds[kind]);
+  if (given.length !== 1) {
+    throw new Usage(`give one event: --message "text", --choice ID, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-end, `
+      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text"${command === "invoke" ? ", or the event as JSON" : ""}. `
+      + `Try: technas ${command} --help`);
   }
-  if (flags.args.length && flags.tool === undefined) throw new Usage("--arg goes with --tool NAME");
+  const [kind] = given;
+  if (question && flags.choice !== undefined) throw new Usage("--choice goes with --message: a choice is a written message");
+  if (flags.args.length && kind !== "tool" && kind !== "toolCall") throw new Usage("--arg goes with --tool NAME or --tool-call NAME");
+  if (flags.reason !== undefined) {
+    const reasons = kind === "callEnd" ? CALL_REASONS : kind === "unknown" ? UNKNOWN_REASONS : null;
+    if (!reasons) throw new Usage("--reason goes with --call-end (why the call ended) or --unknown (why the AI did not answer)");
+    if (!reasons.includes(flags.reason)) throw new Usage(`--reason is one of ${reasons.join(", ")} with ${kind === "callEnd" ? "--call-end" : "--unknown"}`);
+  }
   let state;
   if (flags.state !== undefined) {
-    if (flags.tool !== undefined) throw new Usage("--state goes with --message or --choice: a tool has no conversation memory");
+    if (kind === "tool") throw new Usage("--state does not go with --tool: a tool has no conversation memory");
     try {
       state = JSON.parse(flags.state);
     } catch { /* said below */ }
@@ -120,10 +148,21 @@ function eventOf(flags, json, command) {
   }
   const from = flags.from === undefined ? {} : { from: flags.from };
   if (flags.from !== undefined && !/^[0-9]{6,15}$/.test(flags.from)) throw new Usage("--sender is a number with its country code, digits only, e.g. 22890000000");
-  if (flags.tool !== undefined) return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
-  if (json === undefined) {
+  const who = { ...from, state };
+  if (kind === "tool") return toolEvent(flags.tool, pairs(flags.args, "--arg"), from);
+  if (kind === "message") {
     return messageEvent(flags.message ?? "", { ...from, ...(flags.senderName === undefined ? {} : { name: flags.senderName }), choice: flags.choice, state });
   }
+  if (kind === "callStart") return callStartEvent(who);
+  if (kind === "callSpeech") return callSpeechEvent(flags.callSpeech, who);
+  if (kind === "callEnd") return callEndEvent({ ...who, reason: flags.reason });
+  if (kind === "beforeReply") return beforeReplyEvent(flags.beforeReply, who);
+  if (kind === "toolCall") {
+    const args = pairs(flags.args, "--arg");
+    return toolCallEvent(flags.toolCall, Object.fromEntries(Object.entries(args).map(([key, value]) => [key, typed(value)])), { ...who, text: flags.message });
+  }
+  if (kind === "afterReply") return afterReplyEvent(flags.afterReply, { ...who, question: flags.message });
+  if (kind === "unknown") return unknownEvent(flags.unknown, { ...who, reason: flags.reason });
   let event;
   try {
     event = JSON.parse(json);
@@ -236,7 +275,7 @@ const LOCAL_COMMANDS = {
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
     const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined });
     const more = [];
-    if (result.ok && event.type === "whatsapp.message" && result.response && "etat" in result.response) {
+    if (result.ok && event.type !== "connector.tool" && result.response && "etat" in result.response) {
       const path = await import("node:path");
       more.push(result.response.etat && Object.keys(result.response.etat).length
         ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten");
@@ -269,6 +308,8 @@ const LOCAL_COMMANDS = {
     const found = await check(directory, { cache: !flags.noCache });
     const { manifest } = found;
     const tools = (manifest.outils ?? []).map((tool) => `${tool.nom}(${Object.keys(tool.parametres?.properties ?? {}).join(", ")})`);
+    const calls = (manifest.evenements ?? []).filter((e) => e.startsWith("call."));
+    const hooks = (manifest.evenements ?? []).filter((e) => e.startsWith("ai."));
     const rows = [["runtime", `${manifest.runtime} (${manifest.entree})${found.bot ? "" : ", a bare handle(event, ctx)"}`],
       ["events", (manifest.evenements ?? ["whatsapp.message"]).join(", ")],
       ["tools", tools.join(", ") || "none"],
@@ -276,6 +317,10 @@ const LOCAL_COMMANDS = {
       ["network", (manifest.reseau ?? []).join(", ") || "no host named"],
       ["clock", `${manifest.fuseau ?? "the time zone of each number"}, language ${manifest.langue ?? "not set"}`],
       ["fallback", manifest.repli ?? "the default sentence of Technas"],
+      ...(calls.length ? [["calls", `${calls.includes("call.start") ? "your greeting" : "the greeting of Technas"}, then your code answers each turn `
+        + "(voice calls are opened account by account by Technas)"]] : []),
+      ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
+      ...(manifest.consignes ? [["ai rules", `${manifest.consignes.length} characters of instructions, added after those of Technas`]] : []),
       ["sdk", found.sdk ? "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" : "technas/bot only (new Bot(name, { sdk: true }) adds ctx.technas)"],
       ["archive", `${found.files.length} files, ${size(found.bytes)} of ${size(10 * 1024 * 1024)}`]];
     out.say([`${manifest.nom} is ready to deploy. Nothing was sent.`, ...rows.map(([name, value]) => `  ${name.padEnd(9)} ${value}`),
@@ -420,7 +465,7 @@ async function command(argv, io) {
       return 0;
     }
     if (command === "mcp") {
-      return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command in 0.6.0: pip install \"technas>=0.6.0\", "
+      return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command: pip install \"technas>=0.6.0\", "
         + "then `technas mcp`. Here, `technas guide --json` gives an agent the same knowledge as data.");
     }
     if (command === undefined || command === "secrets") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");

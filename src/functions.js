@@ -20,7 +20,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -34,7 +34,8 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 /** Where `run` keeps the memory of local conversations, and where installed dependencies are cached. Never in the archive. */
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
-export const EVENTS = ["whatsapp.message", "connector.tool"];
+export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"];
 /** Putting a version in service can take a while: the deploy call waits this long (milliseconds). */
 export const DEPLOY_TIMEOUT_MS = 60_000;
 
@@ -54,6 +55,14 @@ const MAX_CHOICES = 3;
 const MAX_CHOICES_TEXT = 1000;
 const MAX_STATE_BYTES = 4096;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+/** A bot that answers calls, or steps in around the AI: someone waits for the answer, 6 seconds at most. */
+const MAX_HOOKS_TIMEOUT_S = 6;
+const MAX_SAY = 600;
+const MIN_GREETING = 3;
+const MAX_GREETING = 400;
+const MAX_CALL_ACTIONS = 3;
+const MAX_DENY = 300;
+const MAX_INSTRUCTIONS = 2000;
 const EXTENSIONS = { node: ".mjs", python: ".py" };
 const CHOICE_RE = /^[a-z0-9_]{1,40}$/;
 /** The secret of a bot that `ctx.technas` connects with. */
@@ -88,6 +97,8 @@ function hostedFunction(d) {
   return {
     name: String(d.name), runtime: d.runtime ?? null, version: d.version ?? null, events: stringList(d.events),
     tools: stringList(d.tools), timeoutS: d.timeout_s ?? null, memoryMb: d.memory_mb ?? null, fallback: d.fallback ?? null,
+    // Whether the bot adds instructions to those of the Technas AI. The text itself never comes back.
+    instructions: Boolean(d.instructions),
     updatedAt: d.updated_at ?? null,
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
       createdAt: v.created_at ?? null, active: Boolean(v.active) })),
@@ -114,7 +125,10 @@ function manifestDefects(m) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e)))) {
-    defects.push("`evenements` is a list among \"whatsapp.message\" and \"connector.tool\"");
+    defects.push(`\`evenements\` is a list among ${EVENTS.map((e) => `"${e}"`).join(", ")}`);
+  } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech")) {
+    const alone = ["call.start", "call.end"].find((e) => m.evenements.includes(e));
+    if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
   if ("outils" in m) {
     if (!Array.isArray(m.outils)) defects.push("`outils` is a list of { \"nom\", \"description\", \"parametres\" }");
@@ -142,6 +156,11 @@ function manifestDefects(m) {
     defects.push(`\`delai_s\` is a number of seconds, from ${MIN_TIMEOUT_S} to ${MAX_TIMEOUT_S}`);
   } else if (m.delai_s > MAX_TOOLS_TIMEOUT_S && Array.isArray(m.outils) && m.outils.length) {
     defects.push(`\`delai_s\` is ${m.delai_s}: a bot with tools has ${MAX_TOOLS_TIMEOUT_S} seconds at most. Lower it, or put the tools in a second bot`);
+  } else if (m.delai_s > MAX_HOOKS_TIMEOUT_S && Array.isArray(m.evenements) && m.evenements.some((e) => /^(call|ai)\./.test(String(e)))) {
+    defects.push(`\`delai_s\` is ${m.delai_s}: a bot that answers calls or steps in around the AI has ${MAX_HOOKS_TIMEOUT_S} seconds at most. Lower it`);
+  }
+  if ("consignes" in m && (typeof m.consignes !== "string" || !m.consignes.trim() || m.consignes.length > MAX_INSTRUCTIONS)) {
+    defects.push(`\`consignes\` is a text of 1 to ${MAX_INSTRUCTIONS} characters: the instructions added after those of the Technas AI`);
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
     defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most (memory is fixed at ${MAX_MEMORY_MB} MB: leave the key out)`);
@@ -674,26 +693,12 @@ export async function check(directory = ".", options = {}) {
 const httpsLink = (l) => isObject(l) && typeof l.texte === "string" && Boolean(l.texte.trim()) && typeof l.bouton === "string"
   && l.bouton.length > 0 && l.bouton.length <= MAX_BUTTON && typeof l.url === "string" && /^https:\/\/\S+$/.test(l.url);
 
-/** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
-export function responseDefects(eventType, response) {
-  if (!isObject(response)) return ["the answer is an object"];
-  if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
-  if (eventType !== "whatsapp.message") {
-    if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
-      return ["`contenu` is a text, an object or a list: what the AI reads"];
-    }
-    const links = response.liens ?? [];
-    return Array.isArray(links) && links.length <= MAX_LINKS && links.every(httpsLink) ? []
-      : [`\`liens\`: ${MAX_LINKS} at most, each { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`];
-  }
-  const { actions } = response;
-  if (!Array.isArray(actions) || actions.length < 1 || actions.length > MAX_ACTIONS) return [`\`actions\`: 1 to ${MAX_ACTIONS} actions`];
-  if (response.etat != null && (!isObject(response.etat) || Buffer.byteLength(JSON.stringify(response.etat), "utf8") > MAX_STATE_BYTES)) {
-    return [`\`etat\` is an object of ${MAX_STATE_BYTES} bytes at most as JSON (the memory of the conversation)`];
-  }
+// The actions of an answer: at least `least`, at most `most`, among `kinds`. Returns the first defect, or null.
+function actionDefect(actions, { least, most, kinds }) {
+  if (!Array.isArray(actions) || actions.length < least || actions.length > most) return `\`actions\`: ${least} to ${most} actions`;
   let speaks = false;
   for (const [i, action] of actions.entries()) {
-    if (!isObject(action) || !["texte", "lien", "humain", "choix"].includes(action.type)) return ["each action has a type among texte, lien, humain, choix"];
+    if (!isObject(action) || !kinds.includes(action.type)) return `each action has a type among ${kinds.join(", ")}`;
     if (action.type === "choix") {
       const options = action.options;
       const fine = i === actions.length - 1 && typeof action.texte === "string" && action.texte.trim() && action.texte.length <= MAX_CHOICES_TEXT
@@ -701,26 +706,73 @@ export function responseDefects(eventType, response) {
         && options.every((o) => isObject(o) && typeof o.id === "string" && CHOICE_RE.test(o.id) && typeof o.titre === "string"
           && o.titre.trim().length > 0 && o.titre.trim().length <= MAX_BUTTON)
         && new Set(options.map((o) => o.id)).size === options.length;
-      if (!fine) return [`choix: the LAST action, { texte, options: 1 to ${MAX_CHOICES} of { id in lowercase, titre of ${MAX_BUTTON} characters at most } }`];
+      if (!fine) return `choix: the LAST action, { texte, options: 1 to ${MAX_CHOICES} of { id in lowercase, titre of ${MAX_BUTTON} characters at most } }`;
       speaks = true;
     } else if (action.type === "lien") {
-      if (!httpsLink(action)) return [`lien: { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`];
+      if (!httpsLink(action)) return `lien: { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`;
     } else if (typeof action.texte !== "string" || !action.texte.trim() || action.texte.length > MAX_TEXT) {
-      return [`${action.type}: a \`texte\` that is not empty, ${MAX_TEXT} characters at most`];
+      return `${action.type}: a \`texte\` that is not empty, ${MAX_TEXT} characters at most`;
     } else speaks = true;
   }
-  if (actions.filter((action) => action.type === "lien").length > MAX_LINKS) return [`${MAX_LINKS} links at most`];
-  return speaks ? [] : ["at least one texte, humain or choix action: the person reads an answer"];
+  if (actions.filter((action) => action.type === "lien").length > MAX_LINKS) return `${MAX_LINKS} links at most`;
+  return speaks || !least ? null : "at least one texte, humain or choix action: the person reads an answer";
+}
+
+/** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
+export function responseDefects(eventType, response) {
+  if (!isObject(response)) return ["the answer is an object"];
+  if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
+  if (eventType === "connector.tool" || !EVENTS.includes(eventType)) {
+    if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
+      return ["`contenu` is a text, an object or a list: what the AI reads"];
+    }
+    const links = response.liens ?? [];
+    return Array.isArray(links) && links.length <= MAX_LINKS && links.every(httpsLink) ? []
+      : [`\`liens\`: ${MAX_LINKS} at most, each { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`];
+  }
+  if (response.etat != null && (!isObject(response.etat) || Buffer.byteLength(JSON.stringify(response.etat), "utf8") > MAX_STATE_BYTES)) {
+    return [`\`etat\` is an object of ${MAX_STATE_BYTES} bytes at most as JSON (the memory of the conversation)`];
+  }
+  const one = (defect) => (defect ? [defect] : []);
+  if (eventType === "whatsapp.message") {
+    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "humain", "choix"] }));
+  }
+  const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien"] };
+  if (eventType === "call.start" || eventType === "call.speech") {
+    const start = eventType === "call.start";
+    const [least, most] = start ? [MIN_GREETING, MAX_GREETING] : [1, MAX_SAY];
+    if (typeof response.dire !== "string" || response.dire.trim().length < least || response.dire.length > most) {
+      return [`\`dire\` is what the voice says, ${least} to ${most} characters: a call is never silent`];
+    }
+    if (start) return "fin" in response || "actions" in response ? ["call.start answers `dire` only: `fin` and `actions` belong to call.speech"] : [];
+    if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
+    return "actions" in response ? one(actionDefect(response.actions, during)) : [];
+  }
+  if (eventType === "call.end") return "actions" in response ? one(actionDefect(response.actions, during)) : [];
+  if (eventType === "ai.tool_call") {
+    if (response.decision === "permettre") return [];
+    if (response.decision === "refuser") {
+      return typeof response.raison === "string" && response.raison.trim() && response.raison.length <= MAX_DENY ? []
+        : [`\`raison\` is what the AI is told, 1 to ${MAX_DENY} characters`];
+    }
+    if (response.decision === "modifier") return isObject(response.arguments) ? [] : ["`arguments` is an object: what the tool is called with"];
+    return ["`decision` is \"permettre\", \"refuser\" or \"modifier\""];
+  }
+  // ai.before_reply, ai.after_reply, ai.unknown: the bot answers, or lets Technas go on.
+  if (response.passer === true) return "actions" in response ? ["`passer` and `actions` do not go together: answer, or let Technas go on"] : [];
+  if (!("actions" in response)) return ["answer with `actions`, or with `passer: true` to let Technas go on"];
+  return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "humain"] }));
 }
 
 /**
  * Plays the bot of this folder once ON THIS MACHINE, with this event: no key, no deploy, nothing sent
- * to anyone. The code runs in its runtime with the packages of this machine. For a message, the
- * memory of the conversation (`ctx.state`) is kept between two runs in `.technas/state.json`, per
- * sender, unless the event carries its own `state`. A code that crashes does not throw: read `ok`.
+ * to anyone. The code runs in its runtime with the packages of this machine. For every event but a
+ * tool of the bot, the memory of the conversation (`ctx.state`) is kept between two runs in
+ * `.technas/state.json`, per sender, unless the event carries its own `state`: a call and a written
+ * message of the same number share it. A code that crashes does not throw: read `ok`.
  *
  * @param {string} directory
- * @param {Record<string, unknown>} event see `messageEvent` and `toolEvent`
+ * @param {Record<string, unknown>} event see `messageEvent`, `toolEvent`, `callSpeechEvent`, `beforeReplyEvent`…
  * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string }} [options] key: the Technas secret
  *   `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice)
  */
@@ -728,11 +780,13 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   const fs = await import("node:fs");
   const path = await import("node:path");
   if (!isObject(event) || typeof event.type !== "string") {
-    throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\") or toolEvent(\"etat_commande\", { numero: \"42\" })");
+    throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\"), toolEvent(\"etat_commande\", { numero: \"42\" }), "
+      + "callSpeechEvent(\"Bonjour\"), beforeReplyEvent(\"horaires\")…");
   }
   const { manifest, sdk } = await load(directory);
   if (sdk && key && !("TECHNAS_SECRET" in secrets)) secrets = { ...secrets, TECHNAS_SECRET: key };
-  const isMessage = event.type === "whatsapp.message";
+  // Every event but a tool of the bot carries the person and the memory of the conversation.
+  const isMessage = event.type !== "connector.tool" && EVENTS.includes(event.type);
   const memory = path.join(String(directory), LOCAL_DIRECTORY, "state.json");
   let kept = {};
   try {
@@ -741,10 +795,14 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   if (!isObject(kept)) kept = {};
   const sender = String(event.from ?? "22890000000");
   // As the hosted bot receives it. The country is read from the number by Technas only: null here.
-  const played = !isMessage ? event : { type: event.type, id: event.id ?? null, text: String(event.text ?? ""), choice: event.choice ?? null,
-    from: sender, name: event.name ?? "Test", country: event.country ?? null, language: manifest.langue ?? null,
+  const common = { from: sender, country: event.country ?? null, language: manifest.langue ?? null,
     timezone: manifest.fuseau ?? "UTC", now: Math.floor(Date.now() / 1000),
     state: isObject(event.state) ? event.state : remember && isObject(kept[sender]) ? kept[sender] : {} };
+  const played = !isMessage ? event
+    : event.type === "whatsapp.message" ? { type: event.type, id: event.id ?? null, text: String(event.text ?? ""), choice: event.choice ?? null,
+      name: event.name ?? "Test", ...common }
+      // What Technas fills in when a field is left out of a try.
+      : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
   const timeout = manifest.delai_s ?? 3;
   const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
   const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
@@ -785,6 +843,54 @@ export function messageEvent(text, { from = "22890000000", name = "Test", choice
 /** A `connector.tool` event to give to `invoke`: the AI calling one of the bot's tools with these arguments. */
 export function toolEvent(tool, args = {}, { from = "22890000000" } = {}) {
   return { type: "connector.tool", outil: tool, arguments: args, from };
+}
+
+// What Technas fills in when a try leaves a field out. `run` does the same on this machine.
+const EVENT_DEFAULTS = {
+  "call.start": { call: "essai" },
+  "call.speech": { call: "essai", text: "", turn: 1, elapsed: 0 },
+  "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
+  "ai.before_reply": { text: "" },
+  "ai.tool_call": { tool: "", arguments: {}, text: "" },
+  "ai.after_reply": { text: "", reply: "", tools: [] },
+  "ai.unknown": { text: "", reason: "unknown" },
+};
+const tried = (type, fields, { from = "22890000000", state } = {}) =>
+  ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
+
+/** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. */
+export function callStartEvent(options = {}) {
+  return tried("call.start", {}, options);
+}
+
+/** A `call.speech` event to give to `invoke` or `run`: the caller says this. */
+export function callSpeechEvent(text, options = {}) {
+  return tried("call.speech", { text, turn: options.turn, elapsed: options.elapsed }, options);
+}
+
+/** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */
+export function callEndEvent(options = {}) {
+  return tried("call.end", { reason: options.reason, duration: options.duration, turns: options.turns, transcript: options.transcript }, options);
+}
+
+/** An `ai.before_reply` event to give to `invoke` or `run`: a person writes this to the Technas AI. */
+export function beforeReplyEvent(text, options = {}) {
+  return tried("ai.before_reply", { text }, options);
+}
+
+/** An `ai.tool_call` event to give to `invoke` or `run`: the Technas AI wants to call this tool with these arguments. */
+export function toolCallEvent(tool, args = {}, options = {}) {
+  return tried("ai.tool_call", { tool, arguments: args, text: options.text }, options);
+}
+
+/** An `ai.after_reply` event to give to `invoke` or `run`: the Technas AI wrote this answer. `question`: what the person asked. */
+export function afterReplyEvent(reply, options = {}) {
+  return tried("ai.after_reply", { text: options.question, reply, tools: options.tools }, options);
+}
+
+/** An `ai.unknown` event to give to `invoke` or `run`: the Technas AI does not answer this. `reason`: unknown (default), unavailable, no_credits or off. */
+export function unknownEvent(text, options = {}) {
+  return tried("ai.unknown", { text, reason: options.reason }, options);
 }
 
 /**
@@ -932,7 +1038,7 @@ export function createTechnasFunctions(options = {}) {
     async invoke(name, event) {
       const path = pathOf(name, "/invoke");
       if (!isObject(event) || typeof event.type !== "string") {
-        throw new TechnasError("invalid_request", "event is an object with a `type`, e.g. { type: \"whatsapp.message\", text: \"42\" }");
+        throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\"), toolEvent(...), callSpeechEvent(\"Bonjour\"), beforeReplyEvent(\"horaires\")…");
       }
       const d = await call("POST", path, { body: { event } });
       return { ok: Boolean(d.ok), outcome: d.outcome ?? null, version: d.version ?? null, ms: d.ms ?? null,

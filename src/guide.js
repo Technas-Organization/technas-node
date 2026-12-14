@@ -21,6 +21,16 @@ const EVENT_OPTIONS = (local) => [
   option("--arg", "one argument of the tool (repeat it); the bot reads the text as the declared type", { value: "KEY=VALUE", repeatable: true }),
   option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
   option("--sender-name", "their first name (default Test)", { value: "NAME" }),
+  option("--call-start", "a voice call: a person calls the number (bot.onCallStart)"),
+  option("--call-speech", "a voice call: the caller says this (bot.onCallSpeech)", { value: "TEXT" }),
+  option("--call-end", "a voice call: the call is over (bot.onCallEnd); --reason says why"),
+  option("--before-reply", "the AI is about to answer this message (bot.beforeReply)", { value: "TEXT" }),
+  option("--tool-call", "the AI is about to call this tool (bot.onToolCall); its arguments with --arg, where a number, true or false "
+    + "is read as such; the question of the person with --message", { value: "NAME" }),
+  option("--after-reply", "the AI wrote this answer (bot.afterReply); the question of the person with --message", { value: "ANSWER" }),
+  option("--unknown", "the AI does not answer this message (bot.onUnknown); --reason says why", { value: "TEXT" }),
+  option("--reason", "with --call-end: hangup (default), silence, bot, handoff, limit or error; with --unknown: unknown (default), "
+    + "unavailable, no_credits or off", { value: "REASON" }),
 ];
 
 function command(name, summary, { args = [], options = [], examples, secret = true }) {
@@ -38,7 +48,7 @@ const COMMANDS = [
     options: [option("--runtime", "node (default) or python", { value: "RUNTIME", choices: ["node", "python"] }),
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
-        + "secret, logs, outbound call, error caught, the SDK inside the bot, and its tests")],
+        + "secret, logs, outbound call, error caught, the SDK inside the bot, a voice call, the four steps around the AI and its instructions, and its tests")],
     examples: ["technas init my_bot", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python"],
     secret: false }),
   command("run", "play the bot of a folder on THIS machine: no key, no deploy", {
@@ -46,9 +56,12 @@ const COMMANDS = [
     options: [...EVENT_OPTIONS(true),
       option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true })],
     examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
-      "technas run my_bot --message \"Bonjour\" --state '{}'"],
+      "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+      "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+      "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
+      "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown"],
     secret: false }),
-  command("check", "verify everything deploy verifies (the bot loads, manifest, limits, packages, archive) and send nothing", {
+  command("check", "verify everything deploy verifies (the bot loads, manifest, limits, the rules of calls and of the steps around the AI, packages, archive) and send nothing", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--no-cache", "install the dependencies of package.json again")],
     examples: ["technas check my_bot", "technas check my_bot --json"], secret: false }),
@@ -73,7 +86,10 @@ const COMMANDS = [
   command("invoke", "run the version in service once, as WhatsApp would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
     options: EVENT_OPTIONS(false),
-    examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42"] }),
+    examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
+      "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
+      "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
+      "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""] }),
   command("remove", "delete a bot, its versions and its secrets", { args: [NAME], examples: ["technas remove my_bot"] }),
   command("upgrade", "install the latest version of the technas package with npm (in this project, or with -g where the command is installed globally)", {
     options: [option("--check", "only say whether a newer version exists")],
@@ -91,19 +107,41 @@ const CLASSES = [
       attribute("name"), attribute("fallback"), attribute("timeout"), attribute("timezone"), attribute("language"), attribute("network"),
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
+      attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
       method("onMessage", "onMessage((message, ctx) => Reply | string)", "This function answers what a person writes. It returns a `Reply` (or a string). May be async."),
       method("onChoice", "onChoice(id, (message, ctx) => Reply | string)", "This function answers when the person picks this choice. Without it, onMessage receives the message, with `message.choice`."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`."),
+      method("onCallStart", "onCallStart((call, ctx) => Say | string)", "A person calls the number: what the voice says first, 3 to 400 characters, nothing else. "
+        + "Without it, the greeting of Technas. Needs onCallSpeech."),
+      method("onCallSpeech", "onCallSpeech((turn, ctx) => Say | string)", "The caller just said something (`turn.text`): what the voice answers. Return a `Say` on every path: a call is never silent."),
+      method("onCallEnd", "onCallEnd((call, ctx) => Reply | string | nothing)", "The call is over; `call.reason` says why (a long silence arrives here, as \"silence\"). "
+        + "Return up to 3 texts and links sent on WhatsApp, or nothing. Needs onCallSpeech."),
+      method("beforeReply", "beforeReply((message, ctx) => Reply | string | nothing)", "Before the Technas AI answers. A `Reply`: the bot answers, the AI is not called, no AI credit is spent. Nothing: the AI answers."),
+      method("onToolCall", "onToolCall((call, ctx) => call.allow() | call.deny(reason) | call.replace({ … }) | nothing)",
+        "The Technas AI is about to call a tool, yours or one of a Technas connector. Nothing: allowed. When this code fails, the tool is NOT called."),
+      method("afterReply", "afterReply((reply, ctx) => Reply | string | nothing)", "The Technas AI wrote its answer (`reply.text`). A `Reply`: sent in its place. Nothing: it leaves as it is."),
+      method("onUnknown", "onUnknown((message, ctx) => Reply | string | nothing)", "The Technas AI does not answer (`message.reason`). A `Reply`: the bot takes over. Nothing: the handoff of Technas is sent."),
+      method("instructions", "instructions(text)", "Instructions for the Technas AI, ADDED after the rules of Technas, never in their place: those rules are not shown and cannot be changed. "
+        + "Once, 1 to 2,000 characters."),
       method("manifest", "manifest()", "What `technas deploy` sends for this bot, in the format Technas reads. Nothing to write by hand."),
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
       method("testMessage", "await testMessage(text, { choice, state, sender, name, country, secrets, now, log, technas })",
         "Play one message as WhatsApp would, here. Returns a `MessageResult`: `.reply`, `.state`."),
       method("testTool", "await testTool(name, args, { secrets, sender, log, technas })", "Call one tool as the AI would, here: `bot.testTool(\"etat_commande\", { numero: \"42\" })`."),
+      method("testCallStart", "await testCallStart({ state, sender, country, secrets, now, log, technas })", "Play the start of a call, here. Returns a `Spoken`: `.say`, `.state`."),
+      method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
+      method("testCallEnd", "await testCallEnd({ reason, duration, turns, transcript, state, sender, … })", "Play the end of a call. Returns an `AfterCall`: `.reply` (or null), `.passed`, `.state`."),
+      method("testBeforeReply", "await testBeforeReply(text, { state, sender, … })", "Play beforeReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the AI answers), `.state`."),
+      method("testToolCall", "await testToolCall(tool, args, { text, state, sender, … })", "Play onToolCall: `bot.testToolCall(\"rembourser\", { montant: 150 })`. "
+        + "Returns a `Guarded`: `.decision`, `.reason`, `.arguments`, `.passed`, `.state`."),
+      method("testAfterReply", "await testAfterReply(reply, { question, tools, state, sender, … })", "Play afterReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the answer is unchanged), `.state`."),
+      method("testUnknown", "await testUnknown(text, { reason, state, sender, … })", "Play onUnknown. Returns a `Hooked`: `.reply` (or null), `.passed` (the handoff of Technas is sent), `.state`."),
     ] },
   { name: "Message", summary: "What a person sent to the bot.", constructor: "(given to your handlers)",
     members: [attribute("text", "", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
-      attribute("id", "", "string | null"), attribute("country", "", "string | null"), attribute("language", "", "string | null")] },
+      attribute("id", "", "string | null"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
+      attribute("reason", "In onUnknown only: \"unknown\", \"unavailable\", \"no_credits\" or \"off\". Null everywhere else.", "string | null")] },
   { name: "Context", summary: "What Technas gives to each run: secrets, memory of the conversation, clock, logs.", constructor: "(given to your handlers as ctx)",
     members: [
       attribute("state", "The memory of this conversation: change it in place (ctx.state.step = \"address\"); what it holds when the handler returns is kept "
@@ -140,8 +178,49 @@ const CLASSES = [
   { name: "ToolResult", summary: "What a tool gives back to the AI, with links to send as buttons.", constructor: "new ToolResult(content, { links })",
     members: [attribute("content"), attribute("links"), method("link", "link(text, { button, url })", "Add a link sent to the person as a button. 2 at most."),
       method("from", "ToolResult.from(value)"), method("toWire", "toWire()", "The answer in the format Technas reads: `{\"contenu\": …, \"liens\": […]}`.")] },
+  { name: "Say", summary: "What the voice says in one turn of a call, and what goes with it. Each call returns a new Say.", constructor: "new Say(text) or Say.text(text)",
+    members: [
+      attribute("sentence", "What the voice says: 1 to 600 characters (3 to 400 for the greeting).", "string"),
+      attribute("ending", "\"hangup\", \"handoff\", or null when the call goes on."),
+      method("text", "say.text(text)", "Send a WhatsApp message to the caller during the call. 3 messages at most per turn."),
+      method("link", "say.link(text, { button, url })", "Send a link to the caller on WhatsApp during the call, as a button. 2 links at most."),
+      method("hangup", "say.hangup()", "The voice says the sentence, then hangs up. Ends the turn."),
+      method("handoff", "say.handoff()", "The voice says the sentence, the call ends, your team is told as for a written handoff. The call is NOT transferred to a phone. Ends the turn."),
+      attribute("actions"), attribute("texts"), attribute("links"), attribute("hangsUp"), attribute("handsOff"),
+      method("from", "Say.from(value)", "What a call handler may return: a `Say`, or a string (the same as `new Say(string)`)."),
+      method("toWire", "toWire()", "The turn in the format Technas reads: `{\"dire\": …, \"fin\": …, \"actions\": […]}`."),
+    ] },
+  { name: "CallStart", summary: "A person calls the number of the bot.", constructor: "(given to bot.onCallStart)",
+    members: [attribute("id", "The id of the call, the same in its three events.", "string"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
+      attribute("language", "", "string | null")] },
+  { name: "CallTurn", summary: "What the caller just said.", constructor: "(given to bot.onCallSpeech)",
+    members: [attribute("id", "", "string"), attribute("text", "What the caller said, 1,000 characters at most.", "string"), attribute("turn", "From 1.", "number"),
+      attribute("elapsed", "Seconds since the call started.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
+      attribute("language", "", "string | null")] },
+  { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
+    members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
+      attribute("duration", "Seconds.", "number"), attribute("turns", "", "number"),
+      attribute("transcript", "The last 40 lines, oldest first: `Line` objects with .who (\"caller\" or \"bot\") and .text.", "Line[]"), attribute("sender", "", "string")] },
+  { name: "ToolCall", summary: "The Technas AI is about to call a tool. Decide with one of its three methods.", constructor: "(given to bot.onToolCall)",
+    members: [attribute("tool", "The name of your tool (\"etat_commande\"), or the full name of a tool of a Technas connector (\"agenda__creer\").", "string"),
+      attribute("arguments", "What the AI chose. Read only.", "object"), attribute("text", "What the person asked.", "string"), attribute("sender", "", "string"),
+      method("allow", "call.allow()", "The tool is called as asked."),
+      method("deny", "call.deny(reason)", "The tool is not called; the AI reads the reason, 300 characters at most."),
+      method("replace", "call.replace({ … })", "The tool is called with other arguments: yours replace those of the same name, the others stay.")] },
+  { name: "AiReply", summary: "What the Technas AI is about to answer.", constructor: "(given to bot.afterReply)",
+    members: [attribute("text", "The answer of the AI.", "string"), attribute("question", "What the person asked.", "string"),
+      attribute("tools", "The tools the AI called to answer.", "string[]"), attribute("sender", "", "string")] },
   { name: "MessageResult", summary: "What `bot.testMessage` returns: one exchange, as the person would live it.", constructor: "(returned by bot.testMessage)",
     members: [attribute("reply", "", "Reply"), attribute("state", "", "object")] },
+  { name: "Spoken", summary: "What `bot.testCallStart` and `bot.testCallSpeech` return.", constructor: "(returned by bot.testCallStart, bot.testCallSpeech)",
+    members: [attribute("say", "", "Say"), attribute("state", "", "object")] },
+  { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
+    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when nothing is sent.", "boolean"), attribute("state", "", "object")] },
+  { name: "Hooked", summary: "What `bot.testBeforeReply`, `bot.testAfterReply` and `bot.testUnknown` return.", constructor: "(returned by bot.testBeforeReply, …)",
+    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when the handler returned nothing: Technas goes on.", "boolean"), attribute("state", "", "object")] },
+  { name: "Guarded", summary: "What `bot.testToolCall` returns.", constructor: "(returned by bot.testToolCall)",
+    members: [attribute("decision", "\"allow\", \"deny\" or \"replace\".", "string"), attribute("reason", "", "string | null"), attribute("arguments", "", "object | null"),
+      attribute("passed", "True when the tool is called as asked.", "boolean"), attribute("state", "", "object")] },
   { name: "Param", summary: "One parameter of a tool, built with `t`.", constructor: "t.string(description) | t.number() | t.integer() | t.boolean() | t.enum([…], description)",
     members: [method("optional", "optional()", "The AI may leave it out: the function receives undefined."),
       method("default", "default(value)", "The AI may leave it out: the function receives this value."),
@@ -160,7 +239,8 @@ const LIMIT_LIST = [
   { name: "functions", value: 5, unit: "per account", text: "5 hosted bots per account." },
   { name: "versions", value: 10, unit: "kept", text: "10 versions kept per bot, for rollback." },
   { name: "timeout", value: [LIMITS.timeoutMin, LIMITS.timeoutMax], unit: "seconds",
-    text: `A run: ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax} seconds (new Bot(name, { timeout }), 3 by default), ${LIMITS.toolsTimeoutMax} at most for a bot with tools (bot.tool).` },
+    text: `A run: ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax} seconds (new Bot(name, { timeout }), 3 by default), ${LIMITS.toolsTimeoutMax} at most for a bot with tools (bot.tool), `
+      + "that answers calls or that steps in around the AI." },
   { name: "timeout_with_tools", value: LIMITS.toolsTimeoutMax, unit: "seconds", text: "The longest timeout of a bot that has tools." },
   { name: "memory", value: 128, unit: "MB", text: "Memory: 128 MB, fixed." },
   { name: "answer", value: LIMITS.responseBytes / 1024, unit: "KB", text: `One answer: ${LIMITS.responseBytes / 1024} KB of JSON at most.` },
@@ -184,6 +264,19 @@ const LIMIT_LIST = [
   { name: "calls", value: { at_once: 2, per_minute: 60, per_day: 2000 }, unit: "per account",
     text: "Calls: 2 at the same time, 60 a minute, 2,000 a day per account. Beyond: the fallback is sent." },
   { name: "not_from_code", value: null, unit: null, text: "From code: text, link, choices and hand-off. Media and payment stay in the flow." },
+  { name: "call_say", value: LIMITS.sayLength, unit: "characters", text: `A call turn: the voice says 1 to ${LIMITS.sayLength} characters. Never nothing.` },
+  { name: "call_greeting", value: [LIMITS.greetingMin, LIMITS.greetingLength], unit: "characters",
+    text: `The greeting of a call (onCallStart): ${LIMITS.greetingMin} to ${LIMITS.greetingLength} characters, one sentence, no message and no ending.` },
+  { name: "call_messages", value: LIMITS.callActions, unit: "per turn",
+    text: `WhatsApp messages during a call turn or after the call: ${LIMITS.callActions} at most, texts and links only (${LIMITS.links} links at most). No choices; a hand-off is say.handoff().` },
+  { name: "call_functions", value: 1, unit: "per account", text: "One bot per account answers the calls: a second one that declares a call handler is refused at deploy." },
+  { name: "hook_timeout", value: LIMITS.hooksTimeoutMax, unit: "seconds",
+    text: `A bot that answers calls or steps in around the AI: a timeout of ${LIMITS.hooksTimeoutMax} seconds at most. Technas never waits longer.` },
+  { name: "hook_reply", value: LIMITS.actions, unit: "per reply",
+    text: `The reply of beforeReply, afterReply and onUnknown: 1 to ${LIMITS.actions} actions, texts, links and a hand-off. No choices in this version.` },
+  { name: "deny_reason", value: LIMITS.denyLength, unit: "characters", text: `The reason of call.deny: ${LIMITS.denyLength} characters at most. The AI reads it.` },
+  { name: "instructions", value: LIMITS.instructionsLength, unit: "characters",
+    text: `bot.instructions: once per bot, 1 to ${n(LIMITS.instructionsLength)} characters, added after the rules of Technas, never in their place.` },
 ];
 
 export const GUIDE = Object.freeze({
@@ -192,7 +285,8 @@ export const GUIDE = Object.freeze({
     + "Pilot: access opens on request.",
   steps: [
     { do: "Create the bot (never replaces a file; --more writes every case, commented, with its tests)", command: "technas init suivi_commande" },
-    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool", command: null },
+    { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; voice calls with Say and bot.onCallSpeech; "
+      + "the steps around the AI with bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown", command: null },
     { do: "Play it on your machine: no key, no deploy", command: "technas run suivi_commande --message \"42\"" },
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
     { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
@@ -247,6 +341,105 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { want: "The AI answers and calls your tools", node: "aiWithFunctions(bot)  // or names", action: { type: "ia", fonctions: ["suivi_commande"] },
       note: "The model sees each tool as fn__<tool>, e.g. fn__etat_commande." },
   ],
+  calls: {
+    summary: "The same bot answers voice calls on WhatsApp. A person calls the number; the voice says what your code returns, turn by turn; "
+      + "ctx.state is the same memory as the written messages of this person.",
+    honest: [
+      "Voice calls are opened account by account by Technas: until yours is open, no call reaches your code. Everything below already runs with "
+        + "`technas run` and `technas invoke`.",
+      "The voice is a model that says what your code returns. It may rephrase a word: do not count on a word-for-word reading.",
+      "A call is not transferred to a phone. say.handoff() says the sentence, ends the call and tells your team, as a written hand-off does.",
+      "Silence is not an event during the call. A long silence ends the call, and onCallEnd receives it with the reason \"silence\".",
+    ],
+    example: `import { Bot, Reply, Say } from "technas/bot";
+
+const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Je vous écoute."));
+
+bot.onCallSpeech((turn, ctx) => {
+  const said = turn.text.toLowerCase();
+  if (said.includes("conseiller")) return new Say("Je préviens l'équipe, on vous rappelle.").handoff();
+  if (said.includes("au revoir")) return new Say("Merci, à bientôt.").hangup();
+  return new Say("Votre commande part demain.")
+    .text("Le suivi de votre commande :")
+    .link("Suivre", { button: "Ouvrir", url: "https://example.com/c/42" });
+});
+
+bot.onCallEnd((call, ctx) => Reply.text(\`Merci pour votre appel (\${call.duration} s).\`));
+
+export const handle = bot.handle;
+`,
+    handlers: [
+      { method: "onCallStart", receives: "CallStart", returns: "Say or string: the greeting, 3 to 400 characters", try: "technas run . --call-start" },
+      { method: "onCallSpeech", receives: "CallTurn", returns: "Say or string, on every path; .text/.link send WhatsApp messages, .hangup()/.handoff() end the call",
+        try: "technas run . --call-speech \"Où est ma commande ?\"" },
+      { method: "onCallEnd", receives: "CallEnd", returns: "Reply or string (3 texts and links at most), or nothing", try: "technas run . --call-end --reason silence" },
+    ],
+    rules: [
+      "onCallStart or onCallEnd without onCallSpeech is refused: nobody would answer the caller.",
+      "Without onCallStart, the voice says the greeting of Technas.",
+      "One bot per account answers the calls.",
+      "The timeout of the bot is 6 seconds at most.",
+    ],
+    fallbacks: [
+      { when: "onCallStart crashes, is too slow or answers wrong", then: "the voice says the greeting of Technas (\"Bonjour, je vous écoute.\", or in English by the country of the number)" },
+      { when: "onCallSpeech crashes, is too slow or answers wrong", then: "the voice says the fallback of the bot and the call goes on" },
+      { when: "onCallSpeech fails twice in a row", then: "the voice says the fallback and hangs up; onCallEnd receives the reason \"error\"" },
+      { when: "onCallEnd crashes, is too slow or answers wrong", then: "nothing is sent: the call is already over" },
+    ],
+  },
+  ai_hooks: {
+    summary: "Step in around the Technas AI of a flow, without replacing it: answer before it, guard its tool calls, read its answer again, take over "
+      + "when it does not know. They play on the AI step that lists your bot: aiWithFunctions(bot). The bot that steps in is the first of the list that "
+      + "declares one of these handlers; it needs no tool of its own.",
+    honest: [
+      "bot.instructions ADDS your instructions after the rules of Technas. It never replaces them. The rules of Technas are not shown and cannot be changed.",
+      "Your instructions are kept secret like ours: an answer that repeats them is held back.",
+      "Each step is one run of your bot: it counts in the call limits of the account (60 a minute, 2,000 a day). No step spends AI credit by itself, "
+        + "and a reply from beforeReply saves the AI call.",
+      "No choices (buttons) in the reply of a step in this version: texts, links and a hand-off.",
+    ],
+    example: `import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("boutique", { fallback: "Un instant, je vous passe quelqu'un." });
+
+bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
+
+bot.beforeReply((message, ctx) => {                       // nothing returned: the AI answers
+  if (message.text.trim().toLowerCase() === "horaires") return Reply.text("Ouvert de 8 h à 18 h.");
+});
+
+bot.onToolCall((call, ctx) => {
+  if (call.tool === "rembourser" && call.arguments.montant > 100) {
+    return call.deny("Un remboursement de plus de 100 est fait par une personne.");
+  }
+  return call.allow();                                    // or call.replace({ montant: 50 })
+});
+
+bot.afterReply((reply, ctx) => \`\${reply.text}\\n\\nBoutique Awa\`);     // nothing returned: unchanged
+
+bot.onUnknown((message, ctx) => Reply.text("Je note votre question.").handoff("Un conseiller vous écrit."));
+
+export const handle = bot.handle;
+`,
+    handlers: [
+      { method: "beforeReply", receives: "Message", returns: "Reply or string: the bot answers, the AI is not called. Nothing: the AI answers", try: "technas run . --before-reply \"horaires\"" },
+      { method: "onToolCall", receives: "ToolCall", returns: "call.allow(), call.deny(reason) or call.replace({ … }). Nothing: allowed",
+        try: "technas run . --tool-call rembourser --arg montant=150" },
+      { method: "afterReply", receives: "AiReply", returns: "Reply or string: sent in place of the answer. Nothing: unchanged",
+        try: "technas run . --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"" },
+      { method: "onUnknown", receives: "Message (with .reason)", returns: "Reply or string: the bot takes over. Nothing: the handoff of Technas is sent",
+        try: "technas run . --unknown \"Vous livrez sur Mars ?\"" },
+      { method: "instructions", receives: "a text, 1 to 2,000 characters", returns: "added after the rules of Technas", try: "technas check ." },
+    ],
+    fallbacks: [
+      { when: "beforeReply crashes, is too slow or answers wrong", then: "the AI answers" },
+      { when: "afterReply crashes, is too slow or answers wrong", then: "the answer of the AI leaves as it is" },
+      { when: "onUnknown crashes, is too slow or answers wrong", then: "the handoff of Technas is sent" },
+      { when: "onToolCall crashes, is too slow or answers wrong", then: "the tool is NOT called, and the AI is told the service does not answer: a guard that falls lets nothing through" },
+    ],
+  },
   server: {
     python: "3.13", node: "22", architecture: "Linux x86_64", memory_mb: 128,
     clock: "UTC everywhere, except ctx.now() which is the time of the person",
@@ -260,6 +453,7 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
       + "the same client as on your machine, created the first time you read it. It connects with the secret TECHNAS_SECRET of the bot, which "
       + "`technas deploy` stores by itself (--no-key leaves it to you; the value is never shown). Each call to a Technas service from the bot counts as "
       + "a call of your account: same quotas, same credits. Its network timeout is what is left of the run, and a run has 30 seconds at most (6 with tools). "
+      + "ctx.technas is there in every handler: messages, tools, calls and the steps around the AI. "
       + "On your machine, `technas run` gives ctx.technas the TECHNAS_SECRET of your terminal (use a tps_test_… key), and a test gives a stand-in: "
       + "bot.testMessage(…, { technas: fake }).",
   },
@@ -285,10 +479,10 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { outcome: "crash", meaning: "The code threw. The person received the fallback.",
       fix: "Read the lines: technas logs <name>. Reproduce here: technas run <folder> --message \"…\"" },
     { outcome: "timeout", meaning: "The run took longer than the timeout of the bot. The person received the fallback.",
-      fix: "Give outbound calls a timeout of ctx.remaining(), or raise timeout (30 at most, 6 with tools)" },
+      fix: "Give outbound calls a timeout of ctx.remaining(), or raise timeout (30 at most; 6 with tools, calls or steps around the AI)" },
     { outcome: "memory", meaning: "The run needed more than 128 MB.", fix: "Load less at once" },
     { outcome: "invalid_response", meaning: "The code returned something Technas cannot send.",
-      fix: "Return a Reply (messages) or an object, a list, a string or a ToolResult (tools): they are checked when built" },
+      fix: "Return a Reply (messages), a Say (calls), call.allow()/deny()/replace() (onToolCall), or an object, a list, a string or a ToolResult (tools): they are checked when built" },
     { outcome: "suspended", meaning: "Three failures in a row: the bot rests 30 seconds, the fallback is sent meanwhile.",
       fix: "Fix the failure shown by technas logs, or go back: technas rollback <name>" },
     { outcome: "unavailable", meaning: "A call limit of the account was reached, or the host did not answer.", fix: "Nothing to change in the code; the fallback was sent" },
@@ -298,7 +492,9 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     "technas.json": { runtime: "python | node", entree: "bot.py | bot.mjs" },
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
-      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr" },
+      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…" },
+    manifest_rules: "evenements also takes call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start or call.end "
+      + "needs call.speech; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", id: null, text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
         timezone: "Africa/Lome", now: 1797000000, state: {} },
@@ -308,6 +504,26 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },
+      { event: { type: "call.start", call: "k3J9xQ2mZa", from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} },
+        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. etat as for a message." },
+      { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
+        answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
+        rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte or lien at most." },
+      { event: { type: "call.end", call: "k3J9xQ2mZa", reason: "hangup", duration: 95, turns: 6, transcript: [{ who: "caller", text: "…" }, { who: "bot", text: "…" }],
+        from: "22890000000", state: {} },
+      answer: { actions: [{ type: "texte", texte: "Merci pour votre appel." }] },
+      rules: "reason: hangup, silence, bot, handoff, limit or error. An empty object is a valid answer. actions: optional, 3 texte or lien at most." },
+      { event: { type: "ai.before_reply", text: "horaires", from: "22890000000", state: {} }, answer: { passer: true },
+        rules: "{ passer: true }: the AI answers. { actions: […] }: the bot answers (1 to 5 texte, lien, humain; no choix)." },
+      { event: { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150 }, text: "Remboursez-moi", from: "22890000000", state: {} },
+        answer: { decision: "refuser", raison: "Un remboursement de plus de 100 est fait par une personne." },
+        rules: "decision: \"permettre\", \"refuser\" (with raison, 300 characters at most) or \"modifier\" (with arguments)." },
+      { event: { type: "ai.after_reply", text: "Où est ma commande ?", reply: "Elle part demain.", tools: ["etat_commande"], from: "22890000000", state: {} },
+        answer: { actions: [{ type: "texte", texte: "Elle part demain.\n\nBoutique Awa" }] },
+        rules: "{ passer: true }: the answer leaves as it is. { actions: […] }: replaces it." },
+      { event: { type: "ai.unknown", text: "Vous livrez sur Mars ?", reason: "unknown", from: "22890000000", state: {} },
+        answer: { actions: [{ type: "texte", texte: "Je note votre question." }, { type: "humain", texte: "Un conseiller vous écrit." }] },
+        rules: "reason: unknown, unavailable, no_credits or off. { passer: true }: the handoff of Technas is sent. { actions: […] }: the bot takes over." },
     ],
     ctx: ["secrets", "log(...)", "deadline", "function", "version"],
   },
@@ -360,6 +576,15 @@ export function commandHelp(name) {
     found.needs_secret ? "Reads the secret from TECHNAS_SECRET." : "Works without a secret.", ""].join("\n");
 }
 
+// One of the two chapters that share a shape: voice calls, and the steps around the AI.
+function section(out, part, fallbacks) {
+  out.push(wrap(part.summary, ""), "", ...part.example.split("\n").map((line) => (line ? `    ${line}` : "")));
+  for (const h of part.handlers) out.push(wrap(`bot.${h.method} receives ${h.receives}. Returns: ${h.returns}.`, "    ").replace(/^ {4}/, "  "), `      $ ${h.try}`);
+  if (part.rules) out.push("", ...part.rules.map((rule) => wrap(rule, "  ").replace(/^ {2}/, "- ")));
+  out.push("", "To know before you build on it:", ...part.honest.map((line) => wrap(line, "  ").replace(/^ {2}/, "- ")),
+    "", fallbacks, ...part.fallbacks.map((f) => wrap(`${f.when}: ${f.then}.`, "  ").replace(/^ {2}/, "- ")));
+}
+
 /** The whole guide, as text. */
 export function guideText() {
   const g = GUIDE;
@@ -394,24 +619,31 @@ export function guideText() {
   out.push("import { replyWithFunction, aiWithFunctions } from \"technas/whatsapp\";   (in a step that waits for free text)");
   for (const way of g.flow) out.push(wrap(`${way.want}: ${way.node}. ${way.note}`, "    ").replace(/^ {4}/, "  "));
 
-  title("5. On the server");
+  title("5. Voice calls");
+  section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):");
+
+  title("6. Around the Technas AI");
+  section(out, g.ai_hooks, "What happens when your code is slow or crashes:");
+
+  title("7. On the server");
   const s = g.server;
   out.push(`Node ${s.node} or Python ${s.python}, ${s.architecture}, ${s.memory_mb} MB.`, `The clock: ${s.clock}.`, wrap(s.packages, ""), wrap(s.module, ""), wrap(s.sdk, ""),
     wrap("When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence.", ""));
 
-  title("6. The limits");
+  title("8. The limits");
   out.push(...g.limits.filter((l) => l.text.split(" ").length > 5).map((l) => wrap(l.text, "  ").replace(/^ {2}/, "- ")));
 
-  title("7. Errors and what to do");
+  title("9. Errors and what to do");
   out.push(...g.errors.map((e) => wrap(`${e.code} (${e.where}): ${e.meaning} Do: ${e.fix}.`, "  ").replace(/^ {2}/, "- ")),
     "", "The outcome of a run (technas logs, technas invoke):",
     ...g.outcomes.map((o) => wrap(`${o.outcome}: ${o.meaning}${o.fix ? ` Do: ${o.fix}.` : ""}`, "  ").replace(/^ {2}/, "- ")));
 
-  title("8. From an agent (MCP), and staying up to date");
+  title("10. From an agent (MCP), and staying up to date");
   out.push(wrap(g.mcp.note, ""), `    ${JSON.stringify(g.mcp.config)}`, wrap(g.update.notice, ""), `    ${g.update.command}`);
 
-  title("9. The wire format");
-  out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`);
+  title("11. The wire format");
+  out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,
+    wrap(g.wire.manifest_rules, ""));
   for (const exchange of g.wire.events) out.push(`Receives: ${JSON.stringify(exchange.event)}`, `Answers:  ${JSON.stringify(exchange.answer)}`, wrap(exchange.rules, "          "));
   out.push(`A bare handle receives ctx with: ${g.wire.ctx.join(", ")}.`, "");
   return out.join("\n");

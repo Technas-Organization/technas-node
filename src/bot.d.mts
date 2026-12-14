@@ -4,6 +4,9 @@
 //   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
+//
+// Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallEnd, with Say.
+// Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
@@ -38,6 +41,19 @@ export declare const LIMITS: Readonly<{
   stateBytes: number;
   /** Bytes of one answer, as JSON: 65,536. */
   responseBytes: number;
+  /** Characters of what the voice says in one turn of a call: 600. */
+  sayLength: number;
+  /** Characters of the greeting of a call: 3 to 400. */
+  greetingMin: number;
+  greetingLength: number;
+  /** WhatsApp messages (texts and links) sent during a call turn, or after the call: 3. */
+  callActions: number;
+  /** Characters of the reason given to the AI when a tool call is denied: 300. */
+  denyLength: number;
+  /** Characters of the instructions added to those of the Technas AI: 2,000. */
+  instructionsLength: number;
+  /** Seconds one run may take, at most, for a bot that answers calls or steps in around the AI: 6. */
+  hooksTimeoutMax: number;
 }>;
 
 // ---- Errors --------------------------------------------------------------------------------------
@@ -97,8 +113,81 @@ export declare class Message {
   readonly country: string | null;
   /** The language of the bot ("fr", "fr-FR"), or null. */
   readonly language: string | null;
+  /**
+   * In `bot.onUnknown` only: why the Technas AI did not answer. "unknown" (it does not know), "unavailable"
+   * (it could not be reached), "no_credits" (no AI credit left) or "off" (the AI is off). Null everywhere else.
+   */
+  readonly reason: UnknownReason | null;
   constructor(fields?: { text?: string; sender?: string; name?: string; id?: string | null; choice?: string | null;
-    country?: string | null; language?: string | null });
+    country?: string | null; language?: string | null; reason?: UnknownReason | null });
+}
+
+/** Why the Technas AI did not answer (`message.reason` in `bot.onUnknown`). */
+export type UnknownReason = "unknown" | "unavailable" | "no_credits" | "off";
+
+/**
+ * Why a call ended (`call.reason` in `bot.onCallEnd`): the caller hung up, nobody spoke for a long time,
+ * your code hung up (`.hangup()`), your code handed over (`.handoff()`), the longest call allowed, a failure.
+ */
+export type CallEndReason = "hangup" | "silence" | "bot" | "handoff" | "limit" | "error";
+
+/** One line of the transcript of a call. */
+export declare class Line {
+  readonly who: "caller" | "bot";
+  /** What was said (300 characters at most). */
+  readonly text: string;
+  constructor(who: "caller" | "bot", text: string);
+}
+
+/** A person calls the number of the bot. Read only. `bot.onCallStart` receives one. */
+export declare class CallStart {
+  /** The id of the call: the same in every event of this call. */
+  readonly id: string;
+  /** The caller's number, digits only: "22890000000". */
+  readonly sender: string;
+  /** The country of the number, two letters ("TG"), or null when unknown. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null });
+}
+
+/** What the caller just said, in one turn of a call. Read only. `bot.onCallSpeech` receives one. */
+export declare class CallTurn {
+  /** The id of the call. */
+  readonly id: string;
+  /** What the caller just said, as text (1,000 characters at most). */
+  readonly text: string;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** The number of this turn in the call, from 1. */
+  readonly turn: number;
+  /** Seconds since the call started. */
+  readonly elapsed: number;
+  /** The caller's number, digits only. */
+  readonly sender: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
+    language?: string | null });
+}
+
+/** A call is over. Read only. `bot.onCallEnd` receives one. */
+export declare class CallEnd {
+  /** The id of the call. */
+  readonly id: string;
+  /** Why the call ended. A long silence ends the call: it arrives here as "silence", never during the call. */
+  readonly reason: CallEndReason | (string & {});
+  /** Seconds the call lasted. */
+  readonly duration: number;
+  /** How many turns the caller spoke. */
+  readonly turns: number;
+  /** The last 40 lines of the call, oldest first. */
+  readonly transcript: readonly Line[];
+  /** The caller's number, digits only. */
+  readonly sender: string;
+  constructor(fields?: { id?: string; reason?: string; duration?: number; turns?: number;
+    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string });
 }
 
 /** A moment, read in a time zone. `ctx.now()` gives one. */
@@ -257,6 +346,110 @@ export declare class Reply {
   toWire(): { actions: WireAction[] };
 }
 
+// ---- Voice calls ---------------------------------------------------------------------------------
+
+export type SayAction =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string };
+
+/** A call turn as Technas receives it. */
+export interface SayWire {
+  dire: string;
+  fin?: "raccrocher" | "humain";
+  actions?: Array<Extract<WireAction, { type: "texte" | "lien" }>>;
+}
+
+/**
+ * What the voice says in one turn of a call: `new Say("Votre commande part demain.")` or `Say.text("...")`.
+ * Chain `.text(...)` and `.link(...)` to send WhatsApp messages to the caller during the call (3 at most,
+ * 2 links at most), `.hangup()` or `.handoff()` to end it. Each call returns a NEW Say and checks the
+ * limits at once (throws `ReplyError`). The voice is a model that says what you return: it may rephrase a word.
+ */
+export declare class Say {
+  /** @param text what the voice says, 1 to 600 characters (3 to 400 for the greeting of `onCallStart`) */
+  constructor(text: string);
+  /** The same as `new Say(text)`. */
+  static text(text: string): Say;
+  /** What a call handler may return, as a Say: a Say, or a string. */
+  static from(value: unknown, where?: string): Say;
+
+  /** What the voice says. */
+  readonly sentence: string;
+  /** How the turn ends: "hangup", "handoff", or null when the call goes on. */
+  readonly ending: "hangup" | "handoff" | null;
+  /** The WhatsApp messages sent during the call, in order. */
+  readonly actions: readonly SayAction[];
+  /** The texts of the WhatsApp messages sent during the call, in order. */
+  readonly texts: string[];
+  /** The links sent during the call. */
+  readonly links: Link[];
+  /** True when the voice hangs up after the sentence. */
+  readonly hangsUp: boolean;
+  /** True when the call ends and your team is told. */
+  readonly handsOff: boolean;
+
+  /** Sends a WhatsApp message to the caller during the call, 3,500 characters at most. */
+  text(text: string): Say;
+  /** Sends a link to the caller on WhatsApp during the call, as a button. 2 links at most. */
+  link(text: string, options: LinkOptions): Say;
+  link(link: Link): Say;
+  /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
+  hangup(): Say;
+  /**
+   * The voice says the sentence, the call ends, and your team is told, as for a written handoff.
+   * The call is NOT transferred to a phone. Ends the turn: nothing can follow.
+   */
+  handoff(): Say;
+  /** The turn as Technas receives it. You never need to call it. */
+  toWire(): SayWire;
+}
+
+// ---- Around the Technas AI -----------------------------------------------------------------------
+
+/** What `bot.onToolCall` decides. Build it with `call.allow()`, `call.deny("...")` or `call.replace({ ... })`. */
+export declare class Decision {
+  private constructor();
+  readonly decision: "allow" | "deny" | "replace";
+  /** With "deny": what the AI is told. Null otherwise. */
+  readonly reason: string | null;
+  /** With "replace": the arguments the tool is called with. Null otherwise. */
+  readonly arguments: Readonly<Record<string, unknown>> | null;
+  /** The decision as Technas receives it. You never need to call it. */
+  toWire(): { decision: "permettre" } | { decision: "refuser"; raison: string } | { decision: "modifier"; arguments: Record<string, unknown> };
+}
+
+/** The Technas AI is about to call a tool. Read only. `bot.onToolCall` receives one, and decides. */
+export declare class ToolCall<A extends Record<string, unknown> = Record<string, any>> {
+  /** The tool: the name of your own tool ("etat_commande"), or the full name of a tool of a Technas connector ("agenda__creer"). */
+  readonly tool: string;
+  /** The arguments the AI chose. Read only: change them with `replace`. */
+  readonly arguments: Readonly<A>;
+  /** What the person asked. */
+  readonly text: string;
+  /** The person's number, digits only. */
+  readonly sender: string;
+  constructor(fields?: { tool?: string; arguments?: A; text?: string; sender?: string });
+  /** The tool is called as the AI asked. Returning nothing from the handler means the same. */
+  allow(): Decision;
+  /** The tool is NOT called. The AI reads this reason (300 characters at most) and answers with it in mind. */
+  deny(reason: string): Decision;
+  /** The tool is called with other arguments: the ones you give replace those of the same name, the others stay. */
+  replace(args: Partial<A> & Record<string, unknown>): Decision;
+}
+
+/** What the Technas AI is about to answer. Read only. `bot.afterReply` receives one. */
+export declare class AiReply {
+  /** The answer of the AI. */
+  readonly text: string;
+  /** What the person asked. */
+  readonly question: string;
+  /** The tools the AI called to answer, in order. */
+  readonly tools: readonly string[];
+  /** The person's number, digits only. */
+  readonly sender: string;
+  constructor(fields?: { text?: string; question?: string; tools?: readonly string[]; sender?: string });
+}
+
 /** What a tool may give back: a text, an object or a list. */
 export type ToolContent = string | Record<string, unknown> | unknown[];
 
@@ -319,7 +512,10 @@ export type Args<P extends Params> = { [K in keyof P]: P[K] extends Param<infer 
 export interface BotOptions {
   /** What the person receives when the code crashes or is too slow. 300 characters at most. Default: the sentence of Technas. */
   fallback?: string;
-  /** Seconds one run may take: 1 to 30, and 6 at most when the bot has tools (`bot.tool`). Default 3. */
+  /**
+   * Seconds one run may take: 1 to 30, and 6 at most when the bot has tools (`bot.tool`), answers calls
+   * (`bot.onCallSpeech`…) or steps in around the AI (`bot.beforeReply`…). Default 3.
+   */
   timeout?: number;
   /** IANA time zone `ctx.now()` reads in. Default "Africa/Lome". */
   timezone?: string;
@@ -338,6 +534,24 @@ export interface BotOptions {
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
 export type MessageHandler = (message: Message, ctx: Context) => Reply | string | Promise<Reply | string>;
 
+type MaybePromise<T> = T | Promise<T>;
+
+/** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */
+export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string>;
+export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string>;
+/** Returns up to 3 texts and links sent on WhatsApp after the call, or nothing. */
+export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
+/** Returns the reply of the bot (texts, links, handoff; no choices), or nothing to let Technas go on. */
+export type BeforeReplyHandler = (message: Message, ctx: Context) => MaybePromise<Reply | string | void | null>;
+export type AfterReplyHandler = (reply: AiReply, ctx: Context) => MaybePromise<Reply | string | void | null>;
+export type UnknownHandler = (message: Message & { readonly reason: UnknownReason }, ctx: Context) => MaybePromise<Reply | string | void | null>;
+/** Returns `call.allow()`, `call.deny("...")` or `call.replace({ ... })`. Nothing: the tool is called as asked. */
+export type ToolCallHandler = (call: ToolCall, ctx: Context) => MaybePromise<Decision | void | null>;
+
+/** An event Technas sends to a bot. `manifest().evenements` lists the ones this bot declared. */
+export type BotEvent = "whatsapp.message" | "connector.tool" | "call.start" | "call.speech" | "call.end"
+  | "ai.before_reply" | "ai.tool_call" | "ai.after_reply" | "ai.unknown";
+
 export interface ToolDefinition<P extends Params> {
   /** 10 to 600 characters: the AI reads it to know when to call the tool. */
   description: string;
@@ -348,13 +562,15 @@ export interface ToolDefinition<P extends Params> {
 /** What `deploy` sends with the code, read from the Bot object. */
 export interface BotManifest {
   nom: string;
-  evenements: Array<"whatsapp.message" | "connector.tool">;
+  evenements: BotEvent[];
   outils: Array<{ nom: string; description: string; parametres: { type: "object"; properties: Record<string, unknown>; required?: string[] } }>;
   delai_s: number;
   fuseau: string;
   langue: string;
   reseau: string[];
   repli?: string;
+  /** What `bot.instructions(...)` set: added after the rules of the Technas AI. */
+  consignes?: string;
 }
 
 /** What `bot.testMessage` gives back. */
@@ -387,6 +603,108 @@ export interface TestMessageOptions {
   technas?: object;
 }
 
+/** What `bot.testCallStart` and `bot.testCallSpeech` give back. */
+export declare class Spoken {
+  /** What the voice says, the messages sent meanwhile, and how the turn ends. */
+  readonly say: Say;
+  /** The memory after the handler: the same memory as the written messages of this person. */
+  readonly state: State;
+  constructor(say: Say, state: State);
+}
+
+/** What `bot.testCallEnd` gives back. */
+export declare class AfterCall {
+  /** The WhatsApp messages sent after the call, or null when the handler sends nothing. */
+  readonly reply: Reply | null;
+  /** True when nothing is sent. */
+  readonly passed: boolean;
+  readonly state: State;
+  constructor(reply: Reply | null, state: State);
+}
+
+/** What `bot.testBeforeReply`, `bot.testAfterReply` and `bot.testUnknown` give back. */
+export declare class Hooked {
+  /** What the bot answers in place of Technas, or null when it lets Technas go on. */
+  readonly reply: Reply | null;
+  /** True when the handler returned nothing: the AI answers, its answer leaves as it is, or the handoff of Technas is sent. */
+  readonly passed: boolean;
+  readonly state: State;
+  constructor(reply: Reply | null, state: State);
+}
+
+/** What `bot.testToolCall` gives back. */
+export declare class Guarded {
+  readonly decision: "allow" | "deny" | "replace";
+  /** With "deny": what the AI is told. Null otherwise. */
+  readonly reason: string | null;
+  /** With "replace": the arguments the tool is called with. Null otherwise. */
+  readonly arguments: Readonly<Record<string, unknown>> | null;
+  /** True when the tool is called as the AI asked. */
+  readonly passed: boolean;
+  readonly state: State;
+  constructor(decision: Decision, state: State);
+}
+
+/** What every local try of a call or of a step around the AI accepts. */
+export interface TestHookOptions {
+  /** The memory of the conversation before this event. Default `{}`. */
+  state?: State;
+  /** The person's number. Default "22890000000". */
+  sender?: string;
+  /** The person's first name. Default "Test". */
+  name?: string;
+  /** The country of the number, two letters. Default null. */
+  country?: string;
+  /** What `ctx.secret(name)` reads. */
+  secrets?: Record<string, string>;
+  /** What `ctx.now()` reads. Default: now. */
+  now?: Date;
+  /** Receives what the handler logs. Default: nothing is printed. */
+  log?: (...values: unknown[]) => void;
+  /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
+  technas?: object;
+}
+
+export interface TestCallOptions extends TestHookOptions {
+  /** The id of the call. Default "essai". */
+  call?: string;
+}
+
+export interface TestCallSpeechOptions extends TestCallOptions {
+  /** The number of the turn. Default 1. */
+  turn?: number;
+  /** Seconds since the call started. Default 0. */
+  elapsed?: number;
+}
+
+export interface TestCallEndOptions extends TestCallOptions {
+  /** Default "hangup". */
+  reason?: CallEndReason;
+  /** Seconds the call lasted. Default 0. */
+  duration?: number;
+  /** Default 0. */
+  turns?: number;
+  /** Default `[]`. */
+  transcript?: ReadonlyArray<Line | { who: "caller" | "bot"; text: string }>;
+}
+
+export interface TestToolCallOptions extends TestHookOptions {
+  /** What the person asked. Default "". */
+  text?: string;
+}
+
+export interface TestAfterReplyOptions extends TestHookOptions {
+  /** What the person asked. Default "". */
+  question?: string;
+  /** The tools the AI called. Default `[]`. */
+  tools?: string[];
+}
+
+export interface TestUnknownOptions extends TestHookOptions {
+  /** Default "unknown". */
+  reason?: UnknownReason;
+}
+
 export interface TestToolOptions {
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
@@ -403,7 +721,9 @@ export interface Handle {
 
 /**
  * The code of a WhatsApp bot hosted by Technas. Declare what it does with `onMessage`, `onChoice` and
- * `tool`, then end the file with `export const handle = bot.handle;`.
+ * `tool`, voice calls with `onCallStart`, `onCallSpeech` and `onCallEnd`, the steps around the Technas AI
+ * with `beforeReply`, `onToolCall`, `afterReply`, `onUnknown` and `instructions`, then end the file with
+ * `export const handle = bot.handle;`.
  */
 export declare class Bot {
   /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
@@ -419,6 +739,8 @@ export declare class Bot {
   readonly handle: Handle;
   /** The names of the tools declared, in order. */
   readonly tools: string[];
+  /** True when `bot.instructions(...)` was called. */
+  readonly hasInstructions: boolean;
 
   /**
    * @param name a lowercase letter, then 1 to 31 lowercase letters, digits or underscores
@@ -439,10 +761,72 @@ export declare class Bot {
   tool<P extends Params = {}>(name: string, definition: ToolDefinition<P>,
     handler: (args: Args<P>, ctx: Context) => ToolContent | number | boolean | ToolResult | Promise<ToolContent | number | boolean | ToolResult>): this;
 
-  /** What `technas deploy` sends with the code. Built from this object: you write none of it by hand. */
+  /**
+   * A person calls the number: what the voice says first. A Say (or a string) of 3 to 400 characters,
+   * nothing else. Without it the voice says the greeting of Technas. Needs `onCallSpeech`.
+   * Voice calls are opened account by account by Technas.
+   *
+   * @throws BotError `invalid_bot` when set twice, or when the timeout of the bot is over 6 seconds
+   */
+  onCallStart(handler: CallStartHandler): this;
+  /**
+   * The caller just said something: what the voice answers. Return a Say (or a string) on every path:
+   * a call is never silent. `ctx.state` is the same memory as the written messages of this person.
+   */
+  onCallSpeech(handler: CallSpeechHandler): this;
+  /**
+   * The call is over: `call.reason` says why ("silence" after a long silence). Return a Reply (or a string)
+   * to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
+   */
+  onCallEnd(handler: CallEndHandler): this;
+  /**
+   * Before the Technas AI answers a message. Return a Reply (or a string) and the bot answers: the AI is
+   * not called, no AI credit is spent. Return nothing and the AI answers.
+   */
+  beforeReply(handler: BeforeReplyHandler): this;
+  /**
+   * The Technas AI is about to call a tool: yours, or one of a Technas connector. Return `call.allow()`,
+   * `call.deny("...")` or `call.replace({ ... })`; nothing allows. When this code fails, the tool is NOT called.
+   */
+  onToolCall(handler: ToolCallHandler): this;
+  /** The Technas AI has written its answer. Return a Reply (or a string) to send in its place, or nothing. */
+  afterReply(handler: AfterReplyHandler): this;
+  /**
+   * The Technas AI does not answer (`message.reason`). Return a Reply (or a string) and the bot takes over,
+   * or nothing and the handoff of Technas is sent.
+   */
+  onUnknown(handler: UnknownHandler): this;
+  /**
+   * Instructions for the Technas AI, ADDED after the rules of Technas: tone, what to say, what never to say.
+   * They never replace the rules of Technas, which are not shown and cannot be changed. Once per bot,
+   * 1 to 2,000 characters.
+   *
+   * @throws BotError `invalid_bot` when empty, too long, or set twice
+   */
+  instructions(text: string): this;
+
+  /**
+   * What `technas deploy` sends with the code. Built from this object: you write none of it by hand.
+   *
+   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart` or `onCallEnd` without `onCallSpeech`
+   */
   manifest(): BotManifest;
   /** Plays a message on this machine, as WhatsApp would: no network, no key, nothing sent. */
   testMessage(text?: string, options?: TestMessageOptions): Promise<MessageResult>;
   /** Calls a tool on this machine, as the AI would. Wrong arguments throw `ToolError`. */
   testTool(name: string, args?: Record<string, unknown>, options?: TestToolOptions): Promise<ToolResult>;
+  /** Plays the start of a call on this machine: no network, no key, no call. `.say` is the greeting. */
+  testCallStart(options?: TestCallOptions): Promise<Spoken>;
+  /** Plays one turn of a call: the caller says `text`. `.say` is what the voice answers; pass `.state` to the next turn. */
+  testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
+  /** Plays the end of a call. `.reply` is what is sent after it, or null. */
+  testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
+  /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */
+  testBeforeReply(text?: string, options?: TestHookOptions): Promise<Hooked>;
+  /** Plays `onToolCall`: the AI wants to call `tool` with `args`. `.decision` is "allow", "deny" or "replace". */
+  testToolCall(tool: string, args?: Record<string, unknown>, options?: TestToolCallOptions): Promise<Guarded>;
+  /** Plays `afterReply`: the AI wrote `reply`. `.passed` is true when its answer leaves as it is. */
+  testAfterReply(reply?: string, options?: TestAfterReplyOptions): Promise<Hooked>;
+  /** Plays `onUnknown`: the AI does not answer `text`. `.passed` is true when the handoff of Technas is sent. */
+  testUnknown(text?: string, options?: TestUnknownOptions): Promise<Hooked>;
 }

@@ -78,3 +78,53 @@ test("the tools", async () => {
   assert.deepEqual(fees.content, { ville: "Lomé", frais: 4000, devise: "XOF" });
   await assert.rejects(bot.testTool("frais_livraison", {}), /`ville` is required/);
 });
+
+test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff, a hangup", async () => {
+  const start = await bot.testCallStart();
+  assert.ok(start.say.sentence.startsWith("Bonjour"));
+
+  const turn = await bot.testCallSpeech("Où est la commande 42 ?", { state: start.state });
+  assert.ok(turn.say.sentence.includes("La commande 42"));
+  assert.equal(turn.say.ending, null);                                  // the call goes on
+  assert.equal(turn.say.links[0].url, "https://example.com/c/42");      // sent on WhatsApp during the call
+  assert.deepEqual(turn.state, { order: "42" });                        // the same memory as written messages
+
+  assert.ok((await bot.testCallSpeech("Je veux un conseiller")).say.handsOff);
+  assert.ok((await bot.testCallSpeech("Merci, au revoir")).say.hangsUp);
+  assert.equal((await bot.testCallSpeech("euh")).say.actions.length, 0);    // never silent: a sentence all the same
+});
+
+test("after the call: a message, a word about the silence, or nothing", async () => {
+  const ended = await bot.testCallEnd({ reason: "hangup", duration: 95, turns: 6, state: { order: "42" } });
+  assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
+  const silent = await bot.testCallEnd({ reason: "silence", duration: 30 });
+  assert.ok(silent.reply.texts[0].startsWith("Nous ne vous avons pas entendu"));
+  assert.equal((await bot.testCallEnd({ reason: "handoff", turns: 2 })).reply, null);
+});
+
+test("around the Technas AI: answer before it, guard a tool, sign its answer, take over", async () => {
+  const before = await bot.testBeforeReply("Horaires");
+  assert.deepEqual(before.reply.texts, ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
+  assert.ok((await bot.testBeforeReply("Où est ma commande ?")).passed);        // the AI answers
+
+  const denied = await bot.testToolCall("frais_livraison", { ville: "Lomé", colis: 12 });
+  assert.deepEqual([denied.decision, denied.reason], ["deny", "Au-delà de 10 colis, un conseiller établit le devis."]);
+  const replaced = await bot.testToolCall("etat_commande", { numero: "42", detail: "complet" });
+  assert.deepEqual([replaced.decision, replaced.arguments], ["replace", { numero: "42", detail: "court" }]);
+  assert.ok((await bot.testToolCall("frais_livraison", { ville: "Lomé" })).passed);
+
+  const signed = await bot.testAfterReply("Elle part demain.", { question: "Où est ma commande ?", tools: ["etat_commande"] });
+  assert.ok(signed.reply.texts[0].startsWith("Elle part demain.") && signed.reply.texts[0].includes("conseiller"));
+  assert.ok((await bot.testAfterReply("Bonjour !")).passed);                    // unchanged
+
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?")).reply.handsOff);
+  assert.ok((await bot.testUnknown("Bonjour", { reason: "no_credits" })).passed);   // the handoff of Technas is sent
+});
+
+test("what Technas receives: the events of the handlers, and the instructions", () => {
+  const manifest = bot.manifest();
+  for (const event of ["call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+    assert.ok(manifest.evenements.includes(event), event);
+  }
+  assert.ok(bot.hasInstructions);
+});
