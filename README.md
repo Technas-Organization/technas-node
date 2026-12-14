@@ -47,7 +47,7 @@ another product. The entry points `technas/pay`, `technas/accounts`, `technas/wh
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.6.0
+npm install github:Technas-Organization/technas-node#v0.6.1
 ```
 
 Node 18.19+. Types included.
@@ -144,9 +144,14 @@ to receive. You write it with objects (`Bot`, `Reply`, `t`): no JSON to compose,
 
 ```js
 // suivi_commande/bot.mjs
-import { Bot, Reply, t } from "technas/bot";
+import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 
-const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant." });
+// "suivi_commande" is the name of the bot on your account: people never see it.
+const bot = new Bot("suivi_commande", {
+  fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails
+  timezone: Timezone.AfricaLome,                            // a constant: the editor completes it, a typo is refused
+  language: Language.Fr,
+});
 
 bot.onMessage((message, ctx) => {
   if (!/^\d+$/.test(message.text)) return "Bonjour ! Écrivez votre numéro de commande.";
@@ -166,8 +171,9 @@ From an empty folder to a bot that answers:
 
 ```bash
 npx technas guide                                          # everything on one screen, no network (--json for a program)
-npx technas init suivi_commande                            # the bot above; --more writes a complete one, with its tests
+npx technas init suivi_commande                            # the bot above (`npx technas init --more`: the complete model, in mon_bot_exhaustif)
 npx technas run suivi_commande --message "42"              # runs it on this machine: no key, no network, nothing deployed
+npx technas chat suivi_commande                            # a live conversation with it, on this machine
 npx technas check suivi_commande                           # everything deploy checks, without sending anything
 export TECHNAS_SECRET=tps_test_…                           # the same secret as the rest of the SDK
 npx technas deploy suivi_commande                          # puts version 1 in service
@@ -201,25 +207,27 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow);
 Watch it, and go back when a version misbehaves:
 
 ```bash
-npx technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote
+npx technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote (--follow keeps watching)
 npx technas versions suivi_commande
 npx technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
 ```
 
 ### The objects
 
-`import { Bot, Reply, ToolResult, Choice, Link, t, MissingSecret } from "technas/bot"`. Types are
+`import { Bot, Reply, ToolResult, Choice, Link, Timezone, Language, Model, t, MissingSecret } from "technas/bot"`. Types are
 included; every mistake is refused when the object is built, with a sentence that says what to write.
 
 | Object | What it gives |
 |---|---|
-| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `fallback`: what the person reads when the code fails. `timeout`: 1 to 30 seconds (3), 6 at most when the bot has tools. `timezone`: IANA name (`"Africa/Lome"`). `language`: `"fr"`. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
+| `new Bot(name, { fallback, timeout, timezone, language, network, sdk })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot |
+| `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
+| `Language.Fr`, `Language.En`, `Language.FrFR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
 | `bot.onChoice("oui", (message, ctx) => …)` | Answers the person who picked the choice `oui` |
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
 | `export const handle = bot.handle` | The line that makes the file deployable |
 | `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id` |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, { oui: "Oui", non: "Non" })` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 3 choices; `handoff` and `choices` end it |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 3 choices; `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
 | `ctx.now()` | The time where the bot lives (`.hour`, `.weekday`, `.isoDate`, `.format()`): the server runs in universal time |
@@ -229,16 +237,23 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence |
 | `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
 
-A conversation in two turns, with memory and choices:
+A conversation in two turns, with memory and choices. A name used twice gets a constant:
 
 ```js
+const Pick = Object.freeze({ Yes: "oui", No: "non" });
+
 bot.onMessage((message, ctx) => {
-  if (ctx.state.order) return Reply.choices(`On livre la commande ${ctx.state.order} ?`, { oui: "Oui", non: "Non" });
+  if (ctx.state.order) return Reply.choices(`On livre la commande ${ctx.state.order} ?`, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"));
   ctx.state.order = message.text;
   return `Commande ${message.text} notée. Écrivez « livraison » pour la suite.`;
 });
-bot.onChoice("oui", (message, ctx) => { const { order } = ctx.state; ctx.clearState(); return `La commande ${order} part.`; });
+bot.onChoice(Pick.Yes, (message, ctx) => { const { order } = ctx.state; ctx.clearState(); return `La commande ${order} part.`; });
 ```
+
+A bot may be split over several files and folders: the whole folder travels. Import your own files
+with a relative path and their extension, `import { deliveryFees } from "./boutique/livraison.mjs"`.
+`npx technas init --more` writes such a bot in `mon_bot_exhaustif`: every case, every parameter
+commented, constants instead of strings, a second file, and its tests.
 
 ### The whole SDK inside the bot
 
@@ -291,7 +306,7 @@ If the code crashes, takes too long or returns something Technas refuses, the pe
   `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` and links.
   A `node_modules` folder is **included** when `package.json` names no dependency.
 - 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
-- A run: 30 seconds at most (3 by default), and 6 at most for a bot that has tools; 128 MB, an answer of 64 KB at most.
+- `timeout`: how long one answer may take, you choose, from 1 to 30 seconds (3 by default); 6 at most, for the whole bot, when it has a tool called by our AI. 128 MB, an answer of 64 KB at most.
 - From code: text, link, choices and hand-over. No media yet: keep those in the flow.
 - Outbound network is open, declare your hosts in `reseau` (the `network` option of the `Bot`).
 
@@ -323,8 +338,9 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 | Command | What it does |
 |---|---|
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
-| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: a complete bot (state, choices, tools, secret, SDK) with its tests. Never replaces a file. `--name` sets the name (default: the folder's) |
-| `technas run [directory] --message "42"` | Runs the code on this machine. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. The memory of the conversation is kept in `.technas/state.json` |
+| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: the complete model (state, choices, tools, secret, SDK, a second file) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
+| `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/reset` forgets the memory. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1 |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
 | `technas list` | Your functions |
@@ -332,14 +348,20 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
-| `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
-| `technas invoke <name> --message "42"` | Runs the hosted version once. Also `--choice`, `--tool … --arg …`, or the event as `'<json>'`. Sends nothing to anyone |
+| `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
+| `technas invoke <name> --message "42"` | Runs the hosted version once and shows the conversation. Also `--choice`, `--tool … --arg …`, `--raw`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |
 
 Every command takes `--json` (for a program) and exits 0 when it worked, 1 on an error, 2 on a
 wrong command line. An error prints `error: <code>: <message>`, then one defect per line, then
 `fix:` and what to do. Neither your Technas secret nor the value of a function secret is ever printed.
+
+On a terminal the command draws: colours, steps that tick while `check` and `deploy` work, a
+conversation for `run` and `invoke`. In a pipe, a file or CI it writes plain lines, no colour and
+no animation, and `--json` is never touched. Colours are cut by `--no-color`, `NO_COLOR`,
+`TERM=dumb` and `CI`; `FORCE_COLOR=1` puts them back in a pipe; `TECHNAS_PLAIN=1` cuts colours,
+animation and the closing line of a deploy.
 
 Like `git` or `gh`, the command says when a newer version exists: after a command, at most once a
 day, it reads the tags of the public repository and prints `technas X.Y.Z is available (you have
