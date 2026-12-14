@@ -1,6 +1,6 @@
 # Technas for JavaScript and TypeScript
 
-Payments, user accounts, WhatsApp flows, AI and voice behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI and voice behind **one client and one secret**. [Lire en français](README.fr.md).
 What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
@@ -21,6 +21,8 @@ const check = await t.accounts.tokens.verify(accessToken);
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
 
+await t.functions.deploy("./suivi_commande");    // your own code behind the bot, hosted by Technas (pilot)
+
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
 ```
@@ -35,16 +37,17 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Payments only | [`@technas/pay`](https://github.com/Technas-Organization/technas-pay-node), or `import { createPay } from "technas/pay"` |
 | User accounts only | [`@technas/accounts`](https://github.com/Technas-Organization/technas-accounts-node), or `import { createTechnasAccounts } from "technas/accounts"` |
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
+| Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"` |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
 
 ## Install
 
 ```bash
-npm install github:Technas-Organization/technas-node#v0.4.0
+npm install github:Technas-Organization/technas-node#v0.5.0
 ```
 
 Node 18.17+. Types included.
@@ -67,6 +70,7 @@ in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -128,6 +132,160 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
   `not_found` before any call (the same code the server gives for a number outside your app).
 
 Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
+
+## Host your bot's code
+
+> **Pilot.** Hosted functions open on request: ask Technas to add your account. Until then every
+> call answers `unavailable`, which means your account is not in the pilot yet.
+
+A flow is data. When the bot needs YOUR logic (look up an order, compute a quote, call your own
+API), write a function: Technas hosts it and runs it on each message. No server to keep up, no
+webhook to receive. From an empty folder to a bot that answers:
+
+```bash
+export TECHNAS_SECRET=tps_test_…                           # the same secret as the rest of the SDK
+npx technas init suivi_commande --runtime node             # technas.json and bot.mjs; never replaces a file
+npx technas deploy suivi_commande                          # zips the folder, puts version 1 in service
+npx technas secrets set suivi_commande CLE_API < cle.txt   # the value comes on standard input, never as an argument
+npx technas invoke suivi_commande --message "42"           # runs it once, as WhatsApp would: the answer and the logs
+```
+
+`npm install` brings the `technas` command: run it with `npx technas`, or as `technas` in an npm script. It needs nothing more than the package. `--runtime python` works just as well: the command deploys either.
+
+Then put the action in a flow, in a step that waits for free text (`import { replyWithFunction, aiWithFunctions } from "technas/whatsapp"`):
+
+```js
+import { createTechnas } from "technas";
+import { replyWithFunction } from "technas/whatsapp";
+
+const t = createTechnas();
+const flow = {
+  depart: "accueil",
+  etapes: {
+    accueil: { actions: [{ type: "texte", texte: "Bonjour ! Quel est votre numéro de commande ?" }], suite: { "*": "suivi" } },
+    suivi: { actions: [replyWithFunction("suivi_commande")], suite: { "*": "suivi" } },
+  },
+};
+const { lines } = await t.whatsapp.lines.list();
+const pilot = lines.find((l) => l.pilot);                // test mode: the shared pilot number
+await t.whatsapp.flows.put(pilot.phoneNumberId, flow);
+```
+
+Watch it, and go back when a version misbehaves:
+
+```bash
+npx technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote
+npx technas versions suivi_commande
+npx technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
+```
+
+### What you write
+
+A folder with `technas.json` (the manifest, keys in French like the flows) and your code:
+
+```json
+{ "nom": "suivi_commande", "runtime": "node", "entree": "bot.mjs",
+  "evenements": ["whatsapp.message", "connector.tool"],
+  "outils": [{ "nom": "etat_commande", "description": "Donne l'état d'une commande à partir de son numéro.",
+               "parametres": { "type": "object", "properties": { "numero": { "type": "string" } }, "required": ["numero"] } }],
+  "delai_s": 3, "memoire_mo": 128, "reseau": ["api.example.com"],
+  "repli": "Un instant, je reviens vers vous." }
+```
+
+`nom` (a lowercase letter, then 1 to 31 lowercase letters, digits or underscores), `runtime`
+(`python` or `node`) and `entree` are required. The rest has defaults: `evenements`
+`["whatsapp.message"]`, `outils` `[]`, `delai_s` 3, `memoire_mo` 128, `reseau` `[]`.
+
+The entry file exports `handle(event, ctx)`:
+
+```js
+// bot.mjs
+export async function handle(event, ctx) {
+  if (event.type === "whatsapp.message") {
+    ctx.log("message", event.text);
+    return { actions: [{ type: "texte", texte: `Commande ${event.text} : en préparation.` }] };
+  }
+  if (event.type === "connector.tool" && event.outil === "etat_commande") {
+    return { contenu: { numero: event.arguments.numero, etat: "en préparation" } };
+  }
+  return { actions: [{ type: "humain" }] };
+}
+```
+
+`ctx.secrets` is what `secrets set` stored, `ctx.log(...)` is what `logs` shows; `ctx.deadline`,
+`ctx.function` and `ctx.version` are there too.
+
+| Your code receives | When | It returns |
+|---|---|---|
+| `{"type": "whatsapp.message", "text": "…", "from": "22890000000", "name": "Awa"}` | a person writes in a step whose action is `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […]}`: 1 to 5 actions among `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}` (2 links at most, a button of 20 characters at most, `https://` only) and `{"type": "humain", "texte"}` (hands over to your team) |
+| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | the AI of a step whose action is `{"type": "ia", "fonctions": ["suivi_commande"]}` calls one of your `outils` | `{"contenu": …, "liens": […]}`: `contenu` is a text or an object the AI reads; `liens` (optional) is a list of `{"texte", "bouton", "url"}` sent as buttons |
+
+### Two ways to use it in a flow
+
+- **Your code answers**: `replyWithFunction("suivi_commande")` gives `{"type": "ia", "fonction": "suivi_commande"}`. No model
+  is called and no AI credit is spent.
+- **The AI answers and calls your tools**: `aiWithFunctions("suivi_commande")` gives `{"type": "ia", "fonctions": ["suivi_commande"]}`.
+  The model sees each of your `outils` as `fn__<tool>` (here `fn__etat_commande`).
+
+### The fallback: never silent
+
+If the code crashes, takes too long or returns something else than the table above, the person
+receives the `repli` of the manifest, and the run shows in `logs` with its outcome (`crash`,
+`timeout`, `memory`, `invalid_response`). The bot does not stay mute.
+
+### Limits (v1)
+
+- The archive: 1 MB and 200 files at most, checked before anything is sent. Left out: `.git`,
+  `__pycache__`, `.venv`, `venv`, `.env*`, `*.pyc`, `.DS_Store` and links. `node_modules` is
+  **included** when it exists: dependencies leave with the code.
+- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
+- A run: 6 seconds at most (`delai_s`, 3 by default), 128 MB, an answer of 64 KB at most.
+- From code: text, link and hand-over. No choices, media or payment yet: keep those in the flow.
+- Outbound network is open, declare your hosts in `reseau`.
+
+### From code, and from the terminal
+
+`t.functions` does what the command does. Functions alone: `import { createTechnasFunctions } from "technas/functions"`.
+
+```js
+import { createTechnas } from "technas";
+import { TechnasError, messageEvent } from "technas/functions";
+
+const t = createTechnas();
+let fn;
+try {
+  fn = await t.functions.deploy("./suivi_commande");     // { name, version, events, tools, versions, secrets, … }
+} catch (e) {
+  if (e instanceof TechnasError) console.error(e.code, e.defects);   // invalid_function: what to fix, one sentence each
+  throw e;
+}
+await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE: null });   // null removes; only the names come back
+const run = await t.functions.invoke(fn.name, messageEvent("42"));   // { ok, outcome, version, ms, response, logs }
+for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
+await t.functions.rollback(fn.name);                     // or rollback(fn.name, 2)
+await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
+```
+
+| Command | What it does |
+|---|---|
+| `technas init [directory] --runtime python\|node` | Creates `technas.json` and an example bot that answers both events. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas deploy [directory]` | Checks the manifest and the limits, zips the folder, puts a new version in service |
+| `technas list` | Your functions |
+| `technas versions <name>` | The versions kept, and the one in service |
+| `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
+| `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
+| `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
+| `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
+| `technas invoke <name> '<json>'` / `technas invoke <name> --message "42"` | Runs the function once with this event (or a `whatsapp.message` with this text). Sends nothing to anyone |
+| `technas remove <name>` | Deletes the function, its versions and its secrets |
+
+Every command takes `--json` (what the API returned, for a program) and exits 0 when it worked,
+1 on an error, 2 on a wrong command line. An error prints `error: <code>: <message>`, then one
+defect per line. Neither your Technas secret nor the value of a function secret is ever printed.
+
+Errors are `TechnasError` (`import { TechnasError } from "technas/functions"`): `invalid_function` (read `defects`; raised before any call
+when the folder itself is wrong), `not_found`, `unavailable` (your account is not in the pilot yet),
+`invalid_request`, `rate_limited`.
 
 ## AI (`llm`)
 

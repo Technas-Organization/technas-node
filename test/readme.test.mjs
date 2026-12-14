@@ -15,8 +15,8 @@ const ENTRIES = Object.keys(pkg.exports).filter((k) => k !== ".").map((k) => k.s
 const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ secret: "tps_test_pk_x.whsec_y" }))).sort();
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
-test("the guard sees the five modules and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "llm", "pay", "speech", "whatsapp"]);
+test("the guard sees the six modules and the constants", () => {
+  assert.deepEqual(ENTRIES, ["accounts", "functions", "llm", "pay", "speech", "whatsapp"]);
   assert.deepEqual(PRODUCTS, ENTRIES);
   assert.deepEqual(CONSTANTS, ["Model", "Voice"]);
 });
@@ -60,7 +60,30 @@ test("AGENTS.md: seven recipes by need, each saying what works in test and what 
   assert.ok(recipes.includes("Automatiser un process d'entreprise"));
   assert.deepEqual(PRODUCTS.filter((p) => !recipes.includes(`technas.${p}.`) && p !== "whatsapp"), []);
   assert.ok(recipes.includes("technas.whatsapp.flows.validate"));
-  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("cinq produits"));
-  assert.ok(!text.includes("quatre produits"));
+  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("six produits"));
+  assert.ok(!text.includes("quatre produits") && !text.includes("cinq produits"));
 });
 
+
+// Les fonctions hébergées : du dossier vide au retour en arrière, dans chaque fichier que lit un développeur ou son agent.
+const COMMANDS = ["technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
+  "technas secrets unset", "technas secrets list", "technas logs", "technas invoke", "technas remove"];
+const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).functions).filter((k) => k !== "testMode" && k !== "secrets");
+
+for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
+  test(`${name}: hosted functions, every command and every method, the pilot, and nothing about what runs behind`, () => {
+    const text = read(name);
+    assert.deepEqual(METHODS.sort(), ["deploy", "get", "invoke", "list", "logs", "remove", "rollback"]);
+    assert.deepEqual(COMMANDS.filter((c) => !text.includes(c)), []);
+    assert.deepEqual([...METHODS, "secrets.put"].filter((m) => !text.includes(`functions.${m}(`) && !text.includes(`\`${m}\``)), []);
+    for (const word of ["technas.json", "handle(event, ctx)", "whatsapp.message", "connector.tool", "fonction", "fonctions", "fn__",
+      "repli", "reseau", "node_modules", "unavailable", "invalid_function", "--json", "replyWithFunction", "aiWithFunctions"]) {
+      assert.ok(text.includes(word), `${word} is missing`);
+    }
+    assert.ok(text.toLowerCase().includes("outbound network is open, declare your hosts in `reseau`"));
+    assert.ok(text.toLowerCase().includes("pilot"), "« pilot » or « pilote »: access opens on request");
+    // Dépôt public : pas de tiret cadratin, et ce qui tourne derrière ne regarde personne.
+    assert.ok(!text.includes("\u2014"));
+    assert.deepEqual(["AWS", "Lambda", "Amazon"].filter((w) => text.includes(w)), []);
+  });
+}

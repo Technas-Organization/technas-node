@@ -2,6 +2,7 @@ import type { TechnasAccounts } from "@technas/accounts";
 import type { Pay } from "./pay.js";
 import type { TechnasLlm } from "./llm.js";
 import type { TechnasSpeech } from "./speech.js";
+import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
@@ -24,6 +25,8 @@ export interface Technas {
   readonly accounts: TechnasAccounts;
   /** The conversation flows played on your WhatsApp numbers. Created the first time you touch it. */
   readonly whatsapp: TechnasWhatsApp;
+  /** The code of your WhatsApp bot, hosted by Technas (pilot). Server side only. Created the first time you touch it. */
+  readonly functions: TechnasFunctions;
   /** The Technas AI, paid with prepaid AI credits. Server side only. Created the first time you touch it. */
   readonly llm: TechnasLlm;
   /** Speech-to-text, text-to-speech and voice-to-voice, paid with the same AI credits. Server side only. */

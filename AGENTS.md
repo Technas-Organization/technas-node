@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, cinq produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Node.js 18.17+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install github:Technas-Organization/technas-node#v0.4.0` (les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install github:Technas-Organization/technas-node#v0.5.0` (les fonctions hébergées et la commande `technas` arrivent avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/llm` ou `technas/speech`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` ou `technas/speech`.
 
 ## Quel produit pour quoi
 
@@ -32,6 +32,7 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
 | Brancher le bot sur un service (agenda, catalogue) | `technas.whatsapp.connectors.catalog()`, `connectors.list(phoneNumberId)`, `connectors.put(phoneNumberId, name, config)`, `connectors.remove(phoneNumberId, name)` | [Connecteurs](#whatsapp--connecteurs) |
 | Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `technas.whatsapp.salonBot(phoneNumberId, beautygoKey)`, `salonFlow(options)` | [Bot de salon](#bot-de-salon-tout-prêt) |
+| Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `technas.functions.deploy(directory)`, `technas.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
 
@@ -240,6 +241,137 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 | `rate_limited` | 429 | Ralentir, réessayer |
 | `unavailable` | 503 ou 0 | Panne passagère : refaire le même appel |
 
+## Fonctions hébergées : le code du bot
+
+**L'utilisateur veut sa propre logique derrière son bot WhatsApp** (retrouver une commande, calculer un devis, appeler son API, répondre autrement que par un texte fixe ou par l'IA seule) **→ faites ceci.** Technas héberge son code et le joue à chaque message : aucun serveur à tenir, aucun webhook à recevoir.
+
+**C'est un pilote** : l'accès s'ouvre sur demande. Si un appel répond `unavailable`, le compte de l'utilisateur n'y est pas encore : dites-lui de demander l'accès à Technas, n'essayez pas de contourner et ne réessayez pas en boucle.
+
+### La recette, pas à pas
+
+1. **Créez le dossier** : `npx technas init suivi_commande --runtime node` écrit `technas.json` et `bot.mjs` (un bot d'exemple qui répond aux deux événements). La commande ne remplace jamais un fichier existant. Le nom : une minuscule, puis 1 à 31 minuscules, chiffres ou tirets bas.
+2. **Écrivez la logique** dans `bot.mjs` : la fonction `handle(event, ctx)` (tableau ci-dessous). Les hôtes que le code appelle vont dans `reseau` du manifeste ; les outils que l'IA peut appeler vont dans `outils`.
+3. **Déposez** : `npx technas deploy suivi_commande`. Le manifeste et les limites sont vérifiés avant tout envoi ; en cas de refus, la commande sort avec 1 et écrit un défaut par ligne : corrigez-les tous, puis redéposez.
+4. **Posez les secrets** dont le code a besoin (`ctx.secrets`) : `npx technas secrets set suivi_commande CLE_API`. **La valeur ne va jamais en argument** : elle est lue sur l'entrée standard (`npx technas secrets set suivi_commande CLE_API < cle.txt`, ou `printf %s "$CLE_API" | npx technas secrets set suivi_commande CLE_API`), ou demandée sans écho au terminal. Ne connaissez pas la valeur ? Demandez à l'utilisateur de lancer la commande lui-même. N'écrivez jamais un secret dans `technas.json`, dans le code ni dans un fichier versionné.
+5. **Essayez sans WhatsApp** : `npx technas invoke suivi_commande --message "42"` joue la fonction une fois et écrit sa réponse et son journal ; code de sortie 1 si le code a échoué. Pour un outil : `npx technas invoke suivi_commande '{"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"}'`.
+6. **Posez l'action dans le parcours**, dans une étape qui attend un texte libre (jamais l'étape de départ), puis `validate` et `put` comme pour tout parcours :
+
+```js
+// scripts/whatsapp-flow.mjs : le code hébergé répond aux messages de l'étape « suivi »
+import { replyWithFunction } from "technas/whatsapp";
+
+import { technas } from "../lib/technas.js";
+
+const flow = {
+  depart: "accueil",
+  etapes: {
+    accueil: { actions: [{ type: "texte", texte: "Bonjour ! Quel est votre numéro de commande ?" }], suite: { "*": "suivi" } },
+    suivi: { actions: [replyWithFunction("suivi_commande")], suite: { "*": "suivi" } },
+  },
+};
+const { lines, pilotJoinCode } = await technas.whatsapp.lines.list();
+const pilot = lines.find((l) => l.pilot);
+const check = await technas.whatsapp.flows.validate(flow, pilot.phoneNumberId);
+if (!check.valid) throw new Error(check.defects.join("\n"));
+await technas.whatsapp.flows.put(pilot.phoneNumberId, flow);
+console.log(`Sur WhatsApp, écrivez « test ${pilotJoinCode} » au ${pilot.displayNumber}.`);
+```
+
+7. **Suivez** : `npx technas logs suivi_commande -n 20` (issue, durée, ce que `ctx.log` a écrit).
+8. **Revenez en arrière** si une version se comporte mal : `npx technas rollback suivi_commande` (la précédente) ou `npx technas rollback suivi_commande 2` ; `npx technas versions suivi_commande` liste celles qui sont gardées.
+
+Donnez ensuite à l'utilisateur la phrase `test <code>` à écrire au numéro pilote. Ne prétendez pas avoir testé sur WhatsApp vous-même : `invoke` prouve le code, pas la conversation.
+
+### Ce que le développeur écrit
+
+Un dossier : `technas.json` (le manifeste, clés françaises) et le code.
+
+```json
+{ "nom": "suivi_commande", "runtime": "node", "entree": "bot.mjs",
+  "evenements": ["whatsapp.message", "connector.tool"],
+  "outils": [{ "nom": "etat_commande", "description": "Donne l'état d'une commande à partir de son numéro.",
+               "parametres": { "type": "object", "properties": { "numero": { "type": "string" } }, "required": ["numero"] } }],
+  "delai_s": 3, "memoire_mo": 128, "reseau": ["api.example.com"],
+  "repli": "Un instant, je reviens vers vous." }
+```
+
+`nom`, `runtime` (`python` ou `node`) et `entree` sont obligatoires. Défauts : `evenements` `["whatsapp.message"]`, `outils` `[]`, `delai_s` 3 (6 au plus), `memoire_mo` 128 (128 au plus), `reseau` `[]`. `repli` : la phrase envoyée quand le code échoue.
+
+```js
+// bot.mjs
+export async function handle(event, ctx) {
+  if (event.type === "whatsapp.message") {
+    ctx.log("message", event.text);
+    return { actions: [{ type: "texte", texte: `Commande ${event.text} : en préparation.` }] };
+  }
+  if (event.type === "connector.tool" && event.outil === "etat_commande") {
+    return { contenu: { numero: event.arguments.numero, etat: "en préparation" } };
+  }
+  return { actions: [{ type: "humain" }] };
+}
+```
+
+`ctx.secrets` (un dictionnaire), `ctx.log(...)`, `ctx.deadline`, `ctx.function`, `ctx.version`.
+
+| Votre code reçoit | Quand | Il rend |
+|---|---|---|
+| `{"type": "whatsapp.message", "text": "…", "from": "22890000000", "name": "Awa"}` | une personne écrit dans une étape dont l'action est `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […]}` : 1 à 5 actions parmi `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}` (2 liens au plus, un bouton de 20 signes au plus, `https://` seulement) et `{"type": "humain", "texte"}` (passe la main à votre équipe) |
+| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | l'IA d'une étape dont l'action est `{"type": "ia", "fonctions": ["suivi_commande"]}` appelle un de vos `outils` | `{"contenu": …, "liens": […]}` : `contenu` est un texte ou un objet que l'IA lit ; `liens` (facultatif) est une liste de `{"texte", "bouton", "url"}` envoyés en boutons |
+
+### Les deux actions du parcours
+
+| Vous voulez | Action | Ce qui se passe |
+|---|---|---|
+| Le code répond lui-même | `{"type": "ia", "fonction": "suivi_commande"}` | le code reçoit `whatsapp.message` et rend les actions ; aucun modèle, aucun crédit IA |
+| L'IA répond et appelle les outils du code | `{"type": "ia", "fonctions": ["suivi_commande"]}` | l'IA voit chaque outil du manifeste sous le nom `fn__<outil>` ; le code reçoit `connector.tool` et rend `contenu` |
+
+`import { replyWithFunction, aiWithFunctions } from "technas/whatsapp"` : `replyWithFunction("suivi_commande")` rend `{ type: "ia", fonction: "suivi_commande" }` ; `aiWithFunctions("suivi_commande")` rend `{ type: "ia", fonctions: ["suivi_commande"] }`.
+
+### Depuis le code
+
+`technas.functions.deploy(directory)`, `technas.functions.list()`, `technas.functions.get(name)`, `technas.functions.rollback(name, version?)`, `technas.functions.remove(name)`, `technas.functions.secrets.put(name, values)`, `technas.functions.logs(name, { limit: 20 })`, `technas.functions.invoke(name, event)`.
+
+`deploy`, `get` et `rollback` rendent `{ name, runtime, version, events, tools, timeoutS, memoryMb, fallback, updatedAt, versions: [{ version, digest, createdAt, active }], secrets: [noms] }` ; `list` en rend la liste ; `remove` rend `{ removed }` ; `secrets.put` rend les noms posés ; `logs` rend des `{ at, version, event, outcome, ms, lines }` ; `invoke` rend `{ ok, outcome, version, ms, response, logs }`. `import { messageEvent } from "technas/functions"` fabrique l'événement d'un message : `messageEvent("42")`. Les fonctions seules : `createTechnasFunctions()` de `technas/functions`.
+
+`deploy` attend jusqu'à 60 secondes. Placez ces appels dans un script de déploiement, jamais dans une route publique.
+
+### La commande `technas`
+
+| Commande | Ce qu'elle fait |
+|---|---|
+| `technas init [dossier] --runtime python\|node` | Crée `technas.json` et un bot d'exemple qui répond aux deux événements. Ne remplace jamais un fichier. `--name` fixe le nom (par défaut : celui du dossier) |
+| `technas deploy [dossier]` | Vérifie le manifeste et les limites, zippe le dossier, met une nouvelle version en service |
+| `technas list` | Vos fonctions |
+| `technas versions <nom>` | Les versions gardées, et celle en service |
+| `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
+| `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho au terminal. **Jamais en argument** |
+| `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne ressortent jamais) |
+| `technas logs <nom> [-n 20]` | Les derniers passages : issue, durée, ce que `ctx.log` a écrit |
+| `technas invoke <nom> '<json>'` / `technas invoke <nom> --message "42"` | Joue la fonction une fois avec cet événement (ou un `whatsapp.message` portant ce texte). N'envoie rien à personne |
+| `technas remove <nom>` | Supprime la fonction, ses versions et ses secrets |
+
+`--json` rend ce que l'API a rendu (à préférer quand c'est vous, l'agent, qui lisez la sortie). Code de sortie : 0 réussi, 1 erreur, 2 ligne de commande fausse. Le secret vient de `TECHNAS_SECRET`. Ni lui ni la valeur d'un secret de fonction ne sont jamais affichés : ne les affichez pas non plus.
+
+### Repli, limites, réseau
+
+- **Le repli** : si le code plante, traîne ou rend autre chose que le tableau, la personne reçoit `repli` et le passage paraît dans `logs` (`crash`, `timeout`, `memory`, `invalid_response`). Écrivez toujours un `repli` : le bot ne reste jamais muet.
+- **L'archive** : 1 Mo et 200 fichiers au plus. Sont laissés de côté `.git`, `__pycache__`, `.venv`, `venv`, `.env*`, `*.pyc`, `.DS_Store` et les liens ; `node_modules` est **inclus** s'il existe (les dépendances partent avec le code : gardez-les légères).
+- 5 fonctions par compte, 10 versions gardées, 20 secrets de 4 Ko, 6 secondes et 128 Mo par passage, une réponse de 64 Ko au plus.
+- Depuis le code : `texte`, `lien` (2 au plus) et `humain`. Pas de `choix`, de `media` ni de `paiement` en v1 : gardez-les dans le parcours.
+- **Réseau** : *outbound network is open, declare your hosts in `reseau`* (le réseau sortant est ouvert ; déclarez quand même chaque hôte que le code appelle).
+
+### Erreurs
+
+`import { TechnasError } from "technas/functions"` : `error.code`, `error.defects`, `error.status` (0 avant tout appel).
+
+| `error.code` | Que faire |
+|---|---|
+| `invalid_function` | Corriger chaque ligne de `error.defects` (manifeste, limites, code refusé), puis redéposer. Levée avant tout appel quand c'est le dossier qui est faux |
+| `not_found` | Nom mal formé, ou fonction inconnue de ce compte et de ce mode (test/réel) |
+| `unavailable` | Le compte n'est pas encore dans le pilote : le dire à l'utilisateur. Avec `status` 0 : Technas injoignable, refaire le même appel |
+| `invalid_request` | Corriger les champs de `error.errors` |
+| `rate_limited` | Ralentir, réessayer |
+
 ## IA : `technas.llm`
 
 L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; les crédits s'obtiennent auprès de Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
@@ -339,6 +471,10 @@ Un parcours est du JSON (sections WhatsApp ci-dessus) : validez, rangez sur le n
 
 Toujours côté serveur, toujours une constante (`Model.FAST`, `Voice.ALBA`…). `insufficient_credits` se dit à l'utilisateur et ne se réessaie pas. Une note vocale : votre serveur a le fichier audio, `transcribe` rend le texte, `chat` le résume ou le classe, `synthesize` rend une réponse parlée.
 
+### Sa propre logique derrière le bot WhatsApp
+
+Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisateur : c'est une **fonction hébergée** (`technas.functions.deploy("./suivi_commande")`, ou la commande `technas deploy`), posée dans le parcours par `{"type": "ia", "fonction": "suivi_commande"}`. La recette pas à pas est dans [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot). En pilote : si l'appel répond `unavailable`, le compte n'y est pas encore, dites-le à l'utilisateur.
+
 ### Automatiser un process d'entreprise
 
 Exemple : prise de commande, devis ou relance, pour une entreprise cliente de l'utilisateur. Assemblez trois briques, dans cet ordre :
@@ -347,7 +483,7 @@ Exemple : prise de commande, devis ou relance, pour une entreprise cliente de l'
 2. **Le jugement** : l'action `ia` pour les questions libres dans la conversation ; `technas.llm.chat` sur votre serveur pour ce qui touche vos données (classer une demande, rédiger un devis, résumer un dossier). Demandez `responseFormat: "json_object"` quand votre code doit lire la réponse.
 3. **L'argent** : l'action `paiement` dans la conversation, ou `technas.pay.payments.create` depuis votre serveur ; la commande n'avance que sur `onCompleted`.
 
-Limites à dire à l'utilisateur plutôt qu'à contourner : un parcours a 200 étapes au plus et ne lit pas vos bases de données (pour une donnée propre à l'entreprise, envoyez un `lien` vers une page de l'app, ou traitez sur votre serveur) ; chaque entreprise cliente a son app, son secret et son numéro ; la production demande un numéro relié, des crédits IA et l'encaissement ouvert. Faites tout marcher en test d'abord, sur le numéro pilote.
+Limites à dire à l'utilisateur plutôt qu'à contourner : un parcours a 200 étapes au plus et ne lit pas vos bases de données (pour une donnée propre à l'entreprise, envoyez un `lien` vers une page de l'app, traitez sur votre serveur, ou déposez une fonction hébergée qui la lit par votre API) ; chaque entreprise cliente a son app, son secret et son numéro ; la production demande un numéro relié, des crédits IA et l'encaissement ouvert. Faites tout marcher en test d'abord, sur le numéro pilote.
 
 ## Passer en réel
 

@@ -94,7 +94,19 @@ export interface AiAction {
   connecteurs?: string[];
   /** The question answered when the person arrives by a button, with nothing typed. 300 characters at most. */
   question?: string;
+  /**
+   * YOUR code answers instead of the AI: the name of a hosted function (`technas/functions`) that receives
+   * the message and returns the actions to send. No model, no AI credit. See `replyWithFunction`.
+   */
+  fonction?: string;
+  /** Hosted functions whose tools the AI may call here (seen by the model as `fn__<tool>`). See `aiWithFunctions`. */
+  fonctions?: string[];
 }
+
+/** `{ type: "ia", fonction: name }`: your hosted code answers the person's message. No model, no AI credit. */
+export declare function replyWithFunction(name: string): AiAction;
+/** `{ type: "ia", fonctions: [names] }`: the AI answers and may call the tools of these hosted functions. */
+export declare function aiWithFunctions(...names: Array<string | string[]>): AiAction;
 
 export type FlowAction = TextAction | ChoiceAction | MediaAction | LinkAction | PaymentAction | HumanAction | AiAction;
 

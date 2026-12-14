@@ -13,7 +13,7 @@
 import { resolveSecret } from "./secret.js";
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 // Un identifiant de numéro WhatsApp : des chiffres seulement. Le reste n'atteint jamais Technas.
 const PHONE_NUMBER_ID_RE = /^[0-9]{5,30}$/;
@@ -110,6 +110,23 @@ export function salonFlow({ salonName, welcome, instruction, handoff, homeWord =
         texte: handoff || "Je préviens l'équipe : quelqu'un vous répond ici dès que possible." }] },
     },
   };
+}
+
+/**
+ * The action to put in a step so that YOUR hosted code answers the person's message:
+ * `{ type: "ia", fonction: name }`. The function (see `technas/functions`) receives a `whatsapp.message`
+ * event and returns the actions to send. No model is called, no AI credit is spent.
+ */
+export function replyWithFunction(name) {
+  return { type: "ia", fonction: name };
+}
+
+/**
+ * The action to put in a step so that the AI answers and may call the tools of your hosted functions:
+ * `{ type: "ia", fonctions: [names] }`. Each tool reaches your code as a `connector.tool` event.
+ */
+export function aiWithFunctions(...names) {
+  return { type: "ia", fonctions: names.flat() };
 }
 
 function stringList(value) {

@@ -19,7 +19,7 @@ import { Model } from "./names.js";
 export { TechnasError, Model };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const ROLES = new Set(["system", "user", "assistant"]);
 const RESPONSE_FORMATS = new Set(["text", "json_object"]);
