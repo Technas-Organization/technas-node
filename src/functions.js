@@ -39,7 +39,12 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "web.request"];
+/**
+ * A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. Technas keeps it switched off for now:
+ * until it opens, a manifest that lists it is refused at deploy.
+ */
+export const DUE_EVENT = "task.due";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export const WEB_EVENT = "web.request";
 /** The methods a route of a web app answers. */
@@ -181,6 +186,9 @@ function manifestDefects(m) {
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
+  }
+  if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !m.evenements.includes("whatsapp.message")) {
+    defects.push("`evenements`: \"task.due\" needs \"whatsapp.message\": a reminder follows a conversation, asked with ctx.later(...) in bot.onMessage");
   }
   // Who answers a voice call. Left out, or "code": the code, by "call.speech". "ia": our AI, with the tools and the instructions.
   const byAi = isObject(m.appels) && m.appels.mode === "ia";
@@ -906,6 +914,20 @@ const quoteDefect = (response, allowed) => (!("citer" in response) ? null
     : typeof response.citer === "string" && response.citer.trim() && response.citer.length <= MAX_QUOTE ? null
       : `\`citer\` is the id of the message to quote, 1 to ${MAX_QUOTE} characters`);
 
+// `plus_tard`: the reminders an answer asks, 1 to 3 { dans_s, data }. Returns its defect, or null.
+function laterDefect(response) {
+  if (!("plus_tard" in response)) return null;
+  const asked = response.plus_tard;
+  const shape = `\`plus_tard\` is a list of 1 to ${LIMITS.laterPerReply} { dans_s: ${LIMITS.laterMin} to ${LIMITS.laterMax}, data: JSON of ${LIMITS.laterDataBytes} bytes at most }, nothing else`;
+  if (!Array.isArray(asked) || !asked.length || asked.length > LIMITS.laterPerReply) return shape;
+  for (const one of asked) {
+    if (!isObject(one) || Object.keys(one).some((key) => key !== "dans_s" && key !== "data")) return shape;
+    if (!Number.isInteger(one.dans_s) || one.dans_s < LIMITS.laterMin || one.dans_s > LIMITS.laterMax) return shape;
+    if (Buffer.byteLength(JSON.stringify(one.data ?? null), "utf8") > LIMITS.laterDataBytes) return shape;
+  }
+  return null;
+}
+
 /** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
 export function responseDefects(eventType, response) {
   if (!isObject(response)) return ["the answer is an object"];
@@ -931,7 +953,13 @@ export function responseDefects(eventType, response) {
   }
   const one = (defect) => (defect ? [defect] : []);
   if (eventType === "whatsapp.message") {
-    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true));
+    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
+      ?? laterDefect(response));
+  }
+  // A reminder answers as a message does, and may send nothing: empty actions, or none.
+  if (eventType === DUE_EVENT) {
+    return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
+      ?? quoteDefect(response, true) ?? laterDefect(response));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
     const defect = quoteDefect(response, false);
@@ -1174,6 +1202,9 @@ const EVENT_DEFAULTS = {
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
   "ai.after_reply": { text: "", reply: "", tools: [] },
   "ai.unknown": { text: "", reason: "unknown" },
+  // As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
+  "task.due": { task: "essai", channel: Channel.WhatsApp, data: null, attempt: 1, scheduled: 0, due: 0, late: 0, can_reply: true,
+    reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
 };
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
   ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
@@ -1201,6 +1232,26 @@ export function callKeysEvent(keys, options = {}) {
     throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
   }
   return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed }, options);
+}
+
+/**
+ * A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due (`bot.onDue`).
+ * `attempt`: its place in the chain, 1 to 10. Technas plays it as a try (`task: "essai"`, `can_reply: true`):
+ * nothing is sent and a reminder it asks again is not kept. To play `canReply` false, use `bot.testDue(…, { canReply: false })`.
+ */
+export function dueEvent(data = null, options = {}) {
+  let size;
+  try {
+    size = Buffer.byteLength(JSON.stringify(data ?? null), "utf8");
+  } catch {
+    throw new TechnasError("invalid_request", "data is plain JSON: an object, a list, a text, a number, true, false or null");
+  }
+  if (size > LIMITS.laterDataBytes) throw new TechnasError("invalid_request", `data weighs ${size} bytes as JSON, ${LIMITS.laterDataBytes} at most`);
+  const attempt = options.attempt ?? 1;
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
+    throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
+  }
+  return tried(DUE_EVENT, { data: data ?? null, attempt, name: options.name ?? "Test" }, options);
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

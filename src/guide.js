@@ -42,6 +42,8 @@ const EVENT_OPTIONS = (local) => [
   option("--unknown", "the AI does not answer this message (bot.onUnknown); --reason says why", { value: "TEXT" }),
   option("--reason", "with --call-end: hangup (default), silence, bot, handoff, limit or error; with --unknown: unknown (default), "
     + "unavailable, no_credits or off", { value: "REASON" }),
+  option("--due", "a reminder asked with ctx.later is due (bot.onDue): its data as JSON, e.g. --due '{\"job\": \"a1\"}' (null for none)", { value: "DATA_JSON" }),
+  option("--attempt", "with --due: its place in the chain, 1 (default) to 10", { value: "N" }),
 ];
 
 // A request of a web app, played once: the same options for `run` (here) and `invoke` (the version in service).
@@ -72,7 +74,7 @@ const COMMANDS = [
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
         + "secret, logs, outbound call, error caught, the SDK inside the bot, a second file imported, a voice call, the four steps around the AI and its "
-        + "instructions, a file received and answered with a quote, an image and a document sent, a place, and its tests"),
+        + "instructions, a file received and answered with a quote, an image and a document sent, a place, a long job that calls the bot back (ctx.later), and its tests"),
       option("--web", "a web app instead of a bot (technas/web): web.mjs, three routes commented for a beginner, a typed body, and its tests in web.test.mjs")],
     examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python",
       "technas init my_api --web"],
@@ -90,6 +92,7 @@ const COMMANDS = [
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+      "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
       "technas run my_bot --message \"42\" --raw", "technas run my_api --web", `technas run my_api --web --port ${WEB_PORT}`, "technas run my_api --get /api/tarifs",
@@ -97,7 +100,8 @@ const COMMANDS = [
     secret: false }),
   command("chat", "talk to the bot of a folder on THIS machine, live: write, pick a button with the arrows, see the memory and the journal after each answer, until Ctrl-C. "
     + "Needs a terminal; `/media FILE` sends a file of your machine (a caption may follow), `/reset` forgets the memory. After a hand-off the bot stays silent, "
-    + "as in production (`with your team` in the margin): `/handback` gives the conversation back to it", {
+    + "as in production (`with your team` in the margin): `/handback` gives the conversation back to it. A reminder asked with ctx.later plays "
+    + "after its delay; `/due` plays it now", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
       option("--sender-name", "their first name (default Test)", { value: "NAME" }),
@@ -141,7 +145,7 @@ const COMMANDS = [
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
-      "technas invoke my_bot --call-end --reason silence",
+      "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
       "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
@@ -182,6 +186,8 @@ const CLASSES = [
       method("onMedia", "onMedia((message, ctx) => Reply | string)", "This function answers when a person sends a file: a photo, a voice note, a video, a document, a sticker. "
         + "`message.media` is the file, `message.text` its caption. A file that could not come arrives in onMessage instead, with `message.mediaRefused`. May be async."),
       method("onChoice", "onChoice(id, (message, ctx) => Reply | string)", "This function answers when the person picks this choice. Without it, onMessage receives the message, with `message.choice`."),
+      method("onDue", "onDue((due, ctx) => Reply | string | nothing)", "A reminder asked with `ctx.later` is due: `due.data`, `due.attempt`, `due.canReply`. "
+        + "It answers like onMessage, or returns nothing to send nothing; it may call ctx.later again. One per bot; needs onMessage. Switched off at Technas for now."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
         + "The object may be one of your own classes: it is written with its own fields."),
@@ -213,6 +219,8 @@ const CLASSES = [
       method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallKeys", "await testCallKeys(keys, { end, turn, elapsed, state, sender, … })", "Play keys pressed during a call: "
         + "`bot.testCallKeys(\"1234\", { end: KeysEnd.Terminator })`. Returns a `Spoken`: `.say`, `.state`."),
+      method("testDue", "await testDue(data, { attempt, canReply, blocked, late, origin, state, sender, … })", "Play a reminder asked with ctx.later, without waiting: "
+        + "`bot.testDue({ job: \"a1\" }, { attempt: 2, canReply: false })`. Returns a `DueResult`: `.reply` (or null), `.sent`, `.state`, `.later`."),
       method("testCallEnd", "await testCallEnd({ reason, duration, turns, transcript, state, sender, … })", "Play the end of a call. Returns an `AfterCall`: `.reply` (or null), `.passed`, `.state`."),
       method("testBeforeReply", "await testBeforeReply(text, { state, sender, … })", "Play beforeReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the AI answers), `.state`."),
       method("testToolCall", "await testToolCall(tool, args, { text, state, sender, … })", "Play onToolCall: `bot.testToolCall(\"rembourser\", { montant: 150 })`. "
@@ -289,6 +297,8 @@ const CLASSES = [
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
       attribute("deadline", "When the run is cut, in milliseconds since 1970."),
       method("remaining", "remaining()", "Seconds left before the run is cut. Give it to the timeout of an outbound call."),
+      method("later", "later({ after, data })", `Ask Technas to call bot.onDue back after \`after\` seconds (${LIMITS.laterMin} to 24 hours), with \`data\` `
+        + `(${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most). ${LIMITS.laterPerReply} per answer; returns a \`Later\`. Switched off at Technas for now.`),
       attribute("timezone", "The time zone of the conversation: the one of the bot, else the one of the number, else `UTC`."),
       attribute("language", "The language of the bot."),
       method("now", "now()", "The time it is for the person, as a `LocalTime`: .hour, .minute, .weekday (1 Monday to 7 Sunday), .isoDate, .format(options), .date. Everything else on the server is UTC."),
@@ -375,7 +385,23 @@ const CLASSES = [
     members: [attribute("text", "The answer of the AI.", "string"), attribute("question", "What the person asked.", "string"),
       attribute("tools", "The tools the AI called to answer.", "string[]"), attribute("sender", "", "string")] },
   { name: "MessageResult", summary: "What `bot.testMessage` returns: one exchange, as the person would live it.", constructor: "(returned by bot.testMessage)",
-    members: [attribute("reply", "", "Reply"), attribute("state", "", "object")] },
+    members: [attribute("reply", "", "Reply"), attribute("state", "", "object"), attribute("later", "The reminders asked with ctx.later, in order.", "Later[]")] },
+  { name: "Later", summary: "A reminder asked with `ctx.later({ after, data })`: Technas calls bot.onDue back after `after` seconds, with `data`.", constructor: "(returned by ctx.later)",
+    members: [attribute("after", `Seconds, ${LIMITS.laterMin} to ${LIMITS.laterMax}.`, "number"), attribute("data", "What comes back in due.data.", "JSON"), method("toWire", "toWire()")] },
+  { name: "Due", summary: "A reminder asked with ctx.later, now due: what bot.onDue receives.", constructor: "(given to bot.onDue)",
+    members: [attribute("data", "What ctx.later({ data }) gave.", "JSON"), attribute("attempt", `Its place in the chain, 1 to ${LIMITS.laterChain}.`, "number"),
+      attribute("task", "The id of this reminder.", "string"), attribute("canReply", "False: nothing returned is sent, the memory is kept.", "boolean"),
+      attribute("blocked", "A Blocked constant, or null.", "string | null"), attribute("replyWindow", "Seconds the bot may still write to this person.", "number"),
+      attribute("late", "Seconds after its moment.", "number"), attribute("origin", "The message that started the chain, or null.", "Quoted | null"),
+      attribute("sender", "", "string"), attribute("name", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
+      attribute("channel", "", "string")] },
+  { name: "Blocked", summary: "Why nothing a reminder returns can be sent, as a constant: `due.blocked === Blocked.WindowClosed`.",
+    constructor: "Blocked.WindowClosed, Blocked.HandedOver",
+    members: [attribute("WindowClosed", "\"window_closed\": WhatsApp's 24 hours since the last message of the person are over."),
+      attribute("HandedOver", "\"handed_over\": your team has the conversation.")] },
+  { name: "DueResult", summary: "What `bot.testDue` returns.", constructor: "(returned by bot.testDue)",
+    members: [attribute("reply", "", "Reply | null"), attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
+      attribute("later", "The reminders asked again.", "Later[]")] },
   { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
     constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
     members: [attribute("say", "", "Say"), attribute("state", "", "object")] },
@@ -446,6 +472,13 @@ const LIMIT_LIST = [
     text: `Keys pressed during a call (bot.onCallKeys): ${LIMITS.callKeys} at most among 0-9, * and #. They end on #, after ${LIMITS.callKeysSilence} seconds without a key, `
       + `or at ${LIMITS.callKeys} keys (turn.end says which). The voice answers with 1 to ${LIMITS.sayLength} characters, as for a spoken turn.` },
   { name: "call_keys_silence", value: LIMITS.callKeysSilence, unit: "seconds", text: "Seconds without a key that end the keys a caller presses." },
+  { name: "later_delay", value: [LIMITS.laterMin, LIMITS.laterMax], unit: "seconds", text: `ctx.later({ after }): ${LIMITS.laterMin} seconds to 24 hours, whole seconds.` },
+  { name: "later_data", value: LIMITS.laterDataBytes, unit: "bytes", text: `ctx.later({ data }): ${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most, given back in due.data.` },
+  { name: "later_per_reply", value: LIMITS.laterPerReply, unit: "per answer", text: `ctx.later: ${LIMITS.laterPerReply} calls in one answer at most.` },
+  { name: "later_chain", value: LIMITS.laterChain, unit: "in a row", text: `Reminders in a row from one message: ${LIMITS.laterChain} at most (due.attempt counts them).` },
+  { name: "later_per_person", value: LIMITS.laterPerPerson, unit: "waiting",
+    text: `Reminders waiting at the same time: ${LIMITS.laterPerPerson} per person and ${LIMITS.laterPerAccount} per account; past them the new one is refused.` },
+  { name: "later_per_account", value: LIMITS.laterPerAccount, unit: "waiting", text: "Reminders waiting at the same time for the whole account." },
   { name: "hook_timeout", value: LIMITS.hooksTimeoutMax, unit: "seconds",
     text: `A bot that answers calls or steps in around the AI: a timeout of ${LIMITS.hooksTimeoutMax} seconds at most. Technas never waits longer.` },
   { name: "hook_reply", value: LIMITS.actions, unit: "per reply",
@@ -744,6 +777,60 @@ export const handle = bot.handle;
       { when: "a file of the reply cannot be sent (an address that does not answer, a format the channel refuses)", then: "the other messages of the reply are sent, and the journal of the bot says which file failed" },
       { when: "media.download() is called after the link expired", then: "it throws MediaError (\"media_expired\"): if you do not catch it, the person receives the fallback" },
     ],
+    // Come back later (ctx.later, bot.onDue): drawn after this chapter. Here, so that the guide keeps the shape of the python one.
+    later: {
+      summary: "A long job: answer now, come back later. In bot.onMessage (or onMedia, onChoice), ctx.later({ after: 300, data: { job } }) asks Technas to call "
+        + `bot.onDue back after that delay (${LIMITS.laterMin} seconds to 24 hours), with that data (${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most; `
+        + `${LIMITS.laterPerReply} calls per answer). A mistake throws at the call, not when the answer leaves; so does ctx.later in a bot without onDue.`,
+      honest: [
+        "Technas keeps this feature switched off for now: it opens later, with no date yet. Until then technas deploy refuses a bot with onDue.",
+        "A reminder is played ONCE at most: when the code fails at that moment, it is not played again and nothing is sent.",
+        "Nothing is sent when WhatsApp's 24 hours since the last message of the person are over, or when your team has the conversation (due.canReply is false). "
+          + "ctx.state is kept: keep the result there and give it at the next message.",
+        `${LIMITS.laterPerPerson} reminders wait at the same time per person and ${LIMITS.laterPerAccount} per account; past them the new one is refused (the journal says so, the messages still leave). `
+          + `${LIMITS.laterChain} reminders in a row at most from one message.`,
+        "Not available during a voice call for now, nor in a tool or a step around the Technas AI.",
+        `Never sleep in the code to wait: one run has ${LIMITS.timeoutMax} seconds at most.`,
+      ],
+      example: `import { Bot, Reply } from "technas/bot";
+
+  const bot = new Bot("analyses");
+
+  bot.onMessage((message, ctx) => {
+    ctx.later({ after: 60, data: { job: "a1" } });            // call me back in one minute, with this
+    return Reply.text("Je lance l'analyse, je reviens vers vous.");
+  });
+
+  bot.onDue(async (due, ctx) => {
+    const result = await readTheJob(due.data.job);            // your own server
+    if (!result) {
+      ctx.later({ after: 60, data: due.data });               // not ready: once more, later
+      return undefined;                                       // nothing sent this time
+    }
+    if (!due.canReply) {
+      ctx.state.result = result;                              // given at the next message
+      return undefined;
+    }
+    return Reply.text(\`C'est prêt : \${result}.\`);
+  });
+
+  export const handle = bot.handle;
+  `,
+      handlers: [
+        { method: "onDue", receives: "Due", returns: "Reply or string, or nothing to send nothing", try: "technas run . --due '{\"job\": \"a1\"}'" },
+      ],
+      rules: [
+        "bot.onDue needs bot.onMessage (or onMedia, onChoice): a reminder follows a written conversation.",
+        "The answer of onDue is that of a message: texts, links, files, choices, a hand-off, a quote (.quote(due.origin)).",
+        "In technas chat a reminder plays after its delay; /due plays it now.",
+      ],
+      fallbacks: [
+        { when: "onDue crashes or is too slow", then: "nothing is sent and the reminder is not played again" },
+        { when: "the person is past WhatsApp's 24 hours, or with your team", then: "onDue runs with due.canReply false: nothing is sent, ctx.state is kept" },
+        { when: "a limit of reminders waiting is reached", then: "the new reminder is refused, the rest of the answer leaves" },
+        { when: "ctx.later is called out of bounds, more than 3 times, or in a bot without onDue", then: "it throws at the call: if you do not catch it, the person receives the fallback" },
+      ],
+    },
   },
   handoffs: {
     summary: "A hand-off does what it says: the person is told, your team is told, and the bot steps aside for this person until your team gives the conversation back. "
@@ -980,7 +1067,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
       delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
-    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply and ai.unknown; call.start, call.keys or call.end "
+    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown and task.due (which needs whatsapp.message; switched off at Technas for now); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
@@ -1021,6 +1108,12 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { event: { type: "ai.unknown", text: "Vous livrez sur Mars ?", reason: "unknown", from: "22890000000", state: {} },
         answer: { actions: [{ type: "texte", texte: "Je note votre question." }, { type: "humain", texte: "Un conseiller vous écrit." }] },
         rules: "reason: unknown, unavailable, no_credits or off. { passer: true }: the handoff of Technas is sent. { actions: […] }: the bot takes over." },
+      { event: { type: "task.due", channel: "whatsapp", task: "tsk_…", data: { job: "a1" }, attempt: 1, scheduled: 1797000000, due: 1797000300, late: 2,
+        can_reply: true, reply_window_s: 85000, blocked: "window_closed | handed_over | null", origin_id: "wamid.…", from: "22890000000", name: "Awa", state: {} },
+        answer: { actions: [{ type: "texte", texte: "…" }], citer: "wamid.…", etat: {}, plus_tard: [{ dans_s: 60, data: { job: "a1" } }] },
+        rules: "A reminder asked with plus_tard in the answer to a written message (or to task.due): 1 to 3 { dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most }, "
+          + "nothing else. The answer to task.due is the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even when can_reply "
+          + "is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is ignored in the answers to call.*, ai.* and connector.tool. Switched off at Technas for now." },
       { event: { type: "web.request", id: "3f9a…", method: "GET", path: "/api/tarifs", query: { jour: "2026-12-20" },
         headers: { "accept-language": "fr", "content-type": "application/json", "user-agent": "…" }, body: null, visitor: "v_3f9a…", origin: "https://example.com",
         language: "fr", timezone: "Africa/Lome", now: 1797000000 },
@@ -1149,6 +1242,9 @@ export function guideText(paint = NO_STYLE) {
 
   title("7. Files, quotes, places and channels");
   section(out, g.media, "What happens when a file fails:", code);
+
+  out.push("", paint.bold("Come back later: ctx.later and bot.onDue"));
+  section(out, g.media.later, "What happens when a reminder fails:", code);
 
   title("8. Hand-offs to your team");
   const h = g.handoffs;

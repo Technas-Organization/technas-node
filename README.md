@@ -524,6 +524,69 @@ When your code is slow or crashes, Technas decides, and the caller never hears s
 | `onCallSpeech` or `onCallKeys`, twice in a row | The voice says the `fallback` and hangs up; `onCallEnd` receives the reason `"error"` |
 | `onCallEnd` | Nothing is sent: the call is already over |
 
+### Answer now, come back later
+
+Some work takes longer than one answer may (a report, a check at a partner). The bot answers at once,
+and asks Technas to call it back: `ctx.later({ after, data })` in a handler of written messages, then
+`bot.onDue`. **Technas keeps this feature switched off for now: it opens later.** Until then the
+request is ignored, and `technas deploy` refuses a bot that has `bot.onDue`.
+
+```js
+import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("bilan", { fallback: "Un conseiller vous répond dans un instant." });
+
+bot.onMessage((message, ctx) => {
+  const job = startReport(message.sender);                   // your server starts the job and gives its id
+  ctx.later({ after: 30, data: { job } });                   // call back in 30 s, with this data
+  return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.");
+});
+
+bot.onDue(async (due, ctx) => {
+  const result = await readReport(due.data.job);             // due.data: what ctx.later gave
+  if (result === null) {                                     // not ready: look again later
+    ctx.later({ after: 30, data: due.data });
+    return undefined;                                        // nothing: nothing is sent
+  }
+  if (!due.canReply) {                                       // nothing can leave now
+    ctx.state.report = result;                               // the memory is kept: give it at the next message
+    return undefined;
+  }
+  return Reply.text(`Votre bilan est prêt : ${result}`);
+});
+
+export const handle = bot.handle;
+```
+
+- **`ctx.later({ after, data })`**: `after` is a number of seconds, whole, from 5 seconds to 24 hours.
+  `data` is an object, a list, a text, or an object of your own class, written with its own fields as
+  in `ToolResult`: 4,096 bytes of JSON at most. 3 calls per answer. It works in `bot.onMessage`,
+  `bot.onMedia`, `bot.onChoice` and `bot.onDue`, and gives back the `Later`. A mistake throws at the
+  call, never when the answer leaves; so does `ctx.later` in a bot without `bot.onDue`.
+- **`bot.onDue` receives a `Due`**: `.data`, `.attempt` (1 for the reminder a message asked, then 2,
+  3… 10 at most in a row), `.task`, `.canReply`, `.blocked` (`Blocked.WindowClosed`,
+  `Blocked.HandedOver` or `null`), `.replyWindow` and `.late` (seconds), `.origin` (the message that
+  started it: `.quote(due.origin)` shows the answer under it), the person (`.sender`, `.name`,
+  `.country`), and `ctx.state` as for a message. It answers like `bot.onMessage`: texts, files,
+  choices, a hand-off, or nothing to send nothing. It may call `ctx.later` again.
+- **Played once at most.** When the code fails at that moment, the reminder is not played again and
+  nothing is sent.
+- **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
+  (`due.canReply` is `false`, `due.blocked` says which). The bot still runs, and the memory is kept
+  (`ctx.state`): keep the result there and give it at the next message.
+- **Not during a call, for now**: `ctx.later` throws in a call handler, a tool or a step into the AI.
+- 3 reminders wait at the same time per person and 20 per account. Past them, the new one is refused,
+  the journal of the bot says so, and the messages of the answer still leave.
+- Never wait with a pause in the code: one run has 30 seconds at most.
+
+Try it with no wait: `const turn = await bot.testMessage("bilan")` gives `turn.later` (what was asked),
+then `await bot.testDue(turn.later[0].data)` plays it (`{ attempt: 2, canReply: false, blocked:
+Blocked.HandedOver, state, now }`) and gives `.reply`, `.sent`, `.state`, `.later`. In the terminal:
+`technas run . --message "bilan"` prints the reminder asked and the line that plays it,
+`technas run . --due '{"job": "a1"}' [--attempt 2]` (also on `technas invoke`, where a reminder asked
+during a try is not kept). In `technas chat`, a reminder plays by itself after its delay, and `/due`
+plays it at once. `technas init --more` shows a long job, with its tests.
+
 ### Step in around the Technas AI
 
 In a step that uses `aiWithFunctions(bot)`, the Technas AI answers. Your bot can step in at four
@@ -921,7 +984,7 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 ```
 
 One builder per event, for `run` and `invoke`: `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`, `callKeysEvent`,
-`callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`. A function
+`callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`, `dueEvent`. A function
 carries `instructions: true` when its bot adds instructions to the AI; the text itself never comes back.
 A message with a file, a quote or a place: `messageEvent("Ma facture", { media: await mediaFromFile("./photo.jpg"), replyTo: "wamid.1", location: { latitude: 6.13, longitude: 1.22 } })`;
 for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file from there.

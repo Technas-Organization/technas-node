@@ -139,6 +139,9 @@ export function span(seconds) {
   return rest ? `${hours} h ${String(rest).padStart(2, "0")}` : `${hours} h`;
 }
 
+/** A delay of ctx.later, as a person reads it: "30 s" under a minute, else "5 min", "1 h 30". */
+export const spanSeconds = (seconds) => (Number(seconds) < 60 ? `${Number(seconds) || 0} s` : span(seconds));
+
 /** The parts of a state, joined: `ok · v1 · 470 ms`. Empty parts are left out. */
 export const state = (...parts) => parts.filter((part) => part !== null && part !== undefined && part !== "").join(SEPARATOR);
 
@@ -275,6 +278,33 @@ function pressed(event, paint) {
 }
 
 /**
+ * `Reminder · attempt 2 · {"job":"a1"}`: a reminder asked with ctx.later, now played. Says when nothing it
+ * returns can leave (WhatsApp's 24 hours over, or the team has the conversation).
+ */
+export function due(event, paint = PLAIN) {
+  const blocked = event.blocked ?? null;
+  const canReply = event.can_reply !== false && !blocked;
+  return state(paint.bold("Reminder"), `attempt ${event.attempt || 1}`, short(JSON.stringify(event.data ?? null), 60),
+    canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
+}
+
+/** The reminders an answer asks (`plus_tard`): [seconds, data], in order. Empty when it asks none. */
+export const later = (response) => (isObject(response) && Array.isArray(response.plus_tard)
+  ? response.plus_tard.filter(isObject).map((one) => [Number(one.dans_s) || 0, one.data ?? null]) : []);
+
+/**
+ * One dim line per reminder an answer asks: `reminder in 30 s · {"job":"a1"}`, and how to play it here.
+ * `attempt`: the place in the chain of the reminder asked (2 when a reminder asks one).
+ */
+export function askedLater(response, paint = PLAIN, command = null, attempt = 1) {
+  return later(response).map(([seconds, data]) => {
+    const written = JSON.stringify(data);
+    const play = command ? ` (play it: ${command} --due '${written}'${attempt > 1 ? ` --attempt ${attempt}` : ""})` : "";
+    return paint.dim(`${state(`reminder in ${spanSeconds(seconds)}`, short(written, 60))}${play}`);
+  });
+}
+
+/**
  * What the event shows of the one who speaks: a person writing or picking a button, a caller, the AI
  * calling a tool or writing its answer. A call that starts shows nothing: the bot speaks first.
  */
@@ -291,6 +321,7 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "ai.tool_call") return says(AI, `${event.tool ?? "?"}(${argumentsOf(event.arguments)})`, paint);
   if (event.type === "ai.after_reply") return says(AI, String(event.reply ?? ""), paint);
   if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
+  if (event.type === "task.due") return [due(event, paint)];
   // What the person sent besides words: a file (or the reason it did not come), a place. The caption follows.
   const media = isObject(event.media) ? file(event.media.kind ?? "file", event.media.name, Number(event.media.size) || 0, paint)
     : typeof event.media_refused === "string" ? paint.bold(`[${state(MEDIA_REFUSED, event.media_refused)}]`) : "";
@@ -379,6 +410,13 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     else if (response.decision === "refuser") lines.push(`${paint.red(CROSS)} ${state("denied", response.raison)}`);
     else if (response.decision === "modifier") lines.push(`${paint.yellow(WARNING)} ${state("replaced", argumentsOf(response.arguments))}`);
     else return raw();
+    return kept();
+  }
+  if (type === "task.due") {
+    const actions = response.actions ?? [];
+    if (!Array.isArray(actions) || !messages(actions, quoted)) return raw();
+    if (!actions.length) lines.push(under + paint.dim("nothing sent"));
+    else if (event.can_reply === false || event.blocked) lines.push(under + paint.yellow("not sent: the bot cannot write to this person now (the memory is kept)"));
     return kept();
   }
   if (type in LEFT && response.passer === true) {
@@ -526,8 +564,30 @@ export function keyboard(stdin) {
   stdin.on("end", onEnd);
   stdin.resume();
   return {
-    /** The next key. After the end of the input: ctrl-d, for ever. */
-    next: () => (queue.length ? Promise.resolve(queue.shift()) : ended ? Promise.resolve({ name: "ctrl-d" }) : new Promise((resolve) => { waiting = resolve; })),
+    /**
+     * The next key. After the end of the input: ctrl-d, for ever. `wait`: milliseconds after which `{ name: "woken" }`
+     * comes when nothing was typed (a reminder is due).
+     */
+    next: (wait = null) => {
+      if (queue.length) return Promise.resolve(queue.shift());
+      if (ended) return Promise.resolve({ name: "ctrl-d" });
+      return new Promise((resolve) => {
+        if (wait === null) {
+          waiting = resolve;
+          return;
+        }
+        const take = (key) => {
+          clearTimeout(timer);
+          resolve(key);
+        };
+        const timer = setTimeout(() => {
+          if (waiting !== take) return;
+          waiting = null;
+          resolve({ name: "woken" });
+        }, Math.max(0, wait));
+        waiting = take;
+      });
+    },
     close() {
       stdin.off("data", onData);
       stdin.off("end", onEnd);
@@ -605,17 +665,23 @@ export async function pick(keys, stream, question, options, { paint = PLAIN, fir
 /**
  * One line of a live conversation: the person types a message, or picks one of the buttons of the last
  * answer (arrows or tab while nothing is typed, then enter). Returns { text }, { choice: index }, or
- * null when the person leaves (Ctrl-C, Ctrl-D).
+ * null when the person leaves (Ctrl-C, Ctrl-D). `wakeAt`: a moment (`Date.now()` milliseconds) at which
+ * { woken: true } is returned when nothing is typed yet: a reminder is due.
  *
  * @param {string[]} buttons the titles offered, or []
  */
-export async function line(keys, stream, who, buttons = [], { paint = PLAIN } = {}) {
+export async function line(keys, stream, who, buttons = [], { paint = PLAIN, wakeAt = null } = {}) {
   let typed = "";
   let at = 0;
   const prompt = `${paint.bold(who)} ${paint.dim(SAYS)} `;
   for (;;) {
     stream.write(`${ERASE_LINE}${prompt}${typed || !buttons.length ? typed : `${choices(buttons, paint, at)}  ${paint.dim("(arrows, enter; or write)")}`}`);
-    const key = await keys.next();
+    // Nothing typed yet: a reminder that is due may wake the line. Once a word is started, it waits for enter.
+    const key = await keys.next(wakeAt === null || typed ? null : wakeAt - Date.now());
+    if (key.name === "woken") {
+      stream.write(`${ERASE_LINE}`);
+      return { woken: true };
+    }
     if (key.name === "ctrl-c" || key.name === "ctrl-d") {
       stream.write(`${ERASE_LINE}`);
       return null;

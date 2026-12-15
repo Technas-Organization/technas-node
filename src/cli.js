@@ -5,6 +5,7 @@
 //   technas run my_bot --message "42"        # play it on this machine: no key, nothing sent
 //   technas run my_bot --call-speech "Où est ma commande ?"       # one turn of a voice call
 //   technas run my_bot --call-keys 1234                           # the caller presses keys: 1234, then #
+//   technas run my_bot --due '{"job": "a1"}'                      # a reminder asked with ctx.later is due
 //   technas run my_bot --tool-call rembourser --arg montant=150   # the AI is about to call a tool
 //   technas run my_bot --media ./photo.jpg --message "Ma facture" # a person sends a file, with its caption
 //   technas run my_bot --message "Oui" --reply-to wamid.1         # a person answers one message in particular
@@ -26,8 +27,8 @@
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
-  createTechnasFunctions, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
+import { DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
+  createTechnasFunctions, dueEvent, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { installSpec, notice, upgrade } from "./update.js";
@@ -54,7 +55,9 @@ const ORIGINS_ANY = "every site (a public API)";
 /** What `check` says of what a web app receives and answers. */
 const WEB_LIMITS_ROW = "16 KB received, 64 KB answered, 20 requests a minute per visitor for now";
 /** What a person writes in `technas chat` to send a file, to forget the memory, and to leave. */
-const CHAT = Object.freeze({ Media: "/media", Keys: "/keys", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
+const CHAT = Object.freeze({ Media: "/media", Keys: "/keys", Due: "/due", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
+/** Reminders in a row from one message: the tenth one cannot ask again (LIMITS.laterChain of technas/bot). */
+const LATER_CHAIN = 10;
 /** How long Technas keeps a file a person sent, and how long its link lives: what `check` says. */
 const MEDIA_KEPT = "received (kept 24 h, link valid 15 min)";
 /** Said in `technas chat` when a file is sent to a bot that reads none. */
@@ -90,11 +93,12 @@ const GROUPS = [
       + "--call-end [--reason silence]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
       + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
+      + "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2]\n"
       + "a web app: --web [--port 8787] serves it here, one line per request;\n"
       + "--get PATH, --post PATH --data '{…}' (also --put, --patch, --delete) play one request"],
-    ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), press keys of a call (/keys 1234),\nsee its memory and its journal"],
+    ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), press keys of a call (/keys 1234),\nsee its memory and its journal; a reminder plays after its delay, /due plays it now"],
     ["check [directory]", "everything deploy checks, without sending"],
-    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run; --media takes an https address)\n"
+    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run, --due included; --media takes an https address)\n"
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
@@ -156,6 +160,7 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat:
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
+  "--due": "due", "--attempt": "attempt",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -250,13 +255,13 @@ async function eventOf(flags, json, command) {
   const sent = flags.media !== undefined || flags.location !== undefined;
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
     callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
-    toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined };
+    toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined, due: flags.due !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
     throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-end, `
-      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text"${command === "invoke" ? ", or the event as JSON" : ""}. `
+      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2]${command === "invoke" ? ", or the event as JSON" : ""}. `
       + `Try: technas ${command} --help`);
   }
   const [kind] = given;
@@ -272,6 +277,7 @@ async function eventOf(flags, json, command) {
   if (question && flags.choice !== undefined) throw new Usage("--choice goes with --message: a choice is a written message");
   if (flags.keysEnd !== undefined && kind !== "callKeys") throw new Usage("--keys-end goes with --call-keys: technas run . --call-keys 1234 --keys-end timeout");
   if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
+  if (flags.attempt !== undefined && kind !== "due") throw new Usage("--attempt goes with --due: --due '{\"job\": \"a1\"}' --attempt 2");
   if (flags.args.length && kind !== "tool" && kind !== "toolCall") throw new Usage("--arg goes with --tool NAME or --tool-call NAME");
   if (flags.reason !== undefined) {
     const reasons = kind === "callEnd" ? CALL_REASONS : kind === "unknown" ? UNKNOWN_REASONS : null;
@@ -305,6 +311,7 @@ async function eventOf(flags, json, command) {
   }
   if (kind === "afterReply") return afterReplyEvent(flags.afterReply, { ...who, question: flags.message });
   if (kind === "unknown") return unknownEvent(flags.unknown, { ...who, reason: flags.reason });
+  if (kind === "due") return dueOf(flags, who);
   let event;
   try {
     event = JSON.parse(json);
@@ -315,6 +322,23 @@ async function eventOf(flags, json, command) {
   return event;
 }
 
+// --due '{"job": "a1"}' [--attempt 2]: a reminder asked with ctx.later, now due, with the data it carried.
+function dueOf(flags, who) {
+  let data;
+  try {
+    data = JSON.parse(flags.due);
+  } catch {
+    throw new Usage("--due is the data of the reminder as JSON, what ctx.later({ data }) gave, e.g. --due '{\"job\": \"a1\"}' (null for none)");
+  }
+  if (flags.attempt !== undefined && !/^[0-9]{1,2}$/.test(flags.attempt)) throw new Usage(`--attempt is the place of the reminder in its chain, 1 to ${LATER_CHAIN}, e.g. --attempt 2`);
+  try {
+    return dueEvent(data, { ...who, attempt: flags.attempt === undefined ? 1 : Number(flags.attempt), ...(flags.senderName === undefined ? {} : { name: flags.senderName }) });
+  } catch (error) {
+    if (!(error instanceof TechnasError)) throw error;
+    throw new Usage(`--due: ${error.message}`);
+  }
+}
+
 // --get PATH, --post PATH --data '{…}': one request of a web app, as a visitor would send it.
 function requestOf(flags, json, command, requested) {
   const example = `technas ${command} ${command === "invoke" ? "my_api" : "."} --post /api/rendez-vous --data '{"service": "vidange"}'`;
@@ -323,7 +347,7 @@ function requestOf(flags, json, command, requested) {
       : `--data and --origin go with a request: ${example}`);
   }
   const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
-    "media", "replyTo", "location"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
+    "media", "replyTo", "location", "due", "attempt"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
   let body;
@@ -481,15 +505,21 @@ async function init(flags, args, out, io) {
 }
 
 // One run, as the person lives it: who spoke, what the bot answered, then the state and the journal.
-function showRun(result, where, out, { event = null, raw = false, more = [], handoff = null } = {}) {
+function showRun(result, where, out, { event = null, raw = false, more = [], handoff = null, directory = "." } = {}) {
   if (raw) {
     // What travels to Technas, and nothing else: already data, whatever --json says.
     out.raw(JSON.stringify(result.response ?? null, null, 2));
     return result.ok ? 0 : 1;
   }
   const { paint } = out;
-  const lines = [...tui.asked(event, paint), ...tui.answered(result.response, paint, event, handoff),
-    tui.state(tui.outcome(result.outcome ?? (result.ok ? "ok" : "failed"), paint), where, result.ms == null ? "" : paint.dim(`${result.ms} ms`))];
+  const lines = [...tui.asked(event, paint), ...tui.answered(result.response, paint, event, handoff)];
+  if (result.ok) {
+    // A reminder asked with ctx.later: played here with --due; during a try at Technas, it is not kept.
+    const following = event?.type === DUE_EVENT ? (Number(event.attempt) || 1) + 1 : 1;
+    lines.push(...(where === "local" ? tui.askedLater(result.response, paint, `technas run ${directory}`, following)
+      : [...tui.askedLater(result.response, paint), ...(tui.later(result.response).length ? [paint.dim("a reminder asked during a try is not kept: nothing comes back")] : [])]));
+  }
+  lines.push(tui.state(tui.outcome(result.outcome ?? (result.ok ? "ok" : "failed"), paint), where, result.ms == null ? "" : paint.dim(`${result.ms} ms`)));
   if (result.logs) lines.push(paint.dim("logs:"), ...result.logs.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`)));
   out.say([...lines, ...more].join("\n"), result);
   return result.ok ? 0 : 1;
@@ -600,6 +630,12 @@ function callsRow(manifest) {
   }
   if (!(manifest?.evenements ?? []).includes("call.speech")) return [];
   return [["calls", `your code answers each turn (onCallSpeech)${keys ? " and the keys pressed (onCallKeys)" : ""}`]];
+}
+
+/** What `check` and `deploy` say of a bot called back by its reminders (ctx.later). No row without onDue. */
+function laterRow(manifest, deployed = false) {
+  if (!(manifest?.evenements ?? []).includes(DUE_EVENT)) return [];
+  return [["reminders", `your code is called back after ctx.later (onDue), once at most${deployed ? "" : "; switched off at Technas for now: deploy refuses it until it opens"}`]];
 }
 
 /** What `run` and `chat` say, once, of a bot whose calls are led by our AI: what is played on this machine. */
@@ -720,6 +756,7 @@ async function chat(flags, [directory = "."], out, io) {
   write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
     paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`),
     ...((manifest.evenements ?? []).includes("call.keys") ? [paint.dim(`${CHAT.Keys} 1234 plays keys pressed during a call (then timeout or max to end them otherwise than by #).`)] : []),
+    ...((manifest.evenements ?? []).includes(DUE_EVENT) ? [paint.dim(`A reminder (ctx.later) plays after its delay; ${CHAT.Due} plays it now.`)] : []),
     ...(ledByAi(manifest) ? [paint.dim(callsHere(directory))] : []), ""]);
   const keys = tui.keyboard(io.stdin);
   const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
@@ -727,14 +764,79 @@ async function chat(flags, [directory = "."], out, io) {
   let turns = 0;
   // After a hand-off the team has the conversation, as in production: the bot stays silent until /handback.
   let handed = false;
+  // The reminders asked with ctx.later, as Technas keeps them: { at: when it is due (ms), attempt, data }.
+  let reminders = [];
+
+  // One run of the bot, shown as the person lives it. `attempt`: the place of a reminder in its chain (0: a message).
+  const play = async (event, attempt = 0) => {
+    const due = event.type === DUE_EVENT;
+    const waiting = steps.start(`${tui.BOT} is writing`);
+    let result;
+    try {
+      result = await run(directory, event, { secrets, key });
+    } finally {
+      waiting.clear();
+    }
+    turns += 1;
+    const options = result.response?.actions?.at?.(-1);
+    const offered = result.ok && options?.type === "choix" && Array.isArray(options.options) ? options.options : [];
+    // A reminder that says nothing keeps the buttons of the last answer; one that is not sent too.
+    if (!due || (result.ok && !handed && offered.length)) buttons = offered;
+    const answer = [...(due ? tui.asked(event, paint) : []), ...tui.answered(result.response, paint, event.type === "call.keys" || due ? event : null)];
+    const handsNow = result.ok && handsOver(result.response) && !(due && handed);
+    if (handsNow) {
+      handed = true;
+      buttons = [];
+    }
+    // The memory goes to the margin with the journal: what the person reads stays on its own.
+    const said = result.response && "etat" in result.response ? answer.slice(0, -1) : answer;
+    const aside = [...(result.response && "etat" in result.response ? [tui.strip(tui.memory(result.response.etat))] : []),
+      ...result.logs.split(/\r?\n/).filter(Boolean).map((text) => tui.state("log", text))];
+    let asked = result.ok ? tui.later(result.response) : [];
+    if (asked.length && attempt >= LATER_CHAIN) {
+      aside.push(paint.yellow(`${tui.WARNING} this reminder is the ${LATER_CHAIN}th of its chain: Technas refuses the one it asks`));
+      asked = [];
+    }
+    for (const [seconds, data] of asked) {
+      reminders.push({ at: Date.now() + seconds * 1000, attempt: attempt + 1, data });
+      aside.push(`reminder in ${tui.spanSeconds(seconds)}  (${CHAT.Due} plays it now)`);
+    }
+    write([...said, ...tui.margin(aside, paint),
+      `  ${paint.dim("│")} ${tui.state(tui.outcome(result.outcome, paint), result.ms == null ? "" : paint.dim(`${result.ms} ms`), handsNow ? paint.yellow(tui.WITH_TEAM) : "")}`,
+      ...(handsNow && !manifest.equipe ? [`  ${paint.dim("│")} ${paint.yellow(tui.NO_TEAM)}`] : []),
+      ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(due ? `${tui.WARNING} a reminder is played once: it is not played again, nothing is sent`
+        : `${tui.WARNING} the person would receive the fallback: ${manifest.repli ?? "the default sentence of Technas"}`)}`]), ""]);
+  };
+
+  // Plays the reminders that are due (`every`: all of them, now), in the order they fall due.
+  const remind = async (every = false) => {
+    reminders.sort((a, b) => a.at - b.at);
+    while (reminders.length && (every || reminders[0].at <= Date.now())) {
+      const { attempt, data } = reminders.shift();
+      // After a hand-off the team has the conversation: the bot runs, nothing it returns is sent.
+      const event = { ...dueEvent(data, { from, attempt, name: who }), can_reply: !handed, blocked: handed ? "handed_over" : null, reply_window_s: handed ? 0 : 85500 };
+      await play(event, attempt);
+    }
+  };
+
   try {
     for (;;) {
-      const typed = await tui.line(keys, io.stdout, who, buttons.map((button) => button.titre), { paint });
+      await remind();
+      const wakeAt = reminders.length ? Math.min(...reminders.map((reminder) => reminder.at)) : null;
+      const typed = await tui.line(keys, io.stdout, who, buttons.map((button) => button.titre), { paint, wakeAt });
       if (typed === null) break;
+      // A reminder is due: it speaks, then the person writes again.
+      if (typed.woken) continue;
       if (typed.text === CHAT.Quit || typed.text === CHAT.Exit) break;
+      if (typed.text === CHAT.Due) {
+        if (!reminders.length) write([...tui.margin(["no reminder is waiting: ctx.later(…) asks one"], paint), ""]);
+        await remind(true);
+        continue;
+      }
       if (typed.text === CHAT.Reset) {
         await forget(directory, from);
         buttons = [];
+        reminders = [];
         write(tui.margin([tui.state("memory", "forgotten")], paint));
         continue;
       }
@@ -783,29 +885,7 @@ async function chat(flags, [directory = "."], out, io) {
         // As the channel sends a button: its title as the text, its id as the choice.
         event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id });
       }
-      const waiting = steps.start(`${tui.BOT} is writing`);
-      let result;
-      try {
-        result = await run(directory, event, { secrets, key });
-      } finally {
-        waiting.clear();
-      }
-      turns += 1;
-      const options = result.response?.actions?.at?.(-1);
-      buttons = result.ok && options?.type === "choix" && Array.isArray(options.options) ? options.options : [];
-      const answer = tui.answered(result.response, paint, event.type === "call.keys" ? event : null);
-      if (result.ok && handsOver(result.response)) {
-        handed = true;
-        buttons = [];
-      }
-      // The memory goes to the margin with the journal: what the person reads stays on its own.
-      const said = result.response && "etat" in result.response ? answer.slice(0, -1) : answer;
-      const aside = [...(result.response && "etat" in result.response ? [tui.strip(tui.memory(result.response.etat))] : []),
-        ...result.logs.split(/\r?\n/).filter(Boolean).map((text) => tui.state("log", text))];
-      write([...said, ...tui.margin(aside, paint),
-        `  ${paint.dim("│")} ${tui.state(tui.outcome(result.outcome, paint), result.ms == null ? "" : paint.dim(`${result.ms} ms`), handed ? paint.yellow(tui.WITH_TEAM) : "")}`,
-        ...(handed && !manifest.equipe ? [`  ${paint.dim("│")} ${paint.yellow(tui.NO_TEAM)}`] : []),
-        ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(`${tui.WARNING} the person would receive the fallback: ${manifest.repli ?? "the default sentence of Technas"}`)}`]), ""]);
+      await play(event);
     }
   } finally {
     steps.stop();
@@ -825,7 +905,7 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "due", "attempt", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
         .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);
@@ -851,7 +931,7 @@ const LOCAL_COMMANDS = {
     // A hand-off: what happens next in production, and whether a team is told. The bot is read once more for its team.
     const handoff = result.ok && handsOver(result.response) && !out.asJson && !flags.raw
       ? { number: personOf(event), pause: LOCAL_PAUSE, team: Boolean((await readManifest(directory)).equipe) } : null;
-    return showRun(result, "local", out, { event, raw: flags.raw, more, handoff });
+    return showRun(result, "local", out, { event, raw: flags.raw, more, handoff, directory });
   },
   async upgrade(flags, args, out, io) {
     const watch = watcher(out, { onlyLive: true, labels: { latest: STEPS.latest, install: STEPS.upgrade } });
@@ -918,6 +998,7 @@ const LOCAL_COMMANDS = {
       ["clock", `${manifest.fuseau ?? "the time zone of each number"}, language ${manifest.langue ?? "not set"}`],
       ["fallback", manifest.repli ?? "the default sentence of Technas"],
       ...callsRow(manifest),
+      ...laterRow(manifest),
       ...(hooks.length ? [["ai", `your code steps in: ${hooks.map((e) => e.slice(3)).join(", ")}`]] : []),
       ...(manifest.consignes ? [["instructions", "yes"]] : []),
       ...(manifest.medias === true ? [["media", MEDIA_KEPT]] : []),
@@ -1033,7 +1114,7 @@ const COMMANDS = {
       return 0;
     }
     const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...(fn.tools.length ? [["tools", fn.tools.join(", ")]] : []),
-      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...callsRow(manifest), ...(manifest ? [teamRow(manifest, paint)] : [])];
+      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...callsRow(manifest), ...laterRow(manifest, true), ...(manifest ? [teamRow(manifest, paint)] : [])];
     const closing = out.ui.humor ? CLOSING[Math.floor((io.random ?? Math.random)() * CLOSING.length) % CLOSING.length] : null;
     out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
       ...tui.table(rows, paint),

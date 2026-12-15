@@ -17,7 +17,9 @@ export declare const INSTALL_TIMEOUT_MS: number;
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
 export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "web.request"];
+/** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. Switched off at Technas for now. */
+export declare const DUE_EVENT: "task.due";
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
@@ -207,6 +209,28 @@ export interface CallKeysEvent extends EventCommon {
   elapsed?: number;
 }
 
+/**
+ * A reminder asked with `plus_tard` (`ctx.later`) is due. Your code answers as to a message, and `actions` may be
+ * empty: nothing is sent. `etat` is kept even when `can_reply` is false.
+ */
+export interface DueEvent extends EventCommon {
+  type: "task.due";
+  channel?: string;
+  task?: string;
+  /** What the reminder carried: plain JSON, 4,096 bytes at most. */
+  data?: unknown;
+  /** Its place in the chain, 1 to 10. */
+  attempt?: number;
+  scheduled?: number;
+  due?: number;
+  late?: number;
+  can_reply?: boolean;
+  reply_window_s?: number;
+  blocked?: "window_closed" | "handed_over" | null;
+  origin_id?: string | null;
+  name?: string;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -252,7 +276,7 @@ export interface UnknownEvent extends EventCommon {
 }
 
 export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
-  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent;
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent;
 
 type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
@@ -582,6 +606,8 @@ export declare function callStartEvent(options?: TryOptions): CallStartEvent;
 export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number }): CallSpeechEvent;
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
+/** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 10. */
+export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; name?: string }): DueEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */

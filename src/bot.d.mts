@@ -8,6 +8,7 @@
 // Files people send: bot.onMedia, with message.media. Files sent: Reply.image, Reply.document, Reply.audio, Reply.video.
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
+// Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …), switched off at Technas for now.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
@@ -66,6 +67,20 @@ export declare const LIMITS: Readonly<{
   callKeys: number;
   /** Seconds without a key that end what the caller presses: 3 (`KeysEnd.Timeout`). */
   callKeysSilence: number;
+  /** Seconds `ctx.later({ after })` waits: 5 at least. */
+  laterMin: number;
+  /** Seconds `ctx.later({ after })` waits: 86,400 (24 hours) at most. */
+  laterMax: number;
+  /** Bytes of the `data` of `ctx.later`, as compact JSON: 4,096. */
+  laterDataBytes: number;
+  /** `ctx.later` calls in one answer: 3. */
+  laterPerReply: number;
+  /** Reminders in a row from one message: 10 (`due.attempt` counts them). */
+  laterChain: number;
+  /** Reminders waiting at the same time for one person: 3. Past it the new one is refused. */
+  laterPerPerson: number;
+  /** Reminders waiting at the same time for the whole account: 20. Past it the new one is refused. */
+  laterPerAccount: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
   /** Characters of the caption of an image, a video or a document: 1,000. */
@@ -116,6 +131,61 @@ export declare const KeysEnd: {
 };
 /** A `KeysEnd` constant. */
 export type KeysEndName = (typeof KeysEnd)[keyof typeof KeysEnd];
+
+/**
+ * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WindowClosed`. Null when it can.
+ * `WindowClosed`: WhatsApp's 24 hours since the last message of the person are over. `HandedOver`: your team has
+ * the conversation. The memory is kept either way.
+ */
+export declare const Blocked: {
+  readonly WindowClosed: "window_closed";
+  readonly HandedOver: "handed_over";
+};
+/** A `Blocked` constant. */
+export type BlockedName = (typeof Blocked)[keyof typeof Blocked];
+
+/** A reminder asked with `ctx.later`, now due: what `bot.onDue` receives. Read only. */
+export declare class Due {
+  /** What `ctx.later({ data })` gave, as plain JSON. Never read by Technas. */
+  readonly data: any;
+  /** Its place in a chain, from 1 (10 at most). A reminder is never played twice: this is not a count of tries. */
+  readonly attempt: number;
+  /** The id of THIS reminder. Never shown to the person. */
+  readonly task: string;
+  /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
+  readonly canReply: boolean;
+  /** A `Blocked` constant when nothing returned can be sent, else null. */
+  readonly blocked: BlockedName | null;
+  /** Seconds the bot may still write to this person. 0 when blocked. */
+  readonly replyWindow: number;
+  /** Seconds the reminder is played after the moment it was due. */
+  readonly late: number;
+  /** The message that started the chain (`.id`), or null: `.quote(due.origin)` shows the answer under it. */
+  readonly origin: Quoted | null;
+  /** The person's number, digits only. */
+  readonly sender: string;
+  /** Their first name on the channel, or "". */
+  readonly name: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** Where the conversation is: a `Channel` constant. */
+  readonly channel: string;
+  constructor(fields?: { data?: unknown; attempt?: number; task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number;
+    late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string });
+}
+
+/** A reminder asked with `ctx.later`: Technas calls `bot.onDue` back after `after` seconds, with `data`. */
+export declare class Later {
+  /** Seconds Technas waits: 5 to 86,400, whole. */
+  readonly after: number;
+  /** What comes back in `due.data`, as plain JSON. */
+  readonly data: any;
+  private constructor();
+  /** The request in the format Technas reads: { dans_s, data }. */
+  toWire(): { dans_s: number; data: unknown };
+}
 
 /** A channel known today, or one added since this version. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
@@ -975,6 +1045,13 @@ export declare class Context {
   remaining(): number;
   /** The current moment in the time zone of the conversation: `ctx.now().hour`, `ctx.now().format()`. */
   now(): LocalTime;
+  /**
+   * Asks Technas to call this bot back after `after` seconds (5 to 86,400, whole), in `bot.onDue`, with `data`
+   * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice` and `onDue`, once the bot
+   * has `onDue`; a mistake throws here. Played once at most; nothing is sent while WhatsApp's 24 hours are over or
+   * your team has the conversation, and the memory is kept. Not during a call for now. Switched off at Technas for now.
+   */
+  later(request: { after: number; data?: unknown }): Later;
 }
 
 // ---- What your code returns ----------------------------------------------------------------------
@@ -1412,6 +1489,8 @@ export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<S
 export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string>;
 /** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
 export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
+/** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
+export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>;
 /** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
@@ -1456,7 +1535,22 @@ export declare class MessageResult {
   readonly reply: Reply;
   /** The memory after the handler: give it to the next `testMessage` to play the next turn. */
   readonly state: State;
-  constructor(reply: Reply, state: State);
+  /** The reminders the handler asked with `ctx.later`, in order: play one with `bot.testDue(later.data)`. */
+  readonly later: readonly Later[];
+  constructor(reply: Reply, state: State, later?: readonly Later[]);
+}
+
+/** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
+export declare class DueResult {
+  /** What the bot returned, or null when it said nothing. */
+  readonly reply: Reply | null;
+  /** True when the person would receive it: a reply, and `due.canReply`. */
+  readonly sent: boolean;
+  /** The memory after the reminder: kept even when nothing is sent. */
+  readonly state: State;
+  /** The reminders asked again with `ctx.later`. */
+  readonly later: readonly Later[];
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[]);
 }
 
 export interface TestMessageOptions {
@@ -1578,6 +1672,21 @@ export interface TestCallSpeechOptions extends TestCallOptions {
   elapsed?: number;
 }
 
+export interface TestDueOptions extends TestHookOptions {
+  /** Its place in the chain, 1 to 10. Default 1. */
+  attempt?: number;
+  /** False plays it as WhatsApp's 24 hours over: the handler runs, nothing is sent, `.state` is kept. Default true. */
+  canReply?: boolean;
+  /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). Default null, or `Blocked.WindowClosed` with `canReply: false`. */
+  blocked?: BlockedName | null;
+  /** Seconds it is played after its moment. Default 0. */
+  late?: number;
+  /** The id of the message that started the chain (`due.origin`), or null. Default "essai". */
+  origin?: string | null;
+  /** The id of the reminder. Default "essai". */
+  task?: string;
+}
+
 export interface TestCallKeysOptions extends TestCallSpeechOptions {
   /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
   end?: KeysEndName;
@@ -1674,6 +1783,11 @@ export declare class Bot {
    * only when the bot is built with `{ media: true }`.
    */
   onMedia(handler: MessageHandler): this;
+  /**
+   * A reminder asked with `ctx.later` is due. Answers like `onMessage`, or returns nothing to send nothing; may call
+   * `ctx.later` again. One per bot; needs `onMessage`. Switched off at Technas for now.
+   */
+  onDue(handler: DueHandler): this;
   /** What the bot does when the person picks this choice. A choice without a handler reaches `onMessage`. */
   onChoice(id: string, handler: MessageHandler): this;
   /**
@@ -1758,6 +1872,8 @@ export declare class Bot {
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
   /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.Terminator })`. `.say` is what the voice answers. */
   testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
+  /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, canReply: false })`. */
+  testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays the end of a call. `.reply` is what is sent after it, or null. */
   testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
   /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */

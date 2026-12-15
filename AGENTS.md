@@ -626,6 +626,42 @@ Quand votre code est lent ou tombe, Technas décide, et l'appelant n'entend jama
 | `onCallSpeech` ou `onCallKeys`, deux fois de suite | La voix dit le `fallback` et raccroche ; `onCallEnd` reçoit la raison `"error"` |
 | `onCallEnd` | Rien n'est envoyé : l'appel est déjà fini |
 
+### Répondre tout de suite, revenir plus tard : `ctx.later`, `bot.onDue`
+
+**L'utilisateur a un travail plus long qu'une réponse** (un bilan, une vérification chez un partenaire, un traitement chez lui) **→ faites ceci**, jamais une attente dans le code (une exécution a 30 secondes au plus). **Technas garde cette fonction éteinte pour l'instant (elle ouvrira plus tard)** : d'ici là la demande est ignorée et `technas deploy` refuse un bot qui a `bot.onDue` ; dites-le à l'utilisateur.
+
+```js
+import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("bilan", { fallback: "Un conseiller vous répond dans un instant." });
+
+bot.onMessage((message, ctx) => {
+  const job = startReport(message.sender);                   // votre serveur lance le travail et donne son identifiant
+  ctx.later({ after: 30, data: { job } });                   // rappel dans 30 s, avec ces données
+  return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.");
+});
+
+bot.onDue(async (due, ctx) => {
+  const result = await readReport(due.data.job);             // due.data : ce que ctx.later a donné
+  if (result === null) {                                     // pas prêt : regarder de nouveau plus tard
+    ctx.later({ after: 30, data: due.data });
+    return undefined;                                        // rien : rien n'est envoyé
+  }
+  if (!due.canReply) {                                       // rien ne peut partir maintenant
+    ctx.state.report = result;                               // la mémoire est gardée : le donner au prochain message
+    return undefined;
+  }
+  return Reply.text(`Votre bilan est prêt : ${result}`);
+});
+
+export const handle = bot.handle;
+```
+
+- Dans `bot.onMessage` (ou `bot.onMedia`, `bot.onChoice`, `bot.onDue`) : `ctx.later({ after: 300, data: { job } })` (`after` en secondes entières, de 5 s à 24 h) ; `data` : objet, liste, texte ou objet d'une classe (écrit avec ses champs comme dans `ToolResult`), 4 096 octets de JSON au plus ; 3 appels par réponse. Une erreur lève à l'appel ; `ctx.later` sans `bot.onDue` lève aussi.
+- `bot.onDue((due, ctx) => …)` reçoit un `Due` (`.data`, `.attempt` de 1 à 10, `.task`, `.canReply`, `.blocked` : `Blocked.WindowClosed`, `Blocked.HandedOver` ou `null`, `.replyWindow` et `.late` en secondes, `.origin`, la personne) et `ctx.state` ; il rend un `Reply` (ou une chaîne) comme `bot.onMessage`, ou rien pour ne rien envoyer, et peut rappeler `ctx.later`. Il faut aussi `bot.onMessage` (sinon `technas check` refuse).
+- À dire tel quel : un rappel est joué **une fois au plus** et n'est pas rejoué si le code échoue ; **rien ne part** quand les 24 h de WhatsApp sont passées ou que l'équipe a la conversation (`due.canReply` vaut `false`), mais la mémoire `ctx.state` est gardée : y ranger le résultat et le donner au prochain message ; **pas pendant un appel vocal pour l'instant** ; 3 rappels en attente par personne, 20 par compte, 10 à la suite.
+- Essais : `(await bot.testMessage("bilan")).later`, `await bot.testDue({ job: "a1" }, { attempt: 2, canReply: false })` (rend `.reply`, `.sent`, `.state`, `.later`) ; `npx technas run <dossier> --due '{"job": "a1"}' [--attempt 2]` (même option sur `technas invoke`) ; dans `technas chat`, le rappel se joue après son délai, `/due` le joue tout de suite. Le modèle de `technas init --more` montre un long travail.
+
 ### Points de reprise sur notre IA
 
 Dans une étape qui utilise `aiWithFunctions(bot)`, l'IA de Technas répond. Votre bot peut reprendre
@@ -1035,7 +1071,7 @@ await t.functions.list(); await t.functions.get(fn.name); await t.functions.remo
 ```
 
 Un constructeur par événement, pour `run` et `invoke` : `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`, `callKeysEvent`,
-`callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`. Une fonction
+`callEndEvent`, `beforeReplyEvent`, `toolCallEvent`, `afterReplyEvent`, `unknownEvent`, `dueEvent`. Une fonction
 porte `instructions: true` quand son bot ajoute des consignes à l'IA ; le texte, lui, ne ressort jamais.
 Un message avec un fichier, une citation ou une position : `messageEvent("Ma facture", { media: await mediaFromFile("./photo.jpg"), replyTo: "wamid.1", location: { latitude: 6.13, longitude: 1.22 } })` ;
 pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le fichier depuis cette adresse.

@@ -38,6 +38,10 @@
 //   });
 //   Reply.image("https://exemple.com/menu.jpg", { caption: "Le menu" }).document("https://exemple.com/facture.pdf", { name: "facture.pdf" });
 //
+// It answers now and comes back later: `ctx.later({ after: 300, data: { job: "a1" } })` in onMessage asks Technas
+// to call `bot.onDue((due, ctx) => …)` back after 300 seconds, with that data. Try it: `await bot.testDue({ job: "a1" })`.
+// Technas keeps this feature switched off for now: it opens later.
+//
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
 // function has no SDK installed. It is one file and imports nothing when it loads. Keep it so.
 // Two things are loaded later, only when asked for: `new Bot(name, { sdk: true })` loads the whole SDK,
@@ -65,6 +69,8 @@ const BEFORE_REPLY = "ai.before_reply";
 const TOOL_CALL = "ai.tool_call";
 const AFTER_REPLY = "ai.after_reply";
 const UNKNOWN = "ai.unknown";
+// A reminder asked with ctx.later: bot.onDue receives it.
+const DUE = "task.due";
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
 const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 const CALL_REASONS = Object.freeze(["hangup", "silence", "bot", "handoff", "limit", "error"]);
@@ -126,6 +132,18 @@ export const LIMITS = Object.freeze({
   callKeys: 32,
   /** Seconds without a key that end what the caller presses (`KeysEnd.Timeout`). */
   callKeysSilence: 3,
+  /** Seconds `ctx.later({ after })` waits: least and most (24 hours). Whole seconds. */
+  laterMin: 5,
+  laterMax: 24 * 3600,
+  /** Bytes of the `data` of `ctx.later`, as compact JSON: it comes back as it is, in `due.data`. */
+  laterDataBytes: 4096,
+  /** `ctx.later` calls in one answer. */
+  laterPerReply: 3,
+  /** Reminders in a row from one message (`due.attempt` counts them): the tenth one cannot ask again. */
+  laterChain: 10,
+  /** Reminders waiting at the same time for one person, and for the whole account. Past them the new one is refused. */
+  laterPerPerson: 3,
+  laterPerAccount: 20,
   /** Files (image, audio, video, document) sent in one reply. Each one counts among the actions. */
   attachments: 3,
   /** Characters of the caption under an image, a video or a document. */
@@ -517,6 +535,13 @@ export const MediaKind = Object.freeze({ Image: "image", Audio: "audio", Video: 
  */
 export const MediaRefused = Object.freeze({ TooLarge: "too_large", Unavailable: "unavailable" });
 
+/**
+ * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WindowClosed`. Null when it can.
+ * `WindowClosed`: WhatsApp lets a bot write for 24 hours after the last message of the person (Technas keeps
+ * 15 minutes of margin), and that time is over. `HandedOver`: your team has the conversation. The memory is kept.
+ */
+export const Blocked = Object.freeze({ WindowClosed: "window_closed", HandedOver: "handed_over" });
+
 // What a file is, read from the end of its name: [kind, MIME type]. Used for a file of this machine only.
 const FILE_TYPES = Object.freeze({
   jpg: [MediaKind.Image, "image/jpeg"], jpeg: [MediaKind.Image, "image/jpeg"], png: [MediaKind.Image, "image/png"], webp: [MediaKind.Image, "image/webp"],
@@ -835,6 +860,96 @@ export class CallEnd {
   }
 }
 
+/**
+ * A reminder asked with `ctx.later`, now due: what `bot.onDue` receives. Read only.
+ *
+ *   due.data          // what ctx.later({ data }) gave, as plain JSON
+ *   due.attempt       // 1 for the reminder a message asked, 2 for the one that reminder asked…
+ *   due.canReply      // false: nothing returned is sent (due.blocked says why), ctx.state is kept
+ */
+export class Due {
+  /**
+   * @param {{ data?: unknown, attempt?: number, task?: string, canReply?: boolean, blocked?: string | null, replyWindow?: number,
+   *   late?: number, origin?: Quoted | string | null, sender?: string, name?: string, country?: string | null, language?: string | null,
+   *   channel?: string }} [fields]
+   */
+  constructor({ data = null, attempt = 1, task = "", canReply, blocked = null, replyWindow = 0, late = 0, origin = null, sender = "",
+    name = "", country = null, language = null, channel = Channel.WhatsApp } = {}) {
+    /** What `ctx.later({ data })` gave, as plain JSON (an object, a list, a text, a number…). Never read by Technas. */
+    this.data = data ?? null;
+    /** Its place in a chain, from 1 (10 at most). A reminder is never played twice: this is not a count of tries. */
+    this.attempt = Number.isInteger(attempt) && attempt >= 1 ? attempt : 1;
+    /** The id of THIS reminder: a new one for each reminder of a chain. Never shown to the person. */
+    this.task = String(task ?? "");
+    /** A `Blocked` constant when nothing returned can be sent, else null. */
+    this.blocked = blocked ?? null;
+    /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
+    this.canReply = typeof canReply === "boolean" ? canReply : this.blocked === null;
+    /** Seconds the bot may still write to this person (WhatsApp's 24 hours, less a margin). 0 when blocked. */
+    this.replyWindow = Number(replyWindow) || 0;
+    /** Seconds the reminder is played after the moment it was due. */
+    this.late = Number(late) || 0;
+    /** The message that started the chain (`.id`), or null. When there is one, `.quote(due.origin)` shows the answer under it. */
+    this.origin = origin instanceof Quoted ? origin : typeof origin === "string" && origin ? new Quoted(origin) : null;
+    /** The person's number, digits only. */
+    this.sender = String(sender ?? "");
+    /** Their first name on the channel, or "". */
+    this.name = String(name ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country ?? null;
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** Where the conversation is: a `Channel` constant. */
+    this.channel = String(channel ?? Channel.WhatsApp);
+    Object.freeze(this);
+  }
+}
+
+/** A reminder asked with `ctx.later`: Technas calls `bot.onDue` back after `after` seconds, with `data`. `ctx.later` gives it back. */
+export class Later {
+  /** @internal Use ctx.later({ after, data }). */
+  constructor(token, after, data) {
+    if (token !== BUILD) throw new BotError("invalid_later", "A reminder is asked with ctx.later({ after: 30, data: { job: \"a1\" } }).");
+    /** Seconds Technas waits before calling the bot back: 5 to 86,400, whole. */
+    this.after = after;
+    /** What comes back in `due.data`, as plain JSON. */
+    this.data = data;
+    Object.freeze(this);
+  }
+
+  /** The request in the format Technas reads: { dans_s: 300, data: … }. */
+  toWire() {
+    return { dans_s: this.after, data: this.data };
+  }
+}
+
+// Why ctx.later is refused where it is called. null: it works.
+const LATER_ELSEWHERE = "ctx.later(...) is called back after an answer to a written message, or in bot.onDue: not in a tool, a voice call "
+  + "or a step into the Technas AI. During a call it is not available for now.";
+// What each Context asked with ctx.later, and whether it may: set by the bot, never by your code.
+const laterOf = new WeakMap();
+
+function laterSeconds(after) {
+  if (typeof after !== "number" || !Number.isFinite(after)) {
+    throw new BotError("invalid_later", `ctx.later({ after }) is a number of seconds, e.g. ctx.later({ after: 300, data: { job: "a1" } }), received ${show(after)}.`);
+  }
+  if (!Number.isInteger(after)) throw new BotError("invalid_later", `ctx.later({ after }) is a whole number of seconds, received ${after}: e.g. after: 30.`);
+  if (after < LIMITS.laterMin || after > LIMITS.laterMax) {
+    throw new BotError("invalid_later", `ctx.later({ after }) waits from ${LIMITS.laterMin} seconds to 24 hours (${LIMITS.laterMax} seconds); this one is ${after} seconds.`);
+  }
+  return after;
+}
+
+function laterData(data, what = "ctx.later({ data })") {
+  const value = data === undefined ? null : plainOf(data, what, (sentence) => new BotError("invalid_later", sentence));
+  const size = bytes(JSON.stringify(value) ?? "null");
+  if (size > LIMITS.laterDataBytes) {
+    throw new BotError("invalid_later", `${what} weighs ${size} bytes as JSON, ${LIMITS.laterDataBytes} at most: keep an id (the job at your server) `
+      + "and read the rest from there when the bot is called back.");
+  }
+  return value;
+}
+
 /** A moment, read in a time zone. `ctx.now()` gives one. */
 export class LocalTime {
   #parts;
@@ -933,6 +1048,42 @@ export class Context {
     this.#state = state;
     this.#client = technas;
     this.#connect = connect;
+    laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
+  }
+
+  /**
+   * Asks Technas to call this bot back after `after` seconds, in `bot.onDue`, with `data`. Gives back the `Later`.
+   *
+   *   ctx.later({ after: 300, data: { job: jobId } });        // in 5 minutes
+   *   return Reply.text("Je lance l'analyse, je reviens vers vous.");
+   *
+   * `after`: whole seconds, from 5 to 86,400 (24 hours). `data`: what `due.data` gives back, 4,096 bytes of
+   * JSON at most: an object, a list, a text, or an object of your own class (converted as a `ToolResult` is).
+   * 3 calls per answer. Works in `onMessage`, `onMedia`, `onChoice` and `onDue`, once the bot has `onDue`. A
+   * mistake throws HERE, not when the answer leaves.
+   *
+   * Played once at most: when the code fails at that moment, the reminder is not played again. Nothing is sent
+   * while WhatsApp's 24 hours are over or your team has the conversation (`due.canReply`); the memory is kept.
+   * Technas keeps this feature switched off for now: until it opens, the request is ignored.
+   *
+   * @param {{ after: number, data?: unknown }} request
+   * @returns {Later}
+   */
+  later(request) {
+    const kept = laterOf.get(this);
+    if (kept.refused) throw new BotError("invalid_later", kept.refused);
+    if (!isObject(request)) throw new BotError("invalid_later", `ctx.later takes { after, data }, e.g. ctx.later({ after: 300, data: { job: "a1" } }), received ${show(request)}.`);
+    const unknown = Object.keys(request).find((key) => key !== "after" && key !== "data");
+    if (unknown) throw new BotError("invalid_later", `ctx.later takes { after, data }: \`${unknown}\` is not one of them.`);
+    const after = laterSeconds(request.after);
+    const data = laterData(request.data);
+    if (kept.asked.length >= LIMITS.laterPerReply) {
+      throw new BotError("invalid_later", `ctx.later(...) is called ${LIMITS.laterPerReply} times at most in one answer: put what the reminders share `
+        + "in one data, e.g. { jobs: [\"a1\", \"b2\"] }.");
+    }
+    const asked = new Later(BUILD, after, data);
+    kept.asked.push(asked);
+    return asked;
   }
 
   /**
@@ -1848,12 +1999,36 @@ export class MessageResult {
   /**
    * @param {Reply} reply
    * @param {Record<string, unknown>} state
+   * @param {Later[]} [later]
    */
-  constructor(reply, state) {
+  constructor(reply, state, later = []) {
     /** What the bot answered. */
     this.reply = reply;
     /** The memory after the handler: give it to the next `testMessage` to play the next turn. */
     this.state = state;
+    /** The reminders the handler asked with `ctx.later`, in order: play one with `bot.testDue(later.data)`. */
+    this.later = Object.freeze([...later]);
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
+export class DueResult {
+  /**
+   * @param {Reply | null} reply
+   * @param {boolean} canReply
+   * @param {Record<string, unknown>} state
+   * @param {Later[]} later
+   */
+  constructor(reply, canReply, state, later) {
+    /** What the bot returned, or null when it said nothing. */
+    this.reply = reply;
+    /** True when the person would receive it: a reply, and `due.canReply`. */
+    this.sent = reply !== null && canReply;
+    /** The memory after the reminder: kept even when nothing is sent. */
+    this.state = state;
+    /** The reminders asked again with `ctx.later`: play the next one with `bot.testDue(…, { attempt: 2 })`. */
+    this.later = Object.freeze([...later]);
     Object.freeze(this);
   }
 }
@@ -1951,6 +2126,11 @@ function afterCallWire(reply) {
   return reply.toWire();
 }
 
+// The answer with the reminders the handler asked (plus_tard), when it asked some.
+function withLater(wire, later) {
+  return later.length ? { ...wire, plus_tard: later.map((asked) => asked.toWire()) } : wire;
+}
+
 function hookWire(reply, method) {
   if (reply.actions.some((action) => action.kind === "choices")) {
     throw new ReplyError(`The reply of bot.${method} takes texts, links, files and a handoff, not choices: ask the question as a text.`);
@@ -2034,6 +2214,7 @@ export class Team {
 export class Bot {
   #onMessage = null;
   #onMedia = null;
+  #onDue = null;
   #onChoice = new Map();
   #tools = new Map();
   #hooks = new Map();
@@ -2130,6 +2311,36 @@ export class Bot {
     if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onMessage takes a function (message, ctx) => Reply, received ${show(handler)}.`);
     if (this.#onMessage) throw new BotError("invalid_bot", "bot.onMessage is already set: a bot has one message handler. Route inside it, or use bot.onChoice.");
     this.#onMessage = handler;
+    return this;
+  }
+
+  /**
+   * A reminder asked with `ctx.later` is due: what the bot does then. One handler per bot. It answers like
+   * `onMessage`: a Reply (or a string), with texts, links, files, choices or a hand-off; or nothing to send
+   * nothing. It may call `ctx.later` again.
+   *
+   *   bot.onMessage((message, ctx) => {
+   *     ctx.later({ after: 300, data: { job: startTheJob(message.text) } });
+   *     return Reply.text("Je m'en occupe, je reviens vers vous.");
+   *   });
+   *   bot.onDue(async (due, ctx) => {
+   *     const result = await readTheJob(due.data.job);
+   *     if (!result) { ctx.later({ after: 60, data: due.data }); return undefined; }   // not ready: once more, later
+   *     return Reply.text(`C'est prêt : ${result}.`);
+   *   });
+   *
+   * `ctx.state` is the memory of the conversation, and is kept even when `due.canReply` is false (WhatsApp's 24
+   * hours are over, or your team has the conversation): keep the result there and give it at the next message.
+   * A reminder is played once at most: when this code fails, it is not played again and nothing is sent. Needs
+   * `onMessage` (or `onMedia`, `onChoice`): a reminder follows a written conversation. Not during a voice call,
+   * for now. Technas keeps this feature switched off for now: it opens later.
+   *
+   * @param {(due: Due, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  onDue(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onDue takes a function (due, ctx) => Reply or nothing, received ${show(handler)}.`);
+    if (this.#onDue) throw new BotError("invalid_bot", "bot.onDue is already set: a bot has one reminder handler. Branch inside it on due.data, e.g. due.data.kind.");
+    this.#onDue = handler;
     return this;
   }
 
@@ -2361,6 +2572,10 @@ export class Bot {
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
     const byAi = this.calls === Calls.AI;
+    if (this.#onDue && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onDue and nothing that answers a written message: a reminder follows a conversation, `
+        + "asked with ctx.later(...) in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
+    }
     if (byAi && !this.#tools.size && this.#instructions === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
@@ -2387,7 +2602,8 @@ export class Bot {
     }
     return {
       nom: this.name,
-      evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event))],
+      evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
+        ...(this.#onDue ? [DUE] : [])],
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
       delai_s: this.timeout,
       fuseau: this.timezone,
@@ -2433,8 +2649,28 @@ export class Bot {
           : `The bot ${this.name} has no message handler: add bot.onMessage((message, ctx) => Reply.text("...")).`);
     }
     const where = handler === this.#onMessage ? "The onMessage handler" : handler === this.#onMedia ? "The onMedia handler" : `The onChoice("${message.choice}") handler`;
+    laterOf.get(ctx).refused = this.#onDue ? null
+      : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     const reply = Reply.from(await handler(message, ctx), where);
-    return { reply, wire: reply.toWire(), state: stateOf(ctx.state) };
+    const later = laterOf.get(ctx).asked;
+    return { reply, wire: withLater(reply.toWire(), later), state: stateOf(ctx.state), later };
+  }
+
+  // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
+  async #answerDue(event, raw) {
+    if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { timezone: event.timezone ?? this.timezone, language, now: event.now,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+    laterOf.get(ctx).refused = null;
+    const due = new Due({ data: event.data, attempt: event.attempt, task: event.task, canReply: event.can_reply, blocked: event.blocked,
+      replyWindow: event.reply_window_s, late: event.late, origin: event.origin_id, sender: event.from, name: event.name, country: event.country,
+      language, channel: event.channel });
+    const returned = await this.#onDue(due, ctx);
+    const reply = returned === undefined || returned === null ? null : Reply.from(returned, "The onDue handler");
+    const later = laterOf.get(ctx).asked;
+    return { reply, due, wire: withLater(reply === null ? { actions: [] } : reply.toWire(), later), state: stateOf(ctx.state), later };
   }
 
   async #answerTool(event, raw, strict) {
@@ -2527,13 +2763,14 @@ export class Bot {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
     // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
-    if (isMessageType(event.type) || event.type in HOOKS) {
-      const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw) : this.#answerHook(event, raw));
+    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE) {
+      const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
+        : event.type === DUE ? this.#answerDue(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       if (Object.keys(state).length) return { ...wire, etat: state };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS)].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -2570,7 +2807,45 @@ export class Bot {
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude } };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
-    return new MessageResult(answer.reply, answer.state);
+    return new MessageResult(answer.reply, answer.state, answer.later);
+  }
+
+  /**
+   * Plays a reminder asked with `ctx.later`, on this machine, without waiting: no network, nothing sent.
+   *
+   *   const first = await bot.testMessage("analyse");                       // the handler asks ctx.later(...)
+   *   const due = await bot.testDue(first.later[0].data, { state: first.state });
+   *   const again = await bot.testDue(first.later[0].data, { attempt: 2, canReply: false });   // 24 hours over: nothing sent
+   *
+   * @param {unknown} [data] what `ctx.later({ data })` gave (converted as there)
+   * @param {{ attempt?: number, canReply?: boolean, blocked?: string | null, late?: number, origin?: string | null, task?: string,
+   *   state?: Record<string, unknown>, sender?: string, name?: string, country?: string, secrets?: Record<string, string>,
+   *   now?: Date, log?: Function, technas?: object }} [options]
+   *   attempt: its place in the chain, 1 to 10; canReply: false plays it as WhatsApp's 24 hours over (`blocked`:
+   *   `Blocked.WindowClosed` by default, or `Blocked.HandedOver`): the handler runs, nothing is sent, `.state` is kept;
+   *   origin: the id of the message that started the chain (`due.origin`)
+   * @returns {Promise<DueResult>}
+   */
+  async testDue(data = null, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testDue: the options are an object, e.g. { attempt: 2 }, received ${show(options)}.`);
+    const { attempt = 1, canReply = true, blocked = null, late = 0, origin = "essai", task = "essai", state = {}, sender = "22890000000", name = "Test",
+      country = null, secrets = {}, now, log = () => {}, technas } = options;
+    const plain = laterData(data, "testDue: the data");
+    if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
+      throw new BotError("invalid_event", `testDue: \`attempt\` is the place of the reminder in its chain, 1 to ${LIMITS.laterChain}, received ${show(attempt)}.`);
+    }
+    if (blocked !== null && !Object.values(Blocked).includes(blocked)) {
+      throw new BotError("invalid_event", `testDue: \`blocked\` is a Blocked constant (Blocked.WindowClosed, Blocked.HandedOver) or null, received ${show(blocked)}.`);
+    }
+    if (typeof canReply !== "boolean") throw new BotError("invalid_event", `testDue: \`canReply\` is true or false, received ${show(canReply)}.`);
+    if (!isPlain(state)) throw new StateError(`testDue: \`state\` is a plain object, received ${show(state)}.`);
+    // A reminder that is blocked cannot reply, and one that cannot reply says why.
+    const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
+    const event = { type: DUE, channel: Channel.WhatsApp, task, data: plain, attempt, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
+      blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state };
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later);
   }
 
   /**

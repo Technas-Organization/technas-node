@@ -7,7 +7,7 @@ import { afterEach, test } from "node:test";
 
 import { KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CallReason, Detail, Files, Key, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CallReason, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -236,9 +236,33 @@ test("our AI has no answer: the bot hands over itself, or lets Technas do it", a
   }
 });
 
+// A Monday at noon, as seconds and as a Date: the clock of the pretend server of « bilan ».
+const MONDAY_NOON = Date.parse("2026-12-14T12:00:00Z") / 1000;
+const at = (seconds) => new Date(seconds * 1000);
+
+test("a long job is answered at once, then the bot comes back until it is ready", async () => {
+  const started = await bot.testMessage("bilan", { now: at(MONDAY_NOON) });
+  assert.ok(started.reply.texts[0].startsWith("Je m'en occupe"));
+  const [asked] = started.later;                                        // what ctx.later asked: after, data
+  assert.deepEqual([asked.after, asked.data.readyAt], [LOOK_AGAIN, MONDAY_NOON + REPORT_TAKES]);
+  const early = await bot.testDue(asked.data, { now: at(MONDAY_NOON + 15) });   // not ready: nothing sent, the bot looks again
+  assert.ok(early.reply === null && !early.sent);
+  assert.deepEqual(early.later[0].data, asked.data);
+  const ready = await bot.testDue(asked.data, { attempt: 3, now: at(MONDAY_NOON + 45) });
+  assert.ok(ready.sent && ready.reply.texts[0].startsWith("Votre bilan est prêt"));
+});
+
+test("a result that cannot be sent is kept for the next message", async () => {
+  const { data } = (await bot.testMessage("bilan", { now: at(MONDAY_NOON) })).later[0];
+  const late = await bot.testDue(data, { attempt: 3, canReply: false, now: at(MONDAY_NOON + 45) });   // 24 hours over: nothing sent
+  assert.ok(!late.sent && late.state[Kept.Report].startsWith("12 commandes"));
+  const back = await bot.testMessage("Bonjour", { state: late.state });   // the person writes again
+  assert.ok(back.reply.texts[0].startsWith("Votre bilan est arrivé") && !(Kept.Report in back.state));
+});
+
 test("what Technas receives: the events of the handlers, and the instructions", () => {
   const manifest = bot.manifest();
-  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due"]) {
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);
