@@ -288,6 +288,35 @@ export function due(event, paint = PLAIN) {
     canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
 }
 
+/**
+ * `Callback · {"link":"…"} · data {"job":"a1"}`: a return address asked with ctx.callback, called by a server, or
+ * `Callback · expired: nobody called`. Says when nothing it returns can leave.
+ */
+export function returned(event, paint = PLAIN) {
+  const blocked = event.blocked ?? null;
+  const canReply = event.can_reply !== false && !blocked;
+  const written = (value) => short(JSON.stringify(value ?? null), 60);
+  return state(paint.bold("Callback"), event.expired === true ? paint.yellow("expired: nobody called") : written(event.body), `data ${written(event.data)}`,
+    (event.attempt || 1) > 1 ? `attempt ${event.attempt}` : "", canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
+}
+
+/** The return addresses an answer claims (`retours`): [seconds before they expire, data], in order. */
+export const callbacks = (response) => (isObject(response) && Array.isArray(response.retours)
+  ? response.retours.filter(isObject).map((one) => [Number(one.expire_s) || 0, one.data ?? null]) : []);
+
+/**
+ * One dim line per return address an answer claims: `callback waits 1 h · {"job":"a1"}`, and how to play its call
+ * here (and its expiry).
+ */
+export function askedCallbacks(response, paint = PLAIN, command = null, attempt = 1) {
+  return callbacks(response).map(([seconds, data]) => {
+    const written = JSON.stringify(data);
+    const again = attempt > 1 ? ` --attempt ${attempt}` : "";
+    const play = command ? ` (play it: ${command} --callback '{"ok":true}' --data '${written}'${again}, or --callback --expired --data '${written}'${again})` : "";
+    return paint.dim(`${state(`callback waits ${spanSeconds(seconds)}`, short(written, 60))}${play}`);
+  });
+}
+
 /** The reminders an answer asks (`plus_tard`): [seconds, data], in order. Empty when it asks none. */
 export const later = (response) => (isObject(response) && Array.isArray(response.plus_tard)
   ? response.plus_tard.filter(isObject).map((one) => [Number(one.dans_s) || 0, one.data ?? null]) : []);
@@ -322,6 +351,7 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "ai.after_reply") return says(AI, String(event.reply ?? ""), paint);
   if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
   if (event.type === "task.due") return [due(event, paint)];
+  if (event.type === "task.callback") return [returned(event, paint)];
   // What the person sent besides words: a file (or the reason it did not come), a place. The caption follows.
   const media = isObject(event.media) ? file(event.media.kind ?? "file", event.media.name, Number(event.media.size) || 0, paint)
     : typeof event.media_refused === "string" ? paint.bold(`[${state(MEDIA_REFUSED, event.media_refused)}]`) : "";
@@ -412,7 +442,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     else return raw();
     return kept();
   }
-  if (type === "task.due") {
+  if (type === "task.due" || type === "task.callback") {
     const actions = response.actions ?? [];
     if (!Array.isArray(actions) || !messages(actions, quoted)) return raw();
     if (!actions.length) lines.push(under + paint.dim("nothing sent"));

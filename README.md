@@ -528,8 +528,7 @@ When your code is slow or crashes, Technas decides, and the caller never hears s
 
 Some work takes longer than one answer may (a report, a check at a partner). The bot answers at once,
 and asks Technas to call it back: `ctx.later({ after, data })` in a handler of written messages, then
-`bot.onDue`. **Technas keeps this feature switched off for now: it opens later.** Until then the
-request is ignored, and `technas deploy` refuses a bot that has `bot.onDue`.
+`bot.onDue`. Your server knows how to call back when it is done? Prefer `ctx.callback`, below.
 
 ```js
 import { Bot, Reply } from "technas/bot";
@@ -586,6 +585,85 @@ Blocked.HandedOver, state, now }`) and gives `.reply`, `.sent`, `.state`, `.late
 `technas run . --due '{"job": "a1"}' [--attempt 2]` (also on `technas invoke`, where a reminder asked
 during a try is not kept). In `technas chat`, a reminder plays by itself after its delay, and `/due`
 plays it at once. `technas init --more` shows a long job, with its tests.
+
+### A server that calls back
+
+Some servers know how to call back when their work is done (a document written by a partner, a check
+that takes minutes). The bot hands them a return address with `ctx.callback({ expires, data })`,
+answers at once, and `bot.onCallback` receives the result. Choose `ctx.later` when your server cannot
+call back (the bot goes and looks itself), `ctx.callback` when it can. **Technas keeps this feature
+switched off for now: it opens later.** Until then `technas deploy` refuses a bot that has
+`bot.onCallback`.
+
+```js
+import { Bot, Reply } from "technas/bot";
+
+const bot = new Bot("document", { fallback: "Un conseiller vous répond dans un instant.", network: ["api.example.com"] });
+
+bot.onMessage(async (message, ctx) => {
+  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" } });
+  await orderDocument(job.url, job.token);                   // your partner keeps both, in a body or a header
+  return Reply.text("Je m'en occupe, je vous envoie votre document dès qu'il est prêt.");
+});
+
+bot.onCallback((result, ctx) => {
+  if (result.expired) {                                      // nobody called the address in time
+    return Reply.text("Cela n'a pas abouti. Réessayez plus tard.");
+  }
+  if (!result.canReply) {                                    // nothing can leave now: keep it for the next message
+    ctx.state.document = result.body.lien;
+    return undefined;
+  }
+  return Reply.text(`Votre document est prêt : ${result.body.lien}`);
+});
+
+export const handle = bot.handle;
+```
+
+What the server of your partner sends, once, before the address expires:
+
+```
+POST https://bot.technas.fr/fonctions/retours/3f9c…        (job.url)
+Authorization: Bearer <job.token>
+Content-Type: application/json
+
+{"lien": "https://example.com/d.pdf"}
+```
+
+| Technas answers | When |
+|---|---|
+| `202` `{"ok": true}` | taken: `bot.onCallback` is called with this body |
+| `400` | the body is not JSON: the address still waits |
+| `401` | no `Authorization: Bearer …` header, or a wrong token |
+| `404` | the address is unknown, expired or already used (the same answer for the three) |
+| `413` | the body weighs more than 16 KB |
+| `429` | too many calls (10 a minute per address): wait for `Retry-After` |
+
+- **`ctx.callback({ expires, data })`** gives a `Callback`: `.url` (it holds no secret), `.token`,
+  `.expires`, `.data`. `expires` is whole seconds, from 30 seconds to 24 hours (3600 when left out);
+  `data` is 4,096 bytes of JSON at most, given back in `result.data`. 2 calls per answer. It works in
+  `bot.onMessage`, `bot.onMedia`, `bot.onChoice`, `bot.onDue` and `bot.onCallback`. A mistake throws at
+  the call; so does `ctx.callback` in a bot without `bot.onCallback`.
+- **The token is a secret**: put it in a header or a body, never in an address. `console.log(job)` and
+  `JSON.stringify(job)` never show it, and `ctx.log` writes it `***`.
+- **One call per address.** A second call gets `404`. Nobody called before it expires:
+  `bot.onCallback` is called once with `result.expired` (`result.body` is `null`).
+- **`bot.onCallback` receives a `CallbackResult`**: `.body` (the JSON received, or `null`), `.data`,
+  `.expired`, `.received`, `.expires`, `.attempt`, `.canReply`, `.blocked`, `.replyWindow`, `.origin`,
+  the person, and `ctx.state`. It answers like `bot.onDue`, or nothing to send nothing, and may call
+  `ctx.later` and `ctx.callback` again. When the code fails, it is not called again.
+- **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
+  (`result.canReply` is `false`): `ctx.state` is kept.
+- 3 addresses wait at the same time per person and 20 per account. Past them, the new one is refused,
+  the journal of the bot says so, and the messages of the answer still leave.
+
+Try it with no server: `const turn = await bot.testMessage("document")` gives `turn.callbacks` (on this
+machine the address is on `example.com`), then `await bot.testCallback({ lien: "…" }, { data:
+turn.callbacks[0].data })` plays the call (`{ expired: true, canReply: false, state }`) and gives
+`.reply`, `.sent`, `.state`, `.later`, `.callbacks`. In the terminal:
+`technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`, or `--callback --expired`
+(also on `technas invoke`). In `technas chat`, `/callback BODY_JSON` plays the call and `/callback` alone
+the expiry.
 
 ### Step in around the Technas AI
 

@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused } from "./bot.mjs";
+import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { TechnasError } from "./whatsapp.js";
@@ -39,12 +39,14 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "web.request"];
-/**
- * A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. Technas keeps it switched off for now:
- * until it opens, a manifest that lists it is refused at deploy.
- */
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "web.request"];
+/** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export const DUE_EVENT = "task.due";
+/**
+ * A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives.
+ * Technas keeps it switched off for now: until it opens, a manifest that lists it is refused at deploy.
+ */
+export const CALLBACK_EVENT = "task.callback";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export const WEB_EVENT = "web.request";
 /** The methods a route of a web app answers. */
@@ -189,6 +191,9 @@ function manifestDefects(m) {
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !m.evenements.includes("whatsapp.message")) {
     defects.push("`evenements`: \"task.due\" needs \"whatsapp.message\": a reminder follows a conversation, asked with ctx.later(...) in bot.onMessage");
+  }
+  if (Array.isArray(m.evenements) && m.evenements.includes(CALLBACK_EVENT) && !m.evenements.includes("whatsapp.message")) {
+    defects.push("`evenements`: \"task.callback\" needs \"whatsapp.message\": a return address follows a conversation, asked with ctx.callback(...) in bot.onMessage");
   }
   // Who answers a voice call. Left out, or "code": the code, by "call.speech". "ia": our AI, with the tools and the instructions.
   const byAi = isObject(m.appels) && m.appels.mode === "ia";
@@ -928,8 +933,30 @@ function laterDefect(response) {
   return null;
 }
 
-/** What Technas would refuse in this answer, as sentences. Empty: the answer is fine. */
-export function responseDefects(eventType, response) {
+function callbackDefect(response, offered) {
+  if (!("retours" in response)) return null;
+  const asked = response.retours;
+  const shape = `\`retours\` is a list of 1 to ${LIMITS.callbackPerReply} { id: one of the callbacks of the event, expire_s: ${LIMITS.callbackMin} to `
+    + `${LIMITS.callbackMax}, data: JSON of ${LIMITS.callbackDataBytes} bytes at most }, nothing else`;
+  if (!Array.isArray(asked) || !asked.length || asked.length > LIMITS.callbackPerReply) return shape;
+  const seen = new Set();
+  for (const one of asked) {
+    if (!isObject(one) || Object.keys(one).some((key) => !["id", "expire_s", "data"].includes(key))) return shape;
+    if (!Number.isInteger(one.expire_s) || one.expire_s < LIMITS.callbackMin || one.expire_s > LIMITS.callbackMax) return shape;
+    if (typeof one.id !== "string" || seen.has(one.id) || (offered && !offered.includes(one.id))) {
+      return "`retours`: `id` is one of the callbacks of THIS event, once each";
+    }
+    seen.add(one.id);
+    if (Buffer.byteLength(JSON.stringify(one.data ?? null), "utf8") > LIMITS.callbackDataBytes) return shape;
+  }
+  return null;
+}
+
+/**
+ * What Technas would refuse in this answer, as sentences. Empty: the answer is fine. `offered`: the ids of the
+ * return addresses the event carried (`callbacks`), when it carried some.
+ */
+export function responseDefects(eventType, response, offered = null) {
   if (!isObject(response)) return ["the answer is an object"];
   if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
   if (eventType === WEB_EVENT) {
@@ -954,12 +981,12 @@ export function responseDefects(eventType, response) {
   const one = (defect) => (defect ? [defect] : []);
   if (eventType === "whatsapp.message") {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
-      ?? laterDefect(response));
+      ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
-  // A reminder answers as a message does, and may send nothing: empty actions, or none.
-  if (eventType === DUE_EVENT) {
+  // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
+  if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT) {
     return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
-      ?? quoteDefect(response, true) ?? laterDefect(response));
+      ?? quoteDefect(response, true) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
     const defect = quoteDefect(response, false);
@@ -1047,6 +1074,15 @@ export async function run(directory, event, { secrets = {}, remember = true, key
       location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
       // What Technas fills in when a field is left out of a try.
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
+  if (played.type === CALLBACK_EVENT) {
+    played.expires = played.expires || played.now;
+    if (!played.expired && played.received == null) played.received = played.now;
+  }
+  // As Technas prepares them for a bot with bot.onCallback: two return addresses, here on example.com.
+  if (!isWeb && (manifest.evenements ?? []).includes(CALLBACK_EVENT) && ["whatsapp.message", DUE_EVENT, CALLBACK_EVENT].includes(played.type)
+    && !("callbacks" in played)) {
+    played.callbacks = localCallbacks();
+  }
   const timeout = manifest.delai_s ?? 3;
   const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
   const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
@@ -1059,7 +1095,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     if (!out) logs += `${logs && !logs.endsWith("\n") ? "\n" : ""}the code stopped the process before answering\n`;
     return result("crash");
   }
-  const defects = responseDefects(event.type, out.response);
+  const defects = responseDefects(event.type, out.response, Array.isArray(played.callbacks) ? played.callbacks.map((offer) => offer.id) : null);
   if (defects.length) {
     logs += `${logs && !logs.endsWith("\n") ? "\n" : ""}invalid response: ${defects.join("; ")}\n`;
     return result("invalid_response", out.response, out.ms);
@@ -1205,6 +1241,9 @@ const EVENT_DEFAULTS = {
   // As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
   "task.due": { task: "essai", channel: Channel.WhatsApp, data: null, attempt: 1, scheduled: 0, due: 0, late: 0, can_reply: true,
     reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
+  // The same, for a return address: called now, or expired now.
+  "task.callback": { task: "essai", channel: Channel.WhatsApp, data: null, body: null, expired: false, attempt: 1, scheduled: 0, expires: 0,
+    received: null, can_reply: true, reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
 };
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
   ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
@@ -1252,6 +1291,36 @@ export function dueEvent(data = null, options = {}) {
     throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
   }
   return tried(DUE_EVENT, { data: data ?? null, attempt, name: options.name ?? "Test" }, options);
+}
+
+/**
+ * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
+ * with `body` (`bot.onCallback`), or `{ expired: true }`: nobody called it in time. `body`: plain JSON, 16 KB at most.
+ * Technas plays it as a try (`task: "essai"`): nothing is sent and a return address it asks again is not kept.
+ */
+export function callbackEvent(body = null, options = {}) {
+  const expired = options.expired ?? false;
+  if (typeof expired !== "boolean") throw new TechnasError("invalid_request", `expired is true or false, received ${JSON.stringify(expired)}`);
+  if (expired && body != null) throw new TechnasError("invalid_request", "an expired return address has no body: give null");
+  for (const [value, what, most] of [[options.data, "data", LIMITS.callbackDataBytes], [body, "body", LIMITS.callbackBodyBytes]]) {
+    let written;
+    try {
+      written = JSON.stringify(value ?? null, (key, inner) => {
+        if (typeof inner === "number" && !Number.isFinite(inner)) throw new RangeError(String(inner));
+        return inner;
+      });
+    } catch {
+      written = undefined;
+    }
+    if (written === undefined) throw new TechnasError("invalid_request", `${what} is plain JSON: an object, a list, a text, a number, true, false or null`);
+    const size = Buffer.byteLength(written, "utf8");
+    if (size > most) throw new TechnasError("invalid_request", `${what} weighs ${size} bytes as JSON, ${most} at most`);
+  }
+  const attempt = options.attempt ?? 1;
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
+    throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
+  }
+  return tried(CALLBACK_EVENT, { data: options.data ?? null, body: body ?? null, expired, attempt, name: options.name ?? "Test" }, options);
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

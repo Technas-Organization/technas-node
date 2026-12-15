@@ -18,6 +18,7 @@
 //   technas run . --after-reply "Elle part demain." --message "Où est ma commande ?"
 //   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
 //   technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
+//   technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
 //   node --test                               its tests (bot.test.mjs), on this machine
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
@@ -35,7 +36,7 @@ import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 /** Where a conversation is. Kept in ctx.state between two messages of the same person. */
 export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
 /** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. */
-export const Kept = Object.freeze({ Report: "report" });
+export const Kept = Object.freeze({ Report: "report", Document: "document" });
 /** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
 export const Pick = Object.freeze({ Yes: "oui", No: "non" });
 /** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
@@ -54,7 +55,7 @@ export const Key = Object.freeze({ Order: "1" });
 export const MOST_PARCELS = 10;
 /** The words a person may write, or say in a call, to reach one part of the bot. */
 const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande",
-  Catalogue: "catalogue", Receipt: "reçu", Report: "bilan" });
+  Catalogue: "catalogue", Receipt: "reçu", Report: "bilan", Document: "document" });
 /** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
 export const REPORT_TAKES = 40;
 export const LOOK_AGAIN = 15;
@@ -118,6 +119,11 @@ bot.onMessage(async (message, ctx) => {
     const report = ctx.state[Kept.Report];
     delete ctx.state[Kept.Report];
     return Reply.text(`Votre bilan est arrivé : ${report}`).text(MENU);
+  }
+  if (Kept.Document in ctx.state) {                         // the same for a document (see "A server that calls back")
+    const link = ctx.state[Kept.Document];
+    delete ctx.state[Kept.Document];
+    return Reply.text(`Votre document est arrivé : ${link}`).text(MENU);
   }
 
   // A conversation in two messages. First message below (« livraison »): the bot asks a question and
@@ -185,6 +191,9 @@ bot.onMessage(async (message, ctx) => {
 
   // A long job: the bot answers at once and comes back with the result (see "A long job", further down).
   if (word === Word.Report) return startReport(message, ctx);
+
+  // A job at a partner whose server calls back when it is done (see "A server that calls back", further down).
+  if (word === Word.Document) return startDocument(message, ctx);
 
   try {
     // Technas inside the bot: ctx.technas is the Technas client, already connected with your account
@@ -301,8 +310,6 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 // it, and asks Technas to call it back later: ctx.later({ after, data }), then bot.onDue.
 // Never wait with a pause in the code: a run has 30 seconds at most, and the person would read nothing meanwhile.
-// Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
-// bot.onDue. To deploy this model today, remove bot.onDue below and the « bilan » branch above.
 // Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
 function startReport(message, ctx) {
@@ -329,6 +336,41 @@ bot.onDue((due, ctx) => {
     return undefined;
   }
   return Reply.text(`Votre bilan est prêt : ${result}`);
+});
+
+// ---- A server that calls back: a document made by a partner -----------------------------------------
+// Some servers know how to call back when their work is done: here, a partner writes a document.
+// Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
+// It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
+// The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
+// Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
+// bot.onCallback. To deploy this model today, remove bot.onCallback below and the « document » branch above.
+// Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
+// (/callback alone: nobody called back in time).
+
+async function startDocument(message, ctx) {
+  // A return address, valid one hour (3600 seconds). What data holds comes back in result.data.
+  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" } });
+  try {
+    await orderDocument(job, ctx);                          // the partner starts, and keeps job.url and job.token
+  } catch (error) {                                         // the partner refused, or the secret is missing
+    ctx.log("the partner did not start:", error.message);   // ctx.log writes the token of job as ***
+    return Reply.text("Je n'y arrive pas pour le moment.").handoff("Un conseiller prend le relais.");
+  }
+  // The person reads this sentence at once.
+  return Reply.text("Je m'en occupe : je vous envoie votre document dès qu'il est prêt.");
+}
+
+bot.onCallback((result, ctx) => {
+  const link = result.body?.lien;                           // the JSON the partner sent
+  if (result.expired || typeof link !== "string") {         // nobody called back in time, or nothing came
+    return Reply.text("Cela n'a pas abouti. Écrivez « document » pour réessayer.");
+  }
+  if (!result.canReply) {                                   // 24 hours without a message, or your team has the conversation
+    ctx.state[Kept.Document] = link;                        // the memory is kept: given at the next message
+    return undefined;
+  }
+  return Reply.text(`Votre document est prêt : ${link}`);
 });
 
 // ---- What our AI may ask your code ------------------------------------------------------------------
@@ -507,6 +549,19 @@ async function keepReceipt(data, media, sender, ctx) {
   if (!response.ok) throw new Error(`the API answered ${response.status}`);
   const { id } = await response.json();
   return { id: String(id) };
+}
+
+// Asks the partner for a document. Its server calls job.url when the document is ready.
+async function orderDocument(job, ctx) {
+  const key = ctx.secret(Secret.OrdersApiKey);
+  const response = await fetch("https://api.example.com/documents", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    // The address and the token in the BODY, never in an address: an address ends up in the journals of every server.
+    body: JSON.stringify({ modele: job.data.modele, callback_url: job.url, callback_token: job.token }),
+    signal: AbortSignal.timeout(Math.max(200, (ctx.remaining() - 0.5) * 1000)),
+  });
+  if (!response.ok) throw new Error(`the API answered ${response.status}`);   // the partner said yes: the document comes later
 }
 
 async function fetchOrder(number, ctx) {

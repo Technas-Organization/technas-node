@@ -40,7 +40,12 @@
 //
 // It answers now and comes back later: `ctx.later({ after: 300, data: { job: "a1" } })` in onMessage asks Technas
 // to call `bot.onDue((due, ctx) => …)` back after 300 seconds, with that data. Try it: `await bot.testDue({ job: "a1" })`.
-// Technas keeps this feature switched off for now: it opens later.
+//
+// A server of yours that knows how to call back when it is done gets a return address instead:
+// `const job = ctx.callback({ expires: 3600, data: { job: "a1" } })` gives `job.url` and `job.token`; that server
+// sends `POST job.url` with `Authorization: Bearer <job.token>` and a JSON body, and `bot.onCallback((result, ctx) => …)`
+// receives a CallbackResult (`.body`, `.data`, `.expired`). Try it: `await bot.testCallback({ ok: true }, { data: { job: "a1" } })`.
+// Technas keeps this one switched off for now: it opens later.
 //
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
 // function has no SDK installed. It is one file and imports nothing when it loads. Keep it so.
@@ -71,6 +76,8 @@ const AFTER_REPLY = "ai.after_reply";
 const UNKNOWN = "ai.unknown";
 // A reminder asked with ctx.later: bot.onDue receives it.
 const DUE = "task.due";
+// A return address asked with ctx.callback was called, or expired: bot.onCallback receives it.
+const CALLBACK = "task.callback";
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
 const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 const CALL_REASONS = Object.freeze(["hangup", "silence", "bot", "handoff", "limit", "error"]);
@@ -144,6 +151,18 @@ export const LIMITS = Object.freeze({
   /** Reminders waiting at the same time for one person, and for the whole account. Past them the new one is refused. */
   laterPerPerson: 3,
   laterPerAccount: 20,
+  /** Seconds a return address of `ctx.callback({ expires })` waits: least and most (24 hours). Whole seconds. */
+  callbackMin: 30,
+  callbackMax: 24 * 3600,
+  /** Bytes of the `data` of `ctx.callback`, as compact JSON: it comes back as it is, in `result.data`. */
+  callbackDataBytes: 4096,
+  /** Bytes of the JSON body your server sends to the return address (`result.body`). */
+  callbackBodyBytes: 16 * 1024,
+  /** `ctx.callback` calls in one answer: Technas prepares two return addresses per run. */
+  callbackPerReply: 2,
+  /** Return addresses waiting at the same time for one person, and for the whole account. Past them the new one is refused. */
+  callbackPerPerson: 3,
+  callbackPerAccount: 20,
   /** Files (image, audio, video, document) sent in one reply. Each one counts among the actions. */
   attachments: 3,
   /** Characters of the caption under an image, a video or a document. */
@@ -950,6 +969,174 @@ function laterData(data, what = "ctx.later({ data })") {
   return value;
 }
 
+function callbackSeconds(expires) {
+  if (typeof expires !== "number" || !Number.isFinite(expires)) {
+    throw new BotError("invalid_callback", `ctx.callback({ expires }) is a number of seconds, e.g. ctx.callback({ expires: 3600, data: { job: "a1" } }), received ${show(expires)}.`);
+  }
+  if (!Number.isInteger(expires)) throw new BotError("invalid_callback", `ctx.callback({ expires }) is a whole number of seconds, received ${expires}: e.g. expires: 3600.`);
+  if (expires < LIMITS.callbackMin || expires > LIMITS.callbackMax) {
+    throw new BotError("invalid_callback", `ctx.callback({ expires }) waits from ${LIMITS.callbackMin} seconds to 24 hours (${LIMITS.callbackMax} seconds); this one is ${expires} seconds.`);
+  }
+  return expires;
+}
+
+function callbackData(data, what = "ctx.callback({ data })") {
+  const value = data === undefined ? null : plainOf(data, what, (sentence) => new BotError("invalid_callback", sentence));
+  const size = bytes(JSON.stringify(value) ?? "null");
+  if (size > LIMITS.callbackDataBytes) {
+    throw new BotError("invalid_callback", `${what} weighs ${size} bytes as JSON, ${LIMITS.callbackDataBytes} at most: keep an id (the job at your server) `
+      + "and read the rest from there when the result comes back.");
+  }
+  return value;
+}
+
+function callbackBody(body) {
+  let written;
+  try {
+    // NaN and Infinity are not JSON: Technas refuses them, so a test does too.
+    written = JSON.stringify(body ?? null, (key, value) => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError(String(value));
+      return value;
+    });
+  } catch {
+    written = undefined;
+  }
+  if (written === undefined) {
+    throw new BotError("invalid_event", "testCallback: the body is what your server sends, plain JSON: an object, a list, a text, a number, true, false or null.");
+  }
+  const size = bytes(written);
+  if (size > LIMITS.callbackBodyBytes) {
+    throw new BotError("invalid_event", `testCallback: the body weighs ${size} bytes as JSON, ${LIMITS.callbackBodyBytes} at most: Technas answers 413 to a larger one, and your bot never sees it.`);
+  }
+  return body ?? null;
+}
+
+/** Where the return addresses of a run on this machine point: nothing listens there. */
+export const LOCAL_CALLBACK_URL = "https://example.com/technas/callbacks/";
+
+function randomHex(length) {
+  const values = new Uint8Array(length / 2);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(values);
+  else for (let i = 0; i < values.length; i += 1) values[i] = Math.floor(Math.random() * 256);
+  return [...values].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+/** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
+export function localCallbacks() {
+  return Array.from({ length: LIMITS.callbackPerReply }, () => {
+    const id = randomHex(32);
+    return { id, url: LOCAL_CALLBACK_URL + id, token: `test_${randomHex(32)}` };
+  });
+}
+
+// The return addresses an event carries (callbacks), or null when it carries none at all.
+function offersOf(given) {
+  if (!Array.isArray(given)) return null;
+  return given.filter((one) => isObject(one) && ["id", "url", "token"].every((key) => typeof one[key] === "string" && one[key]))
+    .map(({ id, url, token }) => ({ id, url, token }));
+}
+
+/**
+ * A return address asked with `ctx.callback`: give `url` and `token` to the server that does the work. Read only.
+ *
+ *   const job = ctx.callback({ expires: 3600, data: { job: "a1" } });
+ *   // your server, when it is done:  POST job.url   Authorization: Bearer <job.token>   { "result": … }
+ *
+ * The address takes ONE call. `token` is never shown by console.log nor JSON.stringify, and `ctx.log` writes it
+ * as ***: put it in a header or a body, never in an address.
+ */
+export class Callback {
+  #token;
+
+  /** @internal Use ctx.callback({ expires, data }). */
+  constructor(build, { id, url, token, expires, data }) {
+    if (build !== BUILD) throw new BotError("invalid_callback", "A return address is asked with ctx.callback({ expires: 3600, data: { job: \"a1\" } }).");
+    /** The address your server calls with POST, once. It holds no secret. */
+    this.url = url;
+    /** Seconds the address waits for the call: 30 to 86,400. */
+    this.expires = expires;
+    /** What comes back in `result.data`, as plain JSON. */
+    this.data = data;
+    /** The id of the address, the last part of `url`. */
+    this.id = id;
+    this.#token = token;
+    Object.freeze(this);
+  }
+
+  /** What your server sends in `Authorization: Bearer <token>`. Never shown by console.log nor JSON.stringify. */
+  get token() {
+    return this.#token;
+  }
+
+  /** Without the token. */
+  toJSON() {
+    return { url: this.url, expires: this.expires, data: this.data, id: this.id };
+  }
+
+  /** The claim in the format Technas reads: { id, expire_s: 3600, data }. */
+  toWire() {
+    return { id: this.id, expire_s: this.expires, data: this.data };
+  }
+}
+
+/**
+ * A return address asked with `ctx.callback` was called, or expired: what `bot.onCallback` receives. Read only.
+ *
+ *   result.body       // the JSON your server sent, or null
+ *   result.data       // what ctx.callback({ data }) gave
+ *   result.expired    // true: nobody called the address in time (result.body is null)
+ *   result.canReply   // false: nothing returned is sent (result.blocked says why), ctx.state is kept
+ */
+export class CallbackResult {
+  /**
+   * @param {{ data?: unknown, body?: unknown, expired?: boolean, expires?: number | null, received?: number | null, attempt?: number,
+   *   task?: string, canReply?: boolean, blocked?: string | null, replyWindow?: number, origin?: Quoted | string | null, sender?: string,
+   *   name?: string, country?: string | null, language?: string | null, channel?: string }} [fields]
+   */
+  constructor({ data = null, body = null, expired = false, expires = null, received = null, attempt = 1, task = "", canReply, blocked = null,
+    replyWindow = 0, origin = null, sender = "", name = "", country = null, language = null, channel = Channel.WhatsApp } = {}) {
+    /** What `ctx.callback({ data })` gave, as plain JSON. Never read by Technas. */
+    this.data = data ?? null;
+    /** True when nobody called the address before it expired: `body` is null. Called once, then. */
+    this.expired = expired === true;
+    /** The JSON body your server sent (16 KB at most), or null: an empty body, or `expired`. */
+    this.body = this.expired ? null : body ?? null;
+    /** When the address expires (or expired): seconds since 1970, or null. */
+    this.expires = typeof expires === "number" && expires > 0 ? expires : null;
+    /** When your server called it: seconds since 1970; null when `expired`. */
+    this.received = !this.expired && typeof received === "number" && received > 0 ? received : null;
+    /** Its place in a chain of reminders and return addresses, from 1 (10 at most). */
+    this.attempt = Number.isInteger(attempt) && attempt >= 1 ? attempt : 1;
+    /** The id of THIS return address. Never shown to the person. */
+    this.task = String(task ?? "");
+    /** A `Blocked` constant when nothing returned can be sent, else null. */
+    this.blocked = blocked ?? null;
+    /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
+    this.canReply = typeof canReply === "boolean" ? canReply : this.blocked === null;
+    /** Seconds the bot may still write to this person (WhatsApp's 24 hours, less a margin). 0 when blocked. */
+    this.replyWindow = Number(replyWindow) || 0;
+    /** The message that started the chain (`.id`), or null. */
+    this.origin = origin instanceof Quoted ? origin : typeof origin === "string" && origin ? new Quoted(origin) : null;
+    /** The person's number, digits only. */
+    this.sender = String(sender ?? "");
+    /** Their first name on the channel, or "". */
+    this.name = String(name ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country ?? null;
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** Where the conversation is: a `Channel` constant. */
+    this.channel = String(channel ?? Channel.WhatsApp);
+    Object.freeze(this);
+  }
+}
+
+// Why ctx.callback is refused where it is called. null: it works.
+const CALLBACK_ELSEWHERE = "ctx.callback(...) is asked in an answer to a written message, in bot.onDue or in bot.onCallback: not in a tool, "
+  + "a voice call or a step into the Technas AI.";
+// What each Context asked with ctx.callback, what Technas prepared, and whether it may: set by the bot, never by your code.
+const callbackOf = new WeakMap();
+
 /** A moment, read in a time zone. `ctx.now()` gives one. */
 export class LocalTime {
   #parts;
@@ -1029,9 +1216,10 @@ export class Context {
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
    *
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
-   * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function }} [more]
+   * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
+   *   callbacks?: Array<{ id: string, url: string, token: string }> }} [more]
    */
-  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null } = {}) {
+  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks } = {}) {
     /** The name of the bot. */
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
@@ -1049,6 +1237,52 @@ export class Context {
     this.#client = technas;
     this.#connect = connect;
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
+    callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
+  }
+
+  /**
+   * A return address for a server of yours that knows how to call back when its work is done. Gives back a `Callback`.
+   *
+   *   const job = ctx.callback({ expires: 3600, data: { job: "a1" } });
+   *   await startTheJob({ callbackUrl: job.url, callbackToken: job.token });   // your server keeps both
+   *   return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.");
+   *
+   * Your server then sends `POST job.url` with the header `Authorization: Bearer <job.token>` and a JSON body (16 KB
+   * at most), once. Technas answers it 202, and calls `bot.onCallback` with that body and `data`. Nobody called
+   * before `expires`: `bot.onCallback` is called once with `result.expired`.
+   *
+   * `expires`: whole seconds, from 30 to 86,400 (24 hours), 3600 when left out. `data`: what `result.data` gives back,
+   * 4,096 bytes of JSON at most. 2 calls per answer. Works in `onMessage`, `onMedia`, `onChoice`, `onDue` and
+   * `onCallback`, once the bot has `onCallback`. A mistake throws HERE, not when the answer leaves. Your server
+   * cannot call back? Use `ctx.later` and look yourself. Technas keeps this feature switched off for now: until it
+   * opens, `technas deploy` refuses a bot with `bot.onCallback`.
+   *
+   * @param {{ expires?: number, data?: unknown }} [request]
+   * @returns {Callback}
+   */
+  callback(request = {}) {
+    const kept = callbackOf.get(this);
+    if (kept.refused) throw new BotError("invalid_callback", kept.refused);
+    if (!isObject(request)) throw new BotError("invalid_callback", `ctx.callback takes { expires, data }, e.g. ctx.callback({ expires: 3600, data: { job: "a1" } }), received ${show(request)}.`);
+    const unknown = Object.keys(request).find((key) => key !== "expires" && key !== "data");
+    if (unknown) throw new BotError("invalid_callback", `ctx.callback takes { expires, data }: \`${unknown}\` is not one of them.`);
+    const expires = callbackSeconds(request.expires ?? 3600);
+    const data = callbackData(request.data);
+    if (kept.asked.length >= LIMITS.callbackPerReply) {
+      throw new BotError("invalid_callback", `ctx.callback(...) is called ${LIMITS.callbackPerReply} times at most in one answer: one address per server `
+        + "that does a job, e.g. { data: { jobs: [\"a1\", \"b2\"] } }.");
+    }
+    if (kept.offers === null) {
+      throw new BotError("invalid_callback", "ctx.callback(...): this run carries no return address. Technas prepares them for a bot that has "
+        + "bot.onCallback, once the feature is open: it is switched off for now.");
+    }
+    if (kept.asked.length >= kept.offers.length) {
+      throw new BotError("invalid_callback", "ctx.callback(...): Technas could not prepare a return address for this run (it happens rarely). "
+        + "Catch the BotError to tell the person, or ask ctx.later(...) to look again yourself.");
+    }
+    const asked = new Callback(BUILD, { ...kept.offers[kept.asked.length], expires, data });
+    kept.asked.push(asked);
+    return asked;
   }
 
   /**
@@ -1064,7 +1298,7 @@ export class Context {
    *
    * Played once at most: when the code fails at that moment, the reminder is not played again. Nothing is sent
    * while WhatsApp's 24 hours are over or your team has the conversation (`due.canReply`); the memory is kept.
-   * Technas keeps this feature switched off for now: until it opens, the request is ignored.
+   * Your server can call back when it is done? Prefer `ctx.callback`.
    *
    * @param {{ after: number, data?: unknown }} request
    * @returns {Later}
@@ -1143,9 +1377,18 @@ export class Context {
     return value;
   }
 
-  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. */
+  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. The token of a return address (`ctx.callback`) is written ***. */
   log(...values) {
-    this.#log(...values);
+    const tokens = (callbackOf.get(this)?.offers ?? []).map((offer) => offer.token);
+    if (!tokens.length) return this.#log(...values);
+    const masked = (text) => tokens.reduce((written, token) => written.split(token).join("***"), text);
+    this.#log(...values.map((value) => {
+      if (typeof value === "string") return masked(value);
+      if (value === null || typeof value !== "object" || value instanceof Error) return value;
+      let written;
+      try { written = JSON.stringify(value); } catch { return value; }
+      return typeof written === "string" && tokens.some((token) => written.includes(token)) ? masked(written) : value;
+    }));
   }
 
   /** Seconds left before the run is cut. Give a little less to your own network calls. */
@@ -2000,14 +2243,17 @@ export class MessageResult {
    * @param {Reply} reply
    * @param {Record<string, unknown>} state
    * @param {Later[]} [later]
+   * @param {Callback[]} [callbacks]
    */
-  constructor(reply, state, later = []) {
+  constructor(reply, state, later = [], callbacks = []) {
     /** What the bot answered. */
     this.reply = reply;
     /** The memory after the handler: give it to the next `testMessage` to play the next turn. */
     this.state = state;
     /** The reminders the handler asked with `ctx.later`, in order: play one with `bot.testDue(later.data)`. */
     this.later = Object.freeze([...later]);
+    /** The return addresses the handler asked with `ctx.callback`: play one with `bot.testCallback(body, { data: callback.data })`. */
+    this.callbacks = Object.freeze([...callbacks]);
     Object.freeze(this);
   }
 }
@@ -2019,8 +2265,9 @@ export class DueResult {
    * @param {boolean} canReply
    * @param {Record<string, unknown>} state
    * @param {Later[]} later
+   * @param {Callback[]} [callbacks]
    */
-  constructor(reply, canReply, state, later) {
+  constructor(reply, canReply, state, later, callbacks = []) {
     /** What the bot returned, or null when it said nothing. */
     this.reply = reply;
     /** True when the person would receive it: a reply, and `due.canReply`. */
@@ -2029,6 +2276,32 @@ export class DueResult {
     this.state = state;
     /** The reminders asked again with `ctx.later`: play the next one with `bot.testDue(…, { attempt: 2 })`. */
     this.later = Object.freeze([...later]);
+    /** The return addresses asked with `ctx.callback`. */
+    this.callbacks = Object.freeze([...callbacks]);
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testCallback` gives back: one return address called (or expired), played as Technas would. */
+export class CallbackTurn {
+  /**
+   * @param {Reply | null} reply
+   * @param {boolean} canReply
+   * @param {Record<string, unknown>} state
+   * @param {Later[]} later
+   * @param {Callback[]} callbacks
+   */
+  constructor(reply, canReply, state, later, callbacks) {
+    /** What the bot returned, or null when it said nothing. */
+    this.reply = reply;
+    /** True when the person would receive it: a reply, and `result.canReply`. */
+    this.sent = reply !== null && canReply;
+    /** The memory afterwards: kept even when nothing is sent. */
+    this.state = state;
+    /** The reminders asked with `ctx.later`. */
+    this.later = Object.freeze([...later]);
+    /** The return addresses asked again with `ctx.callback`. */
+    this.callbacks = Object.freeze([...callbacks]);
     Object.freeze(this);
   }
 }
@@ -2127,8 +2400,9 @@ function afterCallWire(reply) {
 }
 
 // The answer with the reminders the handler asked (plus_tard), when it asked some.
-function withLater(wire, later) {
-  return later.length ? { ...wire, plus_tard: later.map((asked) => asked.toWire()) } : wire;
+function withLater(wire, later, callbacks = []) {
+  const withReminders = later.length ? { ...wire, plus_tard: later.map((asked) => asked.toWire()) } : wire;
+  return callbacks.length ? { ...withReminders, retours: callbacks.map((asked) => asked.toWire()) } : withReminders;
 }
 
 function hookWire(reply, method) {
@@ -2215,6 +2489,7 @@ export class Bot {
   #onMessage = null;
   #onMedia = null;
   #onDue = null;
+  #onCallback = null;
   #onChoice = new Map();
   #tools = new Map();
   #hooks = new Map();
@@ -2333,7 +2608,7 @@ export class Bot {
    * hours are over, or your team has the conversation): keep the result there and give it at the next message.
    * A reminder is played once at most: when this code fails, it is not played again and nothing is sent. Needs
    * `onMessage` (or `onMedia`, `onChoice`): a reminder follows a written conversation. Not during a voice call,
-   * for now. Technas keeps this feature switched off for now: it opens later.
+   * for now.
    *
    * @param {(due: Due, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
    */
@@ -2341,6 +2616,34 @@ export class Bot {
     if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onDue takes a function (due, ctx) => Reply or nothing, received ${show(handler)}.`);
     if (this.#onDue) throw new BotError("invalid_bot", "bot.onDue is already set: a bot has one reminder handler. Branch inside it on due.data, e.g. due.data.kind.");
     this.#onDue = handler;
+    return this;
+  }
+
+  /**
+   * A return address asked with `ctx.callback` was called by your server, or expired: what the bot does then.
+   * One handler per bot. It answers like `onDue`: a Reply (or a string), or nothing to send nothing. It may call
+   * `ctx.later` and `ctx.callback` again.
+   *
+   *   bot.onMessage(async (message, ctx) => {
+   *     const job = ctx.callback({ expires: 3600, data: { doc: "a1" } });
+   *     await askThePartner(job.url, job.token);                 // their server calls job.url when it is done
+   *     return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.");
+   *   });
+   *   bot.onCallback((result, ctx) => {
+   *     if (result.expired) return Reply.text("Cela n'a pas abouti. Réessayez plus tard.");   // nobody called in time
+   *     return Reply.text(`C'est prêt : ${result.body.link}`);
+   *   });
+   *
+   * `ctx.state` is kept even when `result.canReply` is false: keep the result there and give it at the next
+   * message. Called once per address: when this code fails, it is not called again and nothing is sent. Needs
+   * `onMessage` (or `onMedia`, `onChoice`). Technas keeps this feature switched off for now: it opens later.
+   *
+   * @param {(result: CallbackResult, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  onCallback(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onCallback takes a function (result, ctx) => Reply or nothing, received ${show(handler)}.`);
+    if (this.#onCallback) throw new BotError("invalid_bot", "bot.onCallback is already set: a bot has one handler of return addresses. Branch inside it on result.data, e.g. result.data.kind.");
+    this.#onCallback = handler;
     return this;
   }
 
@@ -2576,6 +2879,10 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onDue and nothing that answers a written message: a reminder follows a conversation, `
         + "asked with ctx.later(...) in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
+    if (this.#onCallback && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onCallback and nothing that answers a written message: a return address follows a `
+        + "conversation, asked with ctx.callback(...) in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
+    }
     if (byAi && !this.#tools.size && this.#instructions === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
@@ -2603,7 +2910,7 @@ export class Bot {
     return {
       nom: this.name,
       evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
-        ...(this.#onDue ? [DUE] : [])],
+        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : [])],
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
       delai_s: this.timeout,
       fuseau: this.timezone,
@@ -2636,7 +2943,7 @@ export class Bot {
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now,
+      { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
@@ -2651,9 +2958,17 @@ export class Bot {
     const where = handler === this.#onMessage ? "The onMessage handler" : handler === this.#onMedia ? "The onMedia handler" : `The onChoice("${message.choice}") handler`;
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
+    callbackOf.get(ctx).refused = this.#callbackRefused();
     const reply = Reply.from(await handler(message, ctx), where);
     const later = laterOf.get(ctx).asked;
-    return { reply, wire: withLater(reply.toWire(), later), state: stateOf(ctx.state), later };
+    const callbacks = callbackOf.get(ctx).asked;
+    return { reply, wire: withLater(reply.toWire(), later, callbacks), state: stateOf(ctx.state), later, callbacks };
+  }
+
+  // Why ctx.callback cannot work in a handler of this bot, or null.
+  #callbackRefused() {
+    return this.#onCallback ? null
+      : `ctx.callback(...) calls this bot back in bot.onCallback, and the bot ${this.name} has none: add bot.onCallback((result, ctx) => Reply.text("...")).`;
   }
 
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
@@ -2661,16 +2976,38 @@ export class Bot {
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now,
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
+    callbackOf.get(ctx).refused = this.#callbackRefused();
     const due = new Due({ data: event.data, attempt: event.attempt, task: event.task, canReply: event.can_reply, blocked: event.blocked,
       replyWindow: event.reply_window_s, late: event.late, origin: event.origin_id, sender: event.from, name: event.name, country: event.country,
       language, channel: event.channel });
     const returned = await this.#onDue(due, ctx);
     const reply = returned === undefined || returned === null ? null : Reply.from(returned, "The onDue handler");
     const later = laterOf.get(ctx).asked;
-    return { reply, due, wire: withLater(reply === null ? { actions: [] } : reply.toWire(), later), state: stateOf(ctx.state), later };
+    const callbacks = callbackOf.get(ctx).asked;
+    return { reply, due, wire: withLater(reply === null ? { actions: [] } : reply.toWire(), later, callbacks), state: stateOf(ctx.state), later, callbacks };
+  }
+
+  // A return address asked with ctx.callback was called, or expired: the CallbackResult the handler receives, and what leaves on the wire.
+  async #answerCallback(event, raw) {
+    if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+    laterOf.get(ctx).refused = this.#onDue ? null
+      : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
+    callbackOf.get(ctx).refused = null;
+    const result = new CallbackResult({ data: event.data, body: event.body, expired: event.expired, expires: event.expires, received: event.received,
+      attempt: event.attempt, task: event.task, canReply: event.can_reply, blocked: event.blocked, replyWindow: event.reply_window_s,
+      origin: event.origin_id, sender: event.from, name: event.name, country: event.country, language, channel: event.channel });
+    const returned = await this.#onCallback(result, ctx);
+    const reply = returned === undefined || returned === null ? null : Reply.from(returned, "The onCallback handler");
+    const later = laterOf.get(ctx).asked;
+    const callbacks = callbackOf.get(ctx).asked;
+    return { reply, result, wire: withLater(reply === null ? { actions: [] } : reply.toWire(), later, callbacks), state: stateOf(ctx.state), later, callbacks };
   }
 
   async #answerTool(event, raw, strict) {
@@ -2763,14 +3100,14 @@ export class Bot {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
     // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
-    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE) {
+    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK) {
       const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
-        : event.type === DUE ? this.#answerDue(event, raw) : this.#answerHook(event, raw));
+        : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       if (Object.keys(state).length) return { ...wire, etat: state };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -2805,9 +3142,9 @@ export class Bot {
     const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
-      location: location === null ? null : { latitude: location.latitude, longitude: location.longitude } };
+      location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks() };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
-    return new MessageResult(answer.reply, answer.state, answer.later);
+    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks);
   }
 
   /**
@@ -2843,9 +3180,53 @@ export class Bot {
     const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
     const event = { type: DUE, channel: Channel.WhatsApp, task, data: plain, attempt, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state };
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks() };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
-    return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later);
+    return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks);
+  }
+
+  /**
+   * Plays a return address called by your server (or expired), on this machine, without a server: no network, nothing sent.
+   *
+   *   const turn = await bot.testMessage("document");                     // the handler asks ctx.callback(...)
+   *   const job = turn.callbacks[0];                                      // job.url, job.token, job.data
+   *   const done = await bot.testCallback({ link: "https://example.com/d.pdf" }, { data: job.data, state: turn.state });
+   *   const late = await bot.testCallback(null, { data: job.data, expired: true });          // nobody called in time
+   *   const kept = await bot.testCallback({ link: "…" }, { data: job.data, canReply: false }); // 24 hours over: nothing sent
+   *
+   * @param {unknown} [body] what your server sends, plain JSON of 16 KB at most (null for an empty body)
+   * @param {{ data?: unknown, expired?: boolean, attempt?: number, canReply?: boolean, blocked?: string | null, origin?: string | null,
+   *   task?: string, state?: Record<string, unknown>, sender?: string, name?: string, country?: string, secrets?: Record<string, string>,
+   *   now?: Date, log?: Function, technas?: object }} [options]
+   *   data: what `ctx.callback({ data })` gave; expired: true plays an address nobody called (no body); canReply: false
+   *   plays it as WhatsApp's 24 hours over (`blocked`: `Blocked.WindowClosed` by default, or `Blocked.HandedOver`)
+   * @returns {Promise<CallbackTurn>}
+   */
+  async testCallback(body = null, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallback: the options are an object, e.g. { data: { job: "a1" } }, received ${show(options)}.`);
+    const { data = null, expired = false, attempt = 1, canReply = true, blocked = null, origin = "essai", task = "essai", state = {},
+      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas } = options;
+    if (typeof expired !== "boolean") throw new BotError("invalid_event", `testCallback: \`expired\` is true or false, received ${show(expired)}.`);
+    if (expired && body !== null && body !== undefined) {
+      throw new BotError("invalid_event", "testCallback: an expired address was never called: it has no body. Give null: bot.testCallback(null, { expired: true }).");
+    }
+    const sent = callbackBody(body);
+    const plain = callbackData(data, "testCallback: the data");
+    if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
+      throw new BotError("invalid_event", `testCallback: \`attempt\` is the place of the address in its chain, 1 to ${LIMITS.laterChain}, received ${show(attempt)}.`);
+    }
+    if (blocked !== null && !Object.values(Blocked).includes(blocked)) {
+      throw new BotError("invalid_event", `testCallback: \`blocked\` is a Blocked constant (Blocked.WindowClosed, Blocked.HandedOver) or null, received ${show(blocked)}.`);
+    }
+    if (typeof canReply !== "boolean") throw new BotError("invalid_event", `testCallback: \`canReply\` is true or false, received ${show(canReply)}.`);
+    if (!isPlain(state)) throw new StateError(`testCallback: \`state\` is a plain object, received ${show(state)}.`);
+    const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    const event = { type: CALLBACK, channel: Channel.WhatsApp, task, data: plain, body: sent, expired, expires: moment, received: expired ? null : moment,
+      attempt, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
+      language: this.language, timezone: this.timezone, now: moment, state, callbacks: localCallbacks() };
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks);
   }
 
   /**

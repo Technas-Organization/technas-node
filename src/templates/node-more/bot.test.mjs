@@ -260,9 +260,29 @@ test("a result that cannot be sent is kept for the next message", async () => {
   assert.ok(back.reply.texts[0].startsWith("Votre bilan est arrivé") && !(Kept.Report in back.state));
 });
 
+test("a partner calls back with the document, or never does", async () => {
+  const sent = [];
+  globalThis.fetch = async (url, options) => {                          // the partner, answered here
+    sent.push({ url, body: JSON.parse(options.body) });
+    return new Response("{}", { status: 202 });
+  };
+  const started = await bot.testMessage("document", { secrets: SECRETS });
+  assert.ok(started.reply.texts[0].startsWith("Je m'en occupe"));
+  const [job] = started.callbacks;                                      // what ctx.callback gave: url, token, data
+  assert.ok(job.url.startsWith("https://") && !JSON.stringify(job).includes(job.token));
+  assert.deepEqual(sent[0].body, { modele: "attestation", callback_url: job.url, callback_token: job.token });   // in the body, never in the address
+  const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
+  assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt : https://example.com/d.pdf");
+  const late = await bot.testCallback(null, { data: job.data, expired: true });   // nobody called back in time
+  assert.ok(late.reply.texts[0].startsWith("Cela n'a pas abouti"));
+  const kept = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, canReply: false });
+  assert.ok(!kept.sent && kept.state[Kept.Document] === "https://example.com/d.pdf");   // given at the next message
+  assert.ok((await bot.testMessage("document")).reply.handsOff);       // no secret: the partner is not asked
+});
+
 test("what Technas receives: the events of the handlers, and the instructions", () => {
   const manifest = bot.manifest();
-  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due"]) {
+  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback"]) {
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);

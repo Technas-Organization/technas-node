@@ -8,7 +8,8 @@
 // Files people send: bot.onMedia, with message.media. Files sent: Reply.image, Reply.document, Reply.audio, Reply.video.
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
-// Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …), switched off at Technas for now.
+// Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …).
+// A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …), switched off at Technas for now.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
@@ -81,6 +82,20 @@ export declare const LIMITS: Readonly<{
   laterPerPerson: number;
   /** Reminders waiting at the same time for the whole account: 20. Past it the new one is refused. */
   laterPerAccount: number;
+  /** Seconds a return address of `ctx.callback({ expires })` waits: 30 at least. */
+  callbackMin: number;
+  /** Seconds a return address waits: 86,400 (24 hours) at most. */
+  callbackMax: number;
+  /** Bytes of the `data` of `ctx.callback`, as compact JSON: 4,096. */
+  callbackDataBytes: number;
+  /** Bytes of the JSON body a server sends to a return address: 16,384 (413 above). */
+  callbackBodyBytes: number;
+  /** `ctx.callback` calls in one answer: 2. */
+  callbackPerReply: number;
+  /** Return addresses waiting at the same time for one person: 3. Past it the new one is refused. */
+  callbackPerPerson: number;
+  /** Return addresses waiting at the same time for the whole account: 20. Past it the new one is refused. */
+  callbackPerAccount: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
   /** Characters of the caption of an image, a video or a document: 1,000. */
@@ -185,6 +200,73 @@ export declare class Later {
   private constructor();
   /** The request in the format Technas reads: { dans_s, data }. */
   toWire(): { dans_s: number; data: unknown };
+}
+
+/** Where the return addresses of a run on this machine point: nothing listens there. */
+export declare const LOCAL_CALLBACK_URL: "https://example.com/technas/callbacks/";
+/** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
+export declare function localCallbacks(): { id: string; url: string; token: string }[];
+
+/**
+ * A return address asked with `ctx.callback`: give `url` and `token` to the server that does the work. It takes ONE
+ * call: `POST url`, `Authorization: Bearer <token>`, a JSON body of 16 KB at most. `token` is never shown by
+ * console.log nor JSON.stringify, and `ctx.log` writes it as ***.
+ */
+export declare class Callback {
+  /** The address your server calls with POST, once. It holds no secret. */
+  readonly url: string;
+  /** What your server sends in `Authorization: Bearer <token>`. Put it in a header or a body, never in an address. */
+  readonly token: string;
+  /** Seconds the address waits for the call: 30 to 86,400. */
+  readonly expires: number;
+  /** What comes back in `result.data`, as plain JSON. */
+  readonly data: any;
+  /** The id of the address, the last part of `url`. */
+  readonly id: string;
+  private constructor();
+  /** Without the token. */
+  toJSON(): { url: string; expires: number; data: unknown; id: string };
+  /** The claim in the format Technas reads: { id, expire_s, data }. */
+  toWire(): { id: string; expire_s: number; data: unknown };
+}
+
+/** A return address asked with `ctx.callback` was called, or expired: what `bot.onCallback` receives. Read only. */
+export declare class CallbackResult {
+  /** What `ctx.callback({ data })` gave, as plain JSON. Never read by Technas. */
+  readonly data: any;
+  /** The JSON body your server sent (16 KB at most), or null: an empty body, or `expired`. */
+  readonly body: any;
+  /** True when nobody called the address before it expired: `body` is null. Called once, then. */
+  readonly expired: boolean;
+  /** When the address expires (or expired): seconds since 1970, or null. */
+  readonly expires: number | null;
+  /** When your server called it: seconds since 1970; null when `expired`. */
+  readonly received: number | null;
+  /** Its place in a chain of reminders and return addresses, from 1 (10 at most). */
+  readonly attempt: number;
+  /** The id of THIS return address. Never shown to the person. */
+  readonly task: string;
+  /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
+  readonly canReply: boolean;
+  /** A `Blocked` constant when nothing returned can be sent, else null. */
+  readonly blocked: BlockedName | null;
+  /** Seconds the bot may still write to this person. 0 when blocked. */
+  readonly replyWindow: number;
+  /** The message that started the chain (`.id`), or null. */
+  readonly origin: Quoted | null;
+  /** The person's number, digits only. */
+  readonly sender: string;
+  /** Their first name on the channel, or "". */
+  readonly name: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** Where the conversation is: a `Channel` constant. */
+  readonly channel: string;
+  constructor(fields?: { data?: unknown; body?: unknown; expired?: boolean; expires?: number | null; received?: number | null; attempt?: number;
+    task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number; origin?: Quoted | string | null; sender?: string;
+    name?: string; country?: string | null; language?: string | null; channel?: string });
 }
 
 /** A channel known today, or one added since this version. */
@@ -1049,9 +1131,17 @@ export declare class Context {
    * Asks Technas to call this bot back after `after` seconds (5 to 86,400, whole), in `bot.onDue`, with `data`
    * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice` and `onDue`, once the bot
    * has `onDue`; a mistake throws here. Played once at most; nothing is sent while WhatsApp's 24 hours are over or
-   * your team has the conversation, and the memory is kept. Not during a call for now. Switched off at Technas for now.
+   * your team has the conversation, and the memory is kept. Not during a call for now.
    */
   later(request: { after: number; data?: unknown }): Later;
+  /**
+   * A return address for a server of yours that knows how to call back: `const job = ctx.callback({ expires: 3600, data })`.
+   * Give `job.url` and `job.token` to that server; it sends `POST job.url` with `Authorization: Bearer <job.token>` and a
+   * JSON body (16 KB at most), once, and `bot.onCallback` receives it. `expires`: 30 to 86,400 whole seconds (3600
+   * when left out); `data`: 4,096 bytes of JSON at most; 2 per answer. In `onMessage`, `onMedia`, `onChoice`, `onDue`
+   * and `onCallback`, once the bot has `onCallback`; a mistake throws here. Switched off at Technas for now.
+   */
+  callback(request?: { expires?: number; data?: unknown }): Callback;
 }
 
 // ---- What your code returns ----------------------------------------------------------------------
@@ -1491,6 +1581,8 @@ export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<S
 export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>;
+/** What `onCallback` returns: a Reply or a string, as for a message, or nothing to send nothing. */
+export type CallbackHandler = (result: CallbackResult, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>;
 /** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
@@ -1537,7 +1629,9 @@ export declare class MessageResult {
   readonly state: State;
   /** The reminders the handler asked with `ctx.later`, in order: play one with `bot.testDue(later.data)`. */
   readonly later: readonly Later[];
-  constructor(reply: Reply, state: State, later?: readonly Later[]);
+  /** The return addresses the handler asked with `ctx.callback`: play one with `bot.testCallback(body, { data: callback.data })`. */
+  readonly callbacks: readonly Callback[];
+  constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[]);
 }
 
 /** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
@@ -1550,7 +1644,24 @@ export declare class DueResult {
   readonly state: State;
   /** The reminders asked again with `ctx.later`. */
   readonly later: readonly Later[];
-  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[]);
+  /** The return addresses asked with `ctx.callback`. */
+  readonly callbacks: readonly Callback[];
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks?: readonly Callback[]);
+}
+
+/** What `bot.testCallback` gives back: one return address called (or expired), played as Technas would. */
+export declare class CallbackTurn {
+  /** What the bot returned, or null when it said nothing. */
+  readonly reply: Reply | null;
+  /** True when the person would receive it: a reply, and `result.canReply`. */
+  readonly sent: boolean;
+  /** The memory afterwards: kept even when nothing is sent. */
+  readonly state: State;
+  /** The reminders asked with `ctx.later`. */
+  readonly later: readonly Later[];
+  /** The return addresses asked again with `ctx.callback`. */
+  readonly callbacks: readonly Callback[];
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[]);
 }
 
 export interface TestMessageOptions {
@@ -1687,6 +1798,23 @@ export interface TestDueOptions extends TestHookOptions {
   task?: string;
 }
 
+export interface TestCallbackOptions extends TestHookOptions {
+  /** What `ctx.callback({ data })` gave. Default null. */
+  data?: unknown;
+  /** True plays an address nobody called in time: give a null body. Default false. */
+  expired?: boolean;
+  /** Its place in the chain, 1 to 10. Default 1. */
+  attempt?: number;
+  /** False plays it as WhatsApp's 24 hours over: the handler runs, nothing is sent, `.state` is kept. Default true. */
+  canReply?: boolean;
+  /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). */
+  blocked?: BlockedName | null;
+  /** The id of the message that started the chain (`result.origin`), or null. Default "essai". */
+  origin?: string | null;
+  /** The id of the return address. Default "essai". */
+  task?: string;
+}
+
 export interface TestCallKeysOptions extends TestCallSpeechOptions {
   /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
   end?: KeysEndName;
@@ -1785,9 +1913,15 @@ export declare class Bot {
   onMedia(handler: MessageHandler): this;
   /**
    * A reminder asked with `ctx.later` is due. Answers like `onMessage`, or returns nothing to send nothing; may call
-   * `ctx.later` again. One per bot; needs `onMessage`. Switched off at Technas for now.
+   * `ctx.later` again. One per bot; needs `onMessage`.
    */
   onDue(handler: DueHandler): this;
+  /**
+   * A return address asked with `ctx.callback` was called by your server, or expired (`result.expired`). Answers like
+   * `onDue`, or returns nothing to send nothing; may call `ctx.later` and `ctx.callback` again. One per bot; needs
+   * `onMessage`. Switched off at Technas for now.
+   */
+  onCallback(handler: CallbackHandler): this;
   /** What the bot does when the person picks this choice. A choice without a handler reaches `onMessage`. */
   onChoice(id: string, handler: MessageHandler): this;
   /**
@@ -1874,6 +2008,8 @@ export declare class Bot {
   testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
   /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, canReply: false })`. */
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
+  /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */
+  testCallback(body?: unknown, options?: TestCallbackOptions): Promise<CallbackTurn>;
   /** Plays the end of a call. `.reply` is what is sent after it, or null. */
   testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
   /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */

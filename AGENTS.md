@@ -628,7 +628,7 @@ Quand votre code est lent ou tombe, Technas décide, et l'appelant n'entend jama
 
 ### Répondre tout de suite, revenir plus tard : `ctx.later`, `bot.onDue`
 
-**L'utilisateur a un travail plus long qu'une réponse** (un bilan, une vérification chez un partenaire, un traitement chez lui) **→ faites ceci**, jamais une attente dans le code (une exécution a 30 secondes au plus). **Technas garde cette fonction éteinte pour l'instant (elle ouvrira plus tard)** : d'ici là la demande est ignorée et `technas deploy` refuse un bot qui a `bot.onDue` ; dites-le à l'utilisateur.
+**L'utilisateur a un travail plus long qu'une réponse** (un bilan, une vérification chez un partenaire, un traitement chez lui) **→ faites ceci**, jamais une attente dans le code (une exécution a 30 secondes au plus). Si son serveur sait prévenir quand il a fini, préférez `ctx.callback` (section suivante).
 
 ```js
 import { Bot, Reply } from "technas/bot";
@@ -661,6 +661,17 @@ export const handle = bot.handle;
 - `bot.onDue((due, ctx) => …)` reçoit un `Due` (`.data`, `.attempt` de 1 à 10, `.task`, `.canReply`, `.blocked` : `Blocked.WindowClosed`, `Blocked.HandedOver` ou `null`, `.replyWindow` et `.late` en secondes, `.origin`, la personne) et `ctx.state` ; il rend un `Reply` (ou une chaîne) comme `bot.onMessage`, ou rien pour ne rien envoyer, et peut rappeler `ctx.later`. Il faut aussi `bot.onMessage` (sinon `technas check` refuse).
 - À dire tel quel : un rappel est joué **une fois au plus** et n'est pas rejoué si le code échoue ; **rien ne part** quand les 24 h de WhatsApp sont passées ou que l'équipe a la conversation (`due.canReply` vaut `false`), mais la mémoire `ctx.state` est gardée : y ranger le résultat et le donner au prochain message ; **pas pendant un appel vocal pour l'instant** ; 3 rappels en attente par personne, 20 par compte, 10 à la suite.
 - Essais : `(await bot.testMessage("bilan")).later`, `await bot.testDue({ job: "a1" }, { attempt: 2, canReply: false })` (rend `.reply`, `.sent`, `.state`, `.later`) ; `npx technas run <dossier> --due '{"job": "a1"}' [--attempt 2]` (même option sur `technas invoke`) ; dans `technas chat`, le rappel se joue après son délai, `/due` le joue tout de suite. Le modèle de `technas init --more` montre un long travail.
+
+### Un serveur qui prévient quand il a fini : `ctx.callback`, `bot.onCallback`
+
+**Le travail est fait par un serveur qui sait prévenir à la fin** (un document généré par un partenaire, une vérification longue) **→ faites ceci**. Son serveur ne sait pas prévenir : `ctx.later` (le bot va voir lui-même). **Technas garde cette fonction éteinte pour l'instant (elle ouvrira plus tard)** : d'ici là `technas deploy` refuse un bot qui a `bot.onCallback` ; dites-le à l'utilisateur.
+
+- Dans `bot.onMessage` (ou `bot.onMedia`, `bot.onChoice`, `bot.onDue`, `bot.onCallback`) : `const job = ctx.callback({ expires: 3600, data: { job: jobId } })` (`expires` en secondes entières, de 30 s à 24 h, 3600 s'il manque) rend un `Callback` (`.url`, `.token`, `.expires`, `.data`) ; `data` : 4 096 octets de JSON au plus ; 2 appels par réponse. Une erreur lève à l'appel ; `ctx.callback` sans `bot.onCallback` lève aussi.
+- Donnez `job.url` et `job.token` au serveur distant **dans un corps ou un en-tête, jamais dans une adresse**. `console.log(job)` et `JSON.stringify(job)` ne montrent pas le jeton, `ctx.log` l'écrit `***`.
+- Ce que le serveur distant envoie, une fois : `POST job.url` avec `Authorization: Bearer <job.token>` et un corps JSON de 16 Ko au plus. Réponses : `202` pris, `400` pas du JSON (l'adresse attend encore), `401` jeton absent ou faux, `404` adresse inconnue, expirée ou déjà servie, `413` corps trop lourd, `429` trop d'appels (`Retry-After`).
+- `bot.onCallback((result, ctx) => …)` reçoit un `CallbackResult` (`.body` : le JSON reçu ou `null`, `.data`, `.expired`, `.received`, `.expires`, `.attempt`, `.canReply`, `.blocked`, `.replyWindow`, `.origin`, la personne) et `ctx.state` ; il répond comme `bot.onDue`, ou rien, et peut rappeler `ctx.later` et `ctx.callback`. Il faut aussi `bot.onMessage`.
+- À dire tel quel : **un seul appel par adresse** ; personne n'a appelé avant l'expiration : `bot.onCallback` est appelé **une fois** avec `result.expired` ; **rien ne part** quand les 24 heures de WhatsApp sont passées ou que l'équipe a la conversation, mais `ctx.state` est gardé ; 3 adresses en attente par personne, 20 par compte.
+- Essais : `(await bot.testMessage("document")).callbacks`, `await bot.testCallback({ lien: "…" }, { data, expired: false, canReply: true })` (rend `.reply`, `.sent`, `.state`, `.later`, `.callbacks`) ; `npx technas run <dossier> --callback '{"lien": "…"}' --data '{"job": "a1"}'` ou `--callback --expired` (même option sur `technas invoke`) ; dans `technas chat`, l'adresse est sur `example.com`, `/callback CORPS_JSON` joue l'appel et `/callback` seul l'expiration. Le modèle de `technas init --more` montre un document fait par un partenaire.
 
 ### Points de reprise sur notre IA
 

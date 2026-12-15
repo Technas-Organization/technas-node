@@ -1,6 +1,6 @@
 // 0.13.0: come back later. `ctx.later({ after, data })` asks Technas to call `bot.onDue` back; `Due`, `Later`,
 // `Blocked`, `DueResult`, `bot.testDue`, the manifest, `technas check`, run, chat and invoke, the guide, the types,
-// the docs and the model. No network: Technas is a stand-in. The feature is switched off at Technas for now.
+// the docs and the model. No network: Technas is a stand-in. Open at Technas.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -240,11 +240,12 @@ test("run --due: the reminder shown, nothing sent or its answer; how to play the
   assert.ok(r.code === 2 && r.err.includes("does not go with the options of a bot"), r.err);
 });
 
-test("check: the row `reminders`, switched off at Technas for now; a bot without onMessage is refused", async () => {
+test("check: the row `reminders`, now open at Technas; a bot without onMessage is refused", async () => {
   let r = await technas(["check", folder({ "bot.mjs": JOB_BOT })], { env: { NO_COLOR: "1" } });
   assert.deepEqual([r.code, r.err], [0, ""]);
   assert.ok(r.out.includes("  events    whatsapp.message, task.due\n"), r.out);
-  assert.ok(r.out.includes("reminders your code is called back after ctx.later (onDue), once at most; switched off at Technas for now: deploy refuses it until it opens"), r.out);
+  assert.ok(r.out.includes("reminders your code is called back after ctx.later (onDue), once at most\n"), r.out);
+  assert.ok(!r.out.includes("switched off"), r.out);
   r = await technas(["check", folder({ "bot.mjs": "import { Bot } from \"technas/bot\";\nconst bot = new Bot(\"seul\");\nbot.onMessage(() => \"ok\");\nexport const handle = bot.handle;\n" })]);
   assert.ok(!r.out.includes("reminders"), r.out);
 });
@@ -291,13 +292,13 @@ test("the guide: the options, the handler, the classes, the limits, the wire; wh
   assert.ok(bot.includes("onDue") && bot.includes("testDue"));
   assert.ok(GUIDE.classes.find((c) => c.name === "Context").members.some((m) => m.name === "later"));
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "Blocked").members.map((m) => m.name), ["WindowClosed", "HandedOver"]);
-  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name), ["reply", "sent", "state", "later"]);
+  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name), ["reply", "sent", "state", "later", "callbacks"]);
   const limit = (name) => GUIDE.limits.find((one) => one.name === name).value;
   assert.deepEqual(["later_delay", "later_data", "later_per_reply", "later_chain", "later_per_person", "later_per_account"].map(limit), [[5, 86400], 4096, 3, 10, 3, 20]);
   const due = GUIDE.wire.events.find((one) => one.event.type === "task.due");
   assert.deepEqual([due.answer.plus_tard, due.event.attempt], [[{ dans_s: 60, data: { job: "a1" } }], 1]);
   const text = guideText().replace(/\n\s+/g, " ");
-  for (const word of ["Come back later: ctx.later and bot.onDue", "switched off for now", "played ONCE at most", "ctx.state is kept", "Not available during a voice call for now",
+  for (const word of ["Come back later: ctx.later and bot.onDue", "played ONCE at most", "ctx.state is kept", "Not available during a voice call for now",
     "$ technas run . --due '{\"job\": \"a1\"}'", "--due DATA_JSON", "--attempt N"]) assert.ok(text.includes(word), word);
 });
 
@@ -307,7 +308,7 @@ test("the types declare what the code exports", () => {
     "later(request: { after: number; data?: unknown }): Later;", "onDue(handler: DueHandler): this;", "testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;",
     "readonly later: readonly Later[];"]) assert.ok(types.includes(word), word);
   const functions = read("src/functions.d.ts");
-  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"web.request\"]"]) {
+  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"web.request\"]"]) {
     assert.ok(functions.includes(word), word);
   }
 });
@@ -317,8 +318,8 @@ test("the docs: ctx.later, bot.onDue, what is true of a reminder; nothing that m
     const text = read(name);
     for (const word of ["ctx.later(", "bot.onDue(", "due.canReply", "Blocked.WindowClosed", "testDue(", "--due", "/due"]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
-    for (const word of english ? ["switched off", "once at most", "not played again", "24 hours", "the memory is kept", "during a call"]
-      : ["éteint", "une fois au plus", "rejoué", "24 h", "mémoire", "pendant un appel"]) assert.ok(text.includes(word), `${name}: ${word}`);
+    for (const word of english ? ["once at most", "not played again", "24 hours", "the memory is kept", "during a call"]
+      : ["une fois au plus", "rejoué", "24 h", "mémoire", "pendant un appel"]) assert.ok(text.includes(word), `${name}: ${word}`);
     assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((word) => text.includes(word)), [], name);
   }
 });
@@ -326,7 +327,7 @@ test("the docs: ctx.later, bot.onDue, what is true of a reminder; nothing that m
 test("the model of init --more: a long job, called back until it is ready, the result kept when it cannot be sent; nothing invented", () => {
   const model = read("src/templates/node-more/bot.mjs");
   for (const word of ["// ---- A long job: answer now, come back later", "ctx.later({ after: LOOK_AGAIN, data: report });", "bot.onDue((due, ctx) => {",
-    "due.attempt === LIMITS.laterChain", "if (!due.canReply) {", "ctx.state[Kept.Report] = result;", "a run has 30 seconds at most", "switched off for now",
+    "due.attempt === LIMITS.laterChain", "if (!due.canReply) {", "ctx.state[Kept.Report] = result;", "a run has 30 seconds at most",
     "technas run . --message \"bilan\""]) assert.ok(model.includes(word), word);
   assert.ok(/^import \{[^}]*\bLIMITS\b[^}]*\} from "technas\/bot";$/m.test(model));
   assert.ok(!/setTimeout|sleep\(/.test(model), "no pause in the code");
