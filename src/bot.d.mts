@@ -10,6 +10,7 @@
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
 // Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …).
 // A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …).
+// A key names what waits: ctx.later({ after, key }), ctx.callback({ key }), then ctx.cancel(key) or ctx.cancel().
 // Both during a call too: while the person is still on the line, due.onCall is true and the voice says the answer.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
@@ -77,12 +78,24 @@ export declare const LIMITS: Readonly<{
   laterDataBytes: number;
   /** `ctx.later` calls in one answer: 3. */
   laterPerReply: number;
-  /** Reminders in a row from one message: 10 (`due.attempt` counts them). */
+  /** Reminders and return addresses in one chain from one message: 100 (`due.attempt` counts them). */
   laterChain: number;
+  /** Seconds a chain lives from the message that started it: 86,400 (24 hours). */
+  laterChainTime: number;
+  /** The shortest delay of a chain, [up to this attempt, seconds]: [[10, 5], [30, 30], [100, 60]]. A shorter one is pushed back. */
+  laterIntervals: readonly (readonly [number, number])[];
   /** Reminders waiting at the same time for one person: 3. Past it the new one is refused. */
   laterPerPerson: number;
-  /** Reminders waiting at the same time for the whole account: 20. Past it the new one is refused. */
+  /** Reminders waiting at the same time for the whole account: 20 by default, adjustable by Technas for your account. */
   laterPerAccount: number;
+  /** Characters of a key of `ctx.later`, `ctx.callback` and `ctx.cancel`: 64, among A-Z a-z 0-9 _ . : - */
+  key: number;
+  /** Keys `ctx.cancel(...)` names in one answer: 20. */
+  cancelKeys: number;
+  /** Times Technas plays a reminder or a return address again when your code fails: 2. */
+  retries: number;
+  /** Seconds before each new try: [30, 120]. */
+  retryDelays: readonly number[];
   /** Seconds a return address of `ctx.callback({ expires })` waits: 30 at least. */
   callbackMin: number;
   /** Seconds a return address waits: 86,400 (24 hours) at most. */
@@ -95,7 +108,7 @@ export declare const LIMITS: Readonly<{
   callbackPerReply: number;
   /** Return addresses waiting at the same time for one person: 3. Past it the new one is refused. */
   callbackPerPerson: number;
-  /** Return addresses waiting at the same time for the whole account: 20. Past it the new one is refused. */
+  /** Return addresses waiting at the same time for the whole account: 20 by default, adjustable by Technas for your account. */
   callbackPerAccount: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
@@ -169,8 +182,12 @@ export type BlockedName = (typeof Blocked)[keyof typeof Blocked];
 export declare class Due {
   /** What `ctx.later({ data })` gave, as plain JSON. Never read by Technas. */
   readonly data: any;
-  /** Its place in a chain, from 1 (10 at most). A reminder is never played twice: this is not a count of tries. */
+  /** The key of `ctx.later({ key })`, or null. */
+  readonly key: string | null;
+  /** Its place in a chain, from 1 (100 at most): not a count of tries, `retry` is. */
   readonly attempt: number;
+  /** 0 the first time; 1, then 2, when Technas plays it again because your code failed and nothing left. */
+  readonly retry: number;
   /** The id of THIS reminder. Never shown to the person. */
   readonly task: string;
   /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
@@ -197,8 +214,8 @@ export declare class Due {
   readonly callId: string | null;
   /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
   get onCall(): boolean;
-  constructor(fields?: { data?: unknown; attempt?: number; task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number;
-    late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string;
+  constructor(fields?: { data?: unknown; key?: string | null; attempt?: number; retry?: number; task?: string; canReply?: boolean;
+    blocked?: BlockedName | null; replyWindow?: number; late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string;
     callId?: string | null });
 }
 
@@ -208,54 +225,73 @@ export declare class Later {
   readonly after: number;
   /** What comes back in `due.data`, as plain JSON. */
   readonly data: any;
+  /** Its key (`due.key`), or null: a new reminder under the same key replaces the one that waits. */
+  readonly key: string | null;
   private constructor();
-  /** The request in the format Technas reads: { dans_s, data }. */
-  toWire(): { dans_s: number; data: unknown };
+  /** The request in the format Technas reads: { dans_s, data, cle }. */
+  toWire(): { dans_s: number; data: unknown; cle?: string };
 }
 
 /** Where the return addresses of a run on this machine point: nothing listens there. */
 export declare const LOCAL_CALLBACK_URL: "https://example.com/technas/callbacks/";
 /** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
-export declare function localCallbacks(): { id: string; url: string; token: string }[];
+export declare function localCallbacks(): { id: string; url: string; secret: string }[];
+
+/** The header a server sends with a signed result: `X-Technas-Signature: sha256=<hex>`. */
+export declare const CALLBACK_SIGNATURE_HEADER: "X-Technas-Signature";
+/**
+ * The value of `X-Technas-Signature` for a signed return address: `sha256=` and the hex of the HMAC-SHA256 of the
+ * body, with `job.secret` as the key. Sign the very bytes you send.
+ */
+export declare function callbackSignature(secret: string, body: string | Uint8Array): Promise<string>;
 
 /**
- * A return address asked with `ctx.callback`: give `url` and `token` to the server that does the work. It takes ONE
- * call: `POST url`, `Authorization: Bearer <token>`, a JSON body of 16 KB at most. `token` is never shown by
- * console.log nor JSON.stringify, and `ctx.log` writes it as ***.
+ * A return address asked with `ctx.callback`: give `url` to the server that does the work, in a body. It takes ONE
+ * call: `POST url` with a JSON body of 16 KB at most, nothing else. Keep `url` like a secret: whoever knows it can hand
+ * in a result, once, until it expires, and only to the code of this bot. console.log, JSON.stringify and `ctx.log`
+ * write it …/***.
  */
 export declare class Callback {
-  /** The address your server calls with POST, once. It holds no secret. */
+  /** The address your server calls with POST, once. Keep it like a secret. */
   readonly url: string;
-  /** What your server sends in `Authorization: Bearer <token>`. Put it in a header or a body, never in an address. */
-  readonly token: string;
   /** Seconds the address waits for the call: 30 to 86,400. */
   readonly expires: number;
   /** What comes back in `result.data`, as plain JSON. */
   readonly data: any;
-  /** The id of the address, the last part of `url`. */
+  /** Its key (`result.key`), or null: a new address under the same key replaces the one that waits. */
+  readonly key: string | null;
+  /** True when the server signs its body (`X-Technas-Signature`). */
+  readonly signed: boolean;
+  /** The key the server signs its body with, when `signed`; else null. Never shown by console.log nor JSON.stringify. */
+  readonly secret: string | null;
+  /** The id of the address, the last part of `url`. Never shown either. */
   readonly id: string;
   private constructor();
-  /** Without the token. */
-  toJSON(): { url: string; expires: number; data: unknown; id: string };
-  /** The claim in the format Technas reads: { id, expire_s, data }. */
-  toWire(): { id: string; expire_s: number; data: unknown };
+  /** Without the link nor the secret. */
+  toJSON(): { url: string; expires: number; data: unknown; key: string | null; signed: boolean };
+  /** The claim in the format Technas reads: { id, expire_s, data, cle, signe }. */
+  toWire(): { id: string; expire_s: number; data: unknown; cle?: string; signe?: true };
 }
 
 /** A return address asked with `ctx.callback` was called, or expired: what `bot.onCallback` receives. Read only. */
 export declare class CallbackResult {
   /** What `ctx.callback({ data })` gave, as plain JSON. Never read by Technas. */
   readonly data: any;
+  /** The key of `ctx.callback({ key })`, or null. */
+  readonly key: string | null;
   /** The JSON body your server sent (16 KB at most), or null: an empty body, or `expired`. */
   readonly body: any;
-  /** True when nobody called the address before it expired: `body` is null. Called once, then. */
+  /** True when nobody called the address before it expired: `body` is null. */
   readonly expired: boolean;
   /** When the address expires (or expired): seconds since 1970, or null. */
   readonly expires: number | null;
   /** When your server called it: seconds since 1970; null when `expired`. */
   readonly received: number | null;
-  /** Its place in a chain of reminders and return addresses, from 1 (10 at most). */
+  /** Its place in a chain of reminders and return addresses, from 1 (100 at most). */
   readonly attempt: number;
-  /** The id of THIS return address. Never shown to the person. */
+  /** 0 the first time; 1, then 2, when Technas plays it again because your code failed and nothing left (the body is kept). */
+  readonly retry: number;
+  /** A mark of THIS return address (not its link). Never shown to the person. */
   readonly task: string;
   /** True when what is returned is sent. False: nothing leaves (`blocked` says why), the memory is kept. */
   readonly canReply: boolean;
@@ -279,8 +315,8 @@ export declare class CallbackResult {
   readonly callId: string | null;
   /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
   get onCall(): boolean;
-  constructor(fields?: { data?: unknown; body?: unknown; expired?: boolean; expires?: number | null; received?: number | null; attempt?: number;
-    task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number; origin?: Quoted | string | null; sender?: string;
+  constructor(fields?: { data?: unknown; key?: string | null; body?: unknown; expired?: boolean; expires?: number | null; received?: number | null;
+    attempt?: number; retry?: number; task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number; origin?: Quoted | string | null; sender?: string;
     name?: string; country?: string | null; language?: string | null; channel?: string; callId?: string | null });
 }
 
@@ -1136,7 +1172,7 @@ export declare class Context {
   clearState(): void;
   /** The value of a secret. Throws `MissingSecret`, which names the command to run, when it is not set. */
   secret(name: string): string;
-  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. */
+  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. The link of a return address is written …/***, its secret ***. */
   log(...values: unknown[]): void;
   /** Seconds left before the run is cut. Give a little less to your own network calls. */
   remaining(): number;
@@ -1146,20 +1182,32 @@ export declare class Context {
    * Asks Technas to call this bot back after `after` seconds (5 to 86,400, whole), in `bot.onDue`, with `data`
    * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice`, the turns of a call
    * (`onCallStart`, `onCallSpeech`, `onCallKeys`), `onDue` and `onCallback`, once the bot has `onDue`; a mistake throws
-   * here. Played once at most; nothing is sent while WhatsApp's 24 hours are over or your team has the conversation,
-   * and the memory is kept. Asked during a call: said by the voice if the person is still on the line (`due.onCall`),
-   * written otherwise; say "restez en ligne" yourself.
+   * here. `key`: a short text (1 to 64 characters among A-Z a-z 0-9 _ . : -); a new reminder under the same key
+   * replaces the one that waits for this person. When the code fails, Technas plays it again 2 times at most, after
+   * 30 s then 2 min (`due.retry`), only when nothing left: never the same message twice; after 3 failures it is lost,
+   * so write work that can be done again without harm. A chain lives 24 hours and 100 reminders at most. Nothing is
+   * sent while WhatsApp's 24 hours are over or your team has the conversation, and the memory is kept. Asked during a
+   * call: said by the voice if the person is still on the line (`due.onCall`), written otherwise; say "restez en
+   * ligne" yourself.
    */
-  later(request: { after: number; data?: unknown }): Later;
+  later(request: { after: number; data?: unknown; key?: string }): Later;
   /**
    * A return address for a server of yours that knows how to call back: `const job = ctx.callback({ expires: 3600, data })`.
-   * Give `job.url` and `job.token` to that server; it sends `POST job.url` with `Authorization: Bearer <job.token>` and a
-   * JSON body (16 KB at most), once, and `bot.onCallback` receives it. `expires`: 30 to 86,400 whole seconds (3600
-   * when left out); `data`: 4,096 bytes of JSON at most; 2 per answer. In `onMessage`, `onMedia`, `onChoice`, the turns
-   * of a call, `onDue` and `onCallback`, once the bot has `onCallback`; a mistake throws here. Asked during a call: said
-   * by the voice if the person is still on the line (`result.onCall`).
+   * Give `job.url` to that server, in a body; it sends `POST job.url` with a JSON body (16 KB at most), once, and
+   * nothing else, and `bot.onCallback` receives it. Keep `job.url` like a secret: whoever knows it can hand in a result,
+   * once, until it expires, and only to the code of this bot. `signed: true` also gives `job.secret`: the server adds
+   * `X-Technas-Signature` (`callbackSignature`). `expires`: 30 to 86,400 whole seconds (3600 when left out); `data`:
+   * 4,096 bytes of JSON at most; `key` as for `ctx.later`; 2 per answer. In `onMessage`, `onMedia`, `onChoice`, the
+   * turns of a call, `onDue` and `onCallback`, once the bot has `onCallback`; a mistake throws here. Asked during a
+   * call: said by the voice if the person is still on the line (`result.onCall`).
    */
-  callback(request?: { expires?: number; data?: unknown }): Callback;
+  callback(request?: { expires?: number; data?: unknown; key?: string; signed?: boolean }): Callback;
+  /**
+   * Cancels what waits for this person: the reminders and return addresses asked under these keys; with no key, all
+   * of them. This bot only; 20 keys per answer. The cancellation comes first: a `ctx.later` of the same answer is kept.
+   * Works where `ctx.later` works.
+   */
+  cancel(...keys: string[]): void;
 }
 
 // ---- What your code returns ----------------------------------------------------------------------
@@ -1649,7 +1697,11 @@ export declare class MessageResult {
   readonly later: readonly Later[];
   /** The return addresses the handler asked with `ctx.callback`: play one with `bot.testCallback(body, { data: callback.data })`. */
   readonly callbacks: readonly Callback[];
-  constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[]);
+  /** The keys the handler cancelled with `ctx.cancel(key)`. */
+  readonly cancelled: readonly string[];
+  /** True when the handler cancelled everything with `ctx.cancel()`. */
+  readonly cancelledAll: boolean;
+  constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean });
 }
 
 /** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
@@ -1666,7 +1718,12 @@ export declare class DueResult {
   readonly later: readonly Later[];
   /** The return addresses asked with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
-  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks?: readonly Callback[], say?: Say | null);
+  /** The keys the handler cancelled with `ctx.cancel(key)`. */
+  readonly cancelled: readonly string[];
+  /** True when the handler cancelled everything with `ctx.cancel()`. */
+  readonly cancelledAll: boolean;
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks?: readonly Callback[], say?: Say | null,
+    cancel?: { keys: string[]; all: boolean });
 }
 
 /** What `bot.testCallback` gives back: one return address called (or expired), played as Technas would. */
@@ -1683,7 +1740,12 @@ export declare class CallbackTurn {
   readonly later: readonly Later[];
   /** The return addresses asked again with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
-  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[], say?: Say | null);
+  /** The keys the handler cancelled with `ctx.cancel(key)`. */
+  readonly cancelled: readonly string[];
+  /** True when the handler cancelled everything with `ctx.cancel()`. */
+  readonly cancelledAll: boolean;
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[], say?: Say | null,
+    cancel?: { keys: string[]; all: boolean });
 }
 
 export interface TestMessageOptions {
@@ -1741,7 +1803,11 @@ export declare class Spoken {
   readonly later: readonly Later[];
   /** The return addresses the handler asked with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
-  constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[]);
+  /** The keys the handler cancelled with `ctx.cancel(key)`. */
+  readonly cancelled: readonly string[];
+  /** True when the handler cancelled everything with `ctx.cancel()`. */
+  readonly cancelledAll: boolean;
+  constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean });
 }
 
 /** What `bot.testCallEnd` gives back. */
@@ -1810,8 +1876,12 @@ export interface TestCallSpeechOptions extends TestCallOptions {
 }
 
 export interface TestDueOptions extends TestHookOptions {
-  /** Its place in the chain, 1 to 10. Default 1. */
+  /** Its place in the chain, 1 to 100. Default 1. */
   attempt?: number;
+  /** The key it was asked with (`due.key`). Default null. */
+  key?: string | null;
+  /** 0, or 1 and 2 to play it as Technas plays it again after a failure (`due.retry`). Default 0. */
+  retry?: number;
   /** False plays it as WhatsApp's 24 hours over: the handler runs, nothing is sent, `.state` is kept. Default true. */
   canReply?: boolean;
   /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). Default null, or `Blocked.WindowClosed` with `canReply: false`. */
@@ -1833,8 +1903,12 @@ export interface TestCallbackOptions extends TestHookOptions {
   data?: unknown;
   /** True plays an address nobody called in time: give a null body. Default false. */
   expired?: boolean;
-  /** Its place in the chain, 1 to 10. Default 1. */
+  /** Its place in the chain, 1 to 100. Default 1. */
   attempt?: number;
+  /** The key it was asked with (`result.key`). Default null. */
+  key?: string | null;
+  /** 0, or 1 and 2 to play it as Technas plays it again after a failure (`result.retry`). Default 0. */
+  retry?: number;
   /** False plays it as WhatsApp's 24 hours over: the handler runs, nothing is sent, `.state` is kept. Default true. */
   canReply?: boolean;
   /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). */
@@ -2041,7 +2115,7 @@ export declare class Bot {
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
   /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.Terminator })`. `.say` is what the voice answers. */
   testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
-  /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, canReply: false })`. */
+  /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, key: "report", retry: 1, canReply: false })`. */
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */
   testCallback(body?: unknown, options?: TestCallbackOptions): Promise<CallbackTurn>;

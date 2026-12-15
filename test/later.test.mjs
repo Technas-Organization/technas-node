@@ -78,12 +78,13 @@ export const handle = bot.handle;
 test("the names and the limits: Blocked, Due, Later, DueResult; LIMITS of ctx.later", () => {
   assert.deepEqual({ ...Blocked }, { WindowClosed: "window_closed", HandedOver: "handed_over" });
   assert.ok(Object.isFrozen(Blocked));
-  assert.deepEqual([LIMITS.laterMin, LIMITS.laterMax, LIMITS.laterDataBytes, LIMITS.laterPerReply, LIMITS.laterChain, LIMITS.laterPerPerson, LIMITS.laterPerAccount],
-    [5, 86400, 4096, 3, 10, 3, 20]);
+  assert.deepEqual([LIMITS.laterMin, LIMITS.laterMax, LIMITS.laterDataBytes, LIMITS.laterPerReply, LIMITS.laterChain, LIMITS.laterPerPerson, LIMITS.laterPerAccount,
+    LIMITS.laterChainTime, LIMITS.laterIntervals], [5, 86400, 4096, 3, 100, 3, 20, 86400, [[10, 5], [30, 30], [100, 60]]]);
   assert.equal(DUE_EVENT, "task.due");
   assert.ok(EVENTS.includes("task.due"));
   const due = new Due({ data: { job: "a1" }, attempt: 2, blocked: Blocked.HandedOver, origin: "wamid.1", replyWindow: 0 });
   assert.deepEqual([due.attempt, due.canReply, due.blocked, due.origin instanceof Quoted, due.origin.id], [2, false, "handed_over", true, "wamid.1"]);
+  assert.deepEqual([due.key, due.retry, new Due({ key: "report", retry: 2 }).key, new Due({ key: "report", retry: 2 }).retry], [null, 0, "report", 2]);
   assert.ok(Object.isFrozen(due));
   assert.equal(new Due().canReply, true);
   assert.equal(new Due({ origin: null }).origin, null);
@@ -124,7 +125,10 @@ test("ctx.later refuses at the call: out of bounds, not whole, too heavy, a 4th 
   await refused(() => asking({ after: true }), BotError, "number of seconds");
   await refused(() => asking({ after: 30, data: "x".repeat(4095) }), BotError, "4097 bytes", "4096 at most");
   await refused(() => asking({ after: 30, extra: 1 }), BotError, "`extra` is not one of them");
-  await refused(() => asking(30), BotError, "takes { after, data }");
+  await refused(() => asking(30), BotError, "takes { after, data, key }");
+  await refused(() => asking({ after: 30, key: "a b" }), BotError, "1 to 64 characters");
+  await refused(() => asking({ after: 30, key: 7 }), BotError, "1 to 64 characters");
+  await refused(() => asking({ after: 30, key: "k" }, 2), BotError, "one reminder per key");
   await refused(() => asking({ after: 30 }, 4), BotError, "3 times at most in one answer");
   await refused(() => asking({ after: 30 }, 1, false), BotError, "has none: add bot.onDue");
   // Exactly the most: 5 seconds, 24 hours, 4,096 bytes, 3 times.
@@ -133,6 +137,45 @@ test("ctx.later refuses at the call: out of bounds, not whole, too heavy, a 4th 
   // An object of your own class is unfolded, as a ToolResult is.
   class Job { constructor(id) { this.id = id; } }
   assert.deepEqual((await asking({ after: 5, data: new Job("a1") })).later[0].data, { id: "a1" });
+});
+
+test("a key names the reminder; ctx.cancel writes annuler, read first; due.key and due.retry come back", async () => {
+  const bot = new Bot("bilan");
+  bot.onMessage((message, ctx) => {
+    if (message.text === "annuler") {
+      ctx.cancel("report");
+      return "C'est annulé.";
+    }
+    if (message.text === "tout") {
+      ctx.cancel();
+      ctx.later({ after: 30, key: "report" });
+      return "On recommence.";
+    }
+    ctx.later({ after: 30, data: { job: "a1" }, key: "report" });
+    return "Je m'en occupe.";
+  });
+  bot.onDue((due) => `${due.key} ${due.retry}`);
+  const asked = await bot.testMessage("bilan");
+  assert.deepEqual([asked.later[0].key, asked.later[0].toWire()], ["report", { dans_s: 30, data: { job: "a1" }, cle: "report" }]);
+  const cancelled = await bot.testMessage("annuler");
+  assert.deepEqual([cancelled.cancelled, cancelled.cancelledAll, cancelled.later], [["report"], false, []]);
+  assert.deepEqual((await bot.handle({ type: "whatsapp.message", text: "annuler", from: "1" }, {})).annuler, { rappels: ["report"] });
+  const again = await bot.handle({ type: "whatsapp.message", text: "tout", from: "1" }, {});
+  assert.deepEqual([again.annuler, again.plus_tard], [{ rappels: true }, [{ dans_s: 30, data: null, cle: "report" }]]);
+  assert.deepEqual((await bot.testDue(null, { key: "report", retry: 1 })).reply.texts, ["report 1"]);
+  assert.deepEqual((await bot.handle({ type: "task.due", data: null, key: "report", retry: 2, from: "1" }, {})).actions, [{ type: "texte", texte: "report 2" }]);
+  const many = new Bot("beaucoup");
+  many.onMessage((message, ctx) => ctx.cancel(...Array.from({ length: 21 }, (_, i) => `k${i}`)) || "ok");
+  many.onDue(() => undefined);
+  await refused(() => many.testMessage("x"), BotError, "20 keys at most");
+  const plain = new Bot("sans_rappel");
+  plain.onMessage((message, ctx) => ctx.cancel() || "ok");
+  await refused(() => plain.testMessage("x"), BotError, "neither bot.onDue nor bot.onCallback");
+  const tool = new Bot("outil_annule");
+  tool.onMessage(() => "ok");
+  tool.onDue(() => undefined);
+  tool.tool("annuler", { description: "Annule le bilan en cours." }, (args, ctx) => ctx.cancel() || "ok");
+  await refused(() => tool.testTool("annuler", {}), BotError, "not in a tool");
 });
 
 test("ctx.later is refused in a tool, at the end of a call and around the AI", async () => {
@@ -173,9 +216,10 @@ test("bot.testDue: plays a reminder here; nothing returned is a valid answer; ca
   watcher.onDue((due) => { seen.push([due.canReply, due.blocked, due.replyWindow, due.attempt, due.late]); });
   await watcher.testDue(null);
   await watcher.testDue(null, { canReply: false });
-  await watcher.testDue(null, { blocked: Blocked.HandedOver, attempt: 10, late: 4 });
-  assert.deepEqual(seen, [[true, null, 85500, 1, 0], [false, "window_closed", 0, 1, 0], [false, "handed_over", 0, 10, 4]]);
-  for (const [options, words] of [[{ attempt: 0 }, "1 to 10"], [{ attempt: 11 }, "1 to 10"], [{ blocked: "late" }, "a Blocked constant"],
+  await watcher.testDue(null, { blocked: Blocked.HandedOver, attempt: 100, late: 4 });
+  assert.deepEqual(seen, [[true, null, 85500, 1, 0], [false, "window_closed", 0, 1, 0], [false, "handed_over", 0, 100, 4]]);
+  for (const [options, words] of [[{ attempt: 0 }, "1 to 100"], [{ attempt: 101 }, "1 to 100"], [{ blocked: "late" }, "a Blocked constant"],
+    [{ retry: 3 }, "0 the first time, 1 or 2"], [{ retry: -1 }, "0 the first time, 1 or 2"], [{ key: "a b" }, "1 to 64 characters"],
     [{ canReply: "no" }, "true or false"], [{ state: [] }, "plain object"]]) {
     await refused(() => watcher.testDue(null, options), Error, words);
   }
@@ -209,7 +253,9 @@ test("dueEvent: the event of the wire, as Technas plays a try; data and attempt 
   assert.deepEqual([event.type, event.data, event.attempt, event.name], ["task.due", { job: "a1" }, 2, "Test"]);
   assert.equal(dueEvent().data, null);
   assert.throws(() => dueEvent("x".repeat(5000)), (error) => error instanceof TechnasError && error.message.includes("4096 at most"));
-  assert.throws(() => dueEvent(null, { attempt: 11 }), (error) => error instanceof TechnasError && error.message.includes("1 to 10"));
+  assert.throws(() => dueEvent(null, { attempt: 101 }), (error) => error instanceof TechnasError && error.message.includes("1 to 100"));
+  assert.equal(dueEvent(null, { key: "report" }).key, "report");
+  assert.ok(!("key" in dueEvent(null)));
   // run() fills in what a try leaves out, and keeps the memory of the person.
   const root = folder({ "bot.mjs": JOB_BOT });
   const result = await run(root, dueEvent({ job: "a1" }), { remember: false });
@@ -229,7 +275,8 @@ test("run --due: the reminder shown, nothing sent or its answer; how to play the
   r = await technas(["run", root, "--due", "null", "--attempt", "2", "--state", "{}", "--raw"]);
   assert.equal(r.code, 1);
   for (const [argv, words] of [[["--due", "{job}"], "--due is the data of the reminder as JSON"], [["--message", "x", "--attempt", "2"], "--attempt goes with --due"],
-    [["--due", "1", "--attempt", "11"], "1 to 10"], [["--due", "1", "--attempt", "two"], "--attempt is the place of the reminder"],
+    [["--due", "1", "--attempt", "101"], "1 to 100"], [["--message", "x", "--key", "report"], "--key goes with --due or --callback"],
+    [["--due", "1", "--key", "a b"], "1 to 64 characters"], [["--due", "1", "--attempt", "two"], "--attempt is the place of the reminder"],
     [["--due", "1", "--message", "x"], "give one event"], [["--due", JSON.stringify("x".repeat(5000))], "4096 at most"]]) {
     r = await technas(["run", root, ...argv]);
     assert.ok(r.code === 2 && r.err.includes(words), `${argv.join(" ")}: ${r.err}`);
@@ -244,7 +291,7 @@ test("check: the row `reminders`, now open at Technas; a bot without onMessage i
   let r = await technas(["check", folder({ "bot.mjs": JOB_BOT })], { env: { NO_COLOR: "1" } });
   assert.deepEqual([r.code, r.err], [0, ""]);
   assert.ok(r.out.includes("  events    whatsapp.message, task.due\n"), r.out);
-  assert.ok(r.out.includes("reminders your code is called back after ctx.later (onDue), once at most\n"), r.out);
+  assert.ok(r.out.includes("reminders your code is called back after ctx.later (onDue); played again 2 times at most if it fails\n"), r.out);
   assert.ok(!r.out.includes("switched off"), r.out);
   r = await technas(["check", folder({ "bot.mjs": "import { Bot } from \"technas/bot\";\nconst bot = new Bot(\"seul\");\nbot.onMessage(() => \"ok\");\nexport const handle = bot.handle;\n" })]);
   assert.ok(!r.out.includes("reminders"), r.out);
@@ -292,20 +339,25 @@ test("the guide: the options, the handler, the classes, the limits, the wire; wh
   assert.ok(bot.includes("onDue") && bot.includes("testDue"));
   assert.ok(GUIDE.classes.find((c) => c.name === "Context").members.some((m) => m.name === "later"));
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "Blocked").members.map((m) => m.name), ["WindowClosed", "HandedOver"]);
-  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name), ["reply", "say", "sent", "state", "later", "callbacks"]);
+  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name),
+    ["reply", "say", "sent", "state", "later", "callbacks", "cancelled", "cancelledAll"]);
+  assert.ok(["key", "retry"].every((name) => GUIDE.classes.find((c) => c.name === "Due").members.some((m) => m.name === name)));
   const limit = (name) => GUIDE.limits.find((one) => one.name === name).value;
-  assert.deepEqual(["later_delay", "later_data", "later_per_reply", "later_chain", "later_per_person", "later_per_account"].map(limit), [[5, 86400], 4096, 3, 10, 3, 20]);
+  assert.deepEqual(["later_delay", "later_data", "later_per_reply", "later_chain", "later_chain_time", "later_interval", "later_per_person", "later_per_account", "key",
+    "cancel_keys"].map(limit), [[5, 86400], 4096, 3, 100, 24, [[10, 5], [30, 30], [100, 60]], 3, 20, 64, 20]);
   const due = GUIDE.wire.events.find((one) => one.event.type === "task.due");
-  assert.deepEqual([due.answer.plus_tard, due.event.attempt], [[{ dans_s: 60, data: { job: "a1" } }], 1]);
+  assert.deepEqual([due.answer.plus_tard, due.answer.annuler, due.event.attempt, due.event.key, due.event.retry],
+    [[{ dans_s: 60, data: { job: "a1" }, cle: "report" }], { rappels: ["report"], retours: true }, 1, "report", 0]);
   const text = guideText().replace(/\n\s+/g, " ");
-  for (const word of ["Come back later: ctx.later and bot.onDue", "played ONCE at most", "ctx.state is kept", "During a voice call too", "say it yourself",
+  for (const word of ["Come back later: ctx.later and bot.onDue", "2 times at most", "does no harm", "ctx.cancel(\"report\")", "adjustable by Technas for your account",
+    "To give up, count the time", "ctx.state is kept", "During a voice call too", "say it yourself",
     "$ technas run . --due '{\"job\": \"a1\"}'", "--due DATA_JSON", "--attempt N"]) assert.ok(text.includes(word), word);
 });
 
 test("the types declare what the code exports", () => {
   const types = read("src/bot.d.mts");
   for (const word of ["export declare const Blocked", "export declare class Due", "export declare class Later", "export declare class DueResult", "laterChain: number",
-    "later(request: { after: number; data?: unknown }): Later;", "onDue(handler: DueHandler): this;", "testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;",
+    "later(request: { after: number; data?: unknown; key?: string }): Later;", "cancel(...keys: string[]): void;", "readonly retry: number;", "onDue(handler: DueHandler): this;", "testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;",
     "readonly later: readonly Later[];"]) assert.ok(types.includes(word), word);
   const functions = read("src/functions.d.ts");
   for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"web.request\"]"]) {
@@ -318,21 +370,22 @@ test("the docs: ctx.later, bot.onDue, what is true of a reminder; nothing that m
     const text = read(name);
     for (const word of ["ctx.later(", "bot.onDue(", "due.canReply", "Blocked.WindowClosed", "testDue(", "--due", "/due"]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
-    for (const word of english ? ["once at most", "not played again", "24 hours", "the memory is kept", "during a call"]
-      : ["une fois au plus", "rejoué", "24 h", "mémoire", "pendant un appel"]) assert.ok(text.includes(word), `${name}: ${word}`);
+    for (const word of english ? ["2 times at most", "does no harm", "24 hours", "the memory is kept", "during a call", "ctx.cancel("]
+      : ["2 fois au plus", "rejoué", "24 h", "mémoire", "pendant un appel", "ctx.cancel("]) assert.ok(text.includes(word), `${name}: ${word}`);
+    for (const word of ["10 at most in a row", "10 au plus à la suite", "not played again", "n'est pas rejoué"]) assert.ok(!text.includes(word), `${name}: ${word}`);
     assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((word) => text.includes(word)), [], name);
   }
 });
 
 test("the model of init --more: a long job, called back until it is ready, the result kept when it cannot be sent; nothing invented", () => {
   const model = read("src/templates/node-more/bot.mjs");
-  for (const word of ["// ---- A long job: answer now, come back later", "ctx.later({ after: LOOK_AGAIN, data: report });", "bot.onDue((due, ctx) => {",
-    "due.attempt === LIMITS.laterChain", "if (!due.canReply) {", "ctx.state[Kept.Report] = result;", "a run has 30 seconds at most",
-    "technas run . --message \"bilan\""]) assert.ok(model.includes(word), word);
-  assert.ok(/^import \{[^}]*\bLIMITS\b[^}]*\} from "technas\/bot";$/m.test(model));
+  for (const word of ["// ---- A long job: answer now, come back later", "ctx.later({ after: LOOK_AGAIN, data: report, key: Job.Report });", "bot.onDue((due, ctx) => {",
+    "waited >= GIVE_UP", "if (!due.canReply) {", "ctx.state[Kept.Report] = result;", "a run has 30 seconds at most", "ctx.cancel(Job.Report);",
+    "return Reply.text(\"C'est annulé.\");", "technas run . --message \"bilan\"", "technas run . --message \"annuler\""]) assert.ok(model.includes(word), word);
+  assert.ok(!model.includes("LIMITS") && !model.includes("in a row"));
   assert.ok(!/setTimeout|sleep\(/.test(model), "no pause in the code");
   const tests = read("src/templates/node-more/bot.test.mjs");
-  for (const word of ["bot.testDue(asked.data", "canReply: false", "\"task.due\""]) assert.ok(tests.includes(word), word);
+  for (const word of ["bot.testDue(asked.data", "canReply: false", "\"task.due\"", "cancelled.cancelled"]) assert.ok(tests.includes(word), word);
   for (const text of [model, tests]) {
     assert.deepEqual(["\u2014", "AWS", "Lambda", "Amazon"].filter((word) => text.includes(word)), []);
     for (const word of [/\btap\b/i, /\bclick/i, /\btouche\b/i, /\bclique/i]) assert.ok(!word.test(text), String(word));

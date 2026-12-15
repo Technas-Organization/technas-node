@@ -537,14 +537,14 @@ const bot = new Bot("bilan", { fallback: "Un conseiller vous répond dans un ins
 
 bot.onMessage((message, ctx) => {
   const job = startReport(message.sender);                   // your server starts the job and gives its id
-  ctx.later({ after: 30, data: { job } });                   // call back in 30 s, with this data
+  ctx.later({ after: 30, data: { job }, key: "bilan" });     // call back in 30 s, with this data
   return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.");
 });
 
 bot.onDue(async (due, ctx) => {
   const result = await readReport(due.data.job);             // due.data: what ctx.later gave
   if (result === null) {                                     // not ready: look again later
-    ctx.later({ after: 30, data: due.data });
+    ctx.later({ after: 30, data: due.data, key: "bilan" });  // the same key: ctx.cancel("bilan") still works
     return undefined;                                        // nothing: nothing is sent
   }
   if (!due.canReply) {                                       // nothing can leave now
@@ -557,36 +557,48 @@ bot.onDue(async (due, ctx) => {
 export const handle = bot.handle;
 ```
 
-- **`ctx.later({ after, data })`**: `after` is a number of seconds, whole, from 5 seconds to 24 hours.
+- **`ctx.later({ after, data, key })`**: `after` is a number of seconds, whole, from 5 seconds to 24 hours.
   `data` is an object, a list, a text, or an object of your own class, written with its own fields as
   in `ToolResult`: 4,096 bytes of JSON at most. 3 calls per answer. It works in `bot.onMessage`,
   `bot.onMedia`, `bot.onChoice`, the turns of a call (`bot.onCallStart`, `bot.onCallSpeech`,
   `bot.onCallKeys`), `bot.onDue` and `bot.onCallback`, and gives back the `Later`. A mistake throws at the
   call, never when the answer leaves; so does `ctx.later` in a bot without `bot.onDue`.
-- **`bot.onDue` receives a `Due`**: `.data`, `.attempt` (1 for the reminder a message asked, then 2,
-  3… 10 at most in a row), `.task`, `.canReply`, `.blocked` (`Blocked.WindowClosed`,
+- **A key names it**: a short text, 1 to 64 characters among `A-Z a-z 0-9 _ . : -`. A new reminder
+  under the same key REPLACES the one waiting for this person. `ctx.cancel("bilan")` cancels what waits
+  under that key, `ctx.cancel()` everything that waits for this person (reminders and return addresses,
+  this bot only, 20 keys per answer). It works where `ctx.later` works; the cancellation is read first,
+  so a `ctx.later` of the same answer is kept.
+- **`bot.onDue` receives a `Due`**: `.data`, `.key`, `.attempt` (1 for the reminder a message asked, then
+  2, 3…), `.retry`, `.task`, `.canReply`, `.blocked` (`Blocked.WindowClosed`,
   `Blocked.HandedOver` or `null`), `.replyWindow` and `.late` (seconds), `.origin` (the message that
   started it: `.quote(due.origin)` shows the answer under it), the person (`.sender`, `.name`,
   `.country`), and `ctx.state` as for a message. It answers like `bot.onMessage`: texts, files,
   choices, a hand-off, or nothing to send nothing. It may call `ctx.later` again.
-- **Played once at most.** When the code fails at that moment, the reminder is not played again and
-  nothing is sent.
+- **When the code fails, Technas plays it again, 2 times at most**, after 30 seconds then 2 minutes
+  (`due.retry` is 1, then 2), and only when nothing left: never the same message twice. After 3
+  failures, the reminder is lost. Write the work so that doing it again does no harm.
+- **A chain** (a reminder that asks another) lives 24 hours and 100 reminders at most from the message
+  that started it. The shortest delay grows: 5 seconds up to the 10th, 30 seconds up to the 30th, 60
+  seconds after (Technas pushes a shorter one back). To give up, count the time: keep when the job
+  started in `data`.
 - **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
   (`due.canReply` is `false`, `due.blocked` says which). The bot still runs, and the memory is kept
   (`ctx.state`): keep the result there and give it at the next message.
 - **During a voice call too**: see [Keep the caller on the line](#keep-the-caller-on-the-line). Not in
   a tool, `bot.onCallEnd` or a step into the AI.
-- 3 reminders wait at the same time per person and 20 per account. Past them, the new one is refused,
-  the journal of the bot says so, and the messages of the answer still leave.
+- 3 reminders wait at the same time per person and 20 per account (adjustable by Technas for your
+  account). Past them, the new one is refused, the journal of the bot says so, and the messages of the
+  answer still leave.
 - Never wait with a pause in the code: one run has 30 seconds at most.
 
 Try it with no wait: `const turn = await bot.testMessage("bilan")` gives `turn.later` (what was asked),
-then `await bot.testDue(turn.later[0].data)` plays it (`{ attempt: 2, canReply: false, blocked:
-Blocked.HandedOver, state, now }`) and gives `.reply`, `.sent`, `.state`, `.later`. In the terminal:
+then `await bot.testDue(turn.later[0].data)` plays it (`{ attempt: 2, key: "bilan", retry: 1, canReply:
+false, blocked: Blocked.HandedOver, state, now }`) and gives `.reply`, `.sent`, `.state`, `.later`,
+`.cancelled`. In the terminal:
 `technas run . --message "bilan"` prints the reminder asked and the line that plays it,
-`technas run . --due '{"job": "a1"}' [--attempt 2]` (also on `technas invoke`, where a reminder asked
+`technas run . --due '{"job": "a1"}' [--attempt 2] [--key bilan]` (also on `technas invoke`, where a reminder asked
 during a try is not kept). In `technas chat`, a reminder plays by itself after its delay, and `/due`
-plays it at once. `technas init --more` shows a long job, with its tests.
+plays it at once. `technas init --more` shows a long job, its cancellation, and their tests.
 
 ### A server that calls back
 
@@ -601,8 +613,8 @@ import { Bot, Reply } from "technas/bot";
 const bot = new Bot("document", { fallback: "Un conseiller vous répond dans un instant.", network: ["api.example.com"] });
 
 bot.onMessage(async (message, ctx) => {
-  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" } });
-  await orderDocument(job.url, job.token);                   // your partner keeps both, in a body or a header
+  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" }, key: "document" });
+  await orderDocument(job.url);                              // in the body of your request, never in an address
   return Reply.text("Je m'en occupe, je vous envoie votre document dès qu'il est prêt.");
 });
 
@@ -623,8 +635,7 @@ export const handle = bot.handle;
 What the server of your partner sends, once, before the address expires:
 
 ```
-POST https://bot.technas.fr/fonctions/retours/3f9c…        (job.url)
-Authorization: Bearer <job.token>
+POST https://bot.technas.fr/fonctions/retours/hUE_…        (job.url)
 Content-Type: application/json
 
 {"lien": "https://example.com/d.pdf"}
@@ -634,32 +645,65 @@ Content-Type: application/json
 |---|---|
 | `202` `{"ok": true}` | taken: `bot.onCallback` is called with this body |
 | `400` | the body is not JSON: the address still waits |
-| `401` | no `Authorization: Bearer …` header, or a wrong token |
-| `404` | the address is unknown, expired or already used (the same answer for the three) |
+| `401` | a signed address (`signed: true`) without its right signature |
+| `404` | the address is unknown, expired, cancelled or already used (the same answer for all): do not try again |
 | `413` | the body weighs more than 16 KB |
 | `429` | too many calls (10 a minute per address): wait for `Retry-After` |
+| `503` | Technas cannot take it right now: wait for `Retry-After` |
 
-- **`ctx.callback({ expires, data })`** gives a `Callback`: `.url` (it holds no secret), `.token`,
-  `.expires`, `.data`. `expires` is whole seconds, from 30 seconds to 24 hours (3600 when left out);
+Keep `job.url` like a secret: whoever knows it can hand in a result, once, until it expires, and only to
+the code of this bot (never to the person).
+
+As an option, the body can be signed: `ctx.callback({ …, signed: true })` also gives `job.secret`, and
+the server of your partner adds `X-Technas-Signature: sha256=<hex of the HMAC-SHA256 of the raw body,
+keyed with job.secret>`. In Python:
+
+```python
+import hashlib, hmac, json, urllib.request
+
+body = json.dumps({"lien": "https://example.com/d.pdf"}).encode()
+signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers={
+    "Content-Type": "application/json", "X-Technas-Signature": signature}))
+```
+
+In Node:
+
+```js
+import { createHmac } from "node:crypto";
+
+const body = JSON.stringify({ lien: "https://example.com/d.pdf" });
+const signature = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+await fetch(url, { method: "POST", body, headers: { "Content-Type": "application/json", "X-Technas-Signature": signature } });
+```
+
+`await callbackSignature(job.secret, body)` (in `technas/bot`) gives the same value, for your tests.
+
+- **`ctx.callback({ expires, data, key, signed })`** gives a `Callback`: `.url`, `.expires`, `.data`,
+  `.key`, `.signed`, `.secret` (`null` unless signed). `expires` is whole seconds, from 30 seconds to 24 hours (3600 when left out);
   `data` is 4,096 bytes of JSON at most, given back in `result.data`. 2 calls per answer. It works in
   `bot.onMessage`, `bot.onMedia`, `bot.onChoice`, the turns of a call, `bot.onDue` and `bot.onCallback`.
   A mistake throws at the call; so does `ctx.callback` in a bot without `bot.onCallback`.
-- **The token is a secret**: put it in a header or a body, never in an address. `console.log(job)` and
-  `JSON.stringify(job)` never show it, and `ctx.log` writes it `***`.
+- **The address is the secret**: put it in a body, never in an address. `console.log(job)`,
+  `JSON.stringify(job)` and `ctx.log` write it `…/***`, and never show `job.secret`. `key` works as for
+  `ctx.later`: a new address under the same key replaces the old one (which then answers `404`),
+  `ctx.cancel(key)` cancels it.
 - **One call per address.** A second call gets `404`. Nobody called before it expires:
   `bot.onCallback` is called once with `result.expired` (`result.body` is `null`).
 - **`bot.onCallback` receives a `CallbackResult`**: `.body` (the JSON received, or `null`), `.data`,
-  `.expired`, `.received`, `.expires`, `.attempt`, `.canReply`, `.blocked`, `.replyWindow`, `.origin`,
-  the person, and `ctx.state`. It answers like `bot.onDue`, or nothing to send nothing, and may call
-  `ctx.later` and `ctx.callback` again. When the code fails, it is not called again.
+  `.key`, `.expired`, `.received`, `.expires`, `.attempt`, `.retry`, `.canReply`, `.blocked`, `.replyWindow`,
+  `.origin`, the person, and `ctx.state`. It answers like `bot.onDue`, or nothing to send nothing, and may
+  call `ctx.later`, `ctx.callback` and `ctx.cancel` again. When the code fails, it is played again as a
+  reminder is (`result.retry`, the body received is kept).
 - **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
   (`result.canReply` is `false`): `ctx.state` is kept.
-- 3 addresses wait at the same time per person and 20 per account. Past them, the new one is refused,
+- 3 addresses wait at the same time per person and 20 per account (adjustable by Technas for your
+  account); the address expires within the 24 hours of its chain. Past them, the new one is refused,
   the journal of the bot says so, and the messages of the answer still leave.
 
 Try it with no server: `const turn = await bot.testMessage("document")` gives `turn.callbacks` (on this
 machine the address is on `example.com`), then `await bot.testCallback({ lien: "…" }, { data:
-turn.callbacks[0].data })` plays the call (`{ expired: true, canReply: false, state }`) and gives
+turn.callbacks[0].data })` plays the call (`{ expired: true, key, retry, canReply: false, state }`) and gives
 `.reply`, `.sent`, `.state`, `.later`, `.callbacks`. In the terminal:
 `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`, or `--callback --expired`
 (also on `technas invoke`). In `technas chat`, `/callback BODY_JSON` plays the call and `/callback` alone
@@ -700,7 +744,7 @@ The exact rule:
 - **The call is over, or the voice cannot say it**: the same answer is written on WhatsApp, if the 24
   hours are open (the last message of the person, not the call, opens them); else nothing leaves, and
   `ctx.state` is kept. `due.onCall` is `false`: a `Say` is refused then, return a `Reply`.
-- **Your code is called ONCE**, wherever the answer goes.
+- **Your code is called ONCE**, wherever the answer goes (unless it fails: then it is played again, see above).
 - **Nothing tells the person to wait**: say it yourself in the turn that asks the reminder
   (`new Say("Je regarde, restez en ligne.")`), and keep the delay short (a few seconds).
 - `bot.onCallback` follows the same rule (`result.onCall`).

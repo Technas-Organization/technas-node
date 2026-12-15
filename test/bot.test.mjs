@@ -44,7 +44,7 @@ test("the module is one file that imports nothing: it is copied as is into the a
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.ok(!/^\s*import\s/m.test(source) && !/\brequire\(/.test(source));
   // Deux portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, et { sdk: true } qui charge le SDK posé à côté.
-  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("./index.js")']);
+  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")']);
   assert.ok(!/\bprocess\.|\bBuffer\b/.test(source), "nothing of Node either");
 });
 
@@ -566,7 +566,8 @@ test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, emailLength: 254, hosts: 20, stateBytes: 4096,
     responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3,
-    laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 10, laterPerPerson: 3, laterPerAccount: 20,
+    laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 100, laterChainTime: 86400,
+    laterIntervals: [[10, 5], [30, 30], [100, 60]], laterPerPerson: 3, laterPerAccount: 20, key: 64, cancelKeys: 20, retries: 2, retryDelays: [30, 120],
     callbackMin: 30, callbackMax: 86400, callbackDataBytes: 4096, callbackBodyBytes: 16384, callbackPerReply: 2, callbackPerPerson: 3, callbackPerAccount: 20,
     attachments: 3, captionLength: 1000, mediaUrlLength: 2000, mediaNameLength: 200, quoteLength: 200, mediaBytes: 16 * 1024 * 1024, mediaLinkMinutes: 15, mediaKeptHours: 24 });
 });
@@ -1007,7 +1008,7 @@ test("the types list the same constants as the code, as literals: a typo does no
 test("technas/bot still travels alone: one file, no import, with its zones written in it", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^\s*import\s[^(]/gm), null, "no static import");
-  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"./index.js"'],
+  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"'],
     "a file of this machine and the SDK, only when asked for");
   assert.ok(source.includes("Lome") && source.includes("Buenos_Aires") && !source.includes("supportedValuesOf"), "nothing is read when it runs");
 });

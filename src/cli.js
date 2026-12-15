@@ -53,12 +53,27 @@ const WEB_REQUESTS = Object.freeze({ get: "GET", post: "POST", put: "PUT", patch
 /** What `check`, `deploy` and `run --web` say of the origins of a web app. */
 const ORIGINS_NONE = "none: no page of another site reads the answers";
 const ORIGINS_ANY = "every site (a public API)";
+// What waits, less what `which` names: true (all), or a list of keys.
+function cancelled(waiting, which) {
+  if (which !== true && !Array.isArray(which)) return waiting;
+  return waiting.filter((one) => !(which === true || (one.key && which.includes(one.key))));
+}
+
+// The shortest delay Technas lets a reminder of this place in its chain wait.
+function laterInterval(attempt) {
+  return (LATER_INTERVALS.find(([upTo]) => attempt <= upTo) ?? LATER_INTERVALS.at(-1))[1];
+}
+
 /** What `check` says of what a web app receives and answers. */
 const WEB_LIMITS_ROW = "16 KB received, 64 KB answered, 20 requests a minute per visitor for now";
 /** What a person writes in `technas chat` to send a file, to forget the memory, and to leave. */
 const CHAT = Object.freeze({ Media: "/media", Keys: "/keys", Due: "/due", Callback: "/callback", Reset: "/reset", Handback: "/handback", Quit: "/quit", Exit: "/exit" });
-/** Reminders in a row from one message: the tenth one cannot ask again (LIMITS.laterChain of technas/bot). */
-const LATER_CHAIN = 10;
+/** Reminders and return addresses in one chain from one message: the 100th cannot ask again (LIMITS.laterChain of technas/bot). */
+const LATER_CHAIN = 100;
+/** The shortest delay of a chain, [up to this attempt, seconds] (LIMITS.laterIntervals of technas/bot): Technas pushes a shorter one back. */
+const LATER_INTERVALS = [[10, 5], [30, 30], [100, 60]];
+/** Where a return address points in `technas chat`: nothing listens there. */
+const LOCAL_CALLBACK = "https://example.com/technas/callbacks/";
 /** How long Technas keeps a file a person sent, and how long its link lives: what `check` says. */
 const MEDIA_KEPT = "received (kept 24 h, link valid 15 min)";
 /** Said in `technas chat` when a file is sent to a bot that reads none. */
@@ -94,7 +109,7 @@ const GROUPS = [
       + "--call-end [--reason silence]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
       + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
-      + "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call]\n"
+      + "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call]\n"
       + "a return address of ctx.callback: --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}',\n"
       + "or --callback --expired --data '{\"job\": \"a1\"}'\n"
       + "a web app: --web [--port 8787] serves it here, one line per request;\n"
@@ -164,7 +179,7 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat:
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
-  "--due": "due", "--attempt": "attempt", "--callback": "callback", "--channel": "channel",
+  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -271,7 +286,7 @@ async function eventOf(flags, json, command) {
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
     throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-end, `
-      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}']${command === "invoke" ? ", or the event as JSON" : ""}. `
+      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--key report] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}']${command === "invoke" ? ", or the event as JSON" : ""}. `
       + `Try: technas ${command} --help`);
   }
   const [kind] = given;
@@ -288,6 +303,7 @@ async function eventOf(flags, json, command) {
   if (flags.keysEnd !== undefined && kind !== "callKeys") throw new Usage("--keys-end goes with --call-keys: technas run . --call-keys 1234 --keys-end timeout");
   if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
   if (flags.attempt !== undefined && kind !== "due" && kind !== "callback") throw new Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2");
+  if (flags.key !== undefined && kind !== "due" && kind !== "callback") throw new Usage("--key goes with --due or --callback: --due '{\"job\": \"a1\"}' --key report");
   if (flags.expired && kind !== "callback") throw new Usage("--expired goes with --callback: technas run . --callback --expired --data '{\"job\": \"a1\"}'");
   if (flags.channel !== undefined) {
     if (kind !== "due" && kind !== "callback") throw new Usage("--channel goes with --due or --callback: --due '{\"job\": \"a1\"}' --channel call");
@@ -349,9 +365,9 @@ function dueOf(flags, who) {
   } catch {
     throw new Usage("--due is the data of the reminder as JSON, what ctx.later({ data }) gave, e.g. --due '{\"job\": \"a1\"}' (null for none)");
   }
-  if (flags.attempt !== undefined && !/^[0-9]{1,2}$/.test(flags.attempt)) throw new Usage(`--attempt is the place of the reminder in its chain, 1 to ${LATER_CHAIN}, e.g. --attempt 2`);
+  if (flags.attempt !== undefined && !/^[0-9]{1,3}$/.test(flags.attempt)) throw new Usage(`--attempt is the place of the reminder in its chain, 1 to ${LATER_CHAIN}, e.g. --attempt 2`);
   try {
-    return dueEvent(data, { ...who, attempt: flags.attempt === undefined ? 1 : Number(flags.attempt), channel: flags.channel,
+    return dueEvent(data, { ...who, attempt: flags.attempt === undefined ? 1 : Number(flags.attempt), key: flags.key, channel: flags.channel,
       ...(flags.senderName === undefined ? {} : { name: flags.senderName }) });
   } catch (error) {
     if (!(error instanceof TechnasError)) throw error;
@@ -376,9 +392,9 @@ function callbackOf(flags, who) {
     }
   }
   if (flags.expired && body !== null) throw new Usage("an expired return address has no body: technas run . --callback --expired --data '{\"job\": \"a1\"}'");
-  if (flags.attempt !== undefined && !/^[0-9]{1,2}$/.test(flags.attempt)) throw new Usage(`--attempt is the place of the address in its chain, 1 to ${LATER_CHAIN}, e.g. --attempt 2`);
+  if (flags.attempt !== undefined && !/^[0-9]{1,3}$/.test(flags.attempt)) throw new Usage(`--attempt is the place of the address in its chain, 1 to ${LATER_CHAIN}, e.g. --attempt 2`);
   try {
-    return callbackEvent(body, { ...who, data, expired: Boolean(flags.expired), attempt: flags.attempt === undefined ? 1 : Number(flags.attempt),
+    return callbackEvent(body, { ...who, data, expired: Boolean(flags.expired), attempt: flags.attempt === undefined ? 1 : Number(flags.attempt), key: flags.key,
       channel: flags.channel, ...(flags.senderName === undefined ? {} : { name: flags.senderName }) });
   } catch (error) {
     if (!(error instanceof TechnasError)) throw error;
@@ -394,7 +410,7 @@ function requestOf(flags, json, command, requested) {
       : `--data and --origin go with a request: ${example}`);
   }
   const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
-    "media", "replyTo", "location", "due", "attempt", "callback", "expired", "channel"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
+    "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
   let body;
@@ -691,7 +707,7 @@ function callsRow(manifest) {
  */
 function laterRow(manifest, deployed = false) {
   const events = manifest?.evenements ?? [];
-  return [...(events.includes(DUE_EVENT) ? [["reminders", "your code is called back after ctx.later (onDue), once at most"]] : []),
+  return [...(events.includes(DUE_EVENT) ? [["reminders", "your code is called back after ctx.later (onDue); played again 2 times at most if it fails"]] : []),
     ...(events.includes(CALLBACK_EVENT) ? [["callbacks", "a server of yours calls the address of ctx.callback once, or it expires (onCallback)"]] : [])];
 }
 
@@ -823,9 +839,9 @@ async function chat(flags, [directory = "."], out, io) {
   let turns = 0;
   // After a hand-off the team has the conversation, as in production: the bot stays silent until /handback.
   let handed = false;
-  // The reminders asked with ctx.later, as Technas keeps them: { at: when it is due (ms), attempt, data }.
+  // The reminders asked with ctx.later, as Technas keeps them: { at: when it is due (ms), attempt, data, key }.
   let reminders = [];
-  // The return addresses asked with ctx.callback: { at: when it expires (ms), attempt, data }.
+  // The return addresses asked with ctx.callback: { at: when it expires (ms), attempt, data, key }.
   let returns = [];
 
   // One run of the bot, shown as the person lives it. `attempt`: the place of a reminder in its chain (0: a message).
@@ -856,23 +872,37 @@ async function chat(flags, [directory = "."], out, io) {
       ...result.logs.split(/\r?\n/).filter(Boolean).map((text) => tui.state("log", text))];
     let asked = result.ok ? tui.later(result.response) : [];
     let claimed = result.ok ? tui.callbacks(result.response) : [];
+    const cancel = result.ok && result.response?.annuler;
+    if (cancel && typeof cancel === "object") {
+      // As Technas reads the answer: what it cancels first, then what it asks.
+      const before = reminders.length + returns.length;
+      reminders = cancelled(reminders, cancel.rappels);
+      returns = cancelled(returns, cancel.retours);
+      const gone = before - reminders.length - returns.length;
+      aside.push(gone ? `cancelled: ${gone} waiting` : "cancelled: nothing was waiting under it");
+    }
     if ((asked.length || claimed.length) && attempt >= LATER_CHAIN) {
       aside.push(paint.yellow(`${tui.WARNING} this one is the ${LATER_CHAIN}th of its chain: Technas refuses the reminder or return address it asks`));
       asked = [];
       claimed = [];
     }
-    for (const [seconds, data] of asked) {
-      reminders.push({ at: Date.now() + seconds * 1000, attempt: attempt + 1, data });
-      aside.push(`reminder in ${tui.spanSeconds(seconds)}  (${CHAT.Due} plays it now)`);
+    for (const [asks, data, key] of asked) {
+      const replaced = key ? reminders.length - (reminders = cancelled(reminders, [key])).length : 0;
+      // Technas pushes a delay too short for the chain.
+      const seconds = Math.max(asks, laterInterval(attempt + 1));
+      reminders.push({ at: Date.now() + seconds * 1000, attempt: attempt + 1, data, key });
+      aside.push(`reminder in ${tui.spanSeconds(seconds)}${replaced ? `, replaces ${key}` : ""}  (${CHAT.Due} plays it now)`);
     }
-    for (const [seconds, data] of claimed) {
-      returns.push({ at: Date.now() + seconds * 1000, attempt: attempt + 1, data });
-      aside.push(`callback waits ${tui.spanSeconds(seconds)}  (${CHAT.Callback} BODY_JSON plays the call, ${CHAT.Callback} its expiry)`);
+    for (const [seconds, data, key] of claimed) {
+      const replaced = key ? returns.length - (returns = cancelled(returns, [key])).length : 0;
+      returns.push({ at: Date.now() + seconds * 1000, attempt: attempt + 1, data, key });
+      aside.push(`callback waits ${tui.spanSeconds(seconds)} at ${LOCAL_CALLBACK}***${replaced ? `, replaces ${key}` : ""}  `
+        + `(${CHAT.Callback} BODY_JSON plays the call, ${CHAT.Callback} its expiry)`);
     }
     write([...said, ...tui.margin(aside, paint),
       `  ${paint.dim("│")} ${tui.state(tui.outcome(result.outcome, paint), result.ms == null ? "" : paint.dim(`${result.ms} ms`), handsNow ? paint.yellow(tui.WITH_TEAM) : "")}`,
       ...(handsNow && !manifest.equipe ? [`  ${paint.dim("│")} ${paint.yellow(tui.NO_TEAM)}`] : []),
-      ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(due ? `${tui.WARNING} played once: it is not played again, nothing is sent`
+      ...(result.ok ? [] : [`  ${paint.dim("│")} ${paint.yellow(due ? `${tui.WARNING} nothing is sent: Technas plays it again after 30 s, then 2 min (2 times at most)`
         : `${tui.WARNING} the person would receive the fallback: ${manifest.repli ?? "the default sentence of Technas"}`)}`]), ""]);
   };
 
@@ -880,22 +910,22 @@ async function chat(flags, [directory = "."], out, io) {
   const remind = async (every = false) => {
     reminders.sort((a, b) => a.at - b.at);
     while (reminders.length && (every || reminders[0].at <= Date.now())) {
-      const { attempt, data } = reminders.shift();
+      const { attempt, data, key: named } = reminders.shift();
       // After a hand-off the team has the conversation: the bot runs, nothing it returns is sent.
-      const event = { ...dueEvent(data, { from, attempt, name: who }), can_reply: !handed, blocked: handed ? "handed_over" : null, reply_window_s: handed ? 0 : 85500 };
+      const event = { ...dueEvent(data, { from, attempt, key: named ?? undefined, name: who }), can_reply: !handed, blocked: handed ? "handed_over" : null, reply_window_s: handed ? 0 : 85500 };
       await play(event, attempt);
     }
     // A return address nobody called before it expires: played once, expired.
     returns.sort((a, b) => a.at - b.at);
     while (returns.length && returns[0].at <= Date.now()) {
-      const { attempt, data } = returns.shift();
-      await callBack(null, attempt, data, true);
+      const { attempt, data, key: named } = returns.shift();
+      await callBack(null, attempt, data, true, named);
     }
   };
 
   // Plays a return address: called by your server with this body, or expired.
-  const callBack = async (body, attempt, data, expired = false) => {
-    const event = { ...callbackEvent(body, { from, data, expired, attempt, name: who }), can_reply: !handed, blocked: handed ? "handed_over" : null,
+  const callBack = async (body, attempt, data, expired = false, named = null) => {
+    const event = { ...callbackEvent(body, { from, data, expired, attempt, key: named ?? undefined, name: who }), can_reply: !handed, blocked: handed ? "handed_over" : null,
       reply_window_s: handed ? 0 : 85500 };
     await play(event, attempt);
   };
@@ -930,12 +960,12 @@ async function chat(flags, [directory = "."], out, io) {
           continue;
         }
         returns.sort((a, b) => a.at - b.at);
-        const { attempt, data } = returns.shift();
+        const { attempt, data, key: named } = returns.shift();
         try {
-          await callBack(body, attempt, data, !written);
+          await callBack(body, attempt, data, !written, named);
         } catch (error) {
           if (!(error instanceof TechnasError)) throw error;
-          returns.push({ at: Date.now() + 60_000, attempt, data });
+          returns.push({ at: Date.now() + 60_000, attempt, data, key: named });
           write([...tui.margin([paint.yellow(`${tui.WARNING} ${error.message}`)], paint), ""]);
         }
         continue;
@@ -1013,7 +1043,7 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "due", "attempt", "callback", "expired", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "due", "attempt", "key", "callback", "expired", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
         .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);

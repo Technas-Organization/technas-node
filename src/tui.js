@@ -300,9 +300,9 @@ export function returned(event, paint = PLAIN) {
     (event.attempt || 1) > 1 ? `attempt ${event.attempt}` : "", event.channel === "call" ? "on the call" : "", canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
 }
 
-/** The return addresses an answer claims (`retours`): [seconds before they expire, data], in order. */
+/** The return addresses an answer claims (`retours`): [seconds before they expire, data, key], in order. */
 export const callbacks = (response) => (isObject(response) && Array.isArray(response.retours)
-  ? response.retours.filter(isObject).map((one) => [Number(one.expire_s) || 0, one.data ?? null]) : []);
+  ? response.retours.filter(isObject).map((one) => [Number(one.expire_s) || 0, one.data ?? null, typeof one.cle === "string" ? one.cle : null]) : []);
 
 /**
  * One dim line per return address an answer claims: `callback waits 1 h · {"job":"a1"}`, and how to play its call
@@ -317,9 +317,9 @@ export function askedCallbacks(response, paint = PLAIN, command = null, attempt 
   });
 }
 
-/** The reminders an answer asks (`plus_tard`): [seconds, data], in order. Empty when it asks none. */
+/** The reminders an answer asks (`plus_tard`): [seconds, data, key], in order. Empty when it asks none. */
 export const later = (response) => (isObject(response) && Array.isArray(response.plus_tard)
-  ? response.plus_tard.filter(isObject).map((one) => [Number(one.dans_s) || 0, one.data ?? null]) : []);
+  ? response.plus_tard.filter(isObject).map((one) => [Number(one.dans_s) || 0, one.data ?? null, typeof one.cle === "string" ? one.cle : null]) : []);
 
 /**
  * One dim line per reminder an answer asks: `reminder in 30 s · {"job":"a1"}`, and how to play it here.

@@ -221,8 +221,12 @@ export interface DueEvent extends EventCommon {
   task?: string;
   /** What the reminder carried: plain JSON, 4,096 bytes at most. */
   data?: unknown;
-  /** Its place in the chain, 1 to 10. */
+  /** The key it was asked with (`cle`), or absent. */
+  key?: string | null;
+  /** Its place in the chain, 1 to 100. */
   attempt?: number;
+  /** 0, then 1 and 2 when Technas plays it again after the code failed. */
+  retry?: number;
   scheduled?: number;
   due?: number;
   late?: number;
@@ -248,8 +252,12 @@ export interface CallbackEvent extends EventCommon {
   expired?: boolean;
   expires?: number;
   received?: number | null;
-  /** Its place in the chain of reminders and return addresses, 1 to 10. */
+  /** The key it was asked with (`cle`), or absent. */
+  key?: string | null;
+  /** Its place in the chain of reminders and return addresses, 1 to 100. */
   attempt?: number;
+  /** 0, then 1 and 2 when Technas plays it again after the code failed. */
+  retry?: number;
   scheduled?: number;
   can_reply?: boolean;
   reply_window_s?: number;
@@ -633,13 +641,13 @@ export declare function callStartEvent(options?: TryOptions): CallStartEvent;
 export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number }): CallSpeechEvent;
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
-/** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 10. */
-export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; name?: string; channel?: "whatsapp" | "call" }): DueEvent;
+/** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
+export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "call" }): DueEvent;
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
- * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 10.
+ * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 100.
  */
-export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; name?: string; channel?: "whatsapp" | "call" }): CallbackEvent;
+export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "call" }): CallbackEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */

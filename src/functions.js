@@ -918,14 +918,40 @@ const quoteDefect = (response, allowed) => (!("citer" in response) ? null
     : typeof response.citer === "string" && response.citer.trim() && response.citer.length <= MAX_QUOTE ? null
       : `\`citer\` is the id of the message to quote, 1 to ${MAX_QUOTE} characters`);
 
-// `plus_tard`: the reminders an answer asks, 1 to 3 { dans_s, data }. Returns its defect, or null.
+// A key of plus_tard, retours and annuler: 1 to 64 characters among A-Z a-z 0-9 _ . : -
+const KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+// The keys of a list (plus_tard or retours): valid, and once each. Returns its defect, or null.
+function keysDefect(asked, field) {
+  const keys = asked.filter((one) => "cle" in one).map((one) => one.cle);
+  if (keys.some((key) => typeof key !== "string" || !KEY_RE.test(key))) return `\`${field}\`: \`cle\` is 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -`;
+  return new Set(keys).size === keys.length ? null : `\`${field}\`: one \`cle\` once in the list`;
+}
+
+// `annuler`: what an answer cancels, { rappels: true or 1 to 20 keys, retours: true or 1 to 20 keys }. Returns its defect, or null.
+function cancelDefect(response) {
+  if (!("annuler" in response)) return null;
+  const cancel = response.annuler;
+  const shape = `\`annuler\` is { rappels: true or a list of 1 to ${LIMITS.cancelKeys} cle, retours: true or a list of 1 to ${LIMITS.cancelKeys} cle }, nothing else`;
+  if (!isObject(cancel) || !Object.keys(cancel).length || Object.keys(cancel).some((key) => key !== "rappels" && key !== "retours")) return shape;
+  for (const which of Object.values(cancel)) {
+    if (which === true) continue;
+    if (!Array.isArray(which) || !which.length || which.length > LIMITS.cancelKeys || which.some((key) => typeof key !== "string" || !KEY_RE.test(key))) return shape;
+  }
+  return null;
+}
+
+// `plus_tard`: the reminders an answer asks, 1 to 3 { dans_s, data, cle }. Returns its defect, or null.
 function laterDefect(response) {
   if (!("plus_tard" in response)) return null;
   const asked = response.plus_tard;
-  const shape = `\`plus_tard\` is a list of 1 to ${LIMITS.laterPerReply} { dans_s: ${LIMITS.laterMin} to ${LIMITS.laterMax}, data: JSON of ${LIMITS.laterDataBytes} bytes at most }, nothing else`;
+  const shape = `\`plus_tard\` is a list of 1 to ${LIMITS.laterPerReply} { dans_s: ${LIMITS.laterMin} to ${LIMITS.laterMax}, data: JSON of ${LIMITS.laterDataBytes} bytes at most, `
+    + "cle: optional }, nothing else";
   if (!Array.isArray(asked) || !asked.length || asked.length > LIMITS.laterPerReply) return shape;
+  if (asked.some((one) => !isObject(one))) return shape;
+  const keys = keysDefect(asked, "plus_tard");
+  if (keys) return keys;
   for (const one of asked) {
-    if (!isObject(one) || Object.keys(one).some((key) => key !== "dans_s" && key !== "data")) return shape;
+    if (Object.keys(one).some((key) => !["dans_s", "data", "cle"].includes(key))) return shape;
     if (!Number.isInteger(one.dans_s) || one.dans_s < LIMITS.laterMin || one.dans_s > LIMITS.laterMax) return shape;
     if (Buffer.byteLength(JSON.stringify(one.data ?? null), "utf8") > LIMITS.laterDataBytes) return shape;
   }
@@ -936,11 +962,15 @@ function callbackDefect(response, offered) {
   if (!("retours" in response)) return null;
   const asked = response.retours;
   const shape = `\`retours\` is a list of 1 to ${LIMITS.callbackPerReply} { id: one of the callbacks of the event, expire_s: ${LIMITS.callbackMin} to `
-    + `${LIMITS.callbackMax}, data: JSON of ${LIMITS.callbackDataBytes} bytes at most }, nothing else`;
+    + `${LIMITS.callbackMax}, data: JSON of ${LIMITS.callbackDataBytes} bytes at most, cle: optional, signe: true or false }, nothing else`;
   if (!Array.isArray(asked) || !asked.length || asked.length > LIMITS.callbackPerReply) return shape;
+  if (asked.some((one) => !isObject(one))) return shape;
+  const keys = keysDefect(asked, "retours");
+  if (keys) return keys;
   const seen = new Set();
   for (const one of asked) {
-    if (!isObject(one) || Object.keys(one).some((key) => !["id", "expire_s", "data"].includes(key))) return shape;
+    if (Object.keys(one).some((key) => !["id", "expire_s", "data", "cle", "signe"].includes(key))) return shape;
+    if ("signe" in one && typeof one.signe !== "boolean") return shape;
     if (!Number.isInteger(one.expire_s) || one.expire_s < LIMITS.callbackMin || one.expire_s > LIMITS.callbackMax) return shape;
     if (typeof one.id !== "string" || seen.has(one.id) || (offered && !offered.includes(one.id))) {
       return "`retours`: `id` is one of the callbacks of THIS event, once each";
@@ -980,7 +1010,7 @@ export function responseDefects(eventType, response, offered = null) {
   const one = (defect) => (defect ? [defect] : []);
   if (eventType === "whatsapp.message") {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
-      ?? laterDefect(response) ?? callbackDefect(response, offered));
+      ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
   // Played during the call (channel "call"), it may also say a sentence (`dire`, `fin`): the actions leave by message.
@@ -992,7 +1022,7 @@ export function responseDefects(eventType, response, offered = null) {
       if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     }
     return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
-      ?? quoteDefect(response, true) ?? laterDefect(response) ?? callbackDefect(response, offered));
+      ?? quoteDefect(response, true) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
     const defect = quoteDefect(response, false);
@@ -1246,10 +1276,10 @@ const EVENT_DEFAULTS = {
   "ai.after_reply": { text: "", reply: "", tools: [] },
   "ai.unknown": { text: "", reason: "unknown" },
   // As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
-  "task.due": { task: "essai", channel: Channel.WhatsApp, data: null, attempt: 1, scheduled: 0, due: 0, late: 0, can_reply: true,
+  "task.due": { task: "essai", channel: Channel.WhatsApp, data: null, key: null, attempt: 1, retry: 0, scheduled: 0, due: 0, late: 0, can_reply: true,
     reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
   // The same, for a return address: called now, or expired now.
-  "task.callback": { task: "essai", channel: Channel.WhatsApp, data: null, body: null, expired: false, attempt: 1, scheduled: 0, expires: 0,
+  "task.callback": { task: "essai", channel: Channel.WhatsApp, data: null, key: null, body: null, expired: false, attempt: 1, retry: 0, scheduled: 0, expires: 0,
     received: null, can_reply: true, reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
 };
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
@@ -1282,7 +1312,7 @@ export function callKeysEvent(keys, options = {}) {
 
 /**
  * A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due (`bot.onDue`).
- * `attempt`: its place in the chain, 1 to 10. Technas plays it as a try (`task: "essai"`, `can_reply: true`):
+ * `attempt`: its place in the chain, 1 to 100; `key`: the key it was asked with (`due.key`). Technas plays it as a try (`task: "essai"`, `can_reply: true`):
  * nothing is sent and a reminder it asks again is not kept. To play `canReply` false, use `bot.testDue(…, { canReply: false })`.
  * `channel: "call"`: the person is still on the call that asked it (`runLocal` only: a try at Technas is always written).
  */
@@ -1294,11 +1324,21 @@ export function dueEvent(data = null, options = {}) {
     throw new TechnasError("invalid_request", "data is plain JSON: an object, a list, a text, a number, true, false or null");
   }
   if (size > LIMITS.laterDataBytes) throw new TechnasError("invalid_request", `data weighs ${size} bytes as JSON, ${LIMITS.laterDataBytes} at most`);
+  const { attempt, key } = attemptAndKey(options);
+  return tried(DUE_EVENT, { data: data ?? null, key, attempt, name: options.name ?? "Test", ...onChannel(options.channel) }, options);
+}
+
+// The place in the chain (1 to 100) and the key (left out when none) of a reminder or a return address.
+function attemptAndKey(options) {
   const attempt = options.attempt ?? 1;
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
     throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
   }
-  return tried(DUE_EVENT, { data: data ?? null, attempt, name: options.name ?? "Test", ...onChannel(options.channel) }, options);
+  const key = options.key ?? undefined;
+  if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_.:-]{1,64}$/.test(key))) {
+    throw new TechnasError("invalid_request", `key is 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -, received ${JSON.stringify(key)}`);
+  }
+  return { attempt, key };
 }
 
 // Where a reminder or a return address is played: written ("whatsapp"), or said during the call ("call").
@@ -1312,6 +1352,7 @@ function onChannel(channel = "whatsapp") {
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
  * with `body` (`bot.onCallback`), or `{ expired: true }`: nobody called it in time. `body`: plain JSON, 16 KB at most.
+ * `key`: the key it was asked with (`result.key`).
  * Technas plays it as a try (`task: "essai"`): nothing is sent and a return address it asks again is not kept.
  */
 export function callbackEvent(body = null, options = {}) {
@@ -1332,11 +1373,8 @@ export function callbackEvent(body = null, options = {}) {
     const size = Buffer.byteLength(written, "utf8");
     if (size > most) throw new TechnasError("invalid_request", `${what} weighs ${size} bytes as JSON, ${most} at most`);
   }
-  const attempt = options.attempt ?? 1;
-  if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
-    throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
-  }
-  return tried(CALLBACK_EVENT, { data: options.data ?? null, body: body ?? null, expired, attempt, name: options.name ?? "Test", ...onChannel(options.channel) },
+  const { attempt, key } = attemptAndKey(options);
+  return tried(CALLBACK_EVENT, { data: options.data ?? null, key, body: body ?? null, expired, attempt, name: options.name ?? "Test", ...onChannel(options.channel) },
     options);
 }
 
