@@ -135,7 +135,7 @@ test("ctx.later refuses at the call: out of bounds, not whole, too heavy, a 4th 
   assert.deepEqual((await asking({ after: 5, data: new Job("a1") })).later[0].data, { id: "a1" });
 });
 
-test("ctx.later is refused in a tool, a call and around the AI: during a call it is not available for now", async () => {
+test("ctx.later is refused in a tool, at the end of a call and around the AI", async () => {
   const bot = new Bot("ailleurs");
   bot.onMessage(() => "ok");
   bot.onDue(() => undefined);
@@ -143,7 +143,7 @@ test("ctx.later is refused in a tool, a call and around the AI: during a call it
     ctx.later({ after: 30 });
     return undefined;
   });
-  await refused(() => bot.testBeforeReply("x"), BotError, "During a call it is not available for now");
+  await refused(() => bot.testBeforeReply("x"), BotError, "at the end of a call or in a step into the Technas AI");
 });
 
 test("bot.onDue: one per bot, a function; the manifest declares task.due last, and needs something that answers a message", () => {
@@ -292,13 +292,13 @@ test("the guide: the options, the handler, the classes, the limits, the wire; wh
   assert.ok(bot.includes("onDue") && bot.includes("testDue"));
   assert.ok(GUIDE.classes.find((c) => c.name === "Context").members.some((m) => m.name === "later"));
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "Blocked").members.map((m) => m.name), ["WindowClosed", "HandedOver"]);
-  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name), ["reply", "sent", "state", "later", "callbacks"]);
+  assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name), ["reply", "say", "sent", "state", "later", "callbacks"]);
   const limit = (name) => GUIDE.limits.find((one) => one.name === name).value;
   assert.deepEqual(["later_delay", "later_data", "later_per_reply", "later_chain", "later_per_person", "later_per_account"].map(limit), [[5, 86400], 4096, 3, 10, 3, 20]);
   const due = GUIDE.wire.events.find((one) => one.event.type === "task.due");
   assert.deepEqual([due.answer.plus_tard, due.event.attempt], [[{ dans_s: 60, data: { job: "a1" } }], 1]);
   const text = guideText().replace(/\n\s+/g, " ");
-  for (const word of ["Come back later: ctx.later and bot.onDue", "played ONCE at most", "ctx.state is kept", "Not available during a voice call for now",
+  for (const word of ["Come back later: ctx.later and bot.onDue", "played ONCE at most", "ctx.state is kept", "During a voice call too", "say it yourself",
     "$ technas run . --due '{\"job\": \"a1\"}'", "--due DATA_JSON", "--attempt N"]) assert.ok(text.includes(word), word);
 });
 

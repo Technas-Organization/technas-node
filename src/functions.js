@@ -44,7 +44,6 @@ export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call
 export const DUE_EVENT = "task.due";
 /**
  * A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives.
- * Technas keeps it switched off for now: until it opens, a manifest that lists it is refused at deploy.
  */
 export const CALLBACK_EVENT = "task.callback";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
@@ -984,7 +983,14 @@ export function responseDefects(eventType, response, offered = null) {
       ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
+  // Played during the call (channel "call"), it may also say a sentence (`dire`, `fin`): the actions leave by message.
   if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT) {
+    if ("dire" in response || "fin" in response) {
+      if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) {
+        return [`\`dire\` is what the voice says during the call, 1 to ${MAX_SAY} characters`];
+      }
+      if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
+    }
     return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
       ?? quoteDefect(response, true) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
@@ -1079,7 +1085,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     if (!played.expired && played.received == null) played.received = played.now;
   }
   // As Technas prepares them for a bot with bot.onCallback: two return addresses, here on example.com.
-  if (!isWeb && (manifest.evenements ?? []).includes(CALLBACK_EVENT) && ["whatsapp.message", DUE_EVENT, CALLBACK_EVENT].includes(played.type)
+  if (!isWeb && (manifest.evenements ?? []).includes(CALLBACK_EVENT)
+    && ["whatsapp.message", "call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT].includes(played.type)
     && !("callbacks" in played)) {
     played.callbacks = localCallbacks();
   }
@@ -1277,6 +1284,7 @@ export function callKeysEvent(keys, options = {}) {
  * A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due (`bot.onDue`).
  * `attempt`: its place in the chain, 1 to 10. Technas plays it as a try (`task: "essai"`, `can_reply: true`):
  * nothing is sent and a reminder it asks again is not kept. To play `canReply` false, use `bot.testDue(…, { canReply: false })`.
+ * `channel: "call"`: the person is still on the call that asked it (`runLocal` only: a try at Technas is always written).
  */
 export function dueEvent(data = null, options = {}) {
   let size;
@@ -1290,7 +1298,15 @@ export function dueEvent(data = null, options = {}) {
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
     throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
   }
-  return tried(DUE_EVENT, { data: data ?? null, attempt, name: options.name ?? "Test" }, options);
+  return tried(DUE_EVENT, { data: data ?? null, attempt, name: options.name ?? "Test", ...onChannel(options.channel) }, options);
+}
+
+// Where a reminder or a return address is played: written ("whatsapp"), or said during the call ("call").
+function onChannel(channel = "whatsapp") {
+  if (channel !== "whatsapp" && channel !== "call") {
+    throw new TechnasError("invalid_request", `channel is "whatsapp" or "call", received ${JSON.stringify(channel)}`);
+  }
+  return channel === "call" ? { channel: "call", call: "essai" } : {};
 }
 
 /**
@@ -1320,7 +1336,8 @@ export function callbackEvent(body = null, options = {}) {
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > LIMITS.laterChain) {
     throw new TechnasError("invalid_request", `attempt is a whole number from 1 to ${LIMITS.laterChain}, received ${JSON.stringify(attempt)}`);
   }
-  return tried(CALLBACK_EVENT, { data: options.data ?? null, body: body ?? null, expired, attempt, name: options.name ?? "Test" }, options);
+  return tried(CALLBACK_EVENT, { data: options.data ?? null, body: body ?? null, expired, attempt, name: options.name ?? "Test", ...onChannel(options.channel) },
+    options);
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

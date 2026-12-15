@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { KeysEnd, MediaKind, MediaRefused } from "technas/bot";
+import { Channel, KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CallReason, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -190,9 +190,23 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
 test("keys pressed during a call: the menu, an order number, anything else", async () => {
   assert.ok((await bot.testCallKeys(Key.Order)).say.sentence.includes("puis dièse"));
   const order = await bot.testCallKeys("42", { end: KeysEnd.Terminator });
-  assert.equal(order.say.sentence, "La commande 42 est en préparation.");
-  assert.deepEqual(order.state, { order: "42" });                       // the same memory as written messages
+  assert.equal(order.say.sentence, "Je regarde votre commande, restez en ligne.");   // the person waits on the line
+  assert.deepEqual(order.later[0].data, { [Kept.Checking]: "42" });
+  assert.equal(order.later[0].after, CHECK_TAKES);
   assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+});
+
+test("an order checked during a call is said if the person is still there, written otherwise", async () => {
+  api(200, { etat: "expédiée" });
+  const [asked] = (await bot.testCallKeys("42")).later;
+  const said = await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS });   // still on the call
+  assert.equal(said.say.sentence, "Votre commande 42 est expédiée. Je vous envoie le suivi par message.");
+  assert.equal(said.reply.links[0].url, "https://example.com/c/42");   // the link leaves by message
+  const written = await bot.testDue(asked.data, { secrets: SECRETS });   // the call is over: both are written
+  assert.ok(written.say === null && written.reply.texts[0].startsWith("Votre commande 42 est expédiée"));
+  assert.deepEqual(written.state, { order: "42" });
+  api(500, {});                                                         // the API is down: handed to the team
+  assert.ok((await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS })).say.handsOff);
 });
 
 test("after the call: a message, a word about the silence, or nothing", async () => {
@@ -272,7 +286,11 @@ test("a partner calls back with the document, or never does", async () => {
   assert.ok(job.url.startsWith("https://") && !JSON.stringify(job).includes(job.token));
   assert.deepEqual(sent[0].body, { modele: "attestation", callback_url: job.url, callback_token: job.token });   // in the body, never in the address
   const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
-  assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt : https://example.com/d.pdf");
+  assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt.");
+  assert.equal(done.reply.attachments[0].url, "https://example.com/d.pdf");
+  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.Call });
+  assert.equal(onCall.say.sentence, "Votre document est prêt, je vous l'envoie par message.");   // said
+  assert.equal(onCall.reply.attachments[0].name, DOCUMENT_NAME);       // and the document leaves by message
   const late = await bot.testCallback(null, { data: job.data, expired: true });   // nobody called back in time
   assert.ok(late.reply.texts[0].startsWith("Cela n'a pas abouti"));
   const kept = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, canReply: false });

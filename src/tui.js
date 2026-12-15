@@ -285,7 +285,7 @@ export function due(event, paint = PLAIN) {
   const blocked = event.blocked ?? null;
   const canReply = event.can_reply !== false && !blocked;
   return state(paint.bold("Reminder"), `attempt ${event.attempt || 1}`, short(JSON.stringify(event.data ?? null), 60),
-    canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
+    event.channel === "call" ? "on the call" : "", canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
 }
 
 /**
@@ -297,7 +297,7 @@ export function returned(event, paint = PLAIN) {
   const canReply = event.can_reply !== false && !blocked;
   const written = (value) => short(JSON.stringify(value ?? null), 60);
   return state(paint.bold("Callback"), event.expired === true ? paint.yellow("expired: nobody called") : written(event.body), `data ${written(event.data)}`,
-    (event.attempt || 1) > 1 ? `attempt ${event.attempt}` : "", canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
+    (event.attempt || 1) > 1 ? `attempt ${event.attempt}` : "", event.channel === "call" ? "on the call" : "", canReply ? "" : paint.yellow(`nothing is sent (${blocked ?? "window_closed"})`));
 }
 
 /** The return addresses an answer claims (`retours`): [seconds before they expire, data], in order. */
@@ -306,12 +306,12 @@ export const callbacks = (response) => (isObject(response) && Array.isArray(resp
 
 /**
  * One dim line per return address an answer claims: `callback waits 1 h · {"job":"a1"}`, and how to play its call
- * here (and its expiry).
+ * here (and its expiry). `onCall`: asked during a call, played with `--channel call`.
  */
-export function askedCallbacks(response, paint = PLAIN, command = null, attempt = 1) {
+export function askedCallbacks(response, paint = PLAIN, command = null, attempt = 1, onCall = false) {
   return callbacks(response).map(([seconds, data]) => {
     const written = JSON.stringify(data);
-    const again = attempt > 1 ? ` --attempt ${attempt}` : "";
+    const again = `${attempt > 1 ? ` --attempt ${attempt}` : ""}${onCall ? " --channel call" : ""}`;
     const play = command ? ` (play it: ${command} --callback '{"ok":true}' --data '${written}'${again}, or --callback --expired --data '${written}'${again})` : "";
     return paint.dim(`${state(`callback waits ${spanSeconds(seconds)}`, short(written, 60))}${play}`);
   });
@@ -323,12 +323,13 @@ export const later = (response) => (isObject(response) && Array.isArray(response
 
 /**
  * One dim line per reminder an answer asks: `reminder in 30 s · {"job":"a1"}`, and how to play it here.
- * `attempt`: the place in the chain of the reminder asked (2 when a reminder asks one).
+ * `attempt`: the place in the chain of the reminder asked (2 when a reminder asks one). `onCall`: asked during a
+ * call, played with `--channel call` (the person still on the line).
  */
-export function askedLater(response, paint = PLAIN, command = null, attempt = 1) {
+export function askedLater(response, paint = PLAIN, command = null, attempt = 1, onCall = false) {
   return later(response).map(([seconds, data]) => {
     const written = JSON.stringify(data);
-    const play = command ? ` (play it: ${command} --due '${written}'${attempt > 1 ? ` --attempt ${attempt}` : ""})` : "";
+    const play = command ? ` (play it: ${command} --due '${written}'${attempt > 1 ? ` --attempt ${attempt}` : ""}${onCall ? " --channel call" : ""})` : "";
     return paint.dim(`${state(`reminder in ${spanSeconds(seconds)}`, short(written, 60))}${play}`);
   });
 }
@@ -440,6 +441,14 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     else if (response.decision === "refuser") lines.push(`${paint.red(CROSS)} ${state("denied", response.raison)}`);
     else if (response.decision === "modifier") lines.push(`${paint.yellow(WARNING)} ${state("replaced", argumentsOf(response.arguments))}`);
     else return raw();
+    return kept();
+  }
+  if ((type === "task.due" || type === "task.callback") && typeof response.dire === "string") {
+    // Played during the call: the voice says the sentence, the other messages leave by message.
+    lines.push(...says(VOICE, response.dire, paint));
+    if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
+    if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
+    else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
     return kept();
   }
   if (type === "task.due" || type === "task.callback") {

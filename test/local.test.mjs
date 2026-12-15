@@ -377,14 +377,16 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--channel"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
   assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw", ...requests]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--expired", "--raw", "--web"]);
-  for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason" && one !== "--attempt" && one !== "--expired")) for (const c of [run, invoke]) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
+  for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason" && one !== "--attempt" && one !== "--expired")) for (const c of [run, invoke]) {
+    if (flag !== "--channel" || c === run) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
+  }
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
@@ -398,7 +400,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(members("ToolCall"), ["tool", "arguments", "text", "sender", "allow", "deny", "replace"]);
   assert.deepEqual(members("AiReply"), ["text", "question", "tools", "sender"]);
   assert.deepEqual([members("Spoken"), members("AfterCall"), members("Hooked"), members("Guarded")],
-    [["say", "state"], ["reply", "passed", "state"], ["reply", "passed", "state"], ["decision", "reason", "arguments", "passed", "state"]]);
+    [["say", "state", "later", "callbacks"], ["reply", "passed", "state"], ["reply", "passed", "state"], ["decision", "reason", "arguments", "passed", "state"]]);
   for (const cls of guide.classes) {
     assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
     for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
@@ -704,7 +706,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 26\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 27\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------

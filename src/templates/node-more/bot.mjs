@@ -19,6 +19,8 @@
 //   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
 //   technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
 //   technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
+//   technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
+//   technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
 //   node --test                               its tests (bot.test.mjs), on this machine
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
@@ -35,8 +37,9 @@ import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 
 /** Where a conversation is. Kept in ctx.state between two messages of the same person. */
 export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
-/** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. */
-export const Kept = Object.freeze({ Report: "report", Document: "document" });
+/** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. Checking: in the
+ * data of a reminder, an order entered during a call. */
+export const Kept = Object.freeze({ Report: "report", Document: "document", Checking: "commande" });
 /** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
 export const Pick = Object.freeze({ Yes: "oui", No: "non" });
 /** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
@@ -59,6 +62,10 @@ const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "pay
 /** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
 export const REPORT_TAKES = 40;
 export const LOOK_AGAIN = 15;
+/** Seconds your server takes to check an order, during a call. */
+export const CHECK_TAKES = 5;
+/** The name the person sees for the document of the partner. */
+export const DOCUMENT_NAME = "attestation.pdf";
 /** The files the bot sends. Each one is an https address: put your files online first, the bot sends what the address gives. */
 export const Files = Object.freeze({ Catalogue: "https://example.com/catalogue.jpg", Prices: "https://example.com/tarifs.pdf", PricesName: "tarifs.pdf" });
 const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
@@ -309,6 +316,7 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // ---- A long job: answer now, come back later --------------------------------------------------------
 // Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 // it, and asks Technas to call it back later: ctx.later({ after, data }), then bot.onDue.
+// One bot.onDue per bot: it reads the data to know which job came back.
 // Never wait with a pause in the code: a run has 30 seconds at most, and the person would read nothing meanwhile.
 // Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
@@ -322,6 +330,7 @@ function startReport(message, ctx) {
 }
 
 bot.onDue((due, ctx) => {
+  if (Kept.Checking in due.data) return orderChecked(due, ctx);   // an order entered during a call (bot.onCallKeys)
   const report = due.data;                                  // what ctx.later gave: { job, readyAt }
   const result = reportResult(report, ctx);                 // ask your server: the result, or null
   if (result === null && due.attempt === LIMITS.laterChain) {   // the 10th look in a row: no other may follow
@@ -335,16 +344,33 @@ bot.onDue((due, ctx) => {
     ctx.state[Kept.Report] = result;                        // the memory is kept: given at the next message
     return undefined;
   }
+  // Asked during a call, and the person is still on the line (due.onCall)? The voice SAYS this same
+  // sentence. Otherwise it is written. Nothing to change here.
   return Reply.text(`Votre bilan est prêt : ${result}`);
 });
+
+async function orderChecked(due, ctx) {
+  // The reminder asked by bot.onCallKeys: the person may still be on the call, or may have hung up.
+  const number = due.data[Kept.Checking];
+  let order;
+  try {
+    order = await fetchOrder(number, ctx);
+  } catch (error) {                                         // the API is down: the person still gets an answer
+    ctx.log("order lookup failed after a call:", error.message);
+    return Reply.handoff("Je n'arrive pas à lire cette commande. Un conseiller vous rappelle.");
+  }
+  ctx.state.order = number;
+  // ONE Reply for both cases. Still on the call (due.onCall): the voice says the text, and the link
+  // leaves by message. The call is over: the text and the link are written, as for any message.
+  return Reply.text(`Votre commande ${number} est ${order.etat}. Je vous envoie le suivi par message.`)
+    .link("Suivre ma commande", { button: "Ouvrir", url: order.url });
+}
 
 // ---- A server that calls back: a document made by a partner -----------------------------------------
 // Some servers know how to call back when their work is done: here, a partner writes a document.
 // Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
 // It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
 // The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
-// Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
-// bot.onCallback. To deploy this model today, remove bot.onCallback below and the « document » branch above.
 // Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
 // (/callback alone: nobody called back in time).
 
@@ -370,7 +396,10 @@ bot.onCallback((result, ctx) => {
     ctx.state[Kept.Document] = link;                        // the memory is kept: given at the next message
     return undefined;
   }
-  return Reply.text(`Votre document est prêt : ${link}`);
+  // Asked during a call and the person is still on the line (result.onCall): the voice says the text,
+  // and the document leaves by message. Otherwise both are written.
+  const said = result.onCall ? "Votre document est prêt, je vous l'envoie par message." : "Votre document est prêt.";
+  return Reply.text(said).document(link, { name: DOCUMENT_NAME });
 });
 
 // ---- What our AI may ask your code ------------------------------------------------------------------
@@ -461,8 +490,11 @@ bot.onCallKeys((turn, ctx) => {
   // The menu the voice reads: for an order, 1; or the order number, then #.
   if (turn.keys === Key.Order) return new Say("Votre numéro de commande, puis dièse.");
   if (turn.end === KeysEnd.Terminator && turn.digits) {
-    ctx.state.order = turn.digits;                          // the same memory as the written messages
-    return new Say(`La commande ${turn.digits} est en préparation.`);
+    // Here the check takes a few seconds at your server: the person stays on the line meanwhile.
+    // ctx.later asks Technas to call the bot back in CHECK_TAKES seconds (see orderChecked, above).
+    ctx.later({ after: CHECK_TAKES, data: { [Kept.Checking]: turn.digits } });
+    // Say it yourself: nothing else tells the person to wait.
+    return new Say("Je regarde votre commande, restez en ligne.");
   }
   return new Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
 });

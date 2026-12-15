@@ -9,7 +9,8 @@
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
 // Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …).
-// A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …), switched off at Technas for now.
+// A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …).
+// Both during a call too: while the person is still on the line, due.onCall is true and the voice says the answer.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
@@ -117,9 +118,14 @@ export declare const LIMITS: Readonly<{
 /** The name `media.download()` gives when it reads a file: the host of the files refuses a reader without a name. */
 export declare const MEDIA_USER_AGENT: "technas-bot";
 
-/** Where a message comes from. `message.channel === Channel.WhatsApp`. Other channels will be added here. */
+/**
+ * Where a message comes from. `message.channel === Channel.WhatsApp`. Other written channels will be added here.
+ * `Channel.Call` is the channel of a reminder (`due.channel`) or a return address (`result.channel`) played while the
+ * person is still on the call that asked it: the voice says the answer. Never the channel of a message.
+ */
 export declare const Channel: {
   readonly WhatsApp: "whatsapp";
+  readonly Call: "call";
 };
 /**
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
@@ -185,10 +191,15 @@ export declare class Due {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  /** Where the conversation is: a `Channel` constant. */
+  /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
   readonly channel: string;
+  /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
+  readonly callId: string | null;
+  /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
+  get onCall(): boolean;
   constructor(fields?: { data?: unknown; attempt?: number; task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number;
-    late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string });
+    late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string;
+    callId?: string | null });
 }
 
 /** A reminder asked with `ctx.later`: Technas calls `bot.onDue` back after `after` seconds, with `data`. */
@@ -262,11 +273,15 @@ export declare class CallbackResult {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  /** Where the conversation is: a `Channel` constant. */
+  /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
   readonly channel: string;
+  /** The call that asked it, while it is still going on, else null. */
+  readonly callId: string | null;
+  /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
+  get onCall(): boolean;
   constructor(fields?: { data?: unknown; body?: unknown; expired?: boolean; expires?: number | null; received?: number | null; attempt?: number;
     task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number; origin?: Quoted | string | null; sender?: string;
-    name?: string; country?: string | null; language?: string | null; channel?: string });
+    name?: string; country?: string | null; language?: string | null; channel?: string; callId?: string | null });
 }
 
 /** A channel known today, or one added since this version. */
@@ -1129,17 +1144,20 @@ export declare class Context {
   now(): LocalTime;
   /**
    * Asks Technas to call this bot back after `after` seconds (5 to 86,400, whole), in `bot.onDue`, with `data`
-   * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice` and `onDue`, once the bot
-   * has `onDue`; a mistake throws here. Played once at most; nothing is sent while WhatsApp's 24 hours are over or
-   * your team has the conversation, and the memory is kept. Not during a call for now.
+   * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice`, the turns of a call
+   * (`onCallStart`, `onCallSpeech`, `onCallKeys`), `onDue` and `onCallback`, once the bot has `onDue`; a mistake throws
+   * here. Played once at most; nothing is sent while WhatsApp's 24 hours are over or your team has the conversation,
+   * and the memory is kept. Asked during a call: said by the voice if the person is still on the line (`due.onCall`),
+   * written otherwise; say "restez en ligne" yourself.
    */
   later(request: { after: number; data?: unknown }): Later;
   /**
    * A return address for a server of yours that knows how to call back: `const job = ctx.callback({ expires: 3600, data })`.
    * Give `job.url` and `job.token` to that server; it sends `POST job.url` with `Authorization: Bearer <job.token>` and a
    * JSON body (16 KB at most), once, and `bot.onCallback` receives it. `expires`: 30 to 86,400 whole seconds (3600
-   * when left out); `data`: 4,096 bytes of JSON at most; 2 per answer. In `onMessage`, `onMedia`, `onChoice`, `onDue`
-   * and `onCallback`, once the bot has `onCallback`; a mistake throws here. Switched off at Technas for now.
+   * when left out); `data`: 4,096 bytes of JSON at most; 2 per answer. In `onMessage`, `onMedia`, `onChoice`, the turns
+   * of a call, `onDue` and `onCallback`, once the bot has `onCallback`; a mistake throws here. Asked during a call: said
+   * by the voice if the person is still on the line (`result.onCall`).
    */
   callback(request?: { expires?: number; data?: unknown }): Callback;
 }
@@ -1580,9 +1598,9 @@ export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<S
 /** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
 export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
-export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>;
+export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
 /** What `onCallback` returns: a Reply or a string, as for a message, or nothing to send nothing. */
-export type CallbackHandler = (result: CallbackResult, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>;
+export type CallbackHandler = (result: CallbackResult, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
 /** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
@@ -1636,9 +1654,11 @@ export declare class MessageResult {
 
 /** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
 export declare class DueResult {
-  /** What the bot returned, or null when it said nothing. */
+  /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
   readonly reply: Reply | null;
-  /** True when the person would receive it: a reply, and `due.canReply`. */
+  /** What the voice says, when played with `channel: Channel.Call`, else null. */
+  readonly say: Say | null;
+  /** True when the person would receive it: a reply (or a sentence said on the call), and `due.canReply`. */
   readonly sent: boolean;
   /** The memory after the reminder: kept even when nothing is sent. */
   readonly state: State;
@@ -1646,14 +1666,16 @@ export declare class DueResult {
   readonly later: readonly Later[];
   /** The return addresses asked with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
-  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks?: readonly Callback[]);
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks?: readonly Callback[], say?: Say | null);
 }
 
 /** What `bot.testCallback` gives back: one return address called (or expired), played as Technas would. */
 export declare class CallbackTurn {
-  /** What the bot returned, or null when it said nothing. */
+  /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
   readonly reply: Reply | null;
-  /** True when the person would receive it: a reply, and `result.canReply`. */
+  /** What the voice says, when played with `channel: Channel.Call`, else null. */
+  readonly say: Say | null;
+  /** True when the person would receive it: a reply (or a sentence said on the call), and `result.canReply`. */
   readonly sent: boolean;
   /** The memory afterwards: kept even when nothing is sent. */
   readonly state: State;
@@ -1661,7 +1683,7 @@ export declare class CallbackTurn {
   readonly later: readonly Later[];
   /** The return addresses asked again with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
-  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[]);
+  constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[], say?: Say | null);
 }
 
 export interface TestMessageOptions {
@@ -1715,7 +1737,11 @@ export declare class Spoken {
   readonly say: Say;
   /** The memory after the handler: the same memory as the written messages of this person. */
   readonly state: State;
-  constructor(say: Say, state: State);
+  /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.Call })`. */
+  readonly later: readonly Later[];
+  /** The return addresses the handler asked with `ctx.callback`. */
+  readonly callbacks: readonly Callback[];
+  constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[]);
 }
 
 /** What `bot.testCallEnd` gives back. */
@@ -1796,6 +1822,10 @@ export interface TestDueOptions extends TestHookOptions {
   origin?: string | null;
   /** The id of the reminder. Default "essai". */
   task?: string;
+  /** `Channel.Call`: the person is still on the call that asked it (`due.onCall`). Default `Channel.WhatsApp`. */
+  channel?: "whatsapp" | "call";
+  /** The id of that call (`due.callId`), with `channel: Channel.Call`. Default "essai". */
+  call?: string;
 }
 
 export interface TestCallbackOptions extends TestHookOptions {
@@ -1813,6 +1843,10 @@ export interface TestCallbackOptions extends TestHookOptions {
   origin?: string | null;
   /** The id of the return address. Default "essai". */
   task?: string;
+  /** `Channel.Call`: the person is still on the call that asked it (`result.onCall`). Default `Channel.WhatsApp`. */
+  channel?: "whatsapp" | "call";
+  /** The id of that call (`result.callId`), with `channel: Channel.Call`. Default "essai". */
+  call?: string;
 }
 
 export interface TestCallKeysOptions extends TestCallSpeechOptions {
@@ -1913,13 +1947,14 @@ export declare class Bot {
   onMedia(handler: MessageHandler): this;
   /**
    * A reminder asked with `ctx.later` is due. Answers like `onMessage`, or returns nothing to send nothing; may call
-   * `ctx.later` again. One per bot; needs `onMessage`.
+   * `ctx.later` again. One per bot; needs `onMessage`. Asked during a call and the person is still on the line
+   * (`due.onCall`): the voice says the texts returned (a Say works too), links, files and choices leave by message.
    */
   onDue(handler: DueHandler): this;
   /**
    * A return address asked with `ctx.callback` was called by your server, or expired (`result.expired`). Answers like
    * `onDue`, or returns nothing to send nothing; may call `ctx.later` and `ctx.callback` again. One per bot; needs
-   * `onMessage`. Switched off at Technas for now.
+   * `onMessage`. Asked during a call: said while the person is still on the line (`result.onCall`), as for `onDue`.
    */
   onCallback(handler: CallbackHandler): this;
   /** What the bot does when the person picks this choice. A choice without a handler reaches `onMessage`. */

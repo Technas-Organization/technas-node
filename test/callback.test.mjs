@@ -1,7 +1,7 @@
 // 0.13.0: a server that calls back. `ctx.callback({ expires, data })` gives a return address (url, token) that a
 // server of yours calls once; `bot.onCallback` receives a `CallbackResult`. `Callback`, `CallbackTurn`,
 // `bot.testCallback`, the manifest, `technas check`, run, chat and invoke, the guide, the types, the docs and the
-// model. No network: Technas is a stand-in. The feature is switched off at Technas for now.
+// model. No network: Technas is a stand-in. Open at Technas, during a call too.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +152,8 @@ test("the offers of Technas are used in order, and an event without any says so"
   const none = await one.handle({ type: "whatsapp.message", text: "x", from: "1", callbacks: [] }, {});
   assert.ok(none.actions[0].texte.includes("could not prepare a return address"));
   const off = await one.handle({ type: "whatsapp.message", text: "x", from: "1" }, {});
-  assert.ok(off.actions[0].texte.includes("carries no return address") && off.actions[0].texte.includes("switched off"));
+  assert.ok(off.actions[0].texte.includes("carries no return address") && off.actions[0].texte.includes("deploy this version, then try again"));
+  assert.ok(!off.actions[0].texte.includes("switched off"));
 });
 
 test("ctx.callback refuses at the call what Technas would refuse", async () => {
@@ -305,12 +306,12 @@ test("run refuses a wrong callback before anything is played", async () => {
   }
 });
 
-test("check says a server calls back, and that Technas keeps it switched off", async () => {
+test("check says a server calls back, with nothing switched off", async () => {
   const r = await technas(["check", folder({ "bot.mjs": CALLBACK_BOT })], { env: { NO_COLOR: "1" } });
   assert.equal(r.code, 0, r.err);
   assert.ok(r.out.includes("  events    whatsapp.message, task.callback\n"), r.out);
-  assert.ok(r.out.includes("callbacks a server of yours calls the address of ctx.callback once, or it expires (onCallback); switched off at Technas for now: "
-    + "deploy refuses it until it opens"), r.out);
+  assert.ok(r.out.includes("callbacks a server of yours calls the address of ctx.callback once, or it expires (onCallback)\n"), r.out);
+  assert.ok(!r.out.includes("switched off"), r.out);
 });
 
 test("invoke sends the callback to the version in service; one asked during a try is not kept", async () => {
@@ -347,7 +348,8 @@ test("the guide tells the callback as it is", () => {
   }
   const members = (name) => GUIDE.classes.find((c) => c.name === name).members.map((m) => m.name);
   assert.ok(members("Bot").includes("onCallback") && members("Bot").includes("testCallback") && members("Context").includes("callback"));
-  assert.deepEqual(members("CallbackTurn"), ["reply", "sent", "state", "later", "callbacks"]);
+  assert.deepEqual(members("CallbackTurn"), ["reply", "say", "sent", "state", "later", "callbacks"]);
+  assert.ok(members("CallbackResult").includes("onCall") && members("CallbackResult").includes("callId"));
   const limit = (name) => GUIDE.limits.find((one) => one.name === name).value;
   assert.deepEqual(["callback_expires", "callback_data", "callback_body", "callback_per_reply", "callback_per_person", "callback_per_account"].map(limit),
     [[30, 86400], 4096, 16, 2, 3, 20]);
@@ -355,8 +357,9 @@ test("the guide tells the callback as it is", () => {
   assert.deepEqual(wire.answer.retours, [{ id: "3f9c…", expire_s: 3600, data: { job: "a1" } }]);
   const said = [GUIDE.media.callback.summary, ...GUIDE.media.callback.honest].join(" ");
   for (const word of ["ctx.callback({ expires: 3600", "Authorization: Bearer", "16 KB", "202", "401", "404", "413", "429", "ONE call", "result.expired",
-    "never show the token", "Choose ctx.later when your server cannot call back", "switched off"]) assert.ok(said.includes(word), word);
-  assert.ok(!GUIDE.media.later.honest.join(" ").includes("switched off"));
+    "never show the token", "Choose ctx.later when your server cannot call back", "result.onCall"]) assert.ok(said.includes(word), word);
+  assert.ok(!said.includes("switched off") && !GUIDE.media.later.honest.join(" ").includes("switched off"));
+  assert.ok(!JSON.stringify(GUIDE).includes("witched off"));
   const text = guideText().replace(/\n\s+/g, " ");
   for (const word of ["A server that calls back: ctx.callback and bot.onCallback", "bot.onCallback(", "--callback BODY_JSON", "/callback BODY_JSON"]) {
     assert.ok(text.includes(word), word);
@@ -380,7 +383,8 @@ test("the model of init --more: a partner that calls back, or never does; ctx.la
   for (const word of ["// ---- A server that calls back: a document made by a partner", "bot.onCallback((result, ctx) => {",
     "const job = ctx.callback({ expires: 3600, data: { modele: \"attestation\" } });", "if (result.expired || typeof link !== \"string\") {", "if (!result.canReply) {",
     "ctx.state[Kept.Document] = link;", "Choose ctx.later (above)", "Choose ctx.callback", "callback_token: job.token", "https://api.example.com/documents",
-    "technas run . --message \"document\"", "remove bot.onCallback below"]) assert.ok(model.includes(word), word);
+    "technas run . --message \"document\"", "result.onCall", "DOCUMENT_NAME"]) assert.ok(model.includes(word), word);
+  assert.ok(!model.includes("switched off") && !model.includes("remove bot.onCallback"));
   assert.ok(!model.includes("remove bot.onDue"));
   const tests = read("src/templates/node-more/bot.test.mjs");
   for (const word of ["bot.testCallback(", "expired: true", "canReply: false", "started.callbacks", "\"task.callback\""]) assert.ok(tests.includes(word), word);

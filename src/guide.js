@@ -47,6 +47,8 @@ const EVENT_OPTIONS = (local) => [
     + "--callback '{\"ok\": true}'; alone, null. --data gives its data, --expired plays it expired (no body)", { value: "BODY_JSON" }),
   option("--expired", "with --callback: nobody called the address in time (result.expired, no body)"),
   option("--attempt", "with --due or --callback: its place in the chain, 1 (default) to 10", { value: "N" }),
+  option("--channel", "with --due or --callback: whatsapp (written, default) or call (the person is still on the call that asked it: the voice says the answer). "
+    + "call: technas run only", { value: "whatsapp|call" }),
 ];
 
 // A request of a web app, played once: the same options for `run` (here) and `invoke` (the version in service).
@@ -96,6 +98,7 @@ const COMMANDS = [
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
+      "technas run my_bot --due '{\"commande\": \"42\"}' --channel call",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
@@ -192,11 +195,12 @@ const CLASSES = [
       method("onMedia", "onMedia((message, ctx) => Reply | string)", "This function answers when a person sends a file: a photo, a voice note, a video, a document, a sticker. "
         + "`message.media` is the file, `message.text` its caption. A file that could not come arrives in onMessage instead, with `message.mediaRefused`. May be async."),
       method("onChoice", "onChoice(id, (message, ctx) => Reply | string)", "This function answers when the person picks this choice. Without it, onMessage receives the message, with `message.choice`."),
-      method("onDue", "onDue((due, ctx) => Reply | string | nothing)", "A reminder asked with `ctx.later` is due: `due.data`, `due.attempt`, `due.canReply`. "
-        + "It answers like onMessage, or returns nothing to send nothing; it may call ctx.later again. One per bot; needs onMessage."),
-      method("onCallback", "onCallback((result, ctx) => Reply | string | nothing)", "A return address asked with `ctx.callback` was called by your server, "
+      method("onDue", "onDue((due, ctx) => Reply | Say | string | nothing)", "A reminder asked with `ctx.later` is due: `due.data`, `due.attempt`, `due.canReply`. "
+        + "It answers like onMessage, or returns nothing to send nothing; it may call ctx.later again. One per bot; needs onMessage. Asked during a call and the "
+        + "person is still on the line (`due.onCall`): the voice says the texts returned, links, files and choices leave by message."),
+      method("onCallback", "onCallback((result, ctx) => Reply | Say | string | nothing)", "A return address asked with `ctx.callback` was called by your server, "
         + "or expired: `result.body`, `result.data`, `result.expired`, `result.canReply`. It answers like onDue; it may call ctx.later and ctx.callback again. "
-        + "One per bot; needs onMessage. Switched off at Technas for now."),
+        + "One per bot; needs onMessage. Asked during a call: said while the person is on the line (`result.onCall`), as for onDue."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
         + "The object may be one of your own classes: it is written with its own fields."),
@@ -229,7 +233,8 @@ const CLASSES = [
       method("testCallKeys", "await testCallKeys(keys, { end, turn, elapsed, state, sender, … })", "Play keys pressed during a call: "
         + "`bot.testCallKeys(\"1234\", { end: KeysEnd.Terminator })`. Returns a `Spoken`: `.say`, `.state`."),
       method("testDue", "await testDue(data, { attempt, canReply, blocked, late, origin, state, sender, … })", "Play a reminder asked with ctx.later, without waiting: "
-        + "`bot.testDue({ job: \"a1\" }, { attempt: 2, canReply: false })`. Returns a `DueResult`: `.reply` (or null), `.sent`, `.state`, `.later`."),
+        + "`bot.testDue({ job: \"a1\" }, { attempt: 2, canReply: false })`. Returns a `DueResult`: `.reply` (or null), `.sent`, `.state`, `.later`. "
+        + "`{ channel: Channel.Call }` plays it during the call: `.say` is what the voice says."),
       method("testCallback", "await testCallback(body, { data, expired, attempt, canReply, blocked, origin, state, sender, … })", "Play a return address "
         + "called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: \"a1\" } })`, or `bot.testCallback(null, { expired: true })`. "
         + "Returns a `CallbackTurn`: `.reply` (or null), `.sent`, `.state`, `.later`, `.callbacks`."),
@@ -257,8 +262,9 @@ const CLASSES = [
     constructor: "Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.EnUS…",
     members: [attribute("Fr", "\"fr\"."), attribute("FrFR", "\"fr-FR\".")] },
   { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. Other channels will be added here; "
-      + "the same bot.onMessage answers them all.", constructor: "Channel.WhatsApp",
-    members: [attribute("WhatsApp", "\"whatsapp\".")] },
+      + "the same bot.onMessage answers them all. Channel.Call is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
+      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Call",
+    members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Call", "\"call\": the voice says the answer.")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
       + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
       + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
@@ -310,10 +316,11 @@ const CLASSES = [
       attribute("deadline", "When the run is cut, in milliseconds since 1970."),
       method("remaining", "remaining()", "Seconds left before the run is cut. Give it to the timeout of an outbound call."),
       method("later", "later({ after, data })", `Ask Technas to call bot.onDue back after \`after\` seconds (${LIMITS.laterMin} to 24 hours), with \`data\` `
-        + `(${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most). ${LIMITS.laterPerReply} per answer; returns a \`Later\`.`),
+        + `(${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most). ${LIMITS.laterPerReply} per answer; returns a \`Later\`. Works in the turns of a call too: `
+        + "the voice says the answer while the person is on the line."),
       method("callback", "callback({ expires, data })", `A return address for a server of yours that calls back when it is done: \`job.url\` and \`job.token\`. `
         + `\`expires\`: ${LIMITS.callbackMin} seconds to 24 hours (3600 when left out); \`data\`: ${LIMITS.callbackDataBytes.toLocaleString("en")} bytes of JSON at most; `
-        + `${LIMITS.callbackPerReply} per answer; returns a \`Callback\`. ctx.log writes its token ***. Switched off at Technas for now.`),
+        + `${LIMITS.callbackPerReply} per answer; returns a \`Callback\`. ctx.log writes its token ***. Works in the turns of a call too.`),
       attribute("timezone", "The time zone of the conversation: the one of the bot, else the one of the number, else `UTC`."),
       attribute("language", "The language of the bot."),
       method("now", "now()", "The time it is for the person, as a `LocalTime`: .hour, .minute, .weekday (1 Monday to 7 Sunday), .isoDate, .format(options), .date. Everything else on the server is UTC."),
@@ -410,13 +417,17 @@ const CLASSES = [
       attribute("blocked", "A Blocked constant, or null.", "string | null"), attribute("replyWindow", "Seconds the bot may still write to this person.", "number"),
       attribute("late", "Seconds after its moment.", "number"), attribute("origin", "The message that started the chain, or null.", "Quoted | null"),
       attribute("sender", "", "string"), attribute("name", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
-      attribute("channel", "", "string")] },
+      attribute("channel", "Channel.Call while the person is still on the call that asked it, else Channel.WhatsApp.", "string"),
+      attribute("callId", "The call that asked it, while it goes on, else null.", "string | null"),
+      attribute("onCall", "True while the person is still on the call: the voice says the texts returned, links and files leave by message.", "boolean")] },
   { name: "Blocked", summary: "Why nothing a reminder returns can be sent, as a constant: `due.blocked === Blocked.WindowClosed`.",
     constructor: "Blocked.WindowClosed, Blocked.HandedOver",
     members: [attribute("WindowClosed", "\"window_closed\": WhatsApp's 24 hours since the last message of the person are over."),
       attribute("HandedOver", "\"handed_over\": your team has the conversation.")] },
   { name: "DueResult", summary: "What `bot.testDue` returns.", constructor: "(returned by bot.testDue)",
-    members: [attribute("reply", "", "Reply | null"), attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
+    members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
+      attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
+      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
       attribute("later", "The reminders asked again.", "Later[]"), attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]")] },
   { name: "Callback", summary: "A return address asked with `ctx.callback({ expires, data })`: give `url` and `token` to the server that does the work; it calls "
     + "`POST url` with `Authorization: Bearer <token>` and a JSON body, once.", constructor: "(returned by ctx.callback)",
@@ -431,13 +442,20 @@ const CLASSES = [
       attribute("task", "The id of this return address.", "string"), attribute("canReply", "False: nothing returned is sent, the memory is kept.", "boolean"),
       attribute("blocked", "A Blocked constant, or null.", "string | null"), attribute("replyWindow", "Seconds the bot may still write to this person.", "number"),
       attribute("origin", "The message that started the chain, or null.", "Quoted | null"), attribute("sender", "", "string"), attribute("name", "", "string"),
-      attribute("country", "", "string | null"), attribute("language", "", "string | null"), attribute("channel", "", "string")] },
+      attribute("country", "", "string | null"), attribute("language", "", "string | null"),
+      attribute("channel", "Channel.Call while the person is still on the call that asked it, else Channel.WhatsApp.", "string"),
+      attribute("callId", "The call that asked it, while it goes on, else null.", "string | null"),
+      attribute("onCall", "True while the person is still on the call: the voice says the texts returned.", "boolean")] },
   { name: "CallbackTurn", summary: "What `bot.testCallback` returns.", constructor: "(returned by bot.testCallback)",
-    members: [attribute("reply", "", "Reply | null"), attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
+    members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
+      attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
+      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
       attribute("later", "The reminders asked with ctx.later.", "Later[]"), attribute("callbacks", "The return addresses asked again.", "Callback[]")] },
   { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
     constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
-    members: [attribute("say", "", "Say"), attribute("state", "", "object")] },
+    members: [attribute("say", "", "Say"), attribute("state", "", "object"),
+      attribute("later", "The reminders asked with ctx.later: play one on the call with testDue(data, { channel: Channel.Call }).", "Later[]"),
+      attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]")] },
   { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
     members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when nothing is sent.", "boolean"), attribute("state", "", "object")] },
   { name: "Hooked", summary: "What `bot.testBeforeReply`, `bot.testAfterReply` and `bot.testUnknown` return.", constructor: "(returned by bot.testBeforeReply, …)",
@@ -830,7 +848,12 @@ export const handle = bot.handle;
           + "ctx.state is kept: keep the result there and give it at the next message.",
         `${LIMITS.laterPerPerson} reminders wait at the same time per person and ${LIMITS.laterPerAccount} per account; past them the new one is refused (the journal says so, the messages still leave). `
           + `${LIMITS.laterChain} reminders in a row at most from one message.`,
-        "Not available during a voice call for now, nor in a tool or a step around the Technas AI.",
+        "During a voice call too: ctx.later in onCallStart, onCallSpeech or onCallKeys keeps the person on the line while your server works. If the call is still "
+          + "going on when the reminder is due, due.onCall is true (due.channel is Channel.Call, due.callId the call): the voice says the texts returned (a Say works "
+          + "too, with .hangup() or .handoff()), the links, files and choices leave by message. The call is over, or the voice cannot say it: the same answer is "
+          + "written, if WhatsApp's 24 hours are open, else nothing leaves. The code is called once either way.",
+        "The voice does not tell the person to wait: say it yourself, e.g. new Say(\"Je regarde, restez en ligne.\").",
+        "Not available in a tool, at the end of a call or in a step around the Technas AI.",
         `Never sleep in the code to wait: one run has ${LIMITS.timeoutMax} seconds at most.`,
       ],
       example: `import { Bot, Reply } from "technas/bot";
@@ -864,6 +887,8 @@ export const handle = bot.handle;
         "bot.onDue needs bot.onMessage (or onMedia, onChoice): a reminder follows a written conversation.",
         "The answer of onDue is that of a message: texts, links, files, choices, a hand-off, a quote (.quote(due.origin)).",
         "In technas chat a reminder plays after its delay; /due plays it now.",
+        "Asked during a call: technas run . --due '{\"job\": \"a1\"}' --channel call, or bot.testDue(data, { channel: Channel.Call }): .say is what the voice says, "
+          + ".reply what leaves by message.",
       ],
       fallbacks: [
         { when: "onDue crashes or is too slow", then: "nothing is sent and the reminder is not played again" },
@@ -879,7 +904,7 @@ export const handle = bot.handle;
         + `never in an address). It sends POST job.url with Authorization: Bearer <job.token> and a JSON body of ${LIMITS.callbackBodyBytes / 1024} KB at most, once; `
         + "bot.onCallback receives it. Choose ctx.later when your server cannot call back (the bot looks itself), ctx.callback when it can.",
       honest: [
-        "Technas keeps this feature switched off for now: it opens later, with no date yet. Until then technas deploy refuses a bot with onCallback.",
+        "Asked during a call (onCallStart, onCallSpeech, onCallKeys), the answer is said while the person is on the line (result.onCall), as for ctx.later.",
         "Technas answers the server 202 (taken), 401 (no token, or a wrong one), 404 (unknown, expired or already used: the same answer for the three), "
           + "413 (body too large), 429 (too many calls, with Retry-After), 400 (not JSON: the address still waits).",
         "An address takes ONE call. Nobody called before it expires: onCallback is called once with result.expired true and a null body.",
@@ -1165,7 +1190,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
       delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
-    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown and task.due and task.callback (both need whatsapp.message; task.callback is switched off at Technas for now); call.start, call.keys or call.end "
+    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown and task.due and task.callback (both need whatsapp.message); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
@@ -1211,16 +1236,20 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { actions: [{ type: "texte", texte: "…" }], citer: "wamid.…", etat: {}, plus_tard: [{ dans_s: 60, data: { job: "a1" } }] },
         rules: "A reminder asked with plus_tard in the answer to a written message (or to task.due): 1 to 3 { dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most }, "
           + "nothing else. The answer to task.due is the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even when can_reply "
-          + "is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is ignored in the answers to call.*, ai.* and connector.tool." },
+          + "is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is also read in the answers to call.start, call.speech and call.keys, never in "
+          + "call.end, ai.* and connector.tool. A reminder asked during a call that is still going on comes with channel \"call\" and call (the id of the call): its "
+          + "answer is a turn of the voice, { dire: 600 characters at most, fin: absent, raccrocher or humain (with a dire), actions: written messages that leave by "
+          + "message if the 24 hours are open, etat, citer, plus_tard, retours }. The voice cannot say it, or the call is over: the dire is written, under the same 24 hours." },
       { event: { type: "task.callback", channel: "whatsapp", task: "3f9c…", data: { job: "a1" }, body: { ok: true }, expired: false, expires: 1797003600, received: 1797001234,
         attempt: 1, scheduled: 1797000000, can_reply: true, reply_window_s: 85000, blocked: "window_closed | handed_over | null", origin_id: "wamid.…", from: "22890000000",
         name: "Awa", state: {}, callbacks: [{ id: "3f9c…", url: "https://bot.technas.fr/fonctions/retours/3f9c…", token: "…" }] },
         answer: { actions: [{ type: "texte", texte: "…" }], etat: {}, retours: [{ id: "3f9c…", expire_s: 3600, data: { job: "a1" } }] },
-        rules: "callbacks: 2 return addresses Technas prepares in whatsapp.message, task.due and task.callback, when the manifest lists task.callback. They are worth "
+        rules: "callbacks: 2 return addresses Technas prepares in whatsapp.message, call.start, call.speech, call.keys, task.due and task.callback, when the manifest "
+          + "lists task.callback. They are worth "
           + "nothing until the answer claims them in retours: 1 or 2 { id: one of the callbacks of THIS event, once each, expire_s: 30 to 86400, data: any JSON of 4,096 "
           + "bytes at most }, nothing else. The server then sends POST url with Authorization: Bearer token and a JSON body (16 KB at most). task.callback is the event "
-          + "of task.due without due nor late, with body, expired (true: body and received are null), expires and received. Its answer is the one of task.due. "
-          + "Switched off at Technas for now." },
+          + "of task.due without due nor late, with body, expired (true: body and received are null), expires and received. Its answer is the one of task.due, "
+          + "on the call too (channel \"call\"). The events call.start, call.speech and call.keys also carry callbacks." },
       { event: { type: "web.request", id: "3f9a…", method: "GET", path: "/api/tarifs", query: { jour: "2026-12-20" },
         headers: { "accept-language": "fr", "content-type": "application/json", "user-agent": "…" }, body: null, visitor: "v_3f9a…", origin: "https://example.com",
         language: "fr", timezone: "Africa/Lome", now: 1797000000 },

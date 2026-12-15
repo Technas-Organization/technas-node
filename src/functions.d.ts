@@ -20,7 +20,7 @@ export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "ca
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
-/** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. Switched off at Technas for now. */
+/** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. */
 export declare const CALLBACK_EVENT: "task.callback";
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
@@ -634,12 +634,12 @@ export declare function callSpeechEvent(text: string, options?: TryOptions & { t
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 10. */
-export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; name?: string }): DueEvent;
+export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; name?: string; channel?: "whatsapp" | "call" }): DueEvent;
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
  * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 10.
  */
-export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; name?: string }): CallbackEvent;
+export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; name?: string; channel?: "whatsapp" | "call" }): CallbackEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */
