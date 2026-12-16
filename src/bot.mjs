@@ -139,6 +139,8 @@ export const LIMITS = Object.freeze({
   hosts: 20,
   /** Bytes of the conversation state, as JSON. Kept one day. */
   stateBytes: 4096,
+  /** Bytes of what the bot keeps of one person (`ctx.profile`), as compact JSON. Kept with no end date. */
+  profile: 4096,
   /** Bytes of one answer, as JSON. */
   responseBytes: 64 * 1024,
   /** Characters of what the voice says in one turn of a call. */
@@ -252,6 +254,13 @@ export class ToolError extends BotError {
 export class StateError extends BotError {
   constructor(message) {
     super("invalid_state", message);
+  }
+}
+
+/** `ctx.profile` cannot be kept: not JSON, more than 4,096 bytes, or a key named `get` or `clear`. */
+export class ProfileError extends BotError {
+  constructor(message) {
+    super("invalid_profile", message);
   }
 }
 
@@ -1603,6 +1612,94 @@ function settingValues(declared, given, strict, where = "settings") {
   return new Settings(values);
 }
 
+// ---- The profile: what the bot keeps of one person ------------------------------------------------
+
+// The methods of ctx.profile: a key of that name would hide them, so the code cannot write one.
+const PROFILE_METHODS = Object.freeze(["get", "clear"]);
+const profileOf = new WeakMap();
+
+// A number written the way people read it (1,234): the messages of the profile say sizes so.
+const thousands = (n) => n.toLocaleString("en-US");
+
+/**
+ * The object ctx.profile is: plain data the code changes in place, with `get(key, fallback)` and `clear()` that are
+ * NOT enumerable (JSON.stringify and Object.keys leave them out). Writing a key `get` or `clear` throws ProfileError.
+ */
+function profileObject(values) {
+  const profile = {};
+  const reserved = (name) => () => {
+    throw new ProfileError(`ctx.profile.${name} is a method: a key cannot be called "${name}". Choose another name, e.g. ctx.profile.${name}_ = ...`);
+  };
+  Object.defineProperty(profile, "get", {
+    get: () => (key, fallback = undefined) => (Object.prototype.hasOwnProperty.call(profile, key) && !PROFILE_METHODS.includes(key) ? profile[key] : fallback),
+    set: reserved("get"), enumerable: false, configurable: false,
+  });
+  Object.defineProperty(profile, "clear", {
+    get: () => () => {
+      for (const key of Object.keys(profile)) delete profile[key];
+    },
+    set: reserved("clear"), enumerable: false, configurable: false,
+  });
+  for (const [key, value] of Object.entries(values)) {
+    // defineProperty, not `=`: a key "__proto__" stays a key.
+    if (!PROFILE_METHODS.includes(key)) Object.defineProperty(profile, key, { value, enumerable: true, writable: true, configurable: true });
+  }
+  return profile;
+}
+
+// The profile in compact JSON: what tells a change apart, what is weighed. Anything that is not JSON throws.
+function profileJson(profile) {
+  if (!isObject(profile) || Array.isArray(profile)) {
+    throw new ProfileError(`ctx.profile is an object, e.g. ctx.profile.niveau = "B1", received ${show(profile)}.`);
+  }
+  let text;
+  try {
+    text = JSON.stringify(profile, (key, value) => {
+      if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+        throw new TypeError(`${key ? `"${key}" holds` : "it is"} a ${typeof value}`);
+      }
+      return value;
+    });
+  } catch (error) {
+    throw new ProfileError(`ctx.profile must be JSON (texts, numbers, booleans, null, lists and objects): ${error?.message ?? error}. `
+      + "Store a text or a number, not a function nor an object that contains itself.");
+  }
+  const size = bytes(text);
+  if (size > LIMITS.profile) {
+    throw new ProfileError(`ctx.profile weighs ${thousands(size)} bytes as JSON, ${thousands(LIMITS.profile)} at most: keep short values `
+      + "(a level, a language, a choice), and the rest in your own database.");
+  }
+  return text;
+}
+
+// What the event carries: an object for a person ({} when nothing is kept), anything else when there is none (a web request).
+function profileGiven(given) {
+  return isPlain(given) ? JSON.parse(JSON.stringify(given)) : null;
+}
+
+/**
+ * After the handler: `profile`, a plain copy of ctx.profile (what a test gives back), and `wire`, `{ profil }` when
+ * the handler changed it (null once emptied), else `{}`. Without a person, nothing is ever sent.
+ */
+function profileAfter(ctx) {
+  const kept = profileOf.get(ctx);
+  const text = profileJson(kept.profile);
+  const profile = JSON.parse(text);
+  if (kept.before === null || text === kept.before) return { profile, wire: {} };
+  return { profile, wire: { profil: Object.keys(profile).length ? profile : null } };
+}
+
+// A test on this machine: the profile it plays, checked as Technas would send it (always a person).
+function testProfile(profile, method) {
+  if (profile === undefined || profile === null) return {};
+  if (!isPlain(profile)) {
+    throw new ProfileError(`${method}: \`profile\` is a plain object, e.g. { profile: { niveau: "B1" } } ({} starts over), received ${show(profile)}.`);
+  }
+  const reserved = Object.keys(profile).find((key) => PROFILE_METHODS.includes(key));
+  if (reserved) throw new ProfileError(`${method}: \`profile\` cannot hold a key "${reserved}": ctx.profile.${reserved} is a method.`);
+  return JSON.parse(profileJson(profile));
+}
+
 export class Context {
   #secrets;
   #log;
@@ -1618,10 +1715,13 @@ export class Context {
    *
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
    * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
-   *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null, settings?: Settings }} [more]
-   *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over)
+   *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null, settings?: Settings,
+   *   profile?: Record<string, unknown> | null }} [more]
+   *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over);
+   *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
-  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null } = {}) {
+  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
+    profile = null } = {}) {
     /** The name of the bot. */
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
@@ -1643,6 +1743,10 @@ export class Context {
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
+    // What Technas keeps of this person for this bot; `before` (its JSON as it came) is null without a person.
+    const person = profileGiven(profile);
+    const kept = profileObject(person ?? {});
+    profileOf.set(this, { profile: kept, before: person === null ? null : JSON.stringify(kept) });
   }
 
   /**
@@ -1838,6 +1942,35 @@ export class Context {
    */
   get settings() {
     return this.#settings;
+  }
+
+  /**
+   * What the bot keeps of THIS person, from one message to the next, with no end date: an object you change in place.
+   *
+   *   ctx.profile.niveau = "B1";
+   *   const langue = ctx.profile.get("langue", "fr");
+   *   ctx.profile.clear();                     // forgets everything kept of this person
+   *
+   * One per person and per bot, 4,096 bytes of compact JSON at most (ProfileError beyond, with the size). Kept when
+   * your handler returns, only when it changed. `ctx.state` is the memory of ONE conversation, forgotten after a day;
+   * the profile stays until your code clears it, the owner deletes it (`technas profile delete`) or the bot is
+   * removed. Not for sensitive data: no health, no password, no card number. `get` and `clear` are methods, left out of
+   * `JSON.stringify` and `Object.keys`: a key of that name throws ProfileError. Empty, and never kept, when the event
+   * has no person (a web request). `ctx.profile = { ... }` replaces everything it holds.
+   *
+   * @returns {Record<string, unknown> & { get(key: string, fallback?: unknown): unknown, clear(): void }}
+   */
+  get profile() {
+    return profileOf.get(this).profile;
+  }
+
+  set profile(value) {
+    if (!isPlain(value)) throw new ProfileError(`ctx.profile is replaced by a plain object, e.g. ctx.profile = { niveau: "B1" }, received ${show(value)}.`);
+    const reserved = Object.keys(value).find((key) => PROFILE_METHODS.includes(key));
+    if (reserved) throw new ProfileError(`ctx.profile.${reserved} is a method: a key cannot be called "${reserved}". Choose another name.`);
+    const { profile } = profileOf.get(this);
+    profile.clear();
+    for (const [key, one] of Object.entries(value)) Object.defineProperty(profile, key, { value: one, enumerable: true, writable: true, configurable: true });
   }
 
   /** The names and values `technas secrets set` stored. Read only. Prefer `secret(name)`. */
@@ -2379,7 +2512,8 @@ export class ToolResult {
     /** The content as plain data: what the AI reads. An object of your own class is here with its fields. */
     this.content = data;
     this.links = Object.freeze([...links]);
-    Object.freeze(this);
+    // A subclass adds its own fields, then freezes.
+    if (new.target === ToolResult) Object.freeze(this);
   }
 
   /** Adds a link sent to the person as a button. Returns a NEW result. */
@@ -2405,6 +2539,16 @@ export class ToolResult {
   /** The result as Technas receives it: `{ contenu, liens? }`. */
   toWire() {
     return { contenu: this.content, ...(this.links.length ? { liens: this.links.map((link) => link.toWire()) } : {}) };
+  }
+}
+
+// What `bot.testTool` gives back: the ToolResult, with the profile of the person after the tool (`.profile`).
+class ToolTurn extends ToolResult {
+  constructor(result, profile) {
+    super(result.content, { links: [...result.links] });
+    /** What the bot keeps of this person after the tool (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
+    Object.freeze(this);
   }
 }
 
@@ -2877,9 +3021,11 @@ export class MessageResult {
    * @param {Callback[]} [callbacks]
    * @param {{ keys: string[], all: boolean }} [cancel]
    */
-  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }) {
+  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}) {
     /** What the bot answered. */
     this.reply = reply;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** The keys the handler cancelled with `ctx.cancel(key)`. */
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
@@ -2903,9 +3049,11 @@ export class DueResult {
    * @param {Later[]} later
    * @param {Callback[]} [callbacks]
    */
-  constructor(reply, canReply, state, later, callbacks = [], say = null, cancel = { keys: [], all: false }) {
+  constructor(reply, canReply, state, later, callbacks = [], say = null, cancel = { keys: [], all: false }, profile = {}) {
     /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
     this.reply = reply;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** The keys the handler cancelled with `ctx.cancel(key)`. */
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
@@ -2933,9 +3081,11 @@ export class CallbackTurn {
    * @param {Later[]} later
    * @param {Callback[]} callbacks
    */
-  constructor(reply, canReply, state, later, callbacks, say = null, cancel = { keys: [], all: false }) {
+  constructor(reply, canReply, state, later, callbacks, say = null, cancel = { keys: [], all: false }, profile = {}) {
     /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
     this.reply = reply;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** The keys the handler cancelled with `ctx.cancel(key)`. */
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
@@ -2962,14 +3112,16 @@ export class StatusResult {
    * @param {string[]} logs
    * @param {Record<string, unknown>} wire
    */
-  constructor(status, state, logs, wire) {
+  constructor(status, state, logs, wire, profile = {}) {
     /** What the handler received. */
     this.status = status;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** The memory of the conversation after it (`bot.onStatus` keeps what it learns there). */
     this.state = state;
     /** What the handler logged with `ctx.log`, one line per call. */
     this.logs = Object.freeze([...logs]);
-    /** The exact answer sent to Technas: `{}`, or `{ etat: … }`. Nothing is ever sent to the person. */
+    /** The exact answer sent to Technas: `{}`, or `{ etat: … }`, with `profil` when the handler changed the profile. Nothing is ever sent to the person. */
     this.wire = wire;
     Object.freeze(this);
   }
@@ -2983,9 +3135,11 @@ export class Spoken {
    * @param {Later[]} [later]
    * @param {Callback[]} [callbacks]
    */
-  constructor(say, state, later = [], callbacks = [], cancel = { keys: [], all: false }) {
+  constructor(say, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}) {
     /** What the voice says, the messages sent meanwhile, and how the turn ends. */
     this.say = say;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** The keys the handler cancelled with `ctx.cancel(key)`. */
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
@@ -3006,9 +3160,11 @@ export class AfterCall {
    * @param {Reply | null} reply
    * @param {Record<string, unknown>} state
    */
-  constructor(reply, state) {
+  constructor(reply, state, profile = {}) {
     /** The WhatsApp messages sent after the call, or null when the handler sends nothing. */
     this.reply = reply;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** True when nothing is sent. */
     this.passed = reply === null;
     this.state = state;
@@ -3022,9 +3178,11 @@ export class Hooked {
    * @param {Reply | null} reply
    * @param {Record<string, unknown>} state
    */
-  constructor(reply, state) {
+  constructor(reply, state, profile = {}) {
     /** What the bot answers in place of Technas, or null when it lets Technas go on. */
     this.reply = reply;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** True when the handler returned nothing: the AI answers, its answer leaves as it is, or the handoff of Technas is sent. */
     this.passed = reply === null;
     this.state = state;
@@ -3038,9 +3196,11 @@ export class Guarded {
    * @param {Decision} decision
    * @param {Record<string, unknown>} state
    */
-  constructor(decision, state) {
+  constructor(decision, state, profile = {}) {
     /** "allow", "deny" or "replace". */
     this.decision = decision.decision;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
     /** With "deny": what the AI is told. */
     this.reason = decision.reason;
     /** With "replace": the arguments the tool is called with. */
@@ -3734,7 +3894,7 @@ export class Bot {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
@@ -3754,7 +3914,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, wire: this.#withLater(reply.toWire(), later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel };
+    return { reply, wire: this.#withLater(reply.toWire(), later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -3784,7 +3944,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -3795,7 +3955,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel };
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // A return address asked with ctx.callback was called, or expired: the CallbackResult the handler receives, and what leaves on the wire.
@@ -3804,7 +3964,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
@@ -3816,7 +3976,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel };
+    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // WhatsApp says what became of a tracked message: the Status the handler receives; nothing leaves but the memory.
@@ -3825,14 +3985,14 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
     if (returned !== undefined && returned !== null) {
       throw new ReplyError(`The onStatus handler returned ${show(returned)}: a status sends nothing to the person. Return nothing, and keep what you learn `
         + "in ctx.state (the next message reads it).");
     }
-    return { status, wire: {}, state: stateOf(ctx.state) };
+    return { status, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
   }
 
   async #answerTool(event, raw, strict) {
@@ -3842,7 +4002,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+      { timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
     const wrong = [];
@@ -3858,9 +4018,10 @@ export class Bot {
       if (strict) throw new ToolError(message);
       // The AI reads this and calls again with the right arguments: better than the fallback.
       ctx.log(message);
-      return new ToolResult(message);
+      return { result: new ToolResult(message), profiled: profileAfter(ctx) };
     }
-    return ToolResult.from(await tool.handler(args, ctx), `The tool ${name}`);
+    const result = ToolResult.from(await tool.handler(args, ctx), `The tool ${name}`);
+    return { result, profiled: profileAfter(ctx) };
   }
 
   // A call, or a step around the AI: the object the handler receives, what it returned, and what leaves on the wire.
@@ -3875,10 +4036,10 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
-    const done = (wire, more) => ({ wire, state: stateOf(ctx.state), ...more });
+    const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
 
     if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
       // A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
@@ -3931,15 +4092,20 @@ export class Bot {
 
   async #handle(event, raw) {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
-    if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
+    if (event.type === TOOL) {
+      // A tool may change what the bot keeps of the person: `profil` rides along with the content.
+      const { result, profiled } = await this.#answerTool(event, raw, false);
+      return { ...result.toWire(), ...profiled.wire };
+    }
     // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
     if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS) {
-      const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
+      const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
           : event.type === STATUS ? this.#answerStatus(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
-      if (Object.keys(state).length) return { ...wire, etat: state };
-      return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
+      // The profile: `profil` only when the handler changed it (null once emptied), never without a person.
+      if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
+      return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
     throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS].map((type) => `"${type}"`).join(", ")}.`);
   }
@@ -3959,7 +4125,7 @@ export class Bot {
    */
   async testMessage(text = "", options = {}) {
     const { state = {}, choice = null, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile } = options;
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
     if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {
       throw new BotError("invalid_event", `testMessage: \`replyTo\` is the id of the message the person answers, e.g. { replyTo: "wamid.1" }, received ${show(replyTo)}.`);
@@ -3978,9 +4144,10 @@ export class Bot {
     const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
-      location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks() };
+      location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
+      profile: testProfile(profile, "testMessage") };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000 });
-    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel);
+    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4006,7 +4173,7 @@ export class Bot {
   async testDue(data = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testDue: the options are an object, e.g. { attempt: 2 }, received ${show(options)}.`);
     const { attempt = 1, key = null, retry = 0, canReply = true, blocked = null, late = 0, origin = "essai", task = "essai", state = {}, sender = "22890000000",
-      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings } = options;
+      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings, profile } = options;
     testChannel(channel, "testDue");
     const named = keyOf(key, "testDue({ key })", "invalid_event");
     retryOf(retry, "testDue");
@@ -4026,9 +4193,9 @@ export class Bot {
     const window = shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS;
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: moment, reply_window_until: window, state, callbacks: localCallbacks() };
+      now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000 });
-    return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
+    return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4054,7 +4221,7 @@ export class Bot {
   async testCallback(body = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testCallback: the options are an object, e.g. { data: { job: "a1" } }, received ${show(options)}.`);
     const { data = null, key = null, retry = 0, expired = false, attempt = 1, canReply = true, blocked = null, origin = "essai", task = "essai", state = {},
-      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings } = options;
+      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings, profile } = options;
     testChannel(channel, "testCallback");
     const named = keyOf(key, "testCallback({ key })", "invalid_event");
     retryOf(retry, "testCallback");
@@ -4076,9 +4243,10 @@ export class Bot {
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     const event = { type: CALLBACK, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
-      language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks() };
+      language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
+      profile: testProfile(profile, "testCallback") };
     const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000 });
-    return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
+    return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4102,7 +4270,7 @@ export class Bot {
   async testStatus(kind = StatusKind.READ, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testStatus: the options are an object, e.g. { key: "q1" }, received ${show(options)}.`);
     const { key = null, at = null, sentAt = null, messageId = "wamid.test", errorCode = null, errorTitle = null, state = {}, sender = "22890000000", name = "Test",
-      country = null, secrets = {}, now, log = () => {}, technas, settings } = options;
+      country = null, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
     if (!Object.values(StatusKind).includes(kind)) {
       throw new BotError("invalid_event", `testStatus(${show(kind)}): StatusKind.SENT, DELIVERED, READ or FAILED.`);
     }
@@ -4127,15 +4295,16 @@ export class Bot {
     };
     const event = { type: STATUS, channel: Channel.WhatsApp, id: messageId, ...(named === null ? {} : { key: named }), status: kind, at: when(at, "at"),
       sent_at: when(sentAt, "sentAt"), error: errorCode === null && errorTitle === null ? null : { code: errorCode, title: errorTitle },
-      reply_window_until: moment + WINDOW_SECONDS, from: sender, name, country, language: this.language, timezone: this.timezone, now: moment, state };
+      reply_window_until: moment + WINDOW_SECONDS, from: sender, name, country, language: this.language, timezone: this.timezone, now: moment, state,
+      profile: testProfile(profile, "testStatus") };
     const logs = [];
     const kept = (...values) => {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
     const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000 });
-    const wire = Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {};
-    return new StatusResult(answer.status, answer.state, logs, wire);
+    const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
+    return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
 
   /**
@@ -4168,18 +4337,19 @@ export class Bot {
    * @param {{ secrets?: Record<string, string>, sender?: string, log?: Function, technas?: object }} [options]
    * @returns {Promise<ToolResult>}
    */
-  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings } = {}) {
-    return this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender },
+  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile } = {}) {
+    const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
       { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000 }, true);
+    return new ToolTurn(result, profiled.profile);
   }
 
   // One event of a call or of the AI, played here: the common fields of the wire, then the handler.
   async #play(method, event, options) {
     if (!isObject(options)) throw new BotError("invalid_event", `${method}: the options are an object, e.g. { state: { step: "waiting_number" } }, received ${show(options)}.`);
-    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, settings } = options;
+    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks() },
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
     { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000 });
   }
 
@@ -4192,7 +4362,7 @@ export class Bot {
    */
   async testCallStart(options = {}) {
     const answer = await this.#play("testCallStart", { type: CALL_START, call: options?.call ?? "essai" }, options);
-    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel);
+    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4207,7 +4377,7 @@ export class Bot {
   async testCallSpeech(text = "", options = {}) {
     const answer = await this.#play("testCallSpeech", { type: CALL_SPEECH, call: options?.call ?? "essai", text,
       turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
-    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel);
+    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4233,7 +4403,7 @@ export class Bot {
     }
     const answer = await this.#play("testCallKeys", { type: CALL_KEYS, call: options?.call ?? "essai", keys, end,
       turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
-    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel);
+    return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
   /**
@@ -4254,7 +4424,7 @@ export class Bot {
     }
     const answer = await this.#play("testCallEnd", { type: CALL_END, call: options?.call ?? "essai", reason, duration, turns,
       transcript: transcript.map(({ who, text }) => ({ who, text })) }, options);
-    return new AfterCall(answer.reply, answer.state);
+    return new AfterCall(answer.reply, answer.state, answer.profiled.profile);
   }
 
   /**
@@ -4268,7 +4438,7 @@ export class Bot {
    */
   async testBeforeReply(text = "", options = {}) {
     const answer = await this.#play("testBeforeReply", { type: BEFORE_REPLY, text }, options);
-    return new Hooked(answer.reply, answer.state);
+    return new Hooked(answer.reply, answer.state, answer.profiled.profile);
   }
 
   /**
@@ -4285,7 +4455,7 @@ export class Bot {
     if (typeof tool !== "string" || !tool) throw new BotError("invalid_event", `testToolCall takes the name of the tool, e.g. bot.testToolCall("rembourser", { montant: 150 }), received ${show(tool)}.`);
     const answer = await this.#play("testToolCall", { type: TOOL_CALL, tool, arguments: plainData(ToolError, "testToolCall: the arguments", args),
       text: options?.text ?? "" }, options);
-    return new Guarded(answer.decision, answer.state);
+    return new Guarded(answer.decision, answer.state, answer.profiled.profile);
   }
 
   /**
@@ -4303,7 +4473,7 @@ export class Bot {
       throw new BotError("invalid_event", `testAfterReply: \`tools\` is the list of the tools the AI called, e.g. ["etat_commande"], received ${show(tools)}.`);
     }
     const answer = await this.#play("testAfterReply", { type: AFTER_REPLY, text: options?.question ?? "", reply, tools }, options);
-    return new Hooked(answer.reply, answer.state);
+    return new Hooked(answer.reply, answer.state, answer.profiled.profile);
   }
 
   /**
@@ -4321,6 +4491,6 @@ export class Bot {
       throw new BotError("invalid_event", `testUnknown: \`reason\` is one of ${UNKNOWN_REASONS.join(", ")}, received ${show(reason)}.`);
     }
     const answer = await this.#play("testUnknown", { type: UNKNOWN, text, reason }, options);
-    return new Hooked(answer.reply, answer.state);
+    return new Hooked(answer.reply, answer.state, answer.profiled.profile);
   }
 }

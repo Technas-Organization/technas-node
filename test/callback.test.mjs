@@ -419,7 +419,7 @@ test("the guide tells the callback as it is", () => {
   }
   const members = (name) => GUIDE.classes.find((c) => c.name === name).members.map((m) => m.name);
   assert.ok(members("Bot").includes("onCallback") && members("Bot").includes("testCallback") && members("Context").includes("callback"));
-  assert.deepEqual(members("CallbackTurn"), ["reply", "say", "sent", "state", "later", "callbacks", "cancelled", "cancelledAll"]);
+  assert.deepEqual(members("CallbackTurn"), ["reply", "say", "sent", "state", "profile", "later", "callbacks", "cancelled", "cancelledAll"]);
   assert.ok(["key", "signed", "secret"].every((name) => members("Callback").includes(name)) && !members("Callback").includes("token"));
   assert.ok(members("CallbackResult").includes("key") && members("CallbackResult").includes("retry") && members("Context").includes("cancel"));
   assert.ok(members("CallbackResult").includes("onCall") && members("CallbackResult").includes("callId"));

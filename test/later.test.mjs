@@ -340,7 +340,7 @@ test("the guide: the options, the handler, the classes, the limits, the wire; wh
   assert.ok(GUIDE.classes.find((c) => c.name === "Context").members.some((m) => m.name === "later"));
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "Blocked").members.map((m) => m.name), ["WindowClosed", "HandedOver"]);
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "DueResult").members.map((m) => m.name),
-    ["reply", "say", "sent", "state", "later", "callbacks", "cancelled", "cancelledAll"]);
+    ["reply", "say", "sent", "state", "profile", "later", "callbacks", "cancelled", "cancelledAll"]);
   assert.ok(["key", "retry"].every((name) => GUIDE.classes.find((c) => c.name === "Due").members.some((m) => m.name === name)));
   const limit = (name) => GUIDE.limits.find((one) => one.name === name).value;
   assert.deepEqual(["later_delay", "later_data", "later_per_reply", "later_chain", "later_chain_time", "later_interval", "later_per_person", "later_per_account", "key",

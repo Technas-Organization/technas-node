@@ -16,6 +16,7 @@
 //   technas deploy my_bot                    # a new version in service
 //   technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
 //   technas settings set my_bot images couleur   # a setting of the bot (ctx.settings), changed without deploying
+//   technas profile export +22890000000      # what each bot keeps of one person (ctx.profile); erase forgets it
 //   technas invoke my_bot --message "42"     # run the hosted version once, as WhatsApp would
 //   technas logs my_bot -n 20                # --follow keeps watching
 //   technas rollback my_bot
@@ -130,6 +131,10 @@ const GROUPS = [
     ["settings set <name> <setting> <value>", "change a setting of the bot (ctx.settings), without deploying"],
     ["settings unset <name> <setting>", "give a setting back its default"],
     ["settings list <name>", "the settings of the bot: type, choices, default, value now"],
+    ["profile get <name> <number>", "what a bot keeps of one person (ctx.profile)"],
+    ["profile delete <name> <number>", "forget what a bot keeps of one person"],
+    ["profile export <number>", "what each bot of the app keeps of one person"],
+    ["profile erase <number>", "forget one person in every bot of the app"],
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
     ["remove <name>", "delete a bot, its versions and its secrets"],
   ]],
@@ -164,8 +169,8 @@ function help(paint = tui.PLAIN) {
     for (const [usage, text] of commands) {
       const [first, ...more] = text.split("\n");
       const wide = usage.length > columns;
-      // The name of the command in bold: one word, two for `secrets set` and `settings set`.
-      const name = usage.split(" ").slice(0, /^(secrets|settings) /.test(usage) ? 2 : 1).join(" ");
+      // The name of the command in bold: one word, two for `secrets set`, `settings set` and `profile get`.
+      const name = usage.split(" ").slice(0, /^(secrets|settings|profile) /.test(usage) ? 2 : 1).join(" ");
       lines.push(`  ${paint.bold(name)}${usage.slice(name.length)}${wide ? "" : `${" ".repeat(columns - usage.length)}  ${first}`}`);
       for (const next of wide ? [first, ...more] : more) lines.push(`  ${" ".repeat(columns)}  ${next}`);
     }
@@ -180,11 +185,12 @@ class Usage extends Error {}
 // How many arguments each command takes: [least, most].
 const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
-  "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1] };
+  "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
+  "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
+  "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
@@ -213,7 +219,7 @@ function parse(argv) {
     } else rest.push(arg);
   }
   let command = rest.shift();
-  if (command === "secrets" || command === "settings") command = rest.length ? `${command} ${rest.shift()}` : command;
+  if (command === "secrets" || command === "settings" || command === "profile") command = rest.length ? `${command} ${rest.shift()}` : command;
   return { flags, command, args: rest };
 }
 
@@ -247,6 +253,69 @@ async function settingsOf(flags, directory) {
   const reglages = (await readManifest(directory)).reglages;
   const declared = new Map((Array.isArray(reglages) ? reglages : []).map((x) => [String(x?.nom), x]));
   return Object.fromEntries(Object.entries(given).map(([name, text]) => [name, settingValue(declared.get(name), text)]));
+}
+
+// What the bot keeps of each person between runs on this machine (ctx.profile), per sender, as state.json keeps the memory.
+const PROFILE_FILE = "profile.json";
+
+// --profile '{"niveau": "B1"}': what ctx.profile holds for this run. Undefined without it.
+function profileFlag(flags) {
+  if (flags.profile === undefined) return undefined;
+  let given;
+  try {
+    given = JSON.parse(flags.profile);
+  } catch { /* said below */ }
+  if (given === null || typeof given !== "object" || Array.isArray(given)) {
+    throw new Usage("--profile is a JSON object, e.g. --profile '{\"niveau\": \"B1\"}' ('{}' starts over)");
+  }
+  return given;
+}
+
+// The profiles kept in .technas/profile.json, by sender ({} when none yet).
+async function profilesKept(directory) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  try {
+    const kept = JSON.parse(fs.readFileSync(path.join(directory, LOCAL_DIRECTORY, PROFILE_FILE), "utf8"));
+    return kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+// Keeps the profile of one sender for the next run; an empty one (or null) is removed.
+async function keepProfile(directory, sender, profile) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const kept = await profilesKept(directory);
+  if (profile && Object.keys(profile).length) kept[sender] = profile;
+  else delete kept[sender];
+  const folder = path.join(directory, LOCAL_DIRECTORY);
+  fs.mkdirSync(folder, { recursive: true });
+  if (!fs.existsSync(path.join(folder, ".gitignore"))) fs.writeFileSync(path.join(folder, ".gitignore"), "*\n");
+  fs.writeFileSync(path.join(folder, PROFILE_FILE), `${JSON.stringify(kept, null, 2)}\n`);
+}
+
+// The profile a run plays: --profile (kept for the next runs), else the one the last run of this sender left. A request has none.
+async function profileFor(directory, event, given) {
+  if (event.type === WEB_EVENT) return undefined;
+  const sender = String(event.from ?? "22890000000");
+  if (given !== undefined) {
+    await keepProfile(directory, sender, given);
+    return given;
+  }
+  const kept = (await profilesKept(directory))[sender];
+  return kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+}
+
+// After a run: a changed profile (`profil`) is kept for the next one. Says what happened, or nothing.
+async function profileAfter(directory, event, result) {
+  if (event.type === WEB_EVENT || !result.ok || !result.response || typeof result.response !== "object" || !("profil" in result.response)) return null;
+  const path = await import("node:path");
+  const profile = result.response.profil;
+  await keepProfile(directory, String(event.from ?? "22890000000"), profile);
+  return profile && Object.keys(profile).length
+    ? `profile kept in ${path.join(directory, LOCAL_DIRECTORY, PROFILE_FILE)} for the next run (start over: --profile '{}')` : "profile of the person: forgotten";
 }
 
 function senderOf(flags) {
@@ -898,7 +967,8 @@ async function chat(flags, [directory = "."], out, io) {
     const waiting = steps.start(`${tui.BOT} is writing`);
     let result;
     try {
-      result = await run(directory, event, { secrets, key, settings });
+      result = await run(directory, event, { secrets, key, settings, profile: await profileFor(directory, event, undefined) });
+      await profileAfter(directory, event, result);
     } finally {
       waiting.clear();
     }
@@ -1100,8 +1170,10 @@ const LOCAL_COMMANDS = {
     const secrets = pairs(flags.secrets, "--secret");
     for (const value of Object.values(secrets)) out.hide(value);
     const settings = await settingsOf(flags, directory);
+    // What the bot keeps of this person: given with --profile (and kept), else the one of the last run.
+    const profile = await profileFor(directory, event, profileFlag(flags));
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
-    const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined, settings });
+    const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined, settings, profile });
     if (event.type === WEB_EVENT) {
       return showRequest(result, "local", out, { event, raw: flags.raw,
         more: result.ok || out.asJson ? [] : [`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`] });
@@ -1112,6 +1184,8 @@ const LOCAL_COMMANDS = {
       more.push(out.paint.dim(result.response.etat && Object.keys(result.response.etat).length
         ? `memory kept in ${path.join(directory, ".technas", "state.json")} for the next run (start over: --state '{}')` : "memory of the conversation: forgotten"));
     }
+    const profiled = await profileAfter(directory, event, result);
+    if (profiled) more.push(out.paint.dim(profiled));
     if (!result.ok && !out.asJson) more.push(`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`);
     if (result.calls === "ia") more.push(out.paint.dim(callsHere(directory)));
     // A hand-off: what happens next in production, and whether a team is told. The bot is read once more for its team.
@@ -1363,6 +1437,26 @@ const COMMANDS = {
   async "settings unset"(functions, flags, [name, setting], out) {
     return settingSaid(out, name, setting, "back to its default", await functions.settings.unset(name, setting));
   },
+  async "profile get"(functions, flags, [name, number], out) {
+    const found = await functions.profiles.get(name, number);
+    out.say(Object.keys(found).length ? JSON.stringify(found, null, 2) : `${name} keeps nothing of this person`, { profile: found });
+    return 0;
+  },
+  async "profile delete"(functions, flags, [name, number], out) {
+    const gone = await functions.profiles.delete(name, number);
+    out.say(gone ? `${name}: profile of this person deleted` : `${name} kept nothing of this person`, { deleted: gone });
+    return 0;
+  },
+  async "profile export"(functions, flags, [number], out) {
+    const found = await functions.profiles.export(number);
+    out.say(Object.keys(found).length ? JSON.stringify(found, null, 2) : "no bot keeps anything of this person", { profiles: found });
+    return 0;
+  },
+  async "profile erase"(functions, flags, [number], out) {
+    const gone = await functions.profiles.erase(number);
+    out.say(gone.length ? `forgotten in ${gone.length} bot${gone.length === 1 ? "" : "s"}: ${gone.join(", ")}` : "no bot kept anything of this person", { deleted: gone });
+    return 0;
+  },
   async logs(functions, flags, [name], out, io) {
     if (flags.n !== undefined && !/^[0-9]+$/.test(flags.n)) throw new Usage("-n is a whole number");
     const limit = flags.n === undefined ? 20 : Number(flags.n);
@@ -1478,11 +1572,13 @@ async function command(argv, io) {
       return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command: pip install \"technas>=0.6.0\", "
         + "then `technas mcp`. Here, `technas guide --json` gives an agent the same knowledge as data.");
     }
-    if (command === undefined || command === "secrets" || command === "settings") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
+    if (command === undefined || command === "secrets" || command === "settings" || command === "profile") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
     if (!(command in ARITY)) throw new Usage("unknown command. Try: technas --help");
     const [least, most] = ARITY[command];
     if (args.length < least) {
-      throw new Usage(`\`technas ${command}\` needs ${least === 3 ? "a name, a setting and a value" : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : "a name and a key") : "a name"}. `
+      throw new Usage(`\`technas ${command}\` needs ${least === 3 ? "a name, a setting and a value"
+        : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
+          : command.startsWith("profile") ? "a phone number" : "a name"}. `
         + `Try: technas ${command} --help`);
     }
     if (args.length > most) {

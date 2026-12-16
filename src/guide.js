@@ -93,12 +93,15 @@ const COMMANDS = [
       option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true }),
       option("--setting", "a setting for this run only (repeat it), e.g. --setting images=couleur. Without it, the defaults of the bot. In service: technas settings set",
         { value: "NAME=VALUE", repeatable: true }),
+      option("--profile", "what the bot keeps of this person (ctx.profile), as a JSON object, e.g. --profile '{\"niveau\": \"B1\"}'. Without it, the profile of the last run "
+        + "is read again (kept in .technas/profile.json, per sender); --profile '{}' starts over", { value: "JSON" }),
       RAW_OPTION,
       option("--web", "a web app: serve it on this machine (127.0.0.1) until Ctrl-C, one line per request. It answers as Technas would: a preflight, "
         + "404, 405, 413, 400 and the CORS headers; the code is read again at each request"),
       option("--port", `with --web: the port to listen on (default ${WEB_PORT})`, { value: "PORT" }),
       ...WEB_OPTIONS],
-    examples: ["technas run my_bot --message \"42\"", "technas run my_bot --message \"Bonjour\" --setting images=couleur", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
+    examples: ["technas run my_bot --message \"42\"", "technas run my_bot --message \"Bonjour\" --setting images=couleur",
+      "technas run my_bot --message \"Bonjour\" --profile '{\"niveau\": \"B1\"}'", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
@@ -151,6 +154,18 @@ const COMMANDS = [
     examples: ["technas settings unset my_bot images"] }),
   command("settings list", "each setting of the bot: type, choices, default, and the value now", { args: [NAME],
     examples: ["technas settings list my_bot", "technas settings list my_bot --json"] }),
+  command("profile get", "what one bot keeps of one person (ctx.profile), by phone number: never a list of everyone", {
+    args: [NAME, { name: "number", help: "the phone number of the person, with its country code, e.g. +22890000000", required: true }],
+    examples: ["technas profile get my_bot +22890000000", "technas profile get my_bot +22890000000 --json"] }),
+  command("profile delete", "forget what one bot keeps of one person", {
+    args: [NAME, { name: "number", help: "the phone number of the person, with its country code", required: true }],
+    examples: ["technas profile delete my_bot +22890000000"] }),
+  command("profile export", "what EACH bot of the app keeps of one person: the answer to a person who asks what you keep of them", {
+    args: [{ name: "number", help: "the phone number of the person, with its country code", required: true }],
+    examples: ["technas profile export +22890000000", "technas profile export +22890000000 --json"] }),
+  command("profile erase", "forget one person in every bot of the app", {
+    args: [{ name: "number", help: "the phone number of the person, with its country code", required: true }],
+    examples: ["technas profile erase +22890000000"] }),
   command("logs", "the last runs of a bot: outcome, duration, what ctx.log wrote", {
     args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" }),
       option("--follow", "keep watching: read again every 2 seconds and print the new runs, until Ctrl-C")],
@@ -183,6 +198,8 @@ const COMMANDS = [
 const member = (name, kind, signature, summary = "") => ({ name, kind, signature, summary });
 const attribute = (name, summary = "", type) => member(name, "attribute", type ? `${name}: ${type}` : name, summary);
 const method = (name, signature, summary = "") => member(name, "method", signature, summary);
+// What every result of a test… carries: the profile of the person after the handler.
+const PROFILE_AFTER = attribute("profile", "What the bot keeps of the person after the handler (ctx.profile): give it to the next test as { profile }.", "object");
 
 const CLASSES = [
   { name: "Bot", summary: "The code of a bot, hosted by Technas.",
@@ -237,13 +254,15 @@ const CLASSES = [
         + "Once, 1 to 2,000 characters."),
       method("manifest", "manifest()", "What `technas deploy` sends for this bot, in the format Technas reads. Nothing to write by hand."),
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
-      method("testMessage", "await testMessage(text, { choice, state, sender, name, secrets, now, log, technas, id, replyTo, location, … })",
+      method("testMessage", "await testMessage(text, { choice, state, profile, sender, name, secrets, now, log, technas, id, replyTo, … })",
         "Play one message as the channel would, here. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
-        + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`."),
+        + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`, `.profile`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
+        + "default) and its result has `.profile`, the profile after the handler: give it to the next test."),
       method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
         "Play a message that carries a file of this machine: `bot.testMedia(\"./photo.jpg\", { caption: \"Ma facture\" })`. Nothing is downloaded: `media.download()` reads the file itself. "
         + "Returns a `MessageResult`."),
-      method("testTool", "await testTool(name, args, { secrets, sender, log, technas })", "Call one tool as the AI would, here: `bot.testTool(\"etat_commande\", { numero: \"42\" })`."),
+      method("testTool", "await testTool(name, args, { secrets, sender, log, technas, profile })", "Call one tool as the AI would, here: `bot.testTool(\"etat_commande\", { numero: \"42\" })`. "
+        + "Returns the `ToolResult`, with `.profile`."),
       method("testCallStart", "await testCallStart({ state, sender, country, secrets, now, log, technas })", "Play the start of a call, here. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallKeys", "await testCallKeys(keys, { end, turn, elapsed, state, sender, … })", "Play keys pressed during a call: "
@@ -345,6 +364,11 @@ const CLASSES = [
       attribute("secrets", "Every secret set with `technas secrets set`, read-only. Prefer `secret(name)`."),
       attribute("settings", "The settings of the bot as they are set now (`technas settings set`, without deploying), defaults included: "
         + "`ctx.settings.images`, `ctx.settings.get(\"images\", \"noir_et_blanc\")`. A `Settings`, read-only.", "Settings"),
+      attribute("profile", `What the bot keeps of THIS person, with no end date: an object changed in place (ctx.profile.niveau = "B1", `
+        + "ctx.profile.get(\"langue\", \"fr\"), ctx.profile.clear()). One per person and per bot, "
+        + `${n(LIMITS.profile)} bytes of JSON at most (ProfileError beyond); kept only when it changed. ctx.state is forgotten after a day, the profile stays until `
+        + "the code clears it or the owner deletes it (technas profile delete). Not for sensitive data (health, password, card). get and clear are methods, left out "
+        + "of JSON: a key of that name throws ProfileError. Empty and never kept without a person (a web request).", "object"),
       method("secret", "secret(name)", "The value of one secret. Not set: `MissingSecret`, with the command that sets it."),
       attribute("technas", "The Technas SDK, already connected: `ctx.technas.pay`, `ctx.technas.llm`, `ctx.technas.whatsapp`…"),
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
@@ -444,7 +468,7 @@ const CLASSES = [
     members: [attribute("text", "The answer of the AI.", "string"), attribute("question", "What the person asked.", "string"),
       attribute("tools", "The tools the AI called to answer.", "string[]"), attribute("sender", "", "string")] },
   { name: "MessageResult", summary: "What `bot.testMessage` returns: one exchange, as the person would live it.", constructor: "(returned by bot.testMessage)",
-    members: [attribute("reply", "", "Reply"), attribute("state", "", "object"), attribute("later", "The reminders asked with ctx.later, in order.", "Later[]"),
+    members: [attribute("reply", "", "Reply"), attribute("state", "", "object"), PROFILE_AFTER, attribute("later", "The reminders asked with ctx.later, in order.", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
   { name: "Later", summary: "A reminder asked with `ctx.later({ after, data })`: Technas calls bot.onDue back after `after` seconds, with `data`.", constructor: "(returned by ctx.later)",
@@ -468,7 +492,7 @@ const CLASSES = [
   { name: "DueResult", summary: "What `bot.testDue` returns.", constructor: "(returned by bot.testDue)",
     members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
       attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
-      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
+      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked again.", "Later[]"), attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
   { name: "Callback", summary: "A return address asked with `ctx.callback({ expires, data, key, signed })`: give `url` to the server that does the work, in a body; it "
@@ -494,22 +518,22 @@ const CLASSES = [
   { name: "CallbackTurn", summary: "What `bot.testCallback` returns.", constructor: "(returned by bot.testCallback)",
     members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
       attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
-      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"),
+      attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked with ctx.later.", "Later[]"), attribute("callbacks", "The return addresses asked again.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
   { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
     constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
-    members: [attribute("say", "", "Say"), attribute("state", "", "object"),
+    members: [attribute("say", "", "Say"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked with ctx.later: play one on the call with testDue(data, { channel: Channel.Call }).", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
   { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
-    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when nothing is sent.", "boolean"), attribute("state", "", "object")] },
+    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when nothing is sent.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER] },
   { name: "Hooked", summary: "What `bot.testBeforeReply`, `bot.testAfterReply` and `bot.testUnknown` return.", constructor: "(returned by bot.testBeforeReply, …)",
-    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when the handler returned nothing: Technas goes on.", "boolean"), attribute("state", "", "object")] },
+    members: [attribute("reply", "", "Reply | null"), attribute("passed", "True when the handler returned nothing: Technas goes on.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER] },
   { name: "Guarded", summary: "What `bot.testToolCall` returns.", constructor: "(returned by bot.testToolCall)",
     members: [attribute("decision", "\"allow\", \"deny\" or \"replace\".", "string"), attribute("reason", "", "string | null"), attribute("arguments", "", "object | null"),
-      attribute("passed", "True when the tool is called as asked.", "boolean"), attribute("state", "", "object")] },
+      attribute("passed", "True when the tool is called as asked.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER] },
   { name: "Param", summary: "One parameter of a tool, built with `t`.", constructor: "t.string(description) | t.number() | t.integer() | t.boolean() | t.enum([…], description)",
     members: [method("optional", "optional()", "The AI may leave it out: the function receives undefined."),
       method("default", "default(value)", "The AI may leave it out: the function receives this value."),
@@ -545,6 +569,9 @@ const LIMIT_LIST = [
     text: `Choices: 1 to ${LIMITS.choices}; up to ${LIMITS.buttons} they are buttons, beyond that a WhatsApp list whose pick comes back like a button; a title of 20 characters at most, a question of ${n(LIMITS.choicesTextLength)} characters at most, `
       + "an id of 1 to 40 lowercase letters, digits or underscores, each id once. Choices end the reply." },
   { name: "state", value: LIMITS.stateBytes, unit: "bytes", text: `ctx.state: ${n(LIMITS.stateBytes)} bytes of JSON at most, kept one day after the last message.` },
+  { name: "profile", value: LIMITS.profile, unit: "bytes per person and bot",
+    text: `ctx.profile: ${n(LIMITS.profile)} bytes of JSON per person and per bot, with no end date (ProfileError beyond). Not for sensitive data. `
+      + "technas profile export|erase <number> answers the person who asks what you keep of them, or to be forgotten." },
   { name: "tools", value: LIMITS.tools, unit: "per bot",
     text: `Tools: ${LIMITS.tools} per bot, a description of ${LIMITS.descriptionMin} to ${LIMITS.descriptionMax} characters, parameters of ${n(LIMITS.schemaLength)} characters of JSON at most.` },
   { name: "fallback", value: LIMITS.fallbackLength, unit: "characters", text: `The fallback sentence: ${LIMITS.fallbackLength} characters at most.` },
@@ -687,6 +714,8 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "ReplyError", summary: "A reply breaks a limit of WhatsApp or of Technas. Thrown where the reply is built." },
     { name: "ToolError", summary: "A tool is declared wrong (thrown when the file loads), or called with wrong arguments." },
     { name: "StateError", summary: "`ctx.state` cannot be kept: not plain data, or more than 4,096 bytes." },
+    { name: "ProfileError", summary: "`ctx.profile` cannot be kept: not JSON, more than 4,096 bytes (the message gives the size and the limit), or a key named get or clear. "
+      + "`code`: \"invalid_profile\"." },
     { name: "SettingError", summary: "A setting declared wrong (thrown when the file loads), or a test given a setting the bot does not declare or a value it does not allow." },
     { name: "MissingSecret", summary: "The code read a secret that is not set. `command` is what to run to set it." },
     { name: "MediaError", summary: "A file a person sent cannot be read. `code`: \"media_expired\" (its link lived its 15 minutes: download it as soon as the message arrives) "
@@ -1266,16 +1295,20 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       + "EVERY event then carries settings: { <nom>: the value set, else defaut }. "
       + "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
+    profile: "EVERY event with a person carries profile: what this bot keeps of THIS person, {} when nothing, null without a person (web). The answer may carry "
+      + "profil: an object replaces it (only the keys this run changed are applied), null or {} erases it, absent leaves it. 4096 bytes of JSON at most, no end date. "
+      + "The code uses ctx.profile, an object changed in place: the SDK sends profil only when it changed.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
-        timezone: "Africa/Lome", now: 1797000000, state: {}, settings: { images: "couleur" },
+        timezone: "Africa/Lome", now: 1797000000, state: {}, settings: { images: "couleur" }, profile: { niveau: "B1" },
         media_refused: null, media: { kind: "image", mime: "image/jpeg", size: 123456, name: null, url: "https://media.technas.fr/…", expires: 1797000900 },
         reply_to: { id: "wamid.0" }, location: { latitude: 6.13, longitude: 1.22 } },
       answer: { actions: [{ type: "texte", texte: "…" }, { type: "lien", texte: "…", bouton: "Ouvrir", url: "https://…" },
         { type: "media", genre: "document", url: "https://…", legende: "…", nom: "facture.pdf" },
-        { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" }, citer: "wamid.1" },
+        { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" }, profil: { niveau: "B2" }, citer: "wamid.1" },
       rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video or document; url in https; legende optional, not for audio; nom for a document); "
-        + "choix and humain are last; citer: optional, the id of the message the first message quotes; etat: an object replaces the memory, null erases it, absent leaves it. "
+        + "choix and humain are last; citer: optional, the id of the message the first message quotes; etat: an object replaces the memory, null erases it, absent leaves it; "
+        + "profil: the same for what the bot keeps of the person, sent only when it changed. "
         + "In the event: channel is always there; media is null without a file (and for a bot without medias: true), and media_refused says why (\"too_large\", \"unavailable\"; null otherwise) "
         + "when a file could not come; text is then the caption; reply_to and location are null when absent. Every type that ends with .message has this shape." },
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
@@ -1504,7 +1537,7 @@ export function guideText(paint = NO_STYLE) {
 
   title("13. The wire format");
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,
-    wrap(g.wire.manifest_rules, ""));
+    wrap(g.wire.manifest_rules, ""), wrap(g.wire.profile, ""));
   for (const exchange of g.wire.events) out.push(`Receives: ${JSON.stringify(exchange.event)}`, `Answers:  ${JSON.stringify(exchange.answer)}`, wrap(exchange.rules, "          "));
   out.push(`A bare handle receives ctx with: ${g.wire.ctx.join(", ")}.`);
 

@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.17.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.18.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -82,7 +82,7 @@ in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -808,6 +808,47 @@ Try it with no network: `await bot.testMessage("…", { settings: { images: "cou
 `bot.test…` takes `settings`; an unknown setting or a value not allowed throws `SettingError`). In the
 terminal: `technas run . --message "…" --setting images=couleur` (also on `technas chat`).
 
+### What the bot keeps of a person: `ctx.profile`
+
+`ctx.state` is the memory of a conversation, forgotten a day after the last message. `ctx.profile` is what
+must stay: the level of a student, their language, their reminder choice. One object per person and per
+bot, with no end date, that the code changes in place.
+
+```js
+bot.onMessage((message, ctx) => {
+  const language = ctx.profile.get("language", "fr");     // what the bot kept of THIS person
+  if (message.text === "B1") ctx.profile.level = "B1";     // kept as soon as the handler returns
+  if (message.text === "forget me") ctx.profile.clear();   // erased
+  return Reply.text(`Level ${ctx.profile.get("level", "to test")}, in ${language}.`);
+});
+```
+
+- **Kept only when it changed**, when the handler returns. 4,096 bytes of JSON at most: beyond,
+  `ProfileError` gives the size and the limit. Every event with a person carries it (messages, choices,
+  files, tools, calls, AI steps, reminders, callbacks, statuses); a web request has none.
+- `get` and `clear` are methods: `JSON.stringify` and `Object.keys` leave them out, and a key named
+  `get` or `clear` throws `ProfileError`. `ctx.profile = { level: "B1" }` replaces everything.
+- **Not for sensitive data**: no health, no password, no card number. A level, a language, a choice;
+  the rest in your own database.
+- **What the person may ask**: what you keep of them, and to be forgotten. By number, never a list of
+  everyone:
+
+```bash
+technas profile get anglais +22890000000      # what this bot keeps of this person
+technas profile delete anglais +22890000000   # forget it in this bot
+technas profile export +22890000000           # what EACH bot of the app keeps of them
+technas profile erase +22890000000            # forget them everywhere
+```
+
+- From code: `t.functions.profiles.get(name, number)`, `.delete(name, number)`, `.export(number)`
+  (`{ bot: profile }`), `.erase(number)` (the bots that kept something). In the Console: the same search
+  by number. The profile also goes with the bot (`technas remove`).
+
+Try it with no network: `const turn = await bot.testMessage("B1", { profile: { language: "en" } })`,
+then `turn.profile` (every `bot.test…` takes `profile` and its result has `.profile`). In the terminal:
+`technas run . --message "B1" --profile '{"language": "en"}'`; the profile is kept in
+`.technas/profile.json` for the next run (`--profile '{}'` starts over).
+
 ### Keep the caller on the line
 
 A check takes a few seconds at your server, and the person is on the phone. Ask `ctx.later` (or
@@ -1208,7 +1249,7 @@ own fallbacks: see the two tables above.
   sent; past a limit, the message gives the size and the five heaviest packages. Left out: `.git`,
   `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` and links.
   A `node_modules` folder is **included** when `package.json` names no dependency.
-- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each, 20 settings.
+- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each, 20 settings; `ctx.profile`: 4,096 bytes of JSON per person and per bot.
 - `timeout`: how long one answer may take, you choose, from 1 to 30 seconds (3 by default); 6 at most, for the whole bot, when it has a tool called by our AI, answers voice calls or steps in around the AI. 128 MB, an answer of 64 KB at most.
 - A call: the voice says 1 to 600 characters per turn (3 to 400 for the greeting), with 3 WhatsApp
   messages at most; one bot per account answers the calls. Keys pressed: 32 at most, ending on `#` or after 3 seconds without a key.
@@ -1241,6 +1282,7 @@ try {
 }
 await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE: null });   // null removes; only the names come back
 await t.functions.settings.set(fn.name, "images", "couleur");   // ctx.settings, no deploy; .unset, .list, .put
+await t.functions.profiles.export("+22890000000");   // { bot: profile }, by number; .get(name, number), .delete(name, number), .erase(number)
 await t.functions.invoke(fn.name, toolEvent("etat_commande", { numero: "42" }));            // { ok, outcome, version, ms, response, logs }
 for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
 await t.functions.rollback(fn.name);                     // or rollback(fn.name, 2)
@@ -1271,6 +1313,8 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
+| `technas profile get <name> <number>` / `technas profile delete <name> <number>` | What a bot keeps of one person (`ctx.profile`) / forget it. By number, never a list |
+| `technas profile export <number>` / `technas profile erase <number>` | What each bot of the app keeps of one person / forget them in every bot. Not for sensitive data |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
 | `technas handoffs` | Who is with your team after a hand-off, most recent first: the number, when, by whom (`bot`, `AI`, `call`, `failure`), what the person wrote, then `with your team · bot silent for 1 h 30 more` or `bot answers` |
 | `technas handback <number>` / `technas handback --all` | Gives a conversation (or all of them) back to the bot: it answers again, without waiting for the end of the silence |

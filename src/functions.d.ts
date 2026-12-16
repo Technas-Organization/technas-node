@@ -592,6 +592,8 @@ export interface RunOptions {
   key?: string;
   /** What `ctx.settings` holds for this run, over the defaults of the bot (`technas run --setting images=couleur`). */
   settings?: Record<string, string | number | boolean>;
+  /** What `ctx.profile` holds for this run (`{}` when left out; `technas run --profile '{…}'`). A changed one comes back in `response.profil`. */
+  profile?: Record<string, unknown>;
 }
 
 /**
@@ -768,6 +770,21 @@ export interface TechnasFunctions {
     set(name: string, setting: string, value: string | number | boolean): Promise<FunctionSetting[]>;
     /** Back to the default the bot declares. */
     unset(name: string, setting: string): Promise<FunctionSetting[]>;
+  };
+  /**
+   * What your bots keep of ONE person (`ctx.profile`), by phone number: never a list of everyone. The number has its
+   * country code; spaces, dots, dashes, brackets and the `+` are taken away; anything but 6 to 15 digits throws
+   * TechnasError `invalid_request` before any call.
+   */
+  profiles: {
+    /** What the bot `name` keeps of this person: `{}` when nothing. `GET /v1/functions/{name}/profiles/{number}`. */
+    get(name: string, number: string): Promise<Record<string, unknown>>;
+    /** Forgets it. True when there was something. `DELETE /v1/functions/{name}/profiles/{number}`. */
+    delete(name: string, number: string): Promise<boolean>;
+    /** What EACH bot of the app keeps of this person, `{ bot: profile }`: the answer to « what do you keep of me ». `GET /v1/profiles/{number}`. */
+    export(number: string): Promise<Record<string, Record<string, unknown>>>;
+    /** Forgets this person in every bot of the app. The bots that kept something. `DELETE /v1/profiles/{number}`. */
+    erase(number: string): Promise<string[]>;
   };
   logs(name: string, options?: { limit?: number }): Promise<FunctionLog[]>;
   /** Never throws because the code failed: read `ok` and `outcome`. */

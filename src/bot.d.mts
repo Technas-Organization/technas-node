@@ -56,6 +56,8 @@ export declare const LIMITS: Readonly<{
   hosts: number;
   /** Bytes of the conversation state, as JSON: 4,096. Kept one day. */
   stateBytes: number;
+  /** Bytes of what the bot keeps of one person (`ctx.profile`), as compact JSON: 4,096. Kept with no end date. */
+  profile: number;
   /** Bytes of one answer, as JSON: 65,536. */
   responseBytes: number;
   /** Characters of what the voice says in one turn of a call: 600. */
@@ -978,6 +980,23 @@ export declare class StateError extends BotError {
   constructor(message: string);
 }
 
+/** `ctx.profile` cannot be kept: not JSON, more than 4,096 bytes (the message gives the size and the limit), or a key named `get` or `clear`. */
+export declare class ProfileError extends BotError {
+  readonly code: "invalid_profile";
+  constructor(message: string);
+}
+
+/**
+ * `ctx.profile`: what the bot keeps of one person, plain data changed in place. `get` and `clear` are methods that
+ * `JSON.stringify` and `Object.keys` leave out; a key of that name throws `ProfileError`.
+ */
+export type Profile = Record<string, any> & {
+  /** The value kept under `key`, or `fallback` when there is none. */
+  get(key: string, fallback?: unknown): any;
+  /** Forgets everything kept of this person. */
+  clear(): void;
+};
+
 /** A setting declared wrong, or a value it does not allow (in a test on your machine). */
 export declare class SettingError extends BotError {
   readonly code: "invalid_setting";
@@ -1282,11 +1301,19 @@ export declare class Context {
    * `ctx.settings.images`, `ctx.settings.get("images", "noir_et_blanc")`. Read only.
    */
   readonly settings: Settings;
+  /**
+   * What the bot keeps of THIS person, from one message to the next, with no end date: `ctx.profile.niveau = "B1"`,
+   * `ctx.profile.get("langue", "fr")`, `ctx.profile.clear()`. 4,096 bytes of JSON at most (`ProfileError` beyond); kept
+   * only when it changed. Not for sensitive data. Empty, and never kept, when the event has no person (a web request).
+   * Assigning an object replaces everything it holds.
+   */
+  get profile(): Profile;
+  set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
     more?: { timezone?: string; language?: string; now?: number; state?: State; technas?: object | null;
       connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null; replyWindowUntil?: number | null;
-      settings?: Settings | Record<string, SettingValue> | null });
+      settings?: Settings | Record<string, SettingValue> | null; profile?: Record<string, unknown> | null });
   /** Forgets the memory of this conversation. */
   clearState(): void;
   /** The value of a secret. Throws `MissingSecret`, which names the command to run, when it is not set. */
@@ -1843,6 +1870,8 @@ export declare class MessageResult {
   readonly reply: Reply;
   /** The memory after the handler: give it to the next `testMessage` to play the next turn. */
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   /** The reminders the handler asked with `ctx.later`, in order: play one with `bot.testDue(later.data)`. */
   readonly later: readonly Later[];
   /** The return addresses the handler asked with `ctx.callback`: play one with `bot.testCallback(body, { data: callback.data })`. */
@@ -1864,6 +1893,8 @@ export declare class DueResult {
   readonly sent: boolean;
   /** The memory after the reminder: kept even when nothing is sent. */
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   /** The reminders asked again with `ctx.later`. */
   readonly later: readonly Later[];
   /** The return addresses asked with `ctx.callback`. */
@@ -1886,6 +1917,8 @@ export declare class CallbackTurn {
   readonly sent: boolean;
   /** The memory afterwards: kept even when nothing is sent. */
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   /** The reminders asked with `ctx.later`. */
   readonly later: readonly Later[];
   /** The return addresses asked again with `ctx.callback`. */
@@ -1904,6 +1937,8 @@ export declare class StatusResult {
   readonly status: Status;
   /** The memory after it: `bot.onStatus` keeps what it learns there. */
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   /** What the handler logged, one line per `ctx.log`. */
   readonly logs: readonly string[];
   /** The exact answer sent to Technas: `{}` or `{ etat }`. Nothing is ever sent to the person. */
@@ -1932,6 +1967,8 @@ export interface TestMessageOptions {
   technas?: object;
   /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
   settings?: Record<string, SettingValue>;
+  /** What `ctx.profile` holds: what the bot keeps of this person. Default `{}`. Not an object, or a key `get` or `clear`: `ProfileError`. */
+  profile?: State;
   /** The id of this message: what `.quote(message)` quotes. Default null. */
   id?: string | null;
   /** The id of the message the person answers: read in `message.replyTo.id`. */
@@ -1964,6 +2001,8 @@ export declare class Spoken {
   readonly say: Say;
   /** The memory after the handler: the same memory as the written messages of this person. */
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.Call })`. */
   readonly later: readonly Later[];
   /** The return addresses the handler asked with `ctx.callback`. */
@@ -1982,6 +2021,8 @@ export declare class AfterCall {
   /** True when nothing is sent. */
   readonly passed: boolean;
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   constructor(reply: Reply | null, state: State);
 }
 
@@ -1992,6 +2033,8 @@ export declare class Hooked {
   /** True when the handler returned nothing: the AI answers, its answer leaves as it is, or the handoff of Technas is sent. */
   readonly passed: boolean;
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   constructor(reply: Reply | null, state: State);
 }
 
@@ -2005,6 +2048,8 @@ export declare class Guarded {
   /** True when the tool is called as the AI asked. */
   readonly passed: boolean;
   readonly state: State;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
   constructor(decision: Decision, state: State);
 }
 
@@ -2028,6 +2073,8 @@ export interface TestHookOptions {
   technas?: object;
   /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
   settings?: Record<string, SettingValue>;
+  /** What `ctx.profile` holds: what the bot keeps of this person. Default `{}`. Not an object, or a key `get` or `clear`: `ProfileError`. */
+  profile?: State;
 }
 
 export interface TestCallOptions extends TestHookOptions {
@@ -2143,6 +2190,8 @@ export interface TestToolOptions {
   technas?: object;
   /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
   settings?: Record<string, SettingValue>;
+  /** What `ctx.profile` holds: what the bot keeps of this person. Default `{}`. Not an object, or a key `get` or `clear`: `ProfileError`. */
+  profile?: State;
   secrets?: Record<string, string>;
   sender?: string;
   log?: (...values: unknown[]) => void;
@@ -2304,7 +2353,7 @@ export declare class Bot {
    */
   testMedia(path: string, options?: TestMediaOptions): Promise<MessageResult>;
   /** Calls a tool on this machine, as the AI would. Wrong arguments throw `ToolError`. */
-  testTool(name: string, args?: Record<string, unknown>, options?: TestToolOptions): Promise<ToolResult>;
+  testTool(name: string, args?: Record<string, unknown>, options?: TestToolOptions): Promise<ToolResult & { readonly profile: State }>;
   /** Plays the start of a call on this machine: no network, no key, no call. `.say` is the greeting. */
   testCallStart(options?: TestCallOptions): Promise<Spoken>;
   /** Plays one turn of a call: the caller says `text`. `.say` is what the voice answers; pass `.state` to the next turn. */

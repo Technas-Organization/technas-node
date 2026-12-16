@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.17.0";
+export const VERSION = "0.18.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -74,6 +74,8 @@ const MAX_BUTTON = 20;
 const MAX_CHOICES = 10;   // up to 3 buttons, beyond that a WhatsApp list (a title of 20 UTF-16 units always fits its 24)
 const MAX_CHOICES_TEXT = 1000;
 const MAX_STATE_BYTES = 4096;
+/** What a bot keeps of one person (`ctx.profile`), in bytes of compact JSON. */
+const MAX_PROFILE_BYTES = 4096;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 /** A web app: its routes, its origins, the path of a route, and the body of one request. The same numbers as `LIMITS` of technas/web. */
 const MAX_ROUTES = WEB_LIMITS.routes;
@@ -1064,6 +1066,11 @@ export function responseDefects(eventType, response, offered = null) {
     }
     return "json" in response && response.json !== undefined ? [] : ["`json` is required: what the visitor receives (null is allowed)"];
   }
+  // What the bot keeps of the person: an object, or null to forget it. Sent only when the handler changed it.
+  if ("profil" in response && response.profil !== null && (!isObject(response.profil) || Array.isArray(response.profil)
+    || Buffer.byteLength(JSON.stringify(response.profil), "utf8") > MAX_PROFILE_BYTES)) {
+    return [`\`profil\` is an object of ${MAX_PROFILE_BYTES} bytes at most as JSON, or null (what the bot keeps of the person)`];
+  }
   if (eventType === "connector.tool" || !EVENTS.includes(eventType)) {
     if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
       return ["`contenu` is a text, an object or a list: what the AI reads"];
@@ -1078,8 +1085,8 @@ export function responseDefects(eventType, response, offered = null) {
   const one = (defect) => (defect ? [defect] : []);
   // A status answers nothing: the memory, or nothing at all.
   if (eventType === STATUS_EVENT) {
-    const extra = Object.keys(response).find((key) => key !== "etat");
-    return extra ? [`a status answers {} or { etat } and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
+    const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
+    return extra ? [`a status answers {} or { etat } (and profil when the profile changed) and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
   }
   if (eventType === "whatsapp.message") {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
@@ -1146,11 +1153,13 @@ export function responseDefects(eventType, response, offered = null) {
  *
  * @param {string} directory
  * @param {Record<string, unknown>} event see `messageEvent`, `toolEvent`, `callSpeechEvent`, `beforeReplyEvent`…
- * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string, settings?: Record<string, string | number | boolean> }} [options]
+ * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string, settings?: Record<string, string | number | boolean>,
+ *   profile?: Record<string, unknown> }} [options]
  *   key: the Technas secret `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice);
- *   settings: what `ctx.settings` holds for this run, over the defaults of the bot (`technas run --setting images=couleur`)
+ *   settings: what `ctx.settings` holds for this run, over the defaults of the bot (`technas run --setting images=couleur`);
+ *   profile: what `ctx.profile` holds for this run (empty when left out); a changed one comes back in `response.profil`
  */
-export async function run(directory, event, { secrets = {}, remember = true, key, loaded, settings } = {}) {
+export async function run(directory, event, { secrets = {}, remember = true, key, loaded, settings, profile } = {}) {
   const fs = await import("node:fs");
   const path = await import("node:path");
   if (!isObject(event) || typeof event.type !== "string") {
@@ -1191,7 +1200,10 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   const received = sent !== null && manifest.medias === true;
   const tooLarge = received && Number(sent.size) > LIMITS.mediaBytes;
   const refused = tooLarge ? MediaRefused.TooLarge : manifest.medias === true && typeof event.media_refused === "string" ? event.media_refused : null;
-  const played = isWeb ? webPlayed(event, manifest) : !isMessage ? event
+  if (!isWeb && profile !== undefined && profile !== null && (!isObject(profile) || Array.isArray(profile))) {
+    throw new TechnasError("invalid_request", "profile is an object, e.g. { niveau: \"B1\" } ({} starts over)");
+  }
+  const played = isWeb ? webPlayed(event, manifest) : !isMessage ? { ...event }
     : event.type === "whatsapp.message" ? { type: event.type, channel: Channel.WhatsApp, id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
       choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
       reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
@@ -1200,6 +1212,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
   // As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
   if (!isWeb) played.settings = localSettings(manifest, settings);
+  // As Technas sends it with every event that has a person: what the bot keeps of them (`ctx.profile`). A request has none.
+  if (!isWeb) played.profile = JSON.parse(JSON.stringify(profile ?? {}));
   if (played.type === STATUS_EVENT) {
     played.at = played.at || played.now;
     played.sent_at = played.sent_at || played.at;
@@ -1737,6 +1751,20 @@ function numberOf(number) {
 /**
  * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options]
  */
+const PROFILE_NUMBER = /^\+?[0-9]{6,15}$/;
+
+/**
+ * A phone number as the routes of profiles take it: spaces, dots, dashes and brackets removed, then 6 to 15 digits
+ * (a `+` ahead is allowed), sent WITHOUT the `+`. Anything else throws TechnasError `invalid_request`, before any call.
+ */
+function profileNumber(number) {
+  const written = String(number ?? "").replace(/[\s().-]/g, "");
+  if (!PROFILE_NUMBER.test(written)) {
+    throw new TechnasError("invalid_request", "number is a phone number with its country code, e.g. +22890000000");
+  }
+  return written.replace(/^\+/, "");
+}
+
 export function createTechnasFunctions(options = {}) {
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   let parsed;
@@ -1908,6 +1936,36 @@ export function createTechnasFunctions(options = {}) {
     },
 
     settings: settingsClient,
+
+    /**
+     * What your bots keep of ONE person (`ctx.profile`), by phone number: never a list of everyone. A person asks what
+     * you keep of them (`export`), or to forget it (`erase`). The number is written with its country code; spaces, dots,
+     * dashes and brackets are ignored, the `+` too.
+     */
+    profiles: Object.freeze({
+      /** What the bot `name` keeps of this person: `{}` when it keeps nothing. */
+      async get(name, number) {
+        const path = pathOf(name, `/profiles/${profileNumber(number)}`);
+        const d = await call("GET", path);
+        return isObject(d?.profile) && !Array.isArray(d.profile) ? { ...d.profile } : {};
+      },
+      /** Forgets what the bot `name` keeps of this person. True when there was something. */
+      async delete(name, number) {
+        const path = pathOf(name, `/profiles/${profileNumber(number)}`);
+        return (await call("DELETE", path))?.deleted === true;
+      },
+      /** What EACH bot of the app keeps of this person, `{ bot: profile }`: the answer to « what do you keep of me ». */
+      async export(number) {
+        const d = await call("GET", `/v1/profiles/${profileNumber(number)}`);
+        return Object.fromEntries(Object.entries(isObject(d?.profiles) ? d.profiles : {})
+          .filter(([, one]) => isObject(one) && !Array.isArray(one)).map(([bot, one]) => [String(bot), { ...one }]));
+      },
+      /** Forgets this person in every bot of the app. Returns the bots that kept something. */
+      async erase(number) {
+        const d = await call("DELETE", `/v1/profiles/${profileNumber(number)}`);
+        return Array.isArray(d?.deleted) ? d.deleted.map(String) : [];
+      },
+    }),
 
     /** The last runs, most recent first: outcome, duration, and what the code logged. */
     async logs(name, { limit = 20 } = {}) {
