@@ -38,6 +38,8 @@
 // with TERM=dumb or with TECHNAS_PLAIN=1. Without colour the same lines are written, without any
 // control character.
 
+import { LIMITS } from "./bot.mjs";
+
 export const CHECK = "✓";
 export const CROSS = "✗";
 export const WARNING = "!";
@@ -407,8 +409,11 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
           ...(typeof action.legende === "string" && action.legende ? action.legende.split(/\r?\n/).map((line) => under + line) : []));
       }
       else if (action.type === "choix") {
-        lines.push(...says(BOT, action.texte ?? "", paint),
-          under + choices((Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? "")), paint));
+        const titles = (Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? ""));
+        // Beyond LIMITS.buttons WhatsApp shows a list: a button that opens one line per choice.
+        lines.push(...says(BOT, action.texte ?? "", paint), ...(titles.length > LIMITS.buttons
+          ? [under + paint.dim("list:"), ...titles.map((title, n) => `${under}  ${n + 1}. ${title}`)]
+          : [under + choices(titles, paint)]));
       } else if (action.type === "humain") {
         lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow(HANDED_OVER), ...next());
       } else if (action.type === "texte") lines.push(...says(BOT, action.texte ?? "", paint));

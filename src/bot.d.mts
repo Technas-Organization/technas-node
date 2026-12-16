@@ -24,8 +24,10 @@ export declare const LIMITS: Readonly<{
   links: number;
   /** Characters of the button of a link, or of the title of a choice: 20. */
   buttonLength: number;
-  /** Choices under one question: 3. */
+  /** Choices under one question: 10 (up to `buttons` as buttons, beyond that a WhatsApp list). */
   choices: number;
+  /** Choices shown as buttons: 3. */
+  buttons: number;
   /** Characters of the question above the choices: 1,000. */
   choicesTextLength: number;
   /** Tools on one bot: 8. */
@@ -1305,7 +1307,7 @@ export declare class Reply {
    * team is told, but the bot does not go silent. Voice calls are still answered during the silence.
    */
   static handoff(text: string): Reply;
-  /** A question (1,000 characters at most) and 1 to 3 buttons. Ends the reply. */
+  /** A question (1,000 characters at most) and 1 to 10 choices: up to 3 buttons, then a WhatsApp list. Ends the reply. */
   static choices(text: string, ...choices: Choices[]): Reply;
   /** An image, by its https address. `caption`: the text under it. 3 files at most per reply. */
   static image(url: string, options?: CaptionOptions): Reply;
@@ -1341,7 +1343,7 @@ export declare class Reply {
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
   /**
-   * Asks a question with 1 to 3 buttons. Ends the reply: nothing can follow. The person's pick reaches
+   * Asks a question with 1 to 10 choices (up to 3 buttons, then a WhatsApp list). Ends the reply: nothing can follow. The person's pick reaches
    * `bot.onChoice(id, …)`, or `message.choice` in `onMessage`.
    */
   choices(text: string, ...choices: Choices[]): Reply;

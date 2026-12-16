@@ -508,7 +508,7 @@ const LIMIT_LIST = [
     text: `Links: ${LIMITS.links} per reply or tool result, a button of ${LIMITS.buttonLength} characters at most, https:// only.` },
   { name: "button", value: LIMITS.buttonLength, unit: "characters", text: "The button of a link." },
   { name: "choices", value: LIMITS.choices, unit: "per question",
-    text: `Choices: 1 to ${LIMITS.choices} buttons, a title of 20 characters at most, a question of ${n(LIMITS.choicesTextLength)} characters at most, `
+    text: `Choices: 1 to ${LIMITS.choices}; up to ${LIMITS.buttons} they are buttons, beyond that a WhatsApp list whose pick comes back like a button; a title of 20 characters at most, a question of ${n(LIMITS.choicesTextLength)} characters at most, `
       + "an id of 1 to 40 lowercase letters, digits or underscores, each id once. Choices end the reply." },
   { name: "state", value: LIMITS.stateBytes, unit: "bytes", text: `ctx.state: ${n(LIMITS.stateBytes)} bytes of JSON at most, kept one day after the last message.` },
   { name: "tools", value: LIMITS.tools, unit: "per bot",

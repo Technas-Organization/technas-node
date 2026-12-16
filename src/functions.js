@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.13.0";
+export const VERSION = "0.14.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -67,7 +67,7 @@ const MAX_ACTIONS = 5;
 const MAX_TEXT = 3500;
 const MAX_LINKS = 2;
 const MAX_BUTTON = 20;
-const MAX_CHOICES = 3;
+const MAX_CHOICES = 10;   // up to 3 buttons, beyond that a WhatsApp list (a title of 20 UTF-16 units always fits its 24)
 const MAX_CHOICES_TEXT = 1000;
 const MAX_STATE_BYTES = 4096;
 const MAX_RESPONSE_BYTES = 64 * 1024;

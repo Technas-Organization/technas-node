@@ -105,8 +105,15 @@ test("Reply.choices: the short form, Choice objects, the limits, and it ends the
 
   refused(() => reply.text("après"), ReplyError, "Nothing comes after choices");
   refused(() => reply.handoff("après"), ReplyError, "choices");
-  refused(() => Reply.choices("Q ?"), ReplyError, "1 to 3 choices", "received 0");
-  refused(() => Reply.choices("Q ?", { a: "A", b: "B", c: "C", d: "D" }), ReplyError, "1 to 3 choices", "received 4");
+  refused(() => Reply.choices("Q ?"), ReplyError, "1 to 10 choices", "received 0");
+  refused(() => Reply.choices("Q ?", Object.fromEntries([..."abcdefghijk"].map((k) => [k, k.toUpperCase()]))), ReplyError, "1 to 10 choices", "received 11");
+  // 0.14.0: 4 to 10 choices are a WhatsApp list; the wire is the same, and the hub accepts it.
+  const ten = Reply.choices("Laquelle ?", Object.fromEntries([..."abcdefghij"].map((k) => [k, `Réponse ${k}`])));
+  assert.equal(ten.toWire().actions[0].options.length, 10);
+  assert.deepEqual(responseDefects("whatsapp.message", ten.toWire()), []);
+  assert.deepEqual([LIMITS.choices, LIMITS.buttons], [10, 3]);
+  // a title of 20 is 20 UTF-16 units in JavaScript: an emoji counts 2, so a title always fits a line of the list (24)
+  refused(() => Reply.choices("Q ?", { a: "🙂".repeat(11) }), ReplyError, "title", "20 at most");
   refused(() => Reply.choices("Q ?", { Oui: "Oui" }), ReplyError, "lowercase");
   refused(() => Reply.choices("Q ?", { "a-b": "A" }), ReplyError, "id of a choice");
   refused(() => Reply.choices("Q ?", { a: "x".repeat(21) }), ReplyError, "title", "20 at most");
@@ -563,7 +570,7 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 });
 
 test("the limits are those of Technas", () => {
-  assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 3, choicesTextLength: 1000, tools: 8,
+  assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 10, buttons: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, emailLength: 254, hosts: 20, stateBytes: 4096,
     responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3,
     laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 100, laterChainTime: 86400,

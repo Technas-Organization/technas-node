@@ -146,7 +146,7 @@ bot.onMessage(async (message, ctx) => {
   if (ctx.state.step === Step.WaitingNumber) {
     if (!/^\d+$/.test(text)) return "Je n'ai pas reconnu ce numéro. Écrivez seulement les chiffres de la commande.";
     ctx.state = { step: Step.WaitingConfirmation, order: text };
-    // Buttons: 1 to 3, always last in the reply. The one the person picks arrives in bot.onChoice below.
+    // Choices: 1 to 10 (up to 3 buttons, beyond that a WhatsApp list), always last in the reply. The one the person picks arrives in bot.onChoice below.
     return Reply.choices(`On vous livre la commande ${text} ?`, new Choice(Pick.Yes, "Oui, livrez-moi"), new Choice(Pick.No, "Non merci"));
   }
 

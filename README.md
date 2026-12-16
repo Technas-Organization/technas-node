@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.13.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.14.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -315,7 +315,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
 | `export const handle = bot.handle` | The line that makes the file deployable |
 | `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below) |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 3 choices; `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was |
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |

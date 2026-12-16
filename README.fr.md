@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.13.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.14.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -322,7 +322,7 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | Un outil que l'IA du parcours peut appeler. Rendez un texte, un objet, une liste ou un `ToolResult` |
 | `export const handle = bot.handle` | La ligne qui rend le fichier déposable |
 | `message` | `.text`, `.choice`, `.sender` (chiffres), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (plus bas) |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | La réponse : 5 actions au plus, 2 liens (https, bouton de 20 caractères), 3 choix ; `handoff` et `choices` la terminent. Chaque `.text(…)` est un message WhatsApp SÉPARÉ, envoyés dans l'ordre écrit ; pour un seul message sur plusieurs lignes, un seul `Reply.text("Ligne une\nLigne deux")`. Chaque appel rend un NOUVEAU `Reply` et laisse le précédent tel quel |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | La réponse : 5 actions au plus, 2 liens (https, bouton de 20 caractères), 1 à 10 choix (jusqu'à 3 des boutons, au-delà une liste WhatsApp) ; `handoff` et `choices` la terminent. Chaque `.text(…)` est un message WhatsApp SÉPARÉ, envoyés dans l'ordre écrit ; pour un seul message sur plusieurs lignes, un seul `Reply.text("Ligne une\nLigne deux")`. Chaque appel rend un NOUVEAU `Reply` et laisse le précédent tel quel |
 | `ctx.secret("CLE_API")` | Un secret, ou `MissingSecret` dont le message donne la commande à lancer |
 | `ctx.state` | La mémoire de la conversation avec cette personne : un objet simple, 4 096 octets, gardé 24 heures. `ctx.clearState()` l'oublie |
 | `ctx.now()` | L'heure là où vit le bot (`.hour`, `.weekday`, `.isoDate`, `.format()`) : le serveur tourne en temps universel |

@@ -99,8 +99,11 @@ export const LIMITS = Object.freeze({
   links: 2,
   /** Characters of the button of a link, or of the title of a choice. */
   buttonLength: 20,
-  /** Choices under one question. */
-  choices: 3,
+  /** Choices under one question: up to `buttons` they are buttons, beyond that a WhatsApp list. */
+  choices: 10,
+  /** Choices shown as buttons; more are a WhatsApp list (a button that opens one line per choice). A title's 20
+   *  characters are UTF-16 units in JavaScript, so it always fits a line of the list (24). */
+  buttons: 3,
   /** Characters of the question above the choices. */
   choicesTextLength: 1000,
   /** Tools on one bot. */
@@ -1893,7 +1896,7 @@ export class Reply {
   }
 
   /**
-   * Asks a question with 1 to 3 buttons. Ends the reply. The person's pick reaches `bot.onChoice(id, …)`,
+   * Asks a question with 1 to 10 choices: up to 3 buttons, beyond that a WhatsApp list. Ends the reply. The person's pick reaches `bot.onChoice(id, …)`,
    * or `message.choice` in `onMessage`.
    *
    *   .choices("On vous livre ?", { oui: "Oui", non: "Non" })
@@ -1910,7 +1913,7 @@ export class Reply {
       throw new ReplyError(`Choices are { id: "Title" } or new Choice(id, title), received ${show(choice)}.`);
     });
     if (list.length < 1 || list.length > LIMITS.choices) {
-      throw new ReplyError(`A question has 1 to ${LIMITS.choices} choices, received ${list.length}: WhatsApp shows no more buttons. Ask in two steps.`);
+      throw new ReplyError(`A question has 1 to ${LIMITS.choices} choices (up to ${LIMITS.buttons} buttons, then a WhatsApp list), received ${list.length}. Ask in two steps.`);
     }
     const twice = list.find((choice, i) => list.findIndex((other) => other.id === choice.id) !== i);
     if (twice) throw new ReplyError(`Two choices have the id "${twice.id}": each id is unique.`);

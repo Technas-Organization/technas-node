@@ -157,6 +157,9 @@ test("a conversation: the result of a tool as key: value, its links as buttons; 
   assert.deepEqual(tui.answered({ actions: [{ type: "video" }] }), JSON.stringify({ actions: [{ type: "video" }] }, null, 2).split("\n"));
   assert.equal(tui.link("Ouvrir", "https://example.com"), "[Ouvrir] https://example.com");
   assert.equal(tui.choices(["Oui", "Non"]), "[ Oui ]  [ Non ]");
+  // 0.14.0: beyond 3 choices WhatsApp shows a list, and so does the terminal
+  const liste = { actions: [{ type: "choix", texte: "Laquelle ?", options: [..."ABCD"].map((t, i) => ({ id: `c${i}`, titre: t })) }] };
+  assert.deepEqual(tui.answered(liste).slice(0, 6), ["Bot › Laquelle ?", "      list:", "        1. A", "        2. B", "        3. C", "        4. D"]);
   assert.equal(tui.choices(["Oui", "Non"], tui.PLAIN, 1), "[ Oui ]  [▸Non ]");
 });
 
