@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.16.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.17.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -456,7 +456,12 @@ ok · local · 6 ms
 À savoir avant de bâtir dessus :
 
 - La voix est un modèle qui dit ce que votre code rend. Elle peut reformuler un mot : ne comptez pas
-  sur une lecture mot pour mot.
+  sur une lecture mot pour mot. Pour un enregistrement exact, jouez un fichier :
+  `Say.play("https://…/q3.mp3")` le joue TEL QUEL, sans le modèle, et un tour fait seulement de fichiers
+  ne dépense aucune IA. `new Say("Question 3.").play(url, "Tapez 1 à 4.")` : la phrase, le fichier, puis
+  la phrase d'après. `https://` seulement, mp3, wav, flac ou ogg, 3 fichiers par `Say`, 180 s chacun au plus
+  (coupé au-delà), 10 Mo (pas joué au-delà) ; une touche du pavé arrête le fichier. `.audio(...)` est autre
+  chose : il envoie le fichier sur WhatsApp.
 - Un appel n'est pas transféré vers un téléphone. `.handoff()` termine l'appel et prévient votre équipe, comme un renvoi
   écrit (voir « Le renvoi à l'équipe »).
 - Le silence n'est pas un événement pendant l'appel. Un long silence termine l'appel, et `onCallEnd`

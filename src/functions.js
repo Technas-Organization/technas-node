@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.16.0";
+export const VERSION = "0.17.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1105,10 +1105,19 @@ export function responseDefects(eventType, response, offered = null) {
   if (eventType === "call.start" || eventType === "call.speech" || eventType === "call.keys") {
     const start = eventType === "call.start";
     const [least, most] = start ? [MIN_GREETING, MAX_GREETING] : [1, MAX_SAY];
-    if (typeof response.dire !== "string" || response.dire.trim().length < least || response.dire.length > most) {
+    if ("jouer" in response) {
+      const plays = response.jouer;
+      if (!Array.isArray(plays) || plays.length < 1 || plays.length > 3
+        || !plays.every((play) => isObject(play) && typeof play.url === "string" && /^https:\/\/\S+$/.test(play.url)
+          && play.url.length <= 2048 && (!("apres" in play) || (typeof play.apres === "string" && play.apres.trim() && play.apres.length <= MAX_SAY)))) {
+        return ["`jouer` is 1 to 3 files played as they are: { url: \"https://…\", apres?: \"…\" }"];
+      }
+    }
+    const onlyFiles = Array.isArray(response.jouer) && response.dire === "";
+    if (!onlyFiles && (typeof response.dire !== "string" || response.dire.trim().length < least || response.dire.length > most)) {
       return [`\`dire\` is what the voice says, ${least} to ${most} characters: a call is never silent`];
     }
-    if (start) return "fin" in response || "actions" in response ? ["call.start answers `dire` only: `fin` and `actions` belong to call.speech"] : [];
+    if (start) return "fin" in response || "actions" in response ? ["call.start answers `dire` only (and `jouer`): `fin` and `actions` belong to call.speech"] : [];
     if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   }

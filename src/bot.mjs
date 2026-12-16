@@ -148,6 +148,14 @@ export const LIMITS = Object.freeze({
   greetingLength: 400,
   /** WhatsApp messages (texts and links) sent during a call turn, or after the call. */
   callActions: 3,
+  /** Audio files one Say plays as they are (`Say.play`). */
+  plays: 3,
+  /** Seconds of one played file: Technas cuts it there. */
+  playSeconds: 180,
+  /** Bytes of one played file: a bigger one is not played (the call goes on). */
+  playBytes: 10 * 1024 * 1024,
+  /** Characters of the address of a played file (a signed link is about 600). */
+  playUrlLength: 2048,
   /** Characters of the reason given to the AI when a tool call is denied. */
   denyLength: 300,
   /** Characters of the instructions added to those of the Technas AI. */
@@ -2417,18 +2425,60 @@ function spokenOf(what, value, most) {
  * written messages to the caller during the call (3 at most), `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
  * Each call returns a NEW Say and checks the limits at once.
  */
+function playOf(url, after) {
+  if (typeof url !== "string") throw new ReplyError(`Say.play(url): the url is a string, received ${show(url)}.`);
+  if (!url.startsWith("https://") || /\s/.test(url)) {
+    throw new ReplyError("Say.play(url): the file is played from an https:// address without spaces, e.g. "
+      + "Say.play(\"https://example.com/question-3.mp3\"). Upload it, then give its link (a signed link works).");
+  }
+  if (url.length > LIMITS.playUrlLength) {
+    throw new ReplyError(`Say.play(url): the address has ${url.length} characters, ${LIMITS.playUrlLength} at most.`);
+  }
+  if (after !== undefined && after !== null) {
+    if (typeof after !== "string" || !after.trim()) {
+      throw new ReplyError("Say.play(url, after): leave after out, or write the sentence the voice says after the file.");
+    }
+    spokenOf("Say.play(url, after)", after, LIMITS.sayLength);
+  }
+  return Object.freeze({ url, after: after ?? null });
+}
+
 export class Say {
   #actions;
+  #plays;
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [] } = token === BUILD ? more : {};
-    /** What the voice says. */
-    this.sentence = spokenOf("What the voice says", text, LIMITS.sayLength);
+    const { ending = null, actions = [], plays = [] } = token === BUILD ? more : {};
+    if (plays.length > LIMITS.plays) {
+      throw new ReplyError(`A Say plays ${LIMITS.plays} files at most; this is the ${plays.length}th. Join them into one file, or play the next ones in the next turn.`);
+    }
+    /** What the voice says. Empty only when the turn plays files (`Say.play(url)`). */
+    this.sentence = plays.length && typeof text === "string" && !text.trim() ? ""
+      : spokenOf("What the voice says", text, LIMITS.sayLength);
     /** How the turn ends: "hangup", "handoff", or null when the call goes on. */
     this.ending = ending;
     this.#actions = Object.freeze(actions);
+    this.#plays = Object.freeze(plays);
     Object.freeze(this);
+  }
+
+  /**
+   * Plays an audio file AS IT IS in the call, without the voice model: no AI is spent for it.
+   *
+   *     Say.play("https://…/q3.mp3")                          // only the file: no AI at all for this turn
+   *     new Say("Question 3.").play("https://…/q3.mp3")      // the voice says the sentence, then the file
+   *     Say.play(url, "Tapez 1, 2, 3 ou 4.")                  // the file, then a sentence said by the voice
+   *
+   * `https://` only, mp3, wav, flac or ogg; `LIMITS.playSeconds` seconds at most (cut beyond), `LIMITS.playBytes`
+   * bytes at most (not played beyond: the call goes on). `LIMITS.plays` files per Say, in order. A key of the keypad
+   * stops the file that plays. Unlike `.audio(...)`, nothing is sent on WhatsApp.
+   *
+   * @param {string} url the https address of the file
+   * @param {string} [after] a short sentence the voice says once the file has played
+   */
+  static play(url, after) {
+    return new Say("", BUILD, { plays: [playOf(url, after)] });
   }
 
   /** The same as `new Say(text)`. @param {string} text what the voice says, 1 to 600 characters */
@@ -2459,12 +2509,30 @@ export class Say {
     if (this.#actions.length >= LIMITS.callActions) {
       throw new ReplyError(`A call turn sends ${LIMITS.callActions} written messages at most (texts, links and files together): join two texts in one message.`);
     }
-    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)] });
+    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)], plays: this.#plays });
   }
 
   #end(ending) {
     if (this.ending) throw new ReplyError(`This Say already ends with .${this.ending}(): a turn ends once.`);
-    return new Say(this.sentence, BUILD, { ending, actions: this.#actions });
+    return new Say(this.sentence, BUILD, { ending, actions: this.#actions, plays: this.#plays });
+  }
+
+  /**
+   * After the sentence, plays an audio file AS IT IS, without the voice model (see `Say.play`).
+   *
+   * @param {string} url the https address of the file
+   * @param {string} [after] a short sentence the voice says once the file has played
+   */
+  play(url, after) {
+    if (this.ending) {
+      throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .play(...) before it.`);
+    }
+    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: [...this.#plays, playOf(url, after)] });
+  }
+
+  /** The files played as they are, in order: `{ url, after }`. */
+  get plays() {
+    return this.#plays;
   }
 
   /** Sends a written message to the caller during the call. @param {string} text 3,500 characters at most */
@@ -2581,6 +2649,7 @@ export class Say {
       ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
+      ...(this.#plays.length ? { jouer: this.#plays.map(({ url, after }) => (after ? { url, apres: after } : { url })) } : {}),
     };
   }
 }
@@ -3826,7 +3895,7 @@ export class Bot {
           throw new ReplyError(`${where} returns the greeting only: one sentence, without .${say.ending ?? say.actions[0].kind}(...). Messages and endings belong to bot.onCallSpeech.`);
         }
         const length = say.sentence.trim().length;
-        if (length < LIMITS.greetingMin || say.sentence.length > LIMITS.greetingLength) {
+        if (!(say.plays.length && !length) && (length < LIMITS.greetingMin || say.sentence.length > LIMITS.greetingLength)) {
           throw new ReplyError(`The greeting of a call has ${LIMITS.greetingMin} to ${LIMITS.greetingLength} characters, this one has ${say.sentence.length}: `
             + "say who answers and that you listen, e.g. \"Bonjour, ici la boutique. Je vous écoute.\"");
         }

@@ -65,6 +65,10 @@ export declare const LIMITS: Readonly<{
   greetingLength: number;
   /** Written messages (texts, links and files) sent during a call turn, or after the call: 3. */
   callActions: number;
+  plays: number;
+  playSeconds: number;
+  playBytes: number;
+  playUrlLength: number;
   /** Characters of the reason given to the AI when a tool call is denied: 300. */
   denyLength: number;
   /** Characters of the instructions added to those of the Technas AI: 2,000. */
@@ -1517,6 +1521,16 @@ export declare class Say {
   /** @param text what the voice says, 1 to 600 characters (3 to 400 for the greeting of `onCallStart`) */
   constructor(text: string);
   /** The same as `new Say(text)`. */
+  /**
+   * Plays an audio file AS IT IS in the call, without the voice model: no AI is spent for it.
+   * `https://` only, mp3, wav, flac or ogg, 180 s at most (cut beyond), 10 MB (not played beyond), 3 per Say.
+   * `after`: a short sentence the voice says once the file has played.
+   */
+  static play(url: string, after?: string): Say;
+  /** After the sentence, plays an audio file as it is, without the voice model (see `Say.play`). */
+  play(url: string, after?: string): Say;
+  /** The files played as they are, in order. */
+  readonly plays: ReadonlyArray<{ readonly url: string; readonly after: string | null }>;
   static text(text: string): Say;
   /** What a call handler may return, as a Say: a Say, or a string. */
   static from(value: unknown, where?: string): Say;

@@ -84,7 +84,7 @@ test("the new names and the version", () => {
   assert.deepEqual([...STATUSES], ["sent", "delivered", "read", "failed"]);
   assert.deepEqual(Object.values(StatusKind), [...STATUSES]);
   assert.ok(Object.isFrozen(StatusKind));
-  assert.deepEqual([VERSION, functions.VERSION, JSON.parse(read("package.json")).version], ["0.16.0", "0.16.0", "0.16.0"]);
+  assert.deepEqual([VERSION, functions.VERSION, JSON.parse(read("package.json")).version], ["0.17.0", "0.17.0", "0.17.0"]);
 });
 
 // ---- The reply that asks, the manifest --------------------------------------------------------------
