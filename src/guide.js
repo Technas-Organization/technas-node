@@ -91,12 +91,14 @@ const COMMANDS = [
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [...EVENT_OPTIONS(true),
       option("--secret", "a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`", { value: "KEY=VALUE", repeatable: true }),
+      option("--setting", "a setting for this run only (repeat it), e.g. --setting images=couleur. Without it, the defaults of the bot. In service: technas settings set",
+        { value: "NAME=VALUE", repeatable: true }),
       RAW_OPTION,
       option("--web", "a web app: serve it on this machine (127.0.0.1) until Ctrl-C, one line per request. It answers as Technas would: a preflight, "
         + "404, 405, 413, 400 and the CORS headers; the code is read again at each request"),
       option("--port", `with --web: the port to listen on (default ${WEB_PORT})`, { value: "PORT" }),
       ...WEB_OPTIONS],
-    examples: ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
+    examples: ["technas run my_bot --message \"42\"", "technas run my_bot --message \"Bonjour\" --setting images=couleur", "technas run my_bot --choice oui", "technas run my_bot --tool etat_commande --arg numero=42",
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
@@ -117,7 +119,8 @@ const COMMANDS = [
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--sender", "the number of the person, digits only (default 22890000000)", { value: "NUMBER" }),
       option("--sender-name", "their first name (default Test)", { value: "NAME" }),
-      option("--secret", "a secret for this conversation only (repeat it). A test value", { value: "KEY=VALUE", repeatable: true })],
+      option("--secret", "a secret for this conversation only (repeat it). A test value", { value: "KEY=VALUE", repeatable: true }),
+      option("--setting", "a setting for this conversation only (repeat it), e.g. --setting images=couleur", { value: "NAME=VALUE", repeatable: true })],
     examples: ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test"],
     secret: false }),
   command("check", "verify everything deploy verifies (the bot loads, manifest, limits, the rules of calls and of the steps around the AI, packages, archive) and send nothing", {
@@ -140,6 +143,14 @@ const COMMANDS = [
   command("secrets unset", "remove a secret", { args: [NAME, { name: "key", help: "the name of the secret", required: true }],
     examples: ["technas secrets unset my_bot CLE_API"] }),
   command("secrets list", "the names of the secrets (never their values)", { args: [NAME], examples: ["technas secrets list my_bot"] }),
+  command("settings set", "change a setting of the bot (ctx.settings), without deploying: the next event carries it", {
+    args: [NAME, { name: "setting", help: "the name of the setting, e.g. images", required: true },
+      { name: "value", help: "the value: a text, a number, true or false (read as the type the bot declares)", required: true }],
+    examples: ["technas settings set my_bot images couleur", "technas settings set my_bot questions 10"] }),
+  command("settings unset", "give a setting back the default the bot declares", { args: [NAME, { name: "setting", help: "the name of the setting", required: true }],
+    examples: ["technas settings unset my_bot images"] }),
+  command("settings list", "each setting of the bot: type, choices, default, and the value now", { args: [NAME],
+    examples: ["technas settings list my_bot", "technas settings list my_bot --json"] }),
   command("logs", "the last runs of a bot: outcome, duration, what ctx.log wrote", {
     args: [NAME], options: [option("-n", "how many runs (default 20)", { value: "N" }),
       option("--follow", "keep watching: read again every 2 seconds and print the new runs, until Ctrl-C")],
@@ -175,7 +186,7 @@ const method = (name, signature, summary = "") => member(name, "method", signatu
 
 const CLASSES = [
   { name: "Bot", summary: "The code of a bot, hosted by Technas.",
-    constructor: "new Bot(name, { fallback, timeout = 3, timezone, language, network, sdk, media, team, calls })",
+    constructor: "new Bot(name, { fallback, timeout = 3, timezone, language, network, sdk, media, team, calls, settings })",
     members: [
       attribute("name", "The identifier of the bot on your account: the name of `technas deploy/invoke/logs/remove <name>` and the one a flow names "
         + "(\"fonction\": \"<name>\", \"fonctions\": [...]). Never shown to the people who write. Changing it then deploying creates ANOTHER bot: "
@@ -194,6 +205,7 @@ const CLASSES = [
       attribute("team", "Who is told by e-mail when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email }) }). "
         + "Null: nobody is told (`technas check` says so, and `technas handoffs` still lists who waits)."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
+      attribute("settings", "The `Setting`s the bot declares: values the owner changes WITHOUT deploying (`technas settings set`), read with `ctx.settings`."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
       method("onMessage", "onMessage((message, ctx) => Reply | string)", "This function answers what a person writes. It returns a `Reply` (or a string). May be async."),
       method("onMedia", "onMedia((message, ctx) => Reply | string)", "This function answers when a person sends a file: a photo, a voice note, a video, a document, a sticker. "
@@ -249,6 +261,23 @@ const CLASSES = [
       method("testAfterReply", "await testAfterReply(reply, { question, tools, state, sender, … })", "Play afterReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the answer is unchanged), `.state`."),
       method("testUnknown", "await testUnknown(text, { reason, state, sender, … })", "Play onUnknown. Returns a `Hooked`: `.reply` (or null), `.passed` (the handoff of Technas is sent), `.state`."),
     ] },
+  { name: "Setting", summary: "A value the owner of the bot changes WITHOUT deploying again (`technas settings set`, `t.functions.settings.set`, the Console): "
+      + "the next event carries it. The type is the one of `default` (a text, a number, true/false); `choices` lists the values allowed and Technas refuses any other. "
+      + "Not a secret: it is shown in the Console.",
+    constructor: "new Setting(name, { default, choices, description })",
+    members: [attribute("name", "A lowercase letter, then up to 39 lowercase letters, digits or underscores; not get, has nor constructor.", "string"),
+      attribute("default", "The value when nobody set one; it gives the type.", "string | number | boolean"),
+      attribute("choices", `The values allowed (1 to ${LIMITS.settingChoices}, of the type of the default, the default among them), or null.`, "Array | null"),
+      attribute("description", `What the Console shows next to it, ${LIMITS.settingDescription} characters at most, or null.`, "string | null"),
+      attribute("type", "\"string\", \"number\" or \"boolean\".", "string"),
+      method("allows", "allows(value)", "Whether `value` may be set: its type, then its choices."),
+      method("check", "check(value)", "`value` when allowed, else `SettingError`."),
+      method("toWire", "toWire()")] },
+  { name: "Settings", summary: "`ctx.settings`: the settings of the bot as they are set now, the default when nobody set one. Read-only, frozen.",
+    constructor: "(in ctx.settings)",
+    members: [method("get", "get(name, fallback)", "The value of a setting, or `fallback` when the bot declares none of that name: "
+      + "`ctx.settings.get(\"images\", \"noir_et_blanc\")`. `ctx.settings.images` reads it too."),
+      method("has", "has(name)", "Whether the bot declares that setting.")] },
   { name: "Team", summary: "The people behind the bot: who is told when it hands a conversation over. At each hand-off Technas writes to this address: the first name "
       + "of the person, the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. The address is checked when the object "
       + "is built, and is never shown to the people who write.",
@@ -314,6 +343,8 @@ const CLASSES = [
       method("clearState", "clearState()", "Forget the memory of this conversation."),
       attribute("function", "The name of the function that runs."), attribute("version", "The version in service."),
       attribute("secrets", "Every secret set with `technas secrets set`, read-only. Prefer `secret(name)`."),
+      attribute("settings", "The settings of the bot as they are set now (`technas settings set`, without deploying), defaults included: "
+        + "`ctx.settings.images`, `ctx.settings.get(\"images\", \"noir_et_blanc\")`. A `Settings`, read-only.", "Settings"),
       method("secret", "secret(name)", "The value of one secret. Not set: `MissingSecret`, with the command that sets it."),
       attribute("technas", "The Technas SDK, already connected: `ctx.technas.pay`, `ctx.technas.llm`, `ctx.technas.whatsapp`…"),
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
@@ -521,6 +552,8 @@ const LIMIT_LIST = [
     text: `Outbound network is open: name each host your code calls in new Bot(name, { network: […] }), ${LIMITS.hosts} at most. 10 MB sent on the network per run at most.` },
   { name: "network_sent", value: 10, unit: "MB per run", text: "Bytes sent on the network in one run." },
   { name: "secrets", value: 20, unit: "per bot", text: "Secrets: 20 per bot, 4 KB each; a name is capital letters, digits and underscores." },
+  { name: "settings", value: LIMITS.settings, unit: "per bot",
+    text: `Settings: ${LIMITS.settings} per bot, ${LIMITS.settingChoices} choices each, a text value of ${LIMITS.settingText} characters at most, a description of ${LIMITS.settingDescription}.` },
   { name: "calls", value: { at_once: 2, per_minute: 60, per_day: 2000 }, unit: "per account",
     text: "Calls: 2 at the same time, 60 a minute, 2,000 a day per account. Beyond: the fallback is sent." },
   { name: "not_from_code", value: null, unit: null, text: "From code: text, link, choices, hand-off, and a file by its https address (image, audio, video, document). "
@@ -654,6 +687,7 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "ReplyError", summary: "A reply breaks a limit of WhatsApp or of Technas. Thrown where the reply is built." },
     { name: "ToolError", summary: "A tool is declared wrong (thrown when the file loads), or called with wrong arguments." },
     { name: "StateError", summary: "`ctx.state` cannot be kept: not plain data, or more than 4,096 bytes." },
+    { name: "SettingError", summary: "A setting declared wrong (thrown when the file loads), or a test given a setting the bot does not declare or a value it does not allow." },
     { name: "MissingSecret", summary: "The code read a secret that is not set. `command` is what to run to set it." },
     { name: "MediaError", summary: "A file a person sent cannot be read. `code`: \"media_expired\" (its link lived its 15 minutes: download it as soon as the message arrives) "
       + "or \"media_unavailable\"." },
@@ -1225,12 +1259,16 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     "technas.json": { runtime: "python | node", entree: "bot.py | bot.mjs" },
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
-      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
-    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
+      delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" },
+      reglages: [{ nom: "images", type: "texte", defaut: "noir_et_blanc", choix: ["noir_et_blanc", "couleur"], description: "…" }] },
+    manifest_rules: "reglages: optional, what the owner changes without deploying: up to 20 { nom (a lowercase letter, then up to 39 lowercase letters, digits or underscores), "
+      + "type (texte, nombre or booleen), defaut (of that type), choix (optional, 1 to 20 values of that type, defaut among them), description (optional, 200 characters) }; "
+      + "EVERY event then carries settings: { <nom>: the value set, else defaut }. "
+      + "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
-        timezone: "Africa/Lome", now: 1797000000, state: {},
+        timezone: "Africa/Lome", now: 1797000000, state: {}, settings: { images: "couleur" },
         media_refused: null, media: { kind: "image", mime: "image/jpeg", size: 123456, name: null, url: "https://media.technas.fr/…", expires: 1797000900 },
         reply_to: { id: "wamid.0" }, location: { latitude: 6.13, longitude: 1.22 } },
       answer: { actions: [{ type: "texte", texte: "…" }, { type: "lien", texte: "…", bouton: "Ouvrir", url: "https://…" },

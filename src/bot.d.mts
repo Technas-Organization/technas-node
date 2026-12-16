@@ -45,6 +45,11 @@ export declare const LIMITS: Readonly<{
   toolsTimeoutMax: number;
   /** Characters of the fallback sentence: 300. */
   fallbackLength: number;
+  /** Settings on one bot (20), choices of one setting (20), characters of a text value (500) and of a description (200). */
+  settings: number;
+  settingChoices: number;
+  settingText: number;
+  settingDescription: number;
   /** Characters of the e-mail address of the team: 254. */
   emailLength: number;
   /** Hosts declared in `network`: 20. */
@@ -969,6 +974,52 @@ export declare class StateError extends BotError {
   constructor(message: string);
 }
 
+/** A setting declared wrong, or a value it does not allow (in a test on your machine). */
+export declare class SettingError extends BotError {
+  readonly code: "invalid_setting";
+  constructor(message: string);
+}
+
+/** The value of a setting: a text, a number, or true/false. */
+export type SettingValue = string | number | boolean;
+
+/**
+ * A value the owner of the bot changes WITHOUT deploying again: `new Bot(name, { settings: [new Setting(...)] })`.
+ * Change it with `technas settings set anglais images couleur` (or `t.functions.settings.set`, or the Console): the next
+ * event carries it, defaults included. The type is the one of `default`; `choices` lists the values allowed. Not a secret.
+ *
+ *   new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })
+ */
+export declare class Setting {
+  /** A lowercase letter, then up to 39 lowercase letters, digits or underscores; not get, has nor constructor. */
+  readonly name: string;
+  readonly default: SettingValue;
+  /** The values allowed, or null for any value of its type. */
+  readonly choices: readonly (string | number)[] | null;
+  readonly description: string | null;
+  /** The type of `default`. */
+  readonly type: "string" | "number" | "boolean";
+  constructor(name: string, options: { default: SettingValue; choices?: (string | number)[] | null; description?: string | null });
+  /** Whether `value` may be set: its type, then its choices. */
+  allows(value: unknown): boolean;
+  /** `value` when allowed, else a `SettingError` that says what is. */
+  check<T extends SettingValue>(value: T): T;
+  toWire(): { nom: string; type: "texte" | "nombre" | "booleen"; defaut: SettingValue; choix?: (string | number)[]; description?: string };
+}
+
+/**
+ * `ctx.settings`: the settings of the bot, as they are set now (the default when nobody set one). Frozen: change them
+ * with `technas settings set`, never from the code. `ctx.settings.images`, or `ctx.settings.get("images", "noir_et_blanc")`.
+ */
+export declare class Settings {
+  readonly [name: string]: SettingValue | ((...args: any[]) => unknown);
+  constructor(values?: Record<string, SettingValue>);
+  /** The value of a setting, or `fallback` when the bot declares none of that name. */
+  get<T = SettingValue>(name: string, fallback?: T): SettingValue | T;
+  /** Whether the bot declares the setting `name`. */
+  has(name: string): boolean;
+}
+
 /**
  * A file a person sent cannot be read. "media_expired": its link lived its 15 minutes, download the file as
  * soon as the message arrives. "media_unavailable": the file could not be reached.
@@ -1222,10 +1273,16 @@ export declare class Context {
   state: State;
   /** The names and values `technas secrets set` stored. Read only. Prefer `secret(name)`. */
   readonly secrets: Readonly<Record<string, string>>;
+  /**
+   * The settings of the bot as they are set now (`technas settings set`, without deploying), defaults included:
+   * `ctx.settings.images`, `ctx.settings.get("images", "noir_et_blanc")`. Read only.
+   */
+  readonly settings: Settings;
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
     more?: { timezone?: string; language?: string; now?: number; state?: State; technas?: object | null;
-      connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null; replyWindowUntil?: number | null });
+      connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null; replyWindowUntil?: number | null;
+      settings?: Settings | Record<string, SettingValue> | null });
   /** Forgets the memory of this conversation. */
   clearState(): void;
   /** The value of a secret. Throws `MissingSecret`, which names the command to run, when it is not set. */
@@ -1687,6 +1744,11 @@ export interface BotOptions {
    * most, no `onCallSpeech`) or `Calls.Code` (your code, with `onCallSpeech`). Left out: as `Calls.Code`.
    */
   calls?: CallsMode | null;
+  /**
+   * What the owner changes WITHOUT deploying (`technas settings set`, the Console), read with `ctx.settings`:
+   * `[new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })]`. 20 at most.
+   */
+  settings?: Setting[];
 }
 
 /**
@@ -1854,6 +1916,8 @@ export interface TestMessageOptions {
   log?: (...values: unknown[]) => void;
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
+  /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
+  settings?: Record<string, SettingValue>;
   /** The id of this message: what `.quote(message)` quotes. Default null. */
   id?: string | null;
   /** The id of the message the person answers: read in `message.replyTo.id`. */
@@ -1948,6 +2012,8 @@ export interface TestHookOptions {
   log?: (...values: unknown[]) => void;
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
+  /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
+  settings?: Record<string, SettingValue>;
 }
 
 export interface TestCallOptions extends TestHookOptions {
@@ -2061,6 +2127,8 @@ export interface TestUnknownOptions extends TestHookOptions {
 export interface TestToolOptions {
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
+  /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */
+  settings?: Record<string, SettingValue>;
   secrets?: Record<string, string>;
   sender?: string;
   log?: (...values: unknown[]) => void;
@@ -2096,6 +2164,8 @@ export declare class Bot {
   readonly team: Team | null;
   /** Who answers a voice call: a `Calls` constant, or null when `calls` was left out. */
   readonly calls: CallsMode | null;
+  /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
+  readonly settings: readonly Setting[];
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
   readonly receivesMedia: boolean;
   /** The names of the tools declared, in order. */

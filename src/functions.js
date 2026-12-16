@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.15.0";
+export const VERSION = "0.16.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -160,12 +160,57 @@ function hostedFunction(d) {
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
       createdAt: v.created_at ?? null, active: Boolean(v.active) })),
     secrets: stringList(d.secrets),
+    // The settings the bot declares and the value of each now (`technas settings list`). Left out for a web app.
+    ...(Array.isArray(d.settings) ? { settings: d.settings.filter(isObject).map(functionSetting) } : {}),
     // A web app only: its public address, and how many routes and origins it declares.
     ...(isObject(d.web) ? { web: { url: typeof d.web.url === "string" ? d.web.url : null,
       routes: Array.isArray(d.web.routes) ? d.web.routes.length : typeof d.web.routes === "number" ? d.web.routes : null,
       origins: Array.isArray(d.web.origines ?? d.web.origins) ? (d.web.origines ?? d.web.origins).length
         : typeof (d.web.origines ?? d.web.origins) === "number" ? d.web.origines ?? d.web.origins : null } } : {}),
   };
+}
+
+/** One setting of a hosted bot, as Technas keeps it: what the bot declares, and the value now in force. */
+function functionSetting(d) {
+  return { name: String(d.name), type: String(d.type), default: d.default ?? null, value: d.value ?? null,
+    choices: Array.isArray(d.choices) ? [...d.choices] : null, description: typeof d.description === "string" ? d.description : null,
+    isSet: d.set === true };
+}
+
+// The type of a setting as the manifest says it, and the type of the values that fit it.
+const SETTING_TYPES = { texte: "string", nombre: "number", booleen: "boolean" };
+
+function settingFits(declared, value) {
+  const type = SETTING_TYPES[declared.type];
+  if (!type || typeof value !== type || (type === "number" && !Number.isFinite(value))) return false;
+  return !Array.isArray(declared.choix) || declared.choix.includes(value);
+}
+
+/**
+ * What `ctx.settings` holds in a run on this machine: the default of each setting of the manifest, replaced by
+ * `given`. A setting the bot does not declare, or a value it does not allow, throws TechnasError `invalid_request`
+ * (as Technas refuses it).
+ *
+ * @param {object} manifest
+ * @param {Record<string, string | number | boolean>} [given]
+ * @returns {Record<string, string | number | boolean>}
+ */
+export function localSettings(manifest, given = {}) {
+  const declared = new Map((Array.isArray(manifest?.reglages) ? manifest.reglages : []).filter(isObject).map((x) => [String(x.nom), x]));
+  const values = Object.fromEntries([...declared].map(([name, x]) => [name, x.defaut]));
+  if (given !== null && given !== undefined && !isObject(given)) {
+    throw new TechnasError("invalid_request", "settings is an object, e.g. { images: \"couleur\" }");
+  }
+  for (const [name, value] of Object.entries(given ?? {})) {
+    const x = declared.get(name);
+    if (!x) throw new TechnasError("invalid_request", `this bot declares no setting "${name}" (declared: ${[...declared.keys()].join(", ") || "none"})`);
+    if (!settingFits(x, value)) {
+      throw new TechnasError("invalid_request", `the setting "${name}" does not allow ${JSON.stringify(value)}: `
+        + (Array.isArray(x.choix) ? `one of ${x.choix.map((c) => JSON.stringify(c)).join(", ")}` : `a ${({ texte: "string", nombre: "number", booleen: "boolean" })[x.type]}`));
+    }
+    values[name] = value;
+  }
+  return values;
 }
 
 // ---- The folder you deploy: its manifest, its archive ---------------------------------------------
@@ -1092,10 +1137,11 @@ export function responseDefects(eventType, response, offered = null) {
  *
  * @param {string} directory
  * @param {Record<string, unknown>} event see `messageEvent`, `toolEvent`, `callSpeechEvent`, `beforeReplyEvent`…
- * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string }} [options] key: the Technas secret
- *   `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice)
+ * @param {{ secrets?: Record<string, string>, remember?: boolean, key?: string, settings?: Record<string, string | number | boolean> }} [options]
+ *   key: the Technas secret `ctx.technas` connects with, for a bot built with { sdk: true } (a tps_test_ secret is the wise choice);
+ *   settings: what `ctx.settings` holds for this run, over the defaults of the bot (`technas run --setting images=couleur`)
  */
-export async function run(directory, event, { secrets = {}, remember = true, key, loaded } = {}) {
+export async function run(directory, event, { secrets = {}, remember = true, key, loaded, settings } = {}) {
   const fs = await import("node:fs");
   const path = await import("node:path");
   if (!isObject(event) || typeof event.type !== "string") {
@@ -1143,6 +1189,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
       location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
       // What Technas fills in when a field is left out of a try.
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
+  // As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
+  if (!isWeb) played.settings = localSettings(manifest, settings);
   if (played.type === STATUS_EVENT) {
     played.at = played.at || played.now;
     played.sent_at = played.sent_at || played.at;
@@ -1711,6 +1759,48 @@ export function createTechnasFunctions(options = {}) {
 
   const pathOf = (name, suffix = "") => `/v1/functions/${nameOf(name)}${suffix}`;
 
+  const settingsList = (d) => (Array.isArray(d?.settings) ? d.settings : []).filter(isObject).map(functionSetting);
+  async function settingsPut(name, values) {
+    const path = pathOf(name, "/settings");
+    if (!isObject(values) || !Object.keys(values).length) {
+      throw new TechnasError("invalid_request", "values is an object, e.g. { images: \"couleur\" } (null gives the default back)");
+    }
+    for (const [key, value] of Object.entries(values)) {
+      if (!key.trim()) throw new TechnasError("invalid_request", "a setting name is a string, e.g. images");
+      if (value !== null && !["string", "boolean"].includes(typeof value) && !(typeof value === "number" && Number.isFinite(value))) {
+        throw new TechnasError("invalid_request", `the value of ${key} is a text, a number, true or false (null gives the default back)`);
+      }
+    }
+    return settingsList(await call("PUT", path, { body: { values } }));
+  }
+  /**
+   * What your code reads in `ctx.settings`: values changed WITHOUT deploying again. The next event carries them.
+   * Each method returns every setting of the bot: `{ name, type, choices, default, value, isSet }`.
+   */
+  const settingsClient = Object.freeze({
+    /** Each setting the bot declares: its type, its choices, its default, and the value in force now. */
+    async list(name) {
+      return settingsList(await call("GET", pathOf(name, "/settings")));
+    },
+    /**
+     * Sets several at once (`{ images: "couleur" }`); null gives a setting back its default. Technas checks each value
+     * against what the bot in service declares: an unknown setting or a value not allowed is refused (TechnasError
+     * `invalid_function`, and nothing changes).
+     */
+    put: settingsPut,
+    /** `t.functions.settings.set("anglais", "images", "couleur")`: the next event of the bot carries it. */
+    async set(name, setting, value) {
+      if (value === null || value === undefined) {
+        throw new TechnasError("invalid_request", "a value to set: use settings.unset(...) to go back to the default");
+      }
+      return settingsPut(name, { [setting]: value });
+    },
+    /** Goes back to the default the bot declares. */
+    async unset(name, setting) {
+      return settingsPut(name, { [setting]: null });
+    },
+  });
+
   return {
     /** True with a tps_test_ secret. */
     get testMode() {
@@ -1807,6 +1897,8 @@ export function createTechnasFunctions(options = {}) {
         return stringList(d.secrets);
       },
     },
+
+    settings: settingsClient,
 
     /** The last runs, most recent first: outcome, duration, and what the code logged. */
     async logs(name, { limit = 20 } = {}) {

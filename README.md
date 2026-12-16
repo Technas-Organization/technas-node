@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.15.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.16.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -82,7 +82,7 @@ in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -756,6 +756,54 @@ Try it with no network: `(await bot.testMessage("…")).reply.tracked` is the ke
 `state`…) and gives `.state`, `.logs` and `.wire`. In the terminal: `technas run . --status read --key q1`
 (also on `technas invoke`).
 
+### Settings changed without deploying: `Setting`, `ctx.settings`
+
+A value the owner changes from the terminal or the Console, read by the code at each event: no new
+version, no deploy.
+
+```js
+import { Bot, Reply, Setting } from "technas/bot";
+
+const bot = new Bot("anglais", { settings: [
+  new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc", description: "The images of the test" }),
+  new Setting("questions", { default: 20 }),                // a number: its type is the one of default
+] });
+
+bot.onMessage((message, ctx) => {
+  const colour = ctx.settings.images === "couleur";         // always the value set now, else the default
+  const count = ctx.settings.get("questions", 20);
+  return Reply.text(`${count} questions, images ${colour ? "en couleur" : "en noir et blanc"}.`);
+});
+
+export const handle = bot.handle;
+```
+
+```bash
+technas settings list anglais                 # each setting: type, choices, default, value now
+technas settings set anglais images couleur   # the next event carries it
+technas settings unset anglais images         # back to the default
+```
+
+- **Declared, then set**: `new Setting(name, { default, choices, description })`. The type is the one
+  of `default` (a text, a number, `true`/`false`); `choices` lists the values allowed. Technas checks
+  every value against the version in service: an unknown setting or a value not allowed is refused
+  (`invalid_function`), and nothing changes. A value a new version no longer allows gives the default.
+- **Every event carries them**: messages, choices, files, tools, calls, AI steps, reminders, return
+  addresses, statuses. `ctx.settings` is a frozen `Settings`: `ctx.settings.images`, or
+  `ctx.settings.get("images", "noir_et_blanc")` (the second value for a setting the bot does not
+  declare), `ctx.settings.has("images")`. A setting cannot be called `get`, `has` or `constructor`.
+- **Not a secret**: a setting is shown in the Console and in `technas settings list`. A key goes in
+  `technas secrets set`.
+- From code: `t.functions.settings.list(name)`, `.set(name, "images", "couleur")`, `.unset(name,
+  "images")`, `.put(name, { images: "couleur", questions: null })` (`null`: the default), each
+  returning the settings (`name`, `type`, `choices`, `default`, `value`, `isSet`). In the Console: one
+  line per setting of each hosted bot.
+- 20 settings per bot, 20 choices each, a text of 500 characters at most.
+
+Try it with no network: `await bot.testMessage("…", { settings: { images: "couleur" } })` (every
+`bot.test…` takes `settings`; an unknown setting or a value not allowed throws `SettingError`). In the
+terminal: `technas run . --message "…" --setting images=couleur` (also on `technas chat`).
+
 ### Keep the caller on the line
 
 A check takes a few seconds at your server, and the person is on the phone. Ask `ctx.later` (or
@@ -1156,7 +1204,7 @@ own fallbacks: see the two tables above.
   sent; past a limit, the message gives the size and the five heaviest packages. Left out: `.git`,
   `.technas`, `__pycache__`, `.venv`, `venv`, `.env*`, `.npmrc`, `*.pyc`, `.DS_Store` and links.
   A `node_modules` folder is **included** when `package.json` names no dependency.
-- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
+- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each, 20 settings.
 - `timeout`: how long one answer may take, you choose, from 1 to 30 seconds (3 by default); 6 at most, for the whole bot, when it has a tool called by our AI, answers voice calls or steps in around the AI. 128 MB, an answer of 64 KB at most.
 - A call: the voice says 1 to 600 characters per turn (3 to 400 for the greeting), with 3 WhatsApp
   messages at most; one bot per account answers the calls. Keys pressed: 32 at most, ending on `#` or after 3 seconds without a key.
@@ -1188,6 +1236,7 @@ try {
   throw e;
 }
 await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE: null });   // null removes; only the names come back
+await t.functions.settings.set(fn.name, "images", "couleur");   // ctx.settings, no deploy; .unset, .list, .put
 await t.functions.invoke(fn.name, toolEvent("etat_commande", { numero: "42" }));            // { ok, outcome, version, ms, response, logs }
 for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
 await t.functions.rollback(fn.name);                     // or rollback(fn.name, 2)
@@ -1216,6 +1265,8 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
+| `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
+| `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
 | `technas handoffs` | Who is with your team after a hand-off, most recent first: the number, when, by whom (`bot`, `AI`, `call`, `failure`), what the person wrote, then `with your team · bot silent for 1 h 30 more` or `bot answers` |
 | `technas handback <number>` / `technas handback --all` | Gives a conversation (or all of them) back to the bot: it answers again, without waiting for the end of the silence |

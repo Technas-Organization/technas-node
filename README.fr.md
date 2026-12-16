@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.15.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.16.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -83,7 +83,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (vos numéros WhatsApp, et le numéro pilote en test) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (le parcours de conversation d'un numéro) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
@@ -768,6 +768,55 @@ L'essayer sans réseau : `(await bot.testMessage("…")).reply.tracked` est la c
 `state`…) et rend `.state`, `.logs` et `.wire`. Au terminal : `technas run . --status read --key q1`
 (aussi sur `technas invoke`).
 
+### Des réglages changés sans redéployer : `Setting`, `ctx.settings`
+
+Une valeur que le propriétaire change depuis le terminal ou la Console, lue par le code à chaque
+événement : ni nouvelle version, ni déploiement.
+
+```js
+import { Bot, Reply, Setting } from "technas/bot";
+
+const bot = new Bot("anglais", { settings: [
+  new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc", description: "Les images du test" }),
+  new Setting("questions", { default: 20 }),                // un nombre : son type est celui du défaut
+] });
+
+bot.onMessage((message, ctx) => {
+  const couleur = ctx.settings.images === "couleur";        // toujours la valeur posée, sinon le défaut
+  const nombre = ctx.settings.get("questions", 20);
+  return Reply.text(`${nombre} questions, images ${couleur ? "en couleur" : "en noir et blanc"}.`);
+});
+
+export const handle = bot.handle;
+```
+
+```bash
+technas settings list anglais                 # chaque réglage : type, choix, défaut, valeur actuelle
+technas settings set anglais images couleur   # l'événement suivant la porte
+technas settings unset anglais images         # retour au défaut
+```
+
+- **Déclaré, puis posé** : `new Setting(nom, { default, choices, description })`. Le type est celui
+  du défaut (un texte, un nombre, `true`/`false`) ; `choices` liste les valeurs permises. Technas
+  vérifie chaque valeur contre la version en service : un réglage inconnu ou une valeur hors liste est
+  refusé (`invalid_function`) et rien ne change. Une valeur qu'une nouvelle version ne permet plus rend
+  le défaut.
+- **Chaque événement les porte** : messages, choix, fichiers, outils, appels, reprises de l'IA,
+  rappels, retours, accusés. `ctx.settings` est un `Settings` gelé : `ctx.settings.images`, ou
+  `ctx.settings.get("images", "noir_et_blanc")` (la seconde valeur pour un réglage que le bot ne déclare
+  pas), `ctx.settings.has("images")`. Un réglage ne peut pas s'appeler `get`, `has` ni `constructor`.
+- **Ce n'est pas un secret** : un réglage se voit dans la Console et dans `technas settings list`.
+  Une clé va dans `technas secrets set`.
+- Depuis le code : `t.functions.settings.list(nom)`, `.set(nom, "images", "couleur")`,
+  `.unset(nom, "images")`, `.put(nom, { images: "couleur", questions: null })` (`null` : le défaut),
+  qui rendent les réglages (`name`, `type`, `choices`, `default`, `value`, `isSet`). Dans la Console :
+  une ligne par réglage de chaque bot hébergé.
+- 20 réglages par bot, 20 choix chacun, un texte de 500 signes au plus.
+
+Essai sans réseau : `await bot.testMessage("…", { settings: { images: "couleur" } })` (chaque
+`bot.test…` prend `settings` ; un réglage inconnu ou une valeur hors liste lève `SettingError`). En
+commande : `technas run . --message "…" --setting images=couleur` (aussi sur `technas chat`).
+
 ### Garder la personne en ligne
 
 Une vérification prend quelques secondes chez votre serveur, et la personne est au téléphone. Demandez
@@ -1210,6 +1259,7 @@ try {
   throw e;
 }
 await t.functions.secrets.put(fn.name, { CLE_API: process.env.CLE_API, ANCIENNE: null });   // null retire ; seuls les noms reviennent
+await t.functions.settings.set(fn.name, "images", "couleur");   // ctx.settings, sans redéployer ; .unset, .list, .put
 await t.functions.invoke(fn.name, toolEvent("etat_commande", { numero: "42" }));            // { ok, outcome, version, ms, response, logs }
 for (const log of await t.functions.logs(fn.name, { limit: 20 })) console.log(log.outcome, log.ms, log.lines);
 await t.functions.rollback(fn.name);                     // ou rollback(fn.name, 2)
@@ -1238,6 +1288,8 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho sur un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
+| `technas settings set <nom> <réglage> <valeur>` | Change un réglage du bot (`ctx.settings`) sans redéployer : l'événement suivant le porte |
+| `technas settings unset <nom> <réglage>` / `technas settings list <nom>` | Retour au défaut / chaque réglage avec son type, ses choix, son défaut et sa valeur actuelle |
 | `technas logs <nom> [-n 20] [--follow]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit. `--follow` relit toutes les 2 secondes et affiche ce qui est nouveau, jusqu'à Ctrl-C |
 | `technas handoffs` | Qui est avec votre équipe après un renvoi, le plus récent d'abord : le numéro, quand, par qui (`bot`, `AI`, `call`, `failure`), ce que la personne a écrit, puis `with your team · bot silent for 1 h 30 more` ou `bot answers` |
 | `technas handback <numéro>` / `technas handback --all` | Rend une conversation (ou toutes) au bot : il répond de nouveau, sans attendre la fin du silence |

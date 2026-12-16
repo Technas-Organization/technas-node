@@ -439,8 +439,24 @@ export interface HostedFunction {
   versions: FunctionVersion[];
   /** The NAMES of the secrets set. Their values never come back. */
   secrets: string[];
+  /** The settings the bot declares and the value of each now (`technas settings list`). Absent for a web app. */
+  settings?: FunctionSetting[];
   /** A web app only: its public address (no key needed), and how many routes and origins it declares. */
   web?: { url: string | null; routes: number | null; origins: number | null };
+}
+
+/** One setting of a hosted bot, as Technas keeps it: what the bot declares, and the value now in force. */
+export interface FunctionSetting {
+  name: string;
+  type: "string" | "number" | "boolean" | (string & {});
+  default: string | number | boolean | null;
+  /** The value the next event carries: the one set, else the default. */
+  value: string | number | boolean | null;
+  /** The values allowed, or null for any value of its type. */
+  choices: (string | number)[] | null;
+  description: string | null;
+  /** True when someone set it (`technas settings set`); false when it is the default. */
+  isSet: boolean;
 }
 
 export type FunctionOutcome = "ok" | "crash" | "timeout" | "memory" | "invalid_response" | "suspended" | "unavailable" | (string & {});
@@ -574,7 +590,15 @@ export interface RunOptions {
   remember?: boolean;
   /** The Technas secret `ctx.technas` connects with, for a bot built with `{ sdk: true }`. A `tps_test_` secret is the wise choice. */
   key?: string;
+  /** What `ctx.settings` holds for this run, over the defaults of the bot (`technas run --setting images=couleur`). */
+  settings?: Record<string, string | number | boolean>;
 }
+
+/**
+ * What `ctx.settings` holds in a run on this machine: the default of each setting of the manifest (`reglages`), replaced
+ * by `given`. A setting the bot does not declare, or a value it does not allow, throws TechnasError `invalid_request`.
+ */
+export declare function localSettings(manifest: Record<string, unknown>, given?: Record<string, string | number | boolean> | null): Record<string, string | number | boolean>;
 
 /**
  * The manifest `deploy` sends: `technas.json`, completed by the Bot object of the entry file, which is
@@ -730,6 +754,20 @@ export interface TechnasFunctions {
   secrets: {
     /** `null` removes a secret. Returns the names now set, never the values. */
     put(name: string, values: Record<string, string | null>): Promise<string[]>;
+  };
+  /**
+   * What the code reads in `ctx.settings`: values changed WITHOUT deploying again; the next event carries them. Technas
+   * checks each value against the bot in service: an unknown setting or a value not allowed throws TechnasError
+   * `invalid_function`, and nothing changes. Each method returns every setting of the bot.
+   */
+  settings: {
+    list(name: string): Promise<FunctionSetting[]>;
+    /** Several at once; `null` gives a setting back its default. */
+    put(name: string, values: Record<string, string | number | boolean | null>): Promise<FunctionSetting[]>;
+    /** `t.functions.settings.set("anglais", "images", "couleur")`. */
+    set(name: string, setting: string, value: string | number | boolean): Promise<FunctionSetting[]>;
+    /** Back to the default the bot declares. */
+    unset(name: string, setting: string): Promise<FunctionSetting[]>;
   };
   logs(name: string, options?: { limit?: number }): Promise<FunctionLog[]>;
   /** Never throws because the code failed: read `ok` and `outcome`. */

@@ -128,6 +128,11 @@ export const LIMITS = Object.freeze({
   toolsTimeoutMax: 6,
   /** Characters of the fallback sentence. */
   fallbackLength: 300,
+  /** Settings on one bot (`new Setting(...)`), choices of one setting, characters of a text value and of a description. */
+  settings: 20,
+  settingChoices: 20,
+  settingText: 500,
+  settingDescription: 200,
   /** Characters of the e-mail address of the team. */
   emailLength: 254,
   /** Hosts declared in `network`. */
@@ -239,6 +244,13 @@ export class ToolError extends BotError {
 export class StateError extends BotError {
   constructor(message) {
     super("invalid_state", message);
+  }
+}
+
+/** A setting declared wrong, or a value it does not allow (in a test on your machine). */
+export class SettingError extends BotError {
+  constructor(message) {
+    super("invalid_setting", message);
   }
 }
 
@@ -1419,6 +1431,170 @@ export class LocalTime {
 }
 
 /** The second argument of your handlers: secrets, log, time, and the memory of the conversation. */
+// ---- Settings: values changed without deploying ------------------------------------------------
+
+const SETTING_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
+// The methods of ctx.settings: a setting of that name would hide them.
+const SETTING_RESERVED = Object.freeze(["get", "has", "constructor"]);
+// The type of a value, as people read it, and as the manifest says it.
+const SETTING_WIRE = Object.freeze({ string: "texte", number: "nombre", boolean: "booleen" });
+
+function settingType(value) {
+  if (typeof value === "boolean") return "boolean";
+  if (typeof value === "number") return Number.isFinite(value) ? "number" : null;
+  if (typeof value === "string") return value.length <= LIMITS.settingText ? "string" : null;
+  return null;
+}
+
+/**
+ * A value the owner of the bot changes WITHOUT deploying again: `new Bot(name, { settings: [new Setting(...)] })`.
+ *
+ *   const bot = new Bot("anglais", { settings: [
+ *     new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" }),
+ *     new Setting("questions", { default: 20, description: "Questions per test" }),
+ *   ] });
+ *   bot.onMessage((message, ctx) => (ctx.settings.images === "couleur" ? ... : ...));
+ *
+ * Change it with `technas settings set anglais images couleur` (or `t.functions.settings.set`, or the Console):
+ * the next event of the bot carries the new value, defaults included. The type is the one of `default`: a text,
+ * a number or true/false. `choices` (texts or numbers) lists the values allowed; Technas refuses any other. A
+ * setting is not a secret: it is shown in the Console. A key goes in `technas secrets set`.
+ */
+export class Setting {
+  /**
+   * @param {string} name a lowercase letter, then up to 39 lowercase letters, digits or underscores
+   * @param {{ default: string | number | boolean, choices?: Array<string | number>, description?: string }} options
+   */
+  constructor(name, options = {}) {
+    if (typeof name !== "string" || !SETTING_NAME_RE.test(name)) {
+      throw new SettingError(`Setting name ${show(name)}: a lowercase letter, then up to 39 lowercase letters, digits or underscores, e.g. new Setting("images", { default: "couleur" }).`);
+    }
+    if (SETTING_RESERVED.includes(name)) {
+      throw new SettingError(`A setting cannot be called "${name}": ctx.settings.${name} is a method. Choose another name.`);
+    }
+    if (!isObject(options) || !("default" in options)) {
+      throw new SettingError(`The setting "${name}" needs a default, e.g. new Setting("${name}", { default: "couleur" }): it also gives its type.`);
+    }
+    const unknown = Object.keys(options).find((key) => !["default", "choices", "description"].includes(key));
+    if (unknown) throw new SettingError(`new Setting("${name}", { ... }) takes default, choices and description: \`${unknown}\` is not one of them.`);
+    const { default: fallback, choices = null, description = null } = options;
+    const type = settingType(fallback);
+    if (type === null) {
+      throw new SettingError(`The default of the setting "${name}" is a text of ${LIMITS.settingText} characters at most, a number or true/false, `
+        + `received ${show(fallback)}: it also gives the type of the setting.`);
+    }
+    let allowed = null;
+    if (choices !== null && choices !== undefined) {
+      if (!Array.isArray(choices)) throw new SettingError(`choices of the setting "${name}" is an array, e.g. choices: ["noir_et_blanc", "couleur"].`);
+      if (type === "boolean") throw new SettingError(`The setting "${name}" is true or false: it takes no choices.`);
+      if (choices.length < 1 || choices.length > LIMITS.settingChoices) {
+        throw new SettingError(`The setting "${name}" has ${choices.length} choices: 1 to ${LIMITS.settingChoices}.`);
+      }
+      for (const choice of choices) {
+        if (settingType(choice) !== type) throw new SettingError(`The choice ${show(choice)} of the setting "${name}" is not a ${type} like its default.`);
+      }
+      if (new Set(choices).size !== choices.length) throw new SettingError(`The setting "${name}" lists a choice twice.`);
+      if (!choices.includes(fallback)) {
+        throw new SettingError(`The default ${show(fallback)} of the setting "${name}" is not among its choices (${choices.map(show).join(", ")}).`);
+      }
+      allowed = Object.freeze([...choices]);
+    }
+    if (description !== null && description !== undefined && (typeof description !== "string" || description.length > LIMITS.settingDescription)) {
+      throw new SettingError(`The description of the setting "${name}" is a text of ${LIMITS.settingDescription} characters at most.`);
+    }
+    /** Its name: what `ctx.settings.<name>` reads. */
+    this.name = name;
+    /** The value when nobody set one. */
+    this.default = fallback;
+    /** The values allowed, or null for any value of its type. */
+    this.choices = allowed;
+    /** What the Console shows next to it, or null. */
+    this.description = description ? description.trim() : null;
+    /** "string", "number" or "boolean": the type of `default`. */
+    this.type = type;
+    Object.freeze(this);
+  }
+
+  /** Whether `value` may be set: its type, then its choices. */
+  allows(value) {
+    return settingType(value) === this.type && (this.choices === null || this.choices.includes(value));
+  }
+
+  /** `value` when allowed, else a SettingError that says what is. */
+  check(value) {
+    if (!this.allows(value)) {
+      throw new SettingError(`The setting "${this.name}" does not allow ${show(value)}: `
+        + (this.choices ? `one of ${this.choices.map(show).join(", ")}.` : `a ${this.type}.`));
+    }
+    return value;
+  }
+
+  /** What the manifest says of it. */
+  toWire() {
+    return { nom: this.name, type: SETTING_WIRE[this.type], defaut: this.default, ...(this.choices ? { choix: [...this.choices] } : {}),
+      ...(this.description ? { description: this.description } : {}) };
+  }
+}
+
+/**
+ * `ctx.settings`: the settings of the bot, as they are set now (the default when nobody set one). Read-only:
+ * change them with `technas settings set`, never from the code.
+ *
+ *   ctx.settings.images                          // "couleur"
+ *   ctx.settings.get("images", "noir_et_blanc")  // the same, with a value for a setting the bot does not declare
+ */
+export class Settings {
+  /** @param {Record<string, string | number | boolean>} [values] */
+  constructor(values = {}) {
+    for (const [name, value] of Object.entries(isObject(values) ? values : {})) {
+      Object.defineProperty(this, name, { value, enumerable: true });
+    }
+    Object.freeze(this);
+  }
+
+  /**
+   * The value of a setting, or `fallback` when the bot declares none of that name.
+   *
+   * @param {string} name
+   * @param {unknown} [fallback]
+   */
+  get(name, fallback = undefined) {
+    return Object.prototype.hasOwnProperty.call(this, name) ? this[name] : fallback;
+  }
+
+  /** Whether the bot declares the setting `name`. */
+  has(name) {
+    return Object.prototype.hasOwnProperty.call(this, name);
+  }
+}
+
+/**
+ * The value of each declared setting: the one given when allowed, else its default. `strict` (a test on your
+ * machine): an unknown setting or a value not allowed throws SettingError instead of being left out.
+ */
+function settingValues(declared, given, strict, where = "settings") {
+  const values = Object.fromEntries([...declared.values()].map((setting) => [setting.name, setting.default]));
+  if (!isObject(given) || Array.isArray(given)) {
+    if (strict && given !== null && given !== undefined) {
+      throw new SettingError(`${where} is an object, e.g. { settings: { images: "couleur" } }, received ${show(given)}.`);
+    }
+    return new Settings(values);
+  }
+  for (const [name, value] of Object.entries(given)) {
+    const setting = declared.get(name);
+    if (!setting) {
+      if (strict) {
+        throw new SettingError(`The bot declares no setting "${name}" (declared: ${[...declared.keys()].join(", ") || "none"}): `
+          + `add new Setting("${name}", { default: ... }) to new Bot(name, { settings: [...] }).`);
+      }
+      continue;
+    }
+    if (strict) values[name] = setting.check(value);
+    else if (setting.allows(value)) values[name] = value;
+  }
+  return new Settings(values);
+}
+
 export class Context {
   #secrets;
   #log;
@@ -1427,16 +1603,17 @@ export class Context {
   #client;
   #connect;
   #window;
+  #settings;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
    *
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
    * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
-   *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null }} [more]
+   *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null, settings?: Settings }} [more]
    *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over)
    */
-  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null } = {}) {
+  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null } = {}) {
     /** The name of the bot. */
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
@@ -1454,6 +1631,7 @@ export class Context {
     this.#client = technas;
     this.#connect = connect;
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
+    this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
@@ -1639,6 +1817,19 @@ export class Context {
   /** Forgets the memory of this conversation. */
   clearState() {
     this.#state = {};
+  }
+
+  /**
+   * The settings of the bot (`new Bot(name, { settings: [new Setting(...)] })`), as they are set now: the value set
+   * with `technas settings set`, else the default. Every event carries them; changing one needs no deploy. Read only.
+   *
+   *   if (ctx.settings.images === "couleur") ...
+   *   const images = ctx.settings.get("images", "noir_et_blanc");
+   *
+   * @returns {Settings}
+   */
+  get settings() {
+    return this.#settings;
   }
 
   /** The names and values `technas secrets set` stored. Read only. Prefer `secret(name)`. */
@@ -2929,6 +3120,7 @@ export class Bot {
   #tools = new Map();
   #hooks = new Map();
   #instructions = null;
+  #settings = new Map();
 
   /**
    * @param {string} name the identifier of the bot on your account: a lowercase letter, then 1 to 31 lowercase letters,
@@ -2936,23 +3128,24 @@ export class Bot {
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
-   *   media?: boolean, team?: Team, calls?: string }} [options]
+   *   media?: boolean, team?: Team, calls?: string, settings?: Setting[] }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
    *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told);
    *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
-   *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`)
+   *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`);
+   *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
     if (calls !== null && calls !== undefined && !Object.values(Calls).includes(calls)) {
       throw new BotError("invalid_bot", "`calls` is a Calls constant: Calls.AI (our AI answers the phone with the tools and the instructions of this bot) "
         + `or Calls.Code (your code answers each turn, with bot.onCallSpeech), received ${show(calls)}.`);
@@ -2977,6 +3170,14 @@ export class Bot {
     }
     timezoneOf(timezone);
     languageOf(language);
+    if (!Array.isArray(settings) || settings.some((setting) => !(setting instanceof Setting))) {
+      throw new BotError("invalid_bot", `\`settings\` is an array of Setting, e.g. settings: [new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })], received ${show(settings)}.`);
+    }
+    if (settings.length > LIMITS.settings) throw new SettingError(`The bot ${name} declares ${settings.length} settings: ${LIMITS.settings} at most.`);
+    for (const setting of settings) {
+      if (this.#settings.has(setting.name)) throw new SettingError(`The bot ${name} declares the setting "${setting.name}" twice.`);
+      this.#settings.set(setting.name, setting);
+    }
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
@@ -3000,6 +3201,8 @@ export class Bot {
     this.team = team ?? null;
     /** Who answers a voice call: `Calls.AI`, `Calls.Code`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
     this.calls = calls ?? null;
+    /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
+    this.settings = Object.freeze([...settings]);
     /**
      * The function Technas calls for each event. Already bound: export it as is.
      *
@@ -3429,7 +3632,20 @@ export class Bot {
       ...(this.receivesMedia ? { medias: true } : {}),
       // Who is told at each hand-off. Left out without a team: nobody is told.
       ...(this.team ? { equipe: this.team.toWire() } : {}),
+      // What the owner changes without deploying: Technas checks each value against this list, and sends them all with each event.
+      ...(this.#settings.size ? { reglages: [...this.#settings.values()].map((setting) => setting.toWire()) } : {}),
     };
+  }
+
+  // What ctx.settings holds: already checked in a test on this machine (raw.settings), else what the event carries,
+  // each value the bot no longer allows giving its default.
+  #settingsOf(event, raw) {
+    return raw?.settings instanceof Settings ? raw.settings : settingValues(this.#settings, event.settings, false);
+  }
+
+  // A test on this machine: an unknown setting or a value not allowed throws here, as Technas would refuse it.
+  #testSettings(settings, method) {
+    return settingValues(this.#settings, settings, true, `${method}: \`settings\``);
   }
 
   // What gives ctx.technas: the client of a test, or the SDK itself for a bot built with { sdk: true }.
@@ -3449,7 +3665,7 @@ export class Bot {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
@@ -3499,7 +3715,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -3519,7 +3735,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
@@ -3540,7 +3756,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
     if (returned !== undefined && returned !== null) {
@@ -3557,7 +3773,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: this.timezone, language: this.language, ...(await this.#sdk(raw)) });
+      { timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
     const wrong = [];
@@ -3590,7 +3806,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), ...more });
@@ -3674,7 +3890,7 @@ export class Bot {
    */
   async testMessage(text = "", options = {}) {
     const { state = {}, choice = null, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings } = options;
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
     if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {
       throw new BotError("invalid_event", `testMessage: \`replyTo\` is the id of the message the person answers, e.g. { replyTo: "wamid.1" }, received ${show(replyTo)}.`);
@@ -3694,7 +3910,7 @@ export class Bot {
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks() };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000 });
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel);
   }
 
@@ -3721,7 +3937,7 @@ export class Bot {
   async testDue(data = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testDue: the options are an object, e.g. { attempt: 2 }, received ${show(options)}.`);
     const { attempt = 1, key = null, retry = 0, canReply = true, blocked = null, late = 0, origin = "essai", task = "essai", state = {}, sender = "22890000000",
-      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai" } = options;
+      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings } = options;
     testChannel(channel, "testDue");
     const named = keyOf(key, "testDue({ key })", "invalid_event");
     retryOf(retry, "testDue");
@@ -3742,7 +3958,7 @@ export class Bot {
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks() };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000 });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
   }
 
@@ -3769,7 +3985,7 @@ export class Bot {
   async testCallback(body = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testCallback: the options are an object, e.g. { data: { job: "a1" } }, received ${show(options)}.`);
     const { data = null, key = null, retry = 0, expired = false, attempt = 1, canReply = true, blocked = null, origin = "essai", task = "essai", state = {},
-      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai" } = options;
+      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings } = options;
     testChannel(channel, "testCallback");
     const named = keyOf(key, "testCallback({ key })", "invalid_event");
     retryOf(retry, "testCallback");
@@ -3792,7 +4008,7 @@ export class Bot {
     const event = { type: CALLBACK, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks() };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000 });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
   }
 
@@ -3817,7 +4033,7 @@ export class Bot {
   async testStatus(kind = StatusKind.READ, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testStatus: the options are an object, e.g. { key: "q1" }, received ${show(options)}.`);
     const { key = null, at = null, sentAt = null, messageId = "wamid.test", errorCode = null, errorTitle = null, state = {}, sender = "22890000000", name = "Test",
-      country = null, secrets = {}, now, log = () => {}, technas } = options;
+      country = null, secrets = {}, now, log = () => {}, technas, settings } = options;
     if (!Object.values(StatusKind).includes(kind)) {
       throw new BotError("invalid_event", `testStatus(${show(kind)}): StatusKind.SENT, DELIVERED, READ or FAILED.`);
     }
@@ -3848,7 +4064,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000 });
     const wire = Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {};
     return new StatusResult(answer.status, answer.state, logs, wire);
   }
@@ -3883,19 +4099,19 @@ export class Bot {
    * @param {{ secrets?: Record<string, string>, sender?: string, log?: Function, technas?: object }} [options]
    * @returns {Promise<ToolResult>}
    */
-  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas } = {}) {
+  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings } = {}) {
     return this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender },
-      { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 }, true);
+      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000 }, true);
   }
 
   // One event of a call or of the AI, played here: the common fields of the wire, then the handler.
   async #play(method, event, options) {
     if (!isObject(options)) throw new BotError("invalid_event", `${method}: the options are an object, e.g. { state: { step: "waiting_number" } }, received ${show(options)}.`);
-    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas } = options;
+    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, settings } = options;
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks() },
-    { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000 });
   }
 
   /**
