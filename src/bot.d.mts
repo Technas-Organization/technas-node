@@ -13,6 +13,8 @@
 // A key names what waits: ctx.later({ after, key }), ctx.callback({ key }), then ctx.cancel(key) or ctx.cancel().
 // Both during a call too: while the person is still on the line, due.onCall is true and the voice says the answer.
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
+// What became of a message: Reply.text("…").track("q1"), then bot.onStatus([StatusKind.READ], (status, ctx) => …).
+// `read` may never come (read receipts off): never wait for it. Until when a free message may go: ctx.replyWindowUntil.
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
@@ -179,6 +181,60 @@ export declare const Blocked: {
 };
 /** A `Blocked` constant. */
 export type BlockedName = (typeof Blocked)[keyof typeof Blocked];
+
+/**
+ * What WhatsApp says of a message the bot sent with `.track(key)`: `status.kind === StatusKind.READ`.
+ * `SENT`: sent. `DELIVERED`: on the phone of the person. `READ`: seen (only when read receipts are on). `FAILED`: not
+ * delivered, `status.errorCode` says why (131047: the 24 hours were over).
+ * `READ` may NEVER come: a person who turned read receipts off sends none. Never make it a condition.
+ */
+export declare const StatusKind: {
+  readonly SENT: "sent";
+  readonly DELIVERED: "delivered";
+  readonly READ: "read";
+  readonly FAILED: "failed";
+};
+/** A `StatusKind` constant. */
+export type StatusKindName = (typeof StatusKind)[keyof typeof StatusKind];
+
+/**
+ * What WhatsApp says of a message the bot sent with `.track(key)`: what `bot.onStatus` receives. Read only.
+ * `READ` may never come: never wait for it. Statuses of one message come in any order, each once.
+ */
+export declare class Status {
+  /** `StatusKind.SENT`, `DELIVERED`, `READ` or `FAILED`. */
+  readonly kind: StatusKindName | (string & {});
+  /** What `.track(key)` gave: which message it is. */
+  readonly key: string | null;
+  /** The id WhatsApp gave the message (`wamid.…`). */
+  readonly messageId: string;
+  /** When WhatsApp says it happened, or null. */
+  readonly at: Date | null;
+  /** When Technas sent the message, or null. */
+  readonly sentAt: Date | null;
+  /** `FAILED` only: WhatsApp's code (131047: the 24 hours were over), else null. */
+  readonly errorCode: number | null;
+  /** `FAILED` only: WhatsApp's short reason, else null. */
+  readonly errorTitle: string | null;
+  /** The person's number, digits only. */
+  readonly sender: string;
+  /** Their first name on the channel, or "". */
+  readonly name: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** `Channel.WhatsApp`. */
+  readonly channel: string;
+  /** True when the person read it. It may never come. */
+  get read(): boolean;
+  /** True when it could not be delivered. */
+  get failed(): boolean;
+  constructor(fields?: { kind?: StatusKindName | string; key?: string | null; messageId?: string; at?: Date | null; sentAt?: Date | null; errorCode?: number | null;
+    errorTitle?: string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string });
+  /** The status carried by a `whatsapp.status` event. */
+  static fromEvent(event: Record<string, unknown>, language?: string | null): Status;
+}
 
 /** A reminder asked with `ctx.later`, now due: what `bot.onDue` receives. Read only. */
 export declare class Due {
@@ -1169,7 +1225,7 @@ export declare class Context {
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
     more?: { timezone?: string; language?: string; now?: number; state?: State; technas?: object | null;
-      connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null });
+      connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null; replyWindowUntil?: number | null });
   /** Forgets the memory of this conversation. */
   clearState(): void;
   /** The value of a secret. Throws `MissingSecret`, which names the command to run, when it is not set. */
@@ -1180,6 +1236,12 @@ export declare class Context {
   remaining(): number;
   /** The current moment in the time zone of the conversation: `ctx.now().hour`, `ctx.now().format()`. */
   now(): LocalTime;
+  /**
+   * Until when the bot may still write freely to this person (WhatsApp's 24 hours after their last message, less 15
+   * minutes Technas keeps), or null once that time is over. Known in `onMessage`, `onMedia`, `onChoice`, `onDue`,
+   * `onCallback` and `onStatus`; null in a tool or a call.
+   */
+  readonly replyWindowUntil: Date | null;
   /**
    * Asks Technas to call this bot back after `after` seconds (5 to 86,400, whole), in `bot.onDue`, with `data`
    * (4,096 bytes of JSON at most). 3 per answer. In `onMessage`, `onMedia`, `onChoice`, the turns of a call
@@ -1340,6 +1402,12 @@ export declare class Reply {
   video(url: string, options?: CaptionOptions): Reply;
   /** The first message of the reply quotes this message. Once per reply. A message without an id quotes nothing. */
   quote(message: Message | Quoted | string): Reply;
+  /**
+   * Follows the LAST message of this reply: WhatsApp's statuses reach `bot.onStatus` with `status.key === key`. `key`: 1 to
+   * 64 characters among A-Z a-z 0-9 _ . : -. Once per reply; the bot needs `bot.onStatus`, or the answer throws.
+   * `READ` may never come: never wait for it.
+   */
+  track(key: string): Reply;
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
   /**
@@ -1358,12 +1426,14 @@ export declare class Reply {
   readonly attachments: Attachment[];
   /** The id of the message the reply quotes, or null. */
   readonly quoted: string | null;
+  /** The key given to `.track(key)`, or null: not tracked. */
+  readonly tracked: string | null;
   /** The choices offered, or an empty list. */
   readonly options: readonly Choice[];
   /** True when the reply hands the conversation to a person. */
   readonly handsOff: boolean;
   /** The reply as Technas receives it. You never need to call it. */
-  toWire(): { actions: WireAction[]; citer?: string };
+  toWire(): { actions: WireAction[]; citer?: string; suivre?: string };
 }
 
 // ---- Voice calls ---------------------------------------------------------------------------------
@@ -1651,6 +1721,8 @@ export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say
 export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
 /** What `onCallback` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 export type CallbackHandler = (result: CallbackResult, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
+/** Receives what became of a tracked message. Returns nothing: a status sends nothing. */
+export type StatusHandler = (status: Status, ctx: Context) => MaybePromise<null | undefined | void>;
 /** Returns up to 3 texts, links and files sent after the call, or nothing. */
 export type CallEndHandler = (call: CallEnd, ctx: Context) => MaybePromise<Reply | string | void | null>;
 /** Returns the reply of the bot (texts, links, files, handoff; no choices), or nothing to let Technas go on. */
@@ -1748,6 +1820,19 @@ export declare class CallbackTurn {
   readonly cancelledAll: boolean;
   constructor(reply: Reply | null, canReply: boolean, state: State, later: readonly Later[], callbacks: readonly Callback[], say?: Say | null,
     cancel?: { keys: string[]; all: boolean });
+}
+
+/** What `bot.testStatus` gives back: one status of a tracked message, played as Technas would play it. */
+export declare class StatusResult {
+  /** What the handler received. */
+  readonly status: Status;
+  /** The memory after it: `bot.onStatus` keeps what it learns there. */
+  readonly state: State;
+  /** What the handler logged, one line per `ctx.log`. */
+  readonly logs: readonly string[];
+  /** The exact answer sent to Technas: `{}` or `{ etat }`. Nothing is ever sent to the person. */
+  readonly wire: { etat?: State | null };
+  constructor(status: Status, state: State, logs: readonly string[], wire: { etat?: State | null });
 }
 
 export interface TestMessageOptions {
@@ -1925,6 +2010,21 @@ export interface TestCallbackOptions extends TestHookOptions {
   call?: string;
 }
 
+export interface TestStatusOptions extends TestHookOptions {
+  /** What `.track(key)` gave (`status.key`). Default null. */
+  key?: string | null;
+  /** When WhatsApp saw it: a Date, or seconds since 1970. Default: `now`. */
+  at?: Date | number;
+  /** When Technas sent the message: a Date, or seconds since 1970. Default: `now`. */
+  sentAt?: Date | number;
+  /** The id WhatsApp gave the message. Default "wamid.test". */
+  messageId?: string;
+  /** With `StatusKind.FAILED` only: WhatsApp's code, e.g. 131047. */
+  errorCode?: number | null;
+  /** With `StatusKind.FAILED` only: WhatsApp's short reason. */
+  errorTitle?: string | null;
+}
+
 export interface TestCallKeysOptions extends TestCallSpeechOptions {
   /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
   end?: KeysEndName;
@@ -2033,6 +2133,16 @@ export declare class Bot {
    * `onMessage`. Asked during a call: said while the person is still on the line (`result.onCall`), as for `onDue`.
    */
   onCallback(handler: CallbackHandler): this;
+  /**
+   * WhatsApp says what became of a message sent with `.track(key)`: `bot.onStatus(handler)` receives the four kinds,
+   * `bot.onStatus([StatusKind.READ, StatusKind.FAILED], handler)` only those (fewer runs). The handler returns nothing:
+   * nothing is sent; keep what you learn in `ctx.state`. `READ` may never come (read receipts off): never wait for it.
+   * One per bot; needs `onMessage`.
+   */
+  onStatus(handler: StatusHandler): this;
+  onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;
+  /** The kinds `bot.onStatus([...], …)` named; empty when it receives all four. */
+  readonly statusKinds: readonly StatusKindName[];
   /** What the bot does when the person picks this choice. A choice without a handler reaches `onMessage`. */
   onChoice(id: string, handler: MessageHandler): this;
   /**
@@ -2121,6 +2231,8 @@ export declare class Bot {
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */
   testCallback(body?: unknown, options?: TestCallbackOptions): Promise<CallbackTurn>;
+  /** Plays a status of a tracked message: `bot.testStatus(StatusKind.READ, { key: "q1" })`. A kind `onStatus` does not name throws. `.state`, `.logs`, `.wire`. */
+  testStatus(kind?: StatusKindName, options?: TestStatusOptions): Promise<StatusResult>;
   /** Plays the end of a call. `.reply` is what is sent after it, or null. */
   testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
   /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */

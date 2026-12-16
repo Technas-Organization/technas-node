@@ -22,11 +22,12 @@
 //   technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
 //   technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
 //   technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
+//   technas run . --status read --key catalogue                   what became of the catalogue sent: delivered, read, failed
 //   node --test                               its tests (bot.test.mjs), on this machine
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, StatusKind, Team, Timezone, ToolResult, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -39,8 +40,8 @@ import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 /** Where a conversation is. Kept in ctx.state between two messages of the same person. */
 export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
 /** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. Checking: in the
- * data of a reminder, an order entered during a call. */
-export const Kept = Object.freeze({ Report: "report", Document: "document", Checking: "commande" });
+ * data of a reminder, an order entered during a call. Catalogue: what became of the catalogue sent (delivered, read, failed). */
+export const Kept = Object.freeze({ Report: "report", Document: "document", Checking: "commande", Catalogue: "catalogue" });
 /** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
 export const Pick = Object.freeze({ Yes: "oui", No: "non" });
 /** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
@@ -65,6 +66,8 @@ export const Job = Object.freeze({
   Report: "bilan",                                          // the long job of "bilan"
   Document: "document",                                     // the document of the partner
 });
+/** The keys of the replies whose fate this bot wants to hear: Reply.….track(key), then status.key in bot.onStatus. */
+export const Tracked = Object.freeze({ Catalogue: "catalogue" });
 /** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
 export const REPORT_TAKES = 40;
 export const LOOK_AGAIN = 15;
@@ -175,8 +178,10 @@ bot.onMessage(async (message, ctx) => {
   // caption: the text shown under the file. name: the file name the person sees (a document only).
   // Also: .audio(address) for a sound (no caption), .video(address, { caption }) for a video.
   if (word === Word.Catalogue) {
+    // .track(key): Meta then tells bot.onStatus (further down) whether it arrived, was read, or failed.
     const catalogue = Reply.image(Files.Catalogue, { caption: "Notre catalogue du mois." })
-      .document(Files.Prices, { name: Files.PricesName, caption: "Tous nos tarifs." });
+      .document(Files.Prices, { name: Files.PricesName, caption: "Tous nos tarifs." })
+      .track(Tracked.Catalogue);
     // The person answered one message in particular: the reply is shown under that same message.
     return message.replyTo ? catalogue.quote(message.replyTo) : catalogue;
   }
@@ -419,6 +424,18 @@ bot.onCallback((result, ctx) => {
   // and the document leaves by message. Otherwise both are written.
   const said = result.onCall ? "Votre document est prêt, je vous l'envoie par message." : "Votre document est prêt.";
   return Reply.text(said).document(link, { name: DOCUMENT_NAME });
+});
+
+// ---- What became of a message: sent, delivered, read, failed -----------------------------------------
+// .track(key) on a reply (see the catalogue): Meta then tells how its LAST message went, and this function
+// hears it. Here: technas run . --status read --key catalogue
+// "read" never comes when the person turned read receipts off: never wait for it, never make it a condition.
+// A status answers nothing: return nothing. Only ctx.state changes. Listing the kinds keeps the calls few.
+
+bot.onStatus([StatusKind.DELIVERED, StatusKind.READ, StatusKind.FAILED], (status, ctx) => {
+  if (status.key !== Tracked.Catalogue) return;
+  if (status.failed) ctx.log("the catalogue did not arrive:", status.errorCode);   // status.errorCode says why (131047: 24 hours over)
+  ctx.state[Kept.Catalogue] = status.kind;
 });
 
 // ---- What our AI may ask your code ------------------------------------------------------------------

@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.14.0` ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.15.0` ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -30,6 +30,8 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Mettre un parcours sur un numéro (remplace l'ancien) | `technas.whatsapp.flows.put(phoneNumberId, flow, { notUnderstood })` | ci-dessous |
 | Lire le parcours d'un numéro | `technas.whatsapp.flows.get(phoneNumberId)` | ci-dessous |
 | Retirer le parcours d'un numéro | `technas.whatsapp.flows.remove(phoneNumberId)` | ci-dessous |
+| Savoir si un message libre peut encore partir vers un numéro (les 24 h de WhatsApp) | `technas.whatsapp.replyWindow(number)` | [Ce qu'est devenu un message](#savoir-ce-quest-devenu-un-message--track-botonstatus) |
+| Savoir si un message du bot est arrivé, lu ou en échec | `Reply.text(…).track(key)`, `bot.onStatus([StatusKind.READ, StatusKind.FAILED], handler)` | [Ce qu'est devenu un message](#savoir-ce-quest-devenu-un-message--track-botonstatus) |
 | Brancher le bot sur un service (agenda, catalogue) | `technas.whatsapp.connectors.catalog()`, `connectors.list(phoneNumberId)`, `connectors.put(phoneNumberId, name, config)`, `connectors.remove(phoneNumberId, name)` | [Connecteurs](#whatsapp--connecteurs) |
 | Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `technas.whatsapp.salonBot(phoneNumberId, beautygoKey)`, `salonFlow(options)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `technas.functions.deploy(directory)`, `technas.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
@@ -304,7 +306,7 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 | `invalid_secret` | 0 | Variable absente ou mal copiée : demandez à l'utilisateur de la vérifier |
 | `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demandez à l'utilisateur d'en vérifier la valeur dans la console |
 | `not_found` | 0 | Levée AVANT tout appel : `phoneNumberId` n'est pas une chaîne de 5 à 30 chiffres (même code que le serveur pour un numéro hors de l'app) |
-| `invalid_request` | 0 | Levée AVANT tout appel : `flow` n'est pas un objet |
+| `invalid_request` | 0 | Levée AVANT tout appel : `flow` n'est pas un objet ; ou `replyWindow(number)` : le numéro n'est pas `+` facultatif puis 5 à 30 chiffres (le message ne le répète jamais) |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
 | `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
 | `invalid_connector` | 422 | Connecteur inconnu, ou réglage refusé (clé fausse) : lire `error.defects`, demander la bonne valeur à l'utilisateur |
@@ -674,6 +676,32 @@ export const handle = bot.handle;
 - `bot.onCallback((result, ctx) => …)` reçoit un `CallbackResult` (`.body` : le JSON reçu ou `null`, `.data`, `.key`, `.expired`, `.received`, `.expires`, `.attempt`, `.retry`, `.canReply`, `.blocked`, `.replyWindow`, `.origin`, la personne) et `ctx.state` ; il répond comme `bot.onDue`, ou rien, et peut rappeler `ctx.later`, `ctx.callback` et `ctx.cancel`. Il faut aussi `bot.onMessage`.
 - À dire tel quel : **un seul appel par adresse** ; personne n'a appelé avant l'expiration : `bot.onCallback` est appelé **une fois** avec `result.expired` ; le code qui échoue est rejoué comme un rappel (`result.retry`, le corps reçu est gardé) ; **rien ne part** quand les 24 heures de WhatsApp sont passées ou que l'équipe a la conversation, mais `ctx.state` est gardé ; 3 adresses en attente par personne, 20 par compte (réglable par Technas pour votre compte).
 - Essais : `(await bot.testMessage("document")).callbacks`, `await bot.testCallback({ lien: "…" }, { data, key: "document", retry: 0, expired: false, canReply: true })` (rend `.reply`, `.sent`, `.state`, `.later`, `.callbacks`) ; `npx technas run <dossier> --callback '{"lien": "…"}' --data '{"job": "a1"}'` ou `--callback --expired` (même option sur `technas invoke`) ; dans `technas chat`, l'adresse est sur `example.com`, `/callback CORPS_JSON` joue l'appel et `/callback` seul l'expiration. Le modèle de `technas init --more` montre un document fait par un partenaire.
+
+### Savoir ce qu'est devenu un message : `.track`, `bot.onStatus`
+
+**Le bot doit savoir si un message est arrivé, a été lu ou a échoué** (un quiz qui mesure le temps de réflexion, une relance qui ne part que si le message n'est pas arrivé) **→ faites ceci**.
+
+```js
+import { Bot, Reply, StatusKind } from "technas/bot";
+
+const bot = new Bot("quiz", { fallback: "Un souci, réessayez." });
+
+bot.onMessage((message, ctx) => Reply.text("Question 1 : combien font 3 × 4 ?").track("q1"));
+
+bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => {   // ceux-là seulement : moins d'appels
+  if (status.read) ctx.state.luA = status.at.getTime();
+  else if (status.failed) ctx.log("q1 n'est pas arrivée :", status.errorCode);
+});
+
+export const handle = bot.handle;
+```
+
+- **`read` peut ne jamais venir** : une personne qui a coupé les confirmations de lecture envoie `delivered`, jamais `read`. Ne l'attendez jamais, n'en faites jamais une condition (pas de « si lu alors… » qui bloque la suite) : mesurez depuis `status.sentAt` quand il manque.
+- `.track(key)` sur un `Reply` de `bot.onMessage`, `bot.onDue` ou `bot.onCallback` : Meta dit ce qu'est devenu le DERNIER message de cette réponse. `key` : 1 à 64 signes parmi `A-Z a-z 0-9 _ . : -`, une seule par réponse, gardée par le reste de la chaîne ; `reply.tracked` la relit. Sans `bot.onStatus`, `.track` lève quand la réponse part.
+- `bot.onStatus(handler)` reçoit les quatre statuts ; `bot.onStatus([StatusKind.READ, StatusKind.FAILED], handler)` seulement ceux-là (le manifeste porte `statuts`). Il faut aussi `bot.onMessage` (sinon `technas check` refuse).
+- Le gestionnaire reçoit un `Status` (`.kind` : `StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED` ; `.key`, `.messageId`, `.at` et `.sentAt` en `Date`, `.errorCode` et `.errorTitle` sur `FAILED`, `.read`, `.failed`, la personne) et `ctx`. **Il ne répond rien** : il rend `undefined` ; seul `ctx.state` peut changer. Chaque statut vient une fois, dans l'ordre où Meta les envoie.
+- `ctx.replyWindowUntil` (message, rappel, retour, statut) : jusqu'à quand un message libre peut encore partir vers cette personne, une `Date`, ou `null` une fois fermée. Hors d'un bot : `await technas.whatsapp.replyWindow("+22890123456")` rend `{ open, until, lines: [{ phoneNumberId, until }] }` ; le numéro part dans le corps, jamais dans l'adresse, et un numéro qui n'a jamais écrit à cette app répond « fermée », comme un numéro inconnu.
+- Essai : `(await bot.testMessage("go")).reply.tracked`, puis `await bot.testStatus(StatusKind.READ, { key: "q1" })` rend `.state`, `.logs`, `.wire` ; un statut que `bot.onStatus` ne nomme pas est refusé, `errorCode` et `errorTitle` vont avec `StatusKind.FAILED` seulement. Au terminal : `technas run . --status read --key q1` (aussi `technas invoke`).
 
 ### Garder la personne en ligne pendant un appel : `ctx.later` dans un tour d'appel
 

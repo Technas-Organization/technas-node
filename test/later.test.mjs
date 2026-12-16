@@ -275,7 +275,7 @@ test("run --due: the reminder shown, nothing sent or its answer; how to play the
   r = await technas(["run", root, "--due", "null", "--attempt", "2", "--state", "{}", "--raw"]);
   assert.equal(r.code, 1);
   for (const [argv, words] of [[["--due", "{job}"], "--due is the data of the reminder as JSON"], [["--message", "x", "--attempt", "2"], "--attempt goes with --due"],
-    [["--due", "1", "--attempt", "101"], "1 to 100"], [["--message", "x", "--key", "report"], "--key goes with --due or --callback"],
+    [["--due", "1", "--attempt", "101"], "1 to 100"], [["--message", "x", "--key", "report"], "--key goes with --due, --callback or --status"],
     [["--due", "1", "--key", "a b"], "1 to 64 characters"], [["--due", "1", "--attempt", "two"], "--attempt is the place of the reminder"],
     [["--due", "1", "--message", "x"], "give one event"], [["--due", JSON.stringify("x".repeat(5000))], "4096 at most"]]) {
     r = await technas(["run", root, ...argv]);
@@ -360,7 +360,7 @@ test("the types declare what the code exports", () => {
     "later(request: { after: number; data?: unknown; key?: string }): Later;", "cancel(...keys: string[]): void;", "readonly retry: number;", "onDue(handler: DueHandler): this;", "testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;",
     "readonly later: readonly Later[];"]) assert.ok(types.includes(word), word);
   const functions = read("src/functions.d.ts");
-  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"web.request\"]"]) {
+  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"whatsapp.status\", \"web.request\"]"]) {
     assert.ok(functions.includes(word), word);
   }
 });

@@ -200,8 +200,32 @@ export interface TechnasWhatsAppOptions {
   fetch?: typeof fetch;
 }
 
+/** One of your numbers this person wrote to, and until when it may still write freely. */
+export interface LineWindow {
+  phoneNumberId: string;
+  until: Date;
+}
+
+/**
+ * Until when a free message may still go to a person (WhatsApp: 24 hours after their last message, less 15 minutes
+ * Technas keeps). Outside it, only an approved template goes. Only a person who wrote to a number of THIS app has a
+ * window: any other number reads as closed, the same answer.
+ */
+export interface ReplyWindow {
+  open: boolean;
+  /** When the window closes, null when it is closed. The latest of `lines`. */
+  until: Date | null;
+  /** Each of your numbers this person wrote to in the last 24 hours, the latest first. */
+  lines: LineWindow[];
+}
+
 export interface TechnasWhatsApp {
   readonly testMode: boolean;
+  /**
+   * Until when a free message may still go to `number` ("+22890123456" or "22890123456"). The number travels in the
+   * body, never in the address; a wrong one throws TechnasError `invalid_request` before any call.
+   */
+  replyWindow(number: string): Promise<ReplyWindow>;
   lines: {
     list(): Promise<WhatsAppLines>;
   };

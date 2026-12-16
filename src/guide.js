@@ -47,7 +47,9 @@ const EVENT_OPTIONS = (local) => [
     + "--callback '{\"ok\": true}'; alone, null. --data gives its data, --expired plays it expired (no body)", { value: "BODY_JSON" }),
   option("--expired", "with --callback: nobody called the address in time (result.expired, no body)"),
   option("--attempt", "with --due or --callback: its place in the chain, 1 (default) to 100", { value: "N" }),
-  option("--key", "with --due or --callback: the key it was asked with (due.key, result.key)", { value: "KEY" }),
+  option("--key", "with --due, --callback or --status: the key it was asked with (due.key, result.key, status.key)", { value: "KEY" }),
+  option("--status", "Meta says how a message sent with .track(key) went (bot.onStatus): sent, delivered, read or failed, e.g. --status read --key q1. "
+    + "read may never come: never wait for it", { value: "sent|delivered|read|failed" }),
   option("--channel", "with --due or --callback: whatsapp (written, default) or call (the person is still on the call that asked it: the voice says the answer). "
     + "call: technas run only", { value: "whatsapp|call" }),
 ];
@@ -101,6 +103,7 @@ const COMMANDS = [
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
       "technas run my_bot --due '{\"commande\": \"42\"}' --channel call",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
+      "technas run my_bot --status read --key q1",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
       "technas run my_bot --message \"42\" --raw", "technas run my_api --web", `technas run my_api --web --port ${WEB_PORT}`, "technas run my_api --get /api/tarifs",
@@ -155,7 +158,7 @@ const COMMANDS = [
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
       "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
-      "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'",
+      "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas invoke my_bot --status read --key q1",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
       "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
@@ -1223,7 +1226,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest: { nom: "suivi_commande", runtime: "node", entree: "bot.mjs", evenements: ["whatsapp.message", "connector.tool"],
       outils: [{ nom: "etat_commande", description: "…", parametres: { type: "object", properties: {} } }],
       delai_s: 3, reseau: ["api.example.com"], repli: "…", fuseau: "Africa/Lome", langue: "fr", consignes: "…", medias: true, equipe: { email: "equipe@example.com" } },
-    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown and task.due and task.callback (both need whatsapp.message); call.start, call.keys or call.end "
+    manifest_rules: "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     events: [
       { event: { type: "whatsapp.message", channel: "whatsapp", id: "wamid.1", text: "42", choice: null, from: "22890000000", name: "Awa", country: "TG", language: "fr",
@@ -1291,6 +1294,16 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           + "the secret of the callback> (401 otherwise). task is an opaque mark, never the id. task.callback is the event "
           + "of task.due without due nor late, with body, expired (true: body and received are null), expires and received. Its answer is the one of task.due, "
           + "on the call too (channel \"call\"). The events call.start, call.speech and call.keys also carry callbacks." },
+      { event: { type: "whatsapp.status", channel: "whatsapp", id: "wamid.…", key: "q1", status: "sent | delivered | read | failed", at: 1797000060, sent_at: 1797000000,
+        error: { code: 131047, title: "Re-engagement message" }, reply_window_until: 1797085500, from: "22890000000", name: "Awa", country: "TG", language: "fr",
+        timezone: "Africa/Lome", now: 1797000000, state: {} },
+        answer: { etat: {} },
+        rules: "Only for a function whose manifest lists whatsapp.status (with whatsapp.message), and only for a reply that asked for it with suivre: \"<key>\" "
+          + "(1 to 64 characters among A-Z a-z 0-9 _ . : -) in its answer to whatsapp.message, task.due or task.callback. Meta then tells how the LAST message of that "
+          + "reply went: sent, delivered, read, failed (error: its code and title; null otherwise). statuts in the manifest keeps only some (none: the four). Each status "
+          + "comes once, in the order Meta sends them, which is not always sent then delivered then read. read NEVER comes when the person turned read receipts off: "
+          + "never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. reply_window_until (also in whatsapp.message, task.due and "
+          + "task.callback): until when a free message may still go, in seconds since 1970, null once closed." },
       { event: { type: "web.request", id: "3f9a…", method: "GET", path: "/api/tarifs", query: { jour: "2026-12-20" },
         headers: { "accept-language": "fr", "content-type": "application/json", "user-agent": "…" }, body: null, visitor: "v_3f9a…", origin: "https://example.com",
         language: "fr", timezone: "Africa/Lome", now: 1797000000 },

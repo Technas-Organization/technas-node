@@ -29,7 +29,7 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
-  callbackEvent, createTechnasFunctions, dueEvent, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
+  callbackEvent, createTechnasFunctions, dueEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { installSpec, notice, upgrade } from "./update.js";
@@ -112,12 +112,13 @@ const GROUPS = [
       + "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call]\n"
       + "a return address of ctx.callback: --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}',\n"
       + "or --callback --expired --data '{\"job\": \"a1\"}'\n"
+      + "what became of a message sent with .track(key): --status read [--key q1]\n"
       + "a web app: --web [--port 8787] serves it here, one line per request;\n"
       + "--get PATH, --post PATH --data '{…}' (also --put, --patch, --delete) play one request"],
     ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), press keys of a call (/keys 1234),\nsee its memory and its journal; a reminder plays after its delay, /due plays it now;\n"
       + "/callback BODY_JSON plays the call of your server to ctx.callback, /callback its expiry"],
     ["check [directory]", "everything deploy checks, without sending"],
-    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run, --due and --callback included; --media takes an https address)\n"
+    ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run, --due, --callback and --status included; --media takes an https address)\n"
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
@@ -179,7 +180,7 @@ const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat:
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
-  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel",
+  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -280,13 +281,13 @@ async function eventOf(flags, json, command) {
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
     callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined, due: flags.due !== undefined,
-    callback: flags.callback !== undefined };
+    callback: flags.callback !== undefined, status: flags.status !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
     throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-end, `
-      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--key report] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}']${command === "invoke" ? ", or the event as JSON" : ""}. `
+      + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--key report] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}'], --status read [--key q1]${command === "invoke" ? ", or the event as JSON" : ""}. `
       + `Try: technas ${command} --help`);
   }
   const [kind] = given;
@@ -303,7 +304,9 @@ async function eventOf(flags, json, command) {
   if (flags.keysEnd !== undefined && kind !== "callKeys") throw new Usage("--keys-end goes with --call-keys: technas run . --call-keys 1234 --keys-end timeout");
   if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
   if (flags.attempt !== undefined && kind !== "due" && kind !== "callback") throw new Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2");
-  if (flags.key !== undefined && kind !== "due" && kind !== "callback") throw new Usage("--key goes with --due or --callback: --due '{\"job\": \"a1\"}' --key report");
+  if (flags.key !== undefined && kind !== "due" && kind !== "callback" && kind !== "status") {
+    throw new Usage("--key goes with --due, --callback or --status: --due '{\"job\": \"a1\"}' --key report");
+  }
   if (flags.expired && kind !== "callback") throw new Usage("--expired goes with --callback: technas run . --callback --expired --data '{\"job\": \"a1\"}'");
   if (flags.channel !== undefined) {
     if (kind !== "due" && kind !== "callback") throw new Usage("--channel goes with --due or --callback: --due '{\"job\": \"a1\"}' --channel call");
@@ -347,6 +350,15 @@ async function eventOf(flags, json, command) {
   if (kind === "unknown") return unknownEvent(flags.unknown, { ...who, reason: flags.reason });
   if (kind === "due") return dueOf(flags, who);
   if (kind === "callback") return callbackOf(flags, who);
+  if (kind === "status") {
+    // Meta says how a message sent with .track(key) went. read may never come: a bot never waits for it.
+    try {
+      return statusEvent(flags.status, { ...who, key: flags.key, ...(flags.senderName === undefined ? {} : { name: flags.senderName }) });
+    } catch (error) {
+      if (!(error instanceof TechnasError)) throw error;
+      throw new Usage(`--status: ${error.message}`);
+    }
+  }
   let event;
   try {
     event = JSON.parse(json);
@@ -410,7 +422,7 @@ function requestOf(flags, json, command, requested) {
       : `--data and --origin go with a request: ${example}`);
   }
   const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
-    "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
+    "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel", "status"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
   let body;
@@ -1043,7 +1055,7 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "due", "attempt", "key", "callback", "expired", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "due", "attempt", "key", "callback", "expired", "status", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
         .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);

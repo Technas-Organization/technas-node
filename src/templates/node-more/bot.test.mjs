@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { Channel, KeysEnd, MediaKind, MediaRefused } from "technas/bot";
+import { Channel, KeysEnd, MediaKind, MediaRefused, StatusKind } from "technas/bot";
 
-import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, Tracked, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -157,6 +157,15 @@ test("« catalogue » sends an image, then a document with its name", async () =
   assert.equal(reply.quoted, null);
   const answered = await bot.testMessage("catalogue", { replyTo: MESSAGE_ID });   // the person answers one message: the reply quotes it
   assert.equal(answered.reply.quoted, MESSAGE_ID);
+});
+
+test("the bot hears what became of the catalogue, without waiting for read", async () => {
+  assert.equal((await bot.testMessage("catalogue")).reply.tracked, Tracked.Catalogue);
+  assert.equal((await bot.testStatus(StatusKind.DELIVERED, { key: Tracked.Catalogue })).state[Kept.Catalogue], StatusKind.DELIVERED);
+  assert.equal((await bot.testStatus(StatusKind.READ, { key: Tracked.Catalogue })).state[Kept.Catalogue], StatusKind.READ);
+  const lost = await bot.testStatus(StatusKind.FAILED, { key: Tracked.Catalogue, errorCode: 131047 });
+  assert.ok(lost.state[Kept.Catalogue] === StatusKind.FAILED && lost.logs.join(" ").includes("131047"));
+  assert.deepEqual((await bot.testStatus(StatusKind.READ, { key: "autre" })).state, {});   // another key: nothing kept
 });
 
 test("a place the person shares, and an answer to one message in particular", async () => {
@@ -310,9 +319,10 @@ test("a partner calls back with the document, or never does", async () => {
 
 test("what Technas receives: the events of the handlers, and the instructions", () => {
   const manifest = bot.manifest();
-  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback"]) {
+  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status"]) {
     assert.ok(manifest.evenements.includes(event), event);
   }
+  assert.deepEqual(manifest.statuts, [StatusKind.DELIVERED, StatusKind.READ, StatusKind.FAILED]);   // "sent" is not asked: fewer calls
   assert.ok(bot.hasInstructions);
   assert.ok(bot.receivesMedia && manifest.medias);                              // the bot has onMedia: Technas hands it the files
   assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls

@@ -377,7 +377,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--channel"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--raw", "--web", "--port", ...requests]);
@@ -661,7 +661,9 @@ test("init --more: a complete bot that passes check, plays a conversation in two
     "opened", "The voice is a model",
     // 0.8.0 : un fichier reçu et lu, la réponse à ce message, une image et un document envoyés, une position, un message cité.
     "bot.onMedia(", "message.media", "message.mediaRefused", "MediaRefused.TooLarge", "MediaKind.Audio", ".download()", ".quote(message)", "Reply.image(", ".document(",
-    "message.location", "message.replyTo"]) {
+    "message.location", "message.replyTo",
+    // 0.15.0 : ce qu'est devenu un message envoyé, sans jamais attendre « read ».
+    ".track(", "bot.onStatus(", "StatusKind.READ", "status.errorCode", "never wait for it"]) {
     assert.ok(source.includes(word), `${word} is not shown`);
   }
   assert.ok(!source.includes("memoire") && !source.includes('"actions"'));
@@ -706,7 +708,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
 
   const tests = spawnSync(process.execPath, ["--test"], { cwd: root, env: ENV, encoding: "utf8" });
   assert.equal(tests.status, 0, tests.stdout + tests.stderr);
-  assert.ok(/pass 28\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
+  assert.ok(/pass 29\b/.test(tests.stdout) && /fail 0\b/.test(tests.stdout), tests.stdout);
 });
 
 // ---- Les paquets : installés dans l'archive, jamais dans le dossier -------------------------------

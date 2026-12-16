@@ -355,6 +355,11 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
   if (event.type === "task.due") return [due(event, paint)];
   if (event.type === "task.callback") return [returned(event, paint)];
+  // Meta says what became of a message sent with .track(key): its kind, its key, why it failed.
+  if (event.type === "whatsapp.status") {
+    const error = isObject(event.error) ? [event.error.code, event.error.title].filter((part) => part != null && part !== "").join(" ") : "";
+    return [state(paint.bold("Status"), String(event.status ?? "?"), event.key ? `key ${event.key}` : "", error ? paint.yellow(error) : "")];
+  }
   // What the person sent besides words: a file (or the reason it did not come), a place. The caption follows.
   const media = isObject(event.media) ? file(event.media.kind ?? "file", event.media.name, Number(event.media.size) || 0, paint)
     : typeof event.media_refused === "string" ? paint.bold(`[${state(MEDIA_REFUSED, event.media_refused)}]`) : "";
@@ -461,6 +466,12 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if (!Array.isArray(actions) || !messages(actions, quoted)) return raw();
     if (!actions.length) lines.push(under + paint.dim("nothing sent"));
     else if (event.can_reply === false || event.blocked) lines.push(under + paint.yellow("not sent: the bot cannot write to this person now (the memory is kept)"));
+    return kept();
+  }
+  if (type === "whatsapp.status") {
+    // A status sends nothing: only the memory may change.
+    if (Object.keys(response).some((key) => key !== "etat")) return raw();
+    lines.push(under + paint.dim("nothing sent"));
     return kept();
   }
   if (type in LEFT && response.passer === true) {

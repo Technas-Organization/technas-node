@@ -53,6 +53,11 @@
 // `due.onCall` is true and the voice says the texts returned, the links and files leave by message. Try it:
 // `await bot.testDue({ job: "a1" }, { channel: Channel.Call })`.
 //
+// It hears what became of a message it sent: `Reply.text("Question 1 ?").track("q1")`, then
+// `bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => { … })` (sent, delivered, read, failed; it
+// sends nothing). `read` may never come (read receipts off): never wait for it. `ctx.replyWindowUntil` says until
+// when a free message may still go. Try it: `await bot.testStatus(StatusKind.READ, { key: "q1" })`.
+//
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
 // function has no SDK installed. It is one file and imports nothing when it loads. Keep it so.
 // Two things are loaded later, only when asked for: `new Bot(name, { sdk: true })` loads the whole SDK,
@@ -84,6 +89,10 @@ const UNKNOWN = "ai.unknown";
 const DUE = "task.due";
 // A return address asked with ctx.callback was called, or expired: bot.onCallback receives it.
 const CALLBACK = "task.callback";
+// WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
+const STATUS = "whatsapp.status";
+// How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps (seconds).
+const WINDOW_SECONDS = 24 * 3600 - 15 * 60;
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
 const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 const CALL_REASONS = Object.freeze(["hangup", "silence", "bot", "handoff", "limit", "error"]);
@@ -585,6 +594,18 @@ export const MediaRefused = Object.freeze({ TooLarge: "too_large", Unavailable: 
  */
 export const Blocked = Object.freeze({ WindowClosed: "window_closed", HandedOver: "handed_over" });
 
+/**
+ * What WhatsApp says of a message the bot sent with `.track(key)`: `status.kind === StatusKind.READ`.
+ *
+ * `SENT`: WhatsApp took the message and sent it. `DELIVERED`: it reached the phone of the person. `READ`: the person
+ * opened the conversation and saw it (only when read receipts are on). `FAILED`: it could not be delivered,
+ * `status.errorCode` says why (131047: the 24 hours were over; 131026: the number cannot receive it).
+ *
+ * `READ` may NEVER come: a person who turned read receipts off sends none, and WhatsApp does not say they are off.
+ * Never make it a condition: measure from `status.sentAt` (or from the moment you answered) when it is missing.
+ */
+export const StatusKind = Object.freeze({ SENT: "sent", DELIVERED: "delivered", READ: "read", FAILED: "failed" });
+
 // What a file is, read from the end of its name: [kind, MIME type]. Used for a file of this machine only.
 const FILE_TYPES = Object.freeze({
   jpg: [MediaKind.Image, "image/jpeg"], jpeg: [MediaKind.Image, "image/jpeg"], png: [MediaKind.Image, "image/png"], webp: [MediaKind.Image, "image/webp"],
@@ -962,6 +983,75 @@ export class Due {
   }
 }
 
+// An epoch of the wire (seconds since 1970) as a Date, or null.
+function wireMoment(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? new Date(value * 1000) : null;
+}
+
+/**
+ * What WhatsApp says of a message the bot sent with `.track(key)`: what `bot.onStatus` receives. Read only.
+ *
+ *   status.kind          // StatusKind.SENT, DELIVERED, READ or FAILED
+ *   status.key           // what Reply.….track(key) gave: which message it is
+ *   status.at            // when WhatsApp says it happened (a Date)
+ *   status.errorCode     // FAILED only: WhatsApp's code (131047: the 24 hours were over)
+ *
+ * `READ` may never come (the person turned read receipts off): never wait for it. Several statuses of one message
+ * may arrive in any order, and each one once. Nothing is sent back: keep what you learn in `ctx.state`.
+ */
+export class Status {
+  /**
+   * @param {{ kind?: string, key?: string | null, messageId?: string, at?: Date | null, sentAt?: Date | null, errorCode?: number | null,
+   *   errorTitle?: string | null, sender?: string, name?: string, country?: string | null, language?: string | null, channel?: string }} [fields]
+   */
+  constructor({ kind = StatusKind.SENT, key = null, messageId = "", at = null, sentAt = null, errorCode = null, errorTitle = null, sender = "", name = "",
+    country = null, language = null, channel = Channel.WhatsApp } = {}) {
+    /** `StatusKind.SENT`, `DELIVERED`, `READ` or `FAILED` (or the text itself, when this version does not know it yet). */
+    this.kind = String(kind ?? "");
+    /** What `.track(key)` gave to the reply whose last message this is, or null. */
+    this.key = typeof key === "string" && key ? key : null;
+    /** The id WhatsApp gave the message (`wamid.…`): `Reply.text("…").quote(status.messageId)` answers under it. */
+    this.messageId = String(messageId ?? "");
+    /** When WhatsApp says it happened, a Date (compare it with `ctx.now().date` freely), or null. */
+    this.at = at instanceof Date ? at : null;
+    /** When Technas sent the message, a Date, or null. */
+    this.sentAt = sentAt instanceof Date ? sentAt : null;
+    /** `FAILED` only: WhatsApp's error code, else null. */
+    this.errorCode = Number.isInteger(errorCode) ? errorCode : null;
+    /** `FAILED` only: WhatsApp's short reason, else null. */
+    this.errorTitle = typeof errorTitle === "string" && errorTitle ? errorTitle : null;
+    /** The number of the person, digits only. */
+    this.sender = String(sender ?? "");
+    /** Their first name on the channel, or "". */
+    this.name = String(name ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country ?? null;
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** `Channel.WhatsApp`. */
+    this.channel = String(channel ?? Channel.WhatsApp);
+    Object.freeze(this);
+  }
+
+  /** True when the person read it. It may never come: never wait for it. */
+  get read() {
+    return this.kind === StatusKind.READ;
+  }
+
+  /** True when it could not be delivered (`errorCode` says why). */
+  get failed() {
+    return this.kind === StatusKind.FAILED;
+  }
+
+  /** The status carried by a `whatsapp.status` event. */
+  static fromEvent(event, language = null) {
+    const error = isObject(event.error) ? event.error : {};
+    return new Status({ kind: event.status, key: event.key, messageId: event.id, at: wireMoment(event.at), sentAt: wireMoment(event.sent_at),
+      errorCode: error.code, errorTitle: error.title, sender: event.from, name: event.name, country: event.country, language,
+      channel: event.channel ?? Channel.WhatsApp });
+  }
+}
+
 /** A reminder asked with `ctx.later`: Technas calls `bot.onDue` back after `after` seconds, with `data`. `ctx.later` gives it back. */
 export class Later {
   /** @internal Use ctx.later({ after, data, key }). */
@@ -1336,15 +1426,17 @@ export class Context {
   #state;
   #client;
   #connect;
+  #window;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
    *
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
    * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
-   *   callbacks?: Array<{ id: string, url: string, secret?: string }> }} [more]
+   *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null }} [more]
+   *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over)
    */
-  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks } = {}) {
+  constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null } = {}) {
     /** The name of the bot. */
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
@@ -1361,6 +1453,7 @@ export class Context {
     this.#state = state;
     this.#client = technas;
     this.#connect = connect;
+    this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
@@ -1588,6 +1681,22 @@ export class Context {
   now() {
     return new LocalTime(new Date(this.#now ?? Date.now()), this.timezone, this.language);
   }
+
+  /**
+   * Until when the bot may still write to this person, as a Date, or null when that time is over.
+   *
+   * WhatsApp lets a business write freely for 24 hours after the LAST message of the person; Technas closes 15
+   * minutes earlier, to keep a margin. Known in `onMessage` (and `onMedia`, `onChoice`), `onDue`, `onCallback` and
+   * `onStatus`; null in a tool or a call, where it is not given. `ctx.replyWindowUntil - ctx.now().date` is the
+   * time left, in milliseconds. Read it in the time zone of the bot with
+   * `new LocalTime(ctx.replyWindowUntil, ctx.timezone)`.
+   *
+   * @returns {Date | null}
+   */
+  get replyWindowUntil() {
+    if (this.#window === null || this.#window <= (this.#now ?? Date.now())) return null;
+    return new Date(this.#window);
+  }
 }
 
 // ---- What your code returns ----------------------------------------------------------------------
@@ -1721,13 +1830,16 @@ export class Attachment {
 export class Reply {
   #actions;
   #quoted;
+  #tracked;
 
   /** @internal Use Reply.text(...), Reply.image(...), Reply.handoff(...) or Reply.choices(...). */
-  constructor(token, actions, quoted = undefined) {
+  constructor(token, actions, quoted = undefined, tracked = null) {
     if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.image(\"https://...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
     this.#actions = Object.freeze(actions);
     // undefined: .quote was not called. null: it was, with a message that has no id (nothing is quoted).
     this.#quoted = quoted;
+    // The key of .track(key), or null: not tracked.
+    this.#tracked = tracked;
     Object.freeze(this);
   }
 
@@ -1811,7 +1923,7 @@ export class Reply {
     if (this.#actions.length >= LIMITS.actions) {
       throw new ReplyError(`A reply has ${LIMITS.actions} actions at most: join two texts in one message.`);
     }
-    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted);
+    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted, this.#tracked);
   }
 
   #file(kind, url, options = {}) {
@@ -1870,7 +1982,28 @@ export class Reply {
    */
   quote(messageOrId) {
     if (this.#quoted !== undefined) throw new ReplyError("A reply quotes one message: .quote(...) is already set. Keep one of the two.");
-    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId));
+    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId), this.#tracked);
+  }
+
+  /**
+   * Follows the LAST message of this reply: WhatsApp's statuses (sent, delivered, read, failed) reach `bot.onStatus`
+   * with `status.key === key`. Needs `bot.onStatus` in the bot: without it, the answer throws.
+   *
+   *   return Reply.text("Question 3 :").choices("Your answer?", { a: "A", b: "B" }).track("q3");
+   *
+   * `key`: 1 to 64 characters among A-Z a-z 0-9 _ . : -. Only the last message is followed (the question, the choices:
+   * what the person reads last; reading it reads those before). Each status is one more run of your code: 3 per
+   * message at most, fewer with `bot.onStatus([StatusKind.READ], …)`. `READ` may never come: read receipts can be off.
+   * A reply without `.track` costs nothing more. Once per reply; it stays through the rest of the chain.
+   *
+   * @param {string} key
+   */
+  track(key) {
+    if (this.#tracked !== null) throw new ReplyError("A reply is tracked under ONE key, and this one already is: keep one .track(...).");
+    if (typeof key !== "string" || !KEY_RE.test(key)) {
+      throw new ReplyError(`Reply.track(key): a key is a short text, 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -, e.g. .track("q1"); received ${show(key)}.`);
+    }
+    return new Reply(BUILD, [...this.#actions], this.#quoted, key);
   }
 
   /** Adds a message. @param {string} text 3,500 characters at most */
@@ -1945,6 +2078,11 @@ export class Reply {
     return this.#quoted ?? null;
   }
 
+  /** The key given to `.track(key)`: WhatsApp's statuses of the last message of this reply reach `bot.onStatus` with it. Null: not tracked. */
+  get tracked() {
+    return this.#tracked;
+  }
+
   /** The choices offered, or an empty list. */
   get options() {
     return this.#actions.find((action) => action.kind === "choices")?.choices ?? [];
@@ -1960,7 +2098,7 @@ export class Reply {
     if (!this.#actions.some((action) => action.kind !== "link")) {
       throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
     }
-    return { actions: this.#actions.map(actionWire), ...(this.#quoted ? { citer: this.#quoted } : {}) };
+    return { actions: this.#actions.map(actionWire), ...(this.#quoted ? { citer: this.#quoted } : {}), ...(this.#tracked === null ? {} : { suivre: this.#tracked }) };
   }
 }
 
@@ -2556,6 +2694,27 @@ export class CallbackTurn {
   }
 }
 
+/** What `bot.testStatus` gives back: one status of a tracked message, played as Technas would play it. */
+export class StatusResult {
+  /**
+   * @param {Status} status
+   * @param {Record<string, unknown>} state
+   * @param {string[]} logs
+   * @param {Record<string, unknown>} wire
+   */
+  constructor(status, state, logs, wire) {
+    /** What the handler received. */
+    this.status = status;
+    /** The memory of the conversation after it (`bot.onStatus` keeps what it learns there). */
+    this.state = state;
+    /** What the handler logged with `ctx.log`, one line per call. */
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas: `{}`, or `{ etat: … }`. Nothing is ever sent to the person. */
+    this.wire = wire;
+    Object.freeze(this);
+  }
+}
+
 /** What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` give back: what the voice says, and the memory after it. */
 export class Spoken {
   /**
@@ -2764,6 +2923,8 @@ export class Bot {
   #onMedia = null;
   #onDue = null;
   #onCallback = null;
+  #onStatus = null;
+  #statusKinds = [];
   #onChoice = new Map();
   #tools = new Map();
   #hooks = new Map();
@@ -2928,6 +3089,61 @@ export class Bot {
     if (this.#onCallback) throw new BotError("invalid_bot", "bot.onCallback is already set: a bot has one handler of return addresses. Branch inside it on result.data, e.g. result.data.kind.");
     this.#onCallback = handler;
     return this;
+  }
+
+  /**
+   * WhatsApp says what became of a message the bot sent with `.track(key)`: what the bot does then.
+   *
+   *   bot.onMessage((message, ctx) => {
+   *     ctx.state.askedAt = Math.floor(ctx.now().date.getTime() / 1000);
+   *     return Reply.text("Question 1 :").choices("Your answer?", { a: "A", b: "B" }).track("q1");
+   *   });
+   *   bot.onStatus([StatusKind.READ], (status, ctx) => {            // only READ: one run per message, not three
+   *     ctx.state.readAt = Math.floor(status.at.getTime() / 1000);
+   *   });
+   *
+   * `bot.onStatus(handler)` alone receives the four kinds (`SENT`, `DELIVERED`, `READ`, `FAILED`); name the ones you
+   * need, each kind is one run of your code per tracked message. The handler returns nothing: nothing is sent to the
+   * person; keep what you learn in `ctx.state` (merged with what a message changes meanwhile).
+   * `READ` may never come: a person who turned read receipts off sends none, and nobody can tell. Never wait for it:
+   * measure from the moment you answered when it is missing. Needs `onMessage` (or `onMedia`, `onChoice`). One
+   * `onStatus` per bot.
+   *
+   * @param {string[] | ((status: Status, ctx: Context) => void | Promise<void>)} kindsOrHandler
+   * @param {(status: Status, ctx: Context) => void | Promise<void>} [handler]
+   */
+  onStatus(kindsOrHandler, handler) {
+    let kinds = [];
+    if (typeof kindsOrHandler === "function" && handler === undefined) {
+      handler = kindsOrHandler;
+    } else {
+      if (!Array.isArray(kindsOrHandler)) {
+        throw new BotError("invalid_bot", `bot.onStatus takes the kinds to receive, then a function: bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => { ... }), `
+          + `or a function alone to receive all four, received ${show(kindsOrHandler)}.`);
+      }
+      if (!kindsOrHandler.length) {
+        throw new BotError("invalid_bot", "bot.onStatus([], ...) with an empty list: write bot.onStatus((status, ctx) => { ... }) (all four kinds) or name them, "
+          + "e.g. bot.onStatus([StatusKind.READ], ...).");
+      }
+      for (const kind of kindsOrHandler) {
+        if (!Object.values(StatusKind).includes(kind)) {
+          throw new BotError("invalid_bot", `bot.onStatus([${show(kind)}]): name kinds of StatusKind, e.g. bot.onStatus([StatusKind.READ, StatusKind.FAILED], ...), `
+            + "or give the function alone to receive all four.");
+        }
+        if (kinds.includes(kind)) throw new BotError("invalid_bot", `bot.onStatus names ${show(kind)} twice.`);
+        kinds.push(kind);
+      }
+    }
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onStatus takes a function (status, ctx) => nothing, received ${show(handler)}.`);
+    if (this.#onStatus) throw new BotError("invalid_bot", "bot.onStatus is already set: a bot has one status handler. Branch inside it on status.kind and status.key.");
+    this.#onStatus = handler;
+    this.#statusKinds = Object.freeze(kinds);
+    return this;
+  }
+
+  /** The kinds `bot.onStatus([...], …)` named, in order; empty when it receives all four (or has no `onStatus`). */
+  get statusKinds() {
+    return this.#statusKinds;
   }
 
   /**
@@ -3166,6 +3382,10 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onCallback and nothing that answers a written message: a return address follows a `
         + "conversation, asked with ctx.callback(...) in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
+    if (this.#onStatus && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and nothing that answers a written message: a status follows a message the bot `
+        + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
+    }
     if (byAi && !this.#tools.size && this.#instructions === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
@@ -3193,7 +3413,9 @@ export class Bot {
     return {
       nom: this.name,
       evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
-        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : [])],
+        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : [])],
+      // Only the kinds named: left out, the four come.
+      ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
       delai_s: this.timeout,
       fuseau: this.timezone,
@@ -3226,7 +3448,7 @@ export class Bot {
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks,
+      { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
@@ -3258,6 +3480,10 @@ export class Bot {
 
   // The answer with annuler, plus_tard and retours: annuler names the kinds this bot has.
   #withLater(wire, later, callbacks, cancel) {
+    if ("suivre" in wire && !this.#onStatus) {
+      throw new ReplyError(`The reply is tracked (.track("${wire.suivre}")) and the bot ${this.name} has no bot.onStatus: nobody would receive the statuses. `
+        + "Add bot.onStatus((status, ctx) => { ... }), or remove .track(...).");
+    }
     return withLater(wire, later, callbacks, cancel, { rappels: Boolean(this.#onDue), retours: Boolean(this.#onCallback) });
   }
 
@@ -3272,7 +3498,7 @@ export class Bot {
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
@@ -3292,7 +3518,7 @@ export class Bot {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
@@ -3306,6 +3532,22 @@ export class Bot {
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
     return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel };
+  }
+
+  // WhatsApp says what became of a tracked message: the Status the handler receives; nothing leaves but the memory.
+  async #answerStatus(event, raw) {
+    if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, ...(await this.#sdk(raw)) });
+    const status = Status.fromEvent(event, language);
+    const returned = await this.#onStatus(status, ctx);
+    if (returned !== undefined && returned !== null) {
+      throw new ReplyError(`The onStatus handler returned ${show(returned)}: a status sends nothing to the person. Return nothing, and keep what you learn `
+        + "in ctx.state (the next message reads it).");
+    }
+    return { status, wire: {}, state: stateOf(ctx.state) };
   }
 
   async #answerTool(event, raw, strict) {
@@ -3406,14 +3648,15 @@ export class Bot {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     if (event.type === TOOL) return (await this.#answerTool(event, raw, false)).toWire();
     // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
-    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK) {
+    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS) {
       const { wire, state } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
-        : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw) : this.#answerHook(event, raw));
+        : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
+          : event.type === STATUS ? this.#answerStatus(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       if (Object.keys(state).length) return { ...wire, etat: state };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null } : wire;
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -3445,8 +3688,10 @@ export class Bot {
     if (mediaRefused !== null && !Object.values(MediaRefused).includes(mediaRefused)) {
       throw new BotError("invalid_event", `testMessage: \`mediaRefused\` is a MediaRefused constant (MediaRefused.TooLarge, MediaRefused.Unavailable), received ${show(mediaRefused)}.`);
     }
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
     const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, media: media ? media.toWire() : null,
+      now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks() };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
@@ -3491,9 +3736,12 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`testDue: \`state\` is a plain object, received ${show(state)}.`);
     // A reminder that is blocked cannot reply, and one that cannot reply says why.
     const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    // The 24 hours are over only when that is why it is blocked: a conversation with your team keeps them open.
+    const window = shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS;
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
-      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks() };
+      now: moment, reply_window_until: window, state, callbacks: localCallbacks() };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
   }
@@ -3543,9 +3791,66 @@ export class Bot {
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     const event = { type: CALLBACK, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
-      language: this.language, timezone: this.timezone, now: moment, state, callbacks: localCallbacks() };
+      language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks() };
     const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, deadline: Date.now() + this.timeout * 1000 });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel);
+  }
+
+  /**
+   * Plays a status of a tracked message, on this machine: what `bot.onStatus` receives. No network, nothing sent.
+   *
+   *   const asked = await bot.testMessage("go", { now: MONDAY_NOON });                     // .track("q1") in the reply
+   *   const seen = await bot.testStatus(StatusKind.READ, { key: "q1", at: new Date(MONDAY_NOON.getTime() + 20_000), state: asked.state });
+   *   const lost = await bot.testStatus(StatusKind.FAILED, { key: "q1", errorCode: 131047 });
+   *
+   * `kind`: a `StatusKind` the bot receives (throws when `bot.onStatus([...], …)` does not name it: Technas would not
+   * call it). `at` and `sentAt`: a Date, or seconds since 1970 (default: `now`). `errorCode` and `errorTitle`: for
+   * `StatusKind.FAILED` only. Gives `.state`, `.logs` (what the handler logged) and `.wire` (the exact answer: `{}` or
+   * `{ etat }`, never anything for the person).
+   *
+   * @param {string} [kind] a `StatusKind` constant, `StatusKind.READ` by default
+   * @param {{ key?: string | null, at?: Date | number, sentAt?: Date | number, messageId?: string, errorCode?: number | null, errorTitle?: string | null,
+   *   state?: Record<string, unknown>, sender?: string, name?: string, country?: string | null, secrets?: Record<string, string>, now?: Date,
+   *   log?: Function, technas?: object }} [options]
+   * @returns {Promise<StatusResult>}
+   */
+  async testStatus(kind = StatusKind.READ, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testStatus: the options are an object, e.g. { key: "q1" }, received ${show(options)}.`);
+    const { key = null, at = null, sentAt = null, messageId = "wamid.test", errorCode = null, errorTitle = null, state = {}, sender = "22890000000", name = "Test",
+      country = null, secrets = {}, now, log = () => {}, technas } = options;
+    if (!Object.values(StatusKind).includes(kind)) {
+      throw new BotError("invalid_event", `testStatus(${show(kind)}): StatusKind.SENT, DELIVERED, READ or FAILED.`);
+    }
+    if (this.#onStatus && this.#statusKinds.length && !this.#statusKinds.includes(kind)) {
+      throw new BotError("invalid_event", `The bot receives ${this.#statusKinds.map((one) => `"${one}"`).join(", ")} only (bot.onStatus([...], ...)): `
+        + `Technas would not call it for "${kind}".`);
+    }
+    if ((errorCode !== null || errorTitle !== null) && kind !== StatusKind.FAILED) {
+      throw new BotError("invalid_event", "testStatus: errorCode and errorTitle come with StatusKind.FAILED only.");
+    }
+    if (errorCode !== null && !Number.isInteger(errorCode)) throw new BotError("invalid_event", `testStatus: \`errorCode\` is WhatsApp's code, a whole number, e.g. 131047, received ${show(errorCode)}.`);
+    if (errorTitle !== null && typeof errorTitle !== "string") throw new BotError("invalid_event", `testStatus: \`errorTitle\` is a text, received ${show(errorTitle)}.`);
+    if (typeof messageId !== "string" || !messageId) throw new BotError("invalid_event", `testStatus: \`messageId\` is the id WhatsApp gave the message, e.g. "wamid.1", received ${show(messageId)}.`);
+    if (!isPlain(state)) throw new StateError(`testStatus: \`state\` is a plain object, received ${show(state)}.`);
+    const named = keyOf(key, "testStatus({ key })", "invalid_event");
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    const when = (value, what) => {
+      if (value === null || value === undefined) return moment;
+      if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime() / 1000;
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+      throw new BotError("invalid_event", `testStatus: \`${what}\` is a Date, or seconds since 1970, received ${show(value)}.`);
+    };
+    const event = { type: STATUS, channel: Channel.WhatsApp, id: messageId, ...(named === null ? {} : { key: named }), status: kind, at: when(at, "at"),
+      sent_at: when(sentAt, "sentAt"), error: errorCode === null && errorTitle === null ? null : { code: errorCode, title: errorTitle },
+      reply_window_until: moment + WINDOW_SECONDS, from: sender, name, country, language: this.language, timezone: this.timezone, now: moment, state };
+    const logs = [];
+    const kept = (...values) => {
+      logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
+      return log(...values);
+    };
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, deadline: Date.now() + this.timeout * 1000 });
+    const wire = Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {};
+    return new StatusResult(answer.status, answer.state, logs, wire);
   }
 
   /**

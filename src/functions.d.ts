@@ -17,11 +17,15 @@ export declare const INSTALL_TIMEOUT_MS: number;
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
 export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
 /** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. */
 export declare const CALLBACK_EVENT: "task.callback";
+/** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
+export declare const STATUS_EVENT: "whatsapp.status";
+/** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
+export declare const STATUSES: readonly ["sent", "delivered", "read", "failed"];
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
@@ -155,6 +159,8 @@ export interface MessageEvent {
   timezone?: string;
   /** Epoch seconds. */
   now?: number;
+  /** Until when a free message may still go to this person (24 hours less 15 minutes), epoch seconds; null once closed. */
+  reply_window_until?: number | null;
   /** The memory of the conversation: `{}` at the start. */
   state?: Record<string, unknown>;
 }
@@ -232,6 +238,8 @@ export interface DueEvent extends EventCommon {
   late?: number;
   can_reply?: boolean;
   reply_window_s?: number;
+  /** Until when a free message may still go to this person, epoch seconds; null once closed. */
+  reply_window_until?: number | null;
   blocked?: "window_closed" | "handed_over" | null;
   origin_id?: string | null;
   name?: string;
@@ -261,8 +269,32 @@ export interface CallbackEvent extends EventCommon {
   scheduled?: number;
   can_reply?: boolean;
   reply_window_s?: number;
+  /** Until when a free message may still go to this person, epoch seconds; null once closed. */
+  reply_window_until?: number | null;
   blocked?: "window_closed" | "handed_over" | null;
   origin_id?: string | null;
+  name?: string;
+}
+
+/**
+ * Meta says what became of the LAST message of a reply sent with `.track(key)`. Your code answers `{}` or `{ etat }`:
+ * nothing is sent to the person. `read` may never come (read receipts off): never wait for it.
+ */
+export interface StatusEvent extends EventCommon {
+  type: "whatsapp.status";
+  channel?: "whatsapp";
+  /** The id Meta gave the message (`wamid.…`). */
+  id?: string;
+  /** What `.track(key)` gave. */
+  key?: string | null;
+  status?: "sent" | "delivered" | "read" | "failed";
+  /** When Meta saw it, epoch seconds. */
+  at?: number;
+  /** When Technas sent the message, epoch seconds. */
+  sent_at?: number;
+  /** With "failed" only: Meta's code and title (131047: the 24 hours were over). */
+  error?: { code: number | null; title: string | null } | null;
+  reply_window_until?: number | null;
   name?: string;
 }
 
@@ -311,7 +343,7 @@ export interface UnknownEvent extends EventCommon {
 }
 
 export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
-  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent;
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent;
 
 type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
@@ -349,7 +381,12 @@ export interface MessageReply {
   etat?: Record<string, unknown> | null;
   /** The id of the message the first message of the reply quotes. */
   citer?: string;
+  /** `.track(key)`: Meta's statuses of the LAST message of this reply reach `whatsapp.status` with this key. 1 to 64 characters among A-Z a-z 0-9 _ . : - */
+  suivre?: string;
 }
+
+/** The answer to `whatsapp.status`: the memory only, nothing is sent to the person. */
+export type StatusReply = MemoryKey;
 
 export interface ToolReply {
   contenu: string | Record<string, unknown> | unknown[];
@@ -648,6 +685,12 @@ export declare function dueEvent(data?: unknown, options?: TryOptions & { attemp
  * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 100.
  */
 export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "call" }): CallbackEvent;
+/**
+ * A `whatsapp.status` event: Meta says how a message sent with `.track(key)` went (`bot.onStatus`). `status`: "read" by
+ * default. `at`: seconds since 1970 (now when left out). `error`: with "failed" only. `read` may never come: never wait for it.
+ */
+export declare function statusEvent(status?: "sent" | "delivered" | "read" | "failed", options?: TryOptions & { key?: string; messageId?: string; at?: number;
+  error?: { code: number; title?: string } }): StatusEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */

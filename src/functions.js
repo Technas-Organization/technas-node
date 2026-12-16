@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -39,13 +39,17 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export const DUE_EVENT = "task.due";
 /**
  * A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives.
  */
 export const CALLBACK_EVENT = "task.callback";
+/** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
+export const STATUS_EVENT = "whatsapp.status";
+/** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
+export const STATUSES = Object.freeze(["sent", "delivered", "read", "failed"]);
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export const WEB_EVENT = "web.request";
 /** The methods a route of a web app answers. */
@@ -193,6 +197,18 @@ function manifestDefects(m) {
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(CALLBACK_EVENT) && !m.evenements.includes("whatsapp.message")) {
     defects.push("`evenements`: \"task.callback\" needs \"whatsapp.message\": a return address follows a conversation, asked with ctx.callback(...) in bot.onMessage");
+  }
+  if (Array.isArray(m.evenements) && m.evenements.includes(STATUS_EVENT) && !m.evenements.includes("whatsapp.message")) {
+    defects.push("`evenements`: \"whatsapp.status\" needs \"whatsapp.message\": a status follows a message your bot sent with .track(key) in bot.onMessage");
+  }
+  if ("statuts" in m) {
+    const statuses = m.statuts;
+    if (!(Array.isArray(m.evenements) && m.evenements.includes(STATUS_EVENT))) {
+      defects.push("`statuts` without \"whatsapp.status\" in `evenements`: add bot.onStatus((status, ctx) => { ... })");
+    } else if (!Array.isArray(statuses) || !statuses.length || new Set(statuses.map(String)).size !== statuses.length
+      || statuses.some((status) => !STATUSES.includes(status))) {
+      defects.push(`\`statuts\` is a list among ${STATUSES.map((status) => `"${status}"`).join(", ")}, each once (none: the four)`);
+    }
   }
   // Who answers a voice call. Left out, or "code": the code, by "call.speech". "ia": our AI, with the tools and the instructions.
   const byAi = isObject(m.appels) && m.appels.mode === "ia";
@@ -958,6 +974,13 @@ function laterDefect(response) {
   return null;
 }
 
+// `suivre`: the key of a reply whose last message is tracked (Reply.track). Returns its defect, or null.
+function trackDefect(response) {
+  if (!("suivre" in response)) return null;
+  return typeof response.suivre === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(response.suivre) ? null
+    : `\`suivre\` is a key of 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -`;
+}
+
 function callbackDefect(response, offered) {
   if (!("retours" in response)) return null;
   const asked = response.retours;
@@ -1008,9 +1031,14 @@ export function responseDefects(eventType, response, offered = null) {
     return [`\`etat\` is an object of ${MAX_STATE_BYTES} bytes at most as JSON (the memory of the conversation)`];
   }
   const one = (defect) => (defect ? [defect] : []);
+  // A status answers nothing: the memory, or nothing at all.
+  if (eventType === STATUS_EVENT) {
+    const extra = Object.keys(response).find((key) => key !== "etat");
+    return extra ? [`a status answers {} or { etat } and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
+  }
   if (eventType === "whatsapp.message") {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
-      ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
+      ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
   // Played during the call (channel "call"), it may also say a sentence (`dire`, `fin`): the actions leave by message.
@@ -1022,7 +1050,7 @@ export function responseDefects(eventType, response, offered = null) {
       if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     }
     return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
-      ?? quoteDefect(response, true) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
+      ?? quoteDefect(response, true) ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
     const defect = quoteDefect(response, false);
@@ -1095,6 +1123,11 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     timezone: manifest.fuseau ?? "UTC", now: Math.floor(Date.now() / 1000),
     state: isObject(event.state) ? event.state : remember && isObject(kept[sender]) ? kept[sender] : {} };
   // As Technas does: a file reaches only a bot that reads files (bot.onMedia, or { media: true }), and never above 16 MB.
+  // As Technas does: a status reaches only a bot that asked for it (bot.onStatus), for a reply sent with .track(key).
+  if (event.type === STATUS_EVENT && !(manifest.evenements ?? []).includes(STATUS_EVENT)) {
+    throw new TechnasError("invalid_request", "this bot does not receive whatsapp.status: add bot.onStatus((status, ctx) => …) (node) or @bot.on_status "
+      + "(python), then .track(key) on the replies to follow");
+  }
   const sent = isObject(event.media) ? event.media : null;
   if (sent !== null && event.type === "whatsapp.message" && manifest.medias !== true) {
     throw new TechnasError("invalid_request", "this bot does not receive files: add bot.onMedia((message, ctx) => …), or build it with "
@@ -1110,6 +1143,16 @@ export async function run(directory, event, { secrets = {}, remember = true, key
       location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
       // What Technas fills in when a field is left out of a try.
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
+  if (played.type === STATUS_EVENT) {
+    played.at = played.at || played.now;
+    played.sent_at = played.sent_at || played.at;
+    if (played.status === "failed" && played.error == null) played.error = { code: 131047, title: "Re-engagement message" };
+  }
+  if (["whatsapp.message", DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT].includes(played.type) && !("reply_window_until" in played)) {
+    // As Technas tells it: until when a free reply can still go (24 hours less 15 minutes), null once closed.
+    const remains = played.type === DUE_EVENT || played.type === CALLBACK_EVENT ? played.reply_window_s ?? 85500 : 85500;
+    played.reply_window_until = Number.isInteger(remains) && remains > 0 ? played.now + remains : null;
+  }
   if (played.type === CALLBACK_EVENT) {
     played.expires = played.expires || played.now;
     if (!played.expired && played.received == null) played.received = played.now;
@@ -1281,6 +1324,8 @@ const EVENT_DEFAULTS = {
   // The same, for a return address: called now, or expired now.
   "task.callback": { task: "essai", channel: Channel.WhatsApp, data: null, key: null, body: null, expired: false, attempt: 1, retry: 0, scheduled: 0, expires: 0,
     received: null, can_reply: true, reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
+  // As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
+  "whatsapp.status": { channel: Channel.WhatsApp, id: "wamid.essai", key: null, status: "read", at: 0, sent_at: 0, error: null, name: "Test" },
 };
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
   ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
@@ -1376,6 +1421,36 @@ export function callbackEvent(body = null, options = {}) {
   const { attempt, key } = attemptAndKey(options);
   return tried(CALLBACK_EVENT, { data: options.data ?? null, key, body: body ?? null, expired, attempt, name: options.name ?? "Test", ...onChannel(options.channel) },
     options);
+}
+
+/**
+ * A `whatsapp.status` event to give to `invoke` or `run`: Meta says how a message sent with `.track(key)` went
+ * (`bot.onStatus`). `status`: "sent", "delivered", "read" (default) or "failed" (a `StatusKind`). `at`: when Meta saw it,
+ * in seconds since 1970 (now when left out). `error`: `{ code: 131047, title: "…" }`, with "failed" only.
+ * `read` may never come (the person turned read receipts off): a bot never waits for it.
+ *
+ * @param {string} [status]
+ * @param {{ key?: string, messageId?: string, at?: number, error?: { code: number, title?: string }, from?: string, state?: Record<string, unknown> }} [options]
+ */
+export function statusEvent(status = "read", options = {}) {
+  if (!STATUSES.includes(status)) {
+    throw new TechnasError("invalid_request", `status is one of ${STATUSES.join(", ")}, received ${JSON.stringify(status)}`);
+  }
+  const { key } = attemptAndKey({ key: options.key });
+  const at = options.at;
+  if (at !== undefined && at !== null && (!Number.isInteger(at) || at <= 0)) {
+    throw new TechnasError("invalid_request", `at is a time in seconds since 1970, received ${JSON.stringify(at)}`);
+  }
+  const error = options.error;
+  if (error !== undefined && error !== null && (status !== "failed" || !isObject(error))) {
+    throw new TechnasError("invalid_request", "error goes with status \"failed\" only: { code: 131047, title: \"…\" }");
+  }
+  const messageId = options.messageId ?? "wamid.essai";
+  if (typeof messageId !== "string" || !messageId || messageId.length > 200) {
+    throw new TechnasError("invalid_request", "messageId is the id of the message Meta gave, 1 to 200 characters");
+  }
+  return tried(STATUS_EVENT, { status, id: messageId, key, ...(at == null ? {} : { at }),
+    ...(error == null ? {} : { error: { code: error.code ?? null, title: error.title ?? null } }) }, options);
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.14.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.15.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -214,6 +214,13 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
   `not_found` (404), `line_taken` (409), `too_large` (413, over 192 KB), `rate_limited`, `unavailable`.
 - `phoneNumberId` is a string of 5 to 30 digits, read from `lines.list()`; anything else throws
   `not_found` before any call (the same code the server gives for a number outside your app).
+- **Can a free message still go?** `const window = await t.whatsapp.replyWindow("+22890123456")` gives
+  `window.open` and `window.until` (a `Date`, `null` when closed), and `window.lines` (`phoneNumberId`,
+  `until`): WhatsApp lets a free message go for 24 hours after the person's last message, and Technas
+  keeps 15 minutes of margin. Past it, only an approved template goes. Only a person who wrote to a
+  number of THIS app has a window: any other number reads as closed, the same answer, so a key never
+  learns whether a number exists. The number travels in the body, never in the address; a wrong one
+  throws `invalid_request` before any call.
 
 Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French), [llms.txt](llms.txt).
 
@@ -708,6 +715,46 @@ turn.callbacks[0].data })` plays the call (`{ expired: true, key, retry, canRepl
 `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`, or `--callback --expired`
 (also on `technas invoke`). In `technas chat`, `/callback BODY_JSON` plays the call and `/callback` alone
 the expiry.
+
+### Hear what became of a message: `.track`, `bot.onStatus`
+
+Meta tells whether a message was sent, delivered, read, or failed. Ask for it on the replies that
+matter: `.track(key)`, and `bot.onStatus` hears what became of the LAST message of that reply.
+
+```js
+import { Bot, Reply, StatusKind } from "technas/bot";
+
+const bot = new Bot("quiz", { fallback: "Un souci, réessayez." });
+
+bot.onMessage((message, ctx) => Reply.text("Question 1 : combien font 3 × 4 ?").track("q1"));
+
+bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => {   // only these: fewer calls
+  if (status.read) ctx.state.readAt = status.at.getTime();              // thinking time starts here, when it comes
+  else if (status.failed) ctx.log("q1 did not arrive:", status.errorCode);
+});
+
+export const handle = bot.handle;
+```
+
+- **`read` may never come**: a person who turned read receipts off sends `delivered`, never `read`.
+  Never wait for it, never make it a condition: measure from `status.sentAt` when it is missing.
+- **`Status`**: `.kind` (`StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED`), `.key`, `.messageId`,
+  `.at` (when Meta saw it, a `Date`), `.sentAt`, `.errorCode` and `.errorTitle` (on `FAILED`), `.read`,
+  `.failed`, the person. Each status comes once, in the order Meta sends them (not always sent,
+  delivered, read).
+- **It answers nothing**: the handler returns nothing and may only change `ctx.state`.
+- `.track(key)` works on the replies of `bot.onMessage`, `bot.onDue` and `bot.onCallback`; a `key` is
+  1 to 64 characters among `A-Z a-z 0-9 _ . : -`. Without `bot.onStatus`, `.track` throws when the
+  answer leaves. `bot.onStatus` needs `bot.onMessage`. With no kind listed (`bot.onStatus(handler)`),
+  the four come.
+- **`ctx.replyWindowUntil`**: in a message, a reminder, a return address or a status, until when a
+  free message may still go to this person (a `Date`), `null` once closed. `due.replyWindow` still says
+  how many seconds are left.
+
+Try it with no network: `(await bot.testMessage("…")).reply.tracked` is the key, then
+`await bot.testStatus(StatusKind.READ, { key: "q1" })` plays a status (`at`, `sentAt`, `errorCode`,
+`state`…) and gives `.state`, `.logs` and `.wire`. In the terminal: `technas run . --status read --key q1`
+(also on `technas invoke`).
 
 ### Keep the caller on the line
 

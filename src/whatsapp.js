@@ -17,6 +17,8 @@ export const VERSION = "0.5.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 // Un identifiant de numéro WhatsApp : des chiffres seulement. Le reste n'atteint jamais Technas.
 const PHONE_NUMBER_ID_RE = /^[0-9]{5,30}$/;
+// Le numéro d'une personne, international, avec ou sans son + : 5 à 30 chiffres. Il voyage dans le corps, jamais dans l'adresse.
+const WA_NUMBER_RE = /^\+?[0-9]{5,30}$/;
 const RETRYABLE = new Set(["rate_limited", "unavailable"]);
 
 /**
@@ -134,6 +136,23 @@ export function aiWithFunctions(...names) {
   return { type: "ia", fonctions: names.flat().map(functionName) };
 }
 
+// Une date de la réponse en Date : des secondes depuis 1970, ou "2026-12-16T10:00:00Z" comme l'écrit le serveur. null sinon.
+function momentOf(value) {
+  const epoch = typeof value === "number" ? value
+    : typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) ? Date.parse(value) / 1000 : NaN;
+  return Number.isFinite(epoch) && epoch > 0 ? new Date(epoch * 1000) : null;
+}
+
+/** The answer of `replyWindow`: `{ open, until, lines }`. */
+function replyWindowOf(d) {
+  const until = momentOf(d?.until_ts);
+  const lines = (Array.isArray(d?.lines) ? d.lines : []).flatMap((line) => {
+    const when = line !== null && typeof line === "object" ? momentOf(line.until) : null;
+    return when ? [{ phoneNumberId: String(line.phone_number_id ?? ""), until: when }] : [];
+  });
+  return { open: Boolean(d?.open) && until !== null, until, lines };
+}
+
 function stringList(value) {
   return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
 }
@@ -214,6 +233,23 @@ export function createTechnasWhatsApp(options = {}) {
       const linked = await connectors.put(phoneNumberId, "beautygo", { cle: beautygoKey });
       const name = options.salonName ?? linked.preview?.nom;
       return salonFlow({ ...options, salonName: typeof name === "string" ? name : undefined });
+    },
+
+    /**
+     * Until when a free message may still go to `number` ("+22890123456" or "22890123456"): WhatsApp lets one go for
+     * 24 hours after the person's last message, and Technas keeps 15 minutes of margin. Past it, only an approved
+     * template goes. Gives `{ open, until, lines }`: `until` a Date (null when closed), `lines` the numbers of your app
+     * this person wrote to, each `{ phoneNumberId, until }`. Only a person who wrote to a number of THIS app has a window:
+     * any other number reads as closed, the same answer. The number travels in the body, never in the address; a wrong
+     * one throws TechnasError `invalid_request` before any call.
+     */
+    async replyWindow(number) {
+      const to = typeof number === "string" ? number.replace(/ /g, "") : "";
+      // Ne jamais citer le numéro reçu : il finirait dans les journaux.
+      if (!WA_NUMBER_RE.test(to)) {
+        throw new TechnasError("invalid_request", "number is an international number of 5 to 30 digits, with or without its +, e.g. \"+22890123456\"");
+      }
+      return replyWindowOf(await call("POST", "/v1/whatsapp/reply-window", { body: { to } }));
     },
 
     /** True with a tps_test_ secret: test numbers, plus the shared Technas pilot number. */

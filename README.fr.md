@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.14.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.15.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -219,6 +219,13 @@ await t.whatsapp.flows.put(pilote.phoneNumberId, parcours, { notUnderstood: "Éc
   `rate_limited`, `unavailable`.
 - `phoneNumberId` est une chaîne de 5 à 30 chiffres, lue dans `lines.list()` ; sinon `not_found`
   avant tout appel.
+- **Un message libre peut-il encore partir ?** `const fenetre = await t.whatsapp.replyWindow("+22890123456")`
+  donne `fenetre.open` et `fenetre.until` (une `Date`, `null` une fois fermée), et `fenetre.lines`
+  (`phoneNumberId`, `until`) : WhatsApp laisse partir un message libre pendant 24 heures après le
+  dernier message de la personne, et Technas garde 15 minutes de marge. Au-delà, seul un modèle
+  approuvé part. Seule une personne qui a écrit à un numéro de CETTE app a une fenêtre : tout autre
+  numéro répond « fermée », la même réponse, pour qu'une clé ne sonde jamais un numéro. Le numéro
+  voyage dans le corps, jamais dans l'adresse ; un numéro faux lève `invalid_request` avant tout appel.
 
 Règles pour les agents de code, avec un exemple complet : [AGENTS.md](AGENTS.md), [llms.txt](llms.txt).
 
@@ -719,6 +726,47 @@ turn.callbacks[0].data })` joue l'appel (`{ expired: true, key, retry, canReply:
 `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`, ou `--callback --expired`
 (aussi sur `technas invoke`). Dans `technas chat`, `/callback CORPS_JSON` joue l'appel et `/callback` seul
 l'expiration.
+
+### Savoir ce qu'est devenu un message : `.track`, `bot.onStatus`
+
+Meta dit si un message est parti, arrivé, lu ou en échec. Demandez-le sur les réponses qui comptent :
+`.track(cle)`, et `bot.onStatus` apprend ce qu'est devenu le DERNIER message de cette réponse.
+
+```js
+import { Bot, Reply, StatusKind } from "technas/bot";
+
+const bot = new Bot("quiz", { fallback: "Un souci, réessayez." });
+
+bot.onMessage((message, ctx) => Reply.text("Question 1 : combien font 3 × 4 ?").track("q1"));
+
+bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => {   // ceux-là seulement : moins d'appels
+  if (status.read) ctx.state.luA = status.at.getTime();                 // le temps de réflexion part d'ici, quand il vient
+  else if (status.failed) ctx.log("q1 n'est pas arrivée :", status.errorCode);
+});
+
+export const handle = bot.handle;
+```
+
+- **`read` peut ne jamais venir** : une personne qui a coupé les confirmations de lecture envoie
+  `delivered`, jamais `read`. Ne l'attendez jamais, n'en faites jamais une condition : mesurez depuis
+  `status.sentAt` quand il manque.
+- **`Status`** : `.kind` (`StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED`), `.key`, `.messageId`,
+  `.at` (quand Meta l'a vu, une `Date`), `.sentAt`, `.errorCode` et `.errorTitle` (sur `FAILED`), `.read`,
+  `.failed`, la personne. Chaque statut vient une fois, dans l'ordre où Meta les envoie (pas toujours
+  parti, arrivé, lu).
+- **Il ne répond rien** : la fonction ne rend rien et ne peut que changer `ctx.state`.
+- `.track(cle)` marche sur les réponses de `bot.onMessage`, `bot.onDue` et `bot.onCallback` ; une clé
+  fait 1 à 64 signes parmi `A-Z a-z 0-9 _ . : -`. Sans `bot.onStatus`, `.track` lève quand la réponse
+  part. `bot.onStatus` demande `bot.onMessage`. Sans statut nommé (`bot.onStatus(fonction)`), les quatre
+  viennent.
+- **`ctx.replyWindowUntil`** : dans un message, un rappel, un retour ou un statut, jusqu'à quand un
+  message libre peut encore partir vers cette personne (une `Date`), `null` une fois fermée.
+  `due.replyWindow` dit toujours les secondes qui restent.
+
+L'essayer sans réseau : `(await bot.testMessage("…")).reply.tracked` est la clé, puis
+`await bot.testStatus(StatusKind.READ, { key: "q1" })` joue un statut (`at`, `sentAt`, `errorCode`,
+`state`…) et rend `.state`, `.logs` et `.wire`. Au terminal : `technas run . --status read --key q1`
+(aussi sur `technas invoke`).
 
 ### Garder la personne en ligne
 
