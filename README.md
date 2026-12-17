@@ -27,6 +27,7 @@ await t.functions.deploy("./suivi_commande");    // your own code behind the bot
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
+const id = await t.identity.status({ person: "wa:22890000000" });   // id.name: as written on the ID document, verified once
 ```
 
 ## Pick your package
@@ -43,9 +44,10 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
+| Verified name only (test keys for now) | `import { createTechnasIdentity } from "technas/identity"` |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech` and `technas/identity` let a bundler keep only the product you import.
 
 ## Install
 
@@ -1450,6 +1452,27 @@ for await (const event of session) { /* each turn is charged when response.done 
 
 A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
 `t.speech.realtimeEndpoint()`: give it `baseUrl` and `apiKey`. Server side only.
+
+## Verified name (`identity`)
+
+`t.identity` answers one question: is this the name written on the person's identity document? The person
+does it once, in the browser, from a Technas link: a photo of the document and a live selfie. Every later
+card or certificate reuses the answer.
+
+```js
+const v = await t.identity.start({ person: "wa:22890000000", declaredName: "Kossi Agbeko",
+  returnUrl: "https://wa.me/22890000000" });
+if (v.url) sendToThePerson(v.url);                 // null when already verified or being reviewed
+
+const s = await t.identity.status({ person: "wa:22890000000" });
+if (s.state === IdentityState.VERIFIED) print(`${s.name}, nom vérifié sur pièce d'identité le ${s.since.toLocaleDateString("fr-FR")}`);
+```
+
+`name` is the name AS WRITTEN ON THE DOCUMENT, never the one typed. `IdentityState` (from `"technas/identity"`):
+`OPEN`, `IN_PROGRESS`, `VERIFIED`, `TO_REVIEW` (almost the same name: a person of your team decides in the
+console), `REJECTED` (another name), `EXPIRED`, `CANCELED`, `WITHDRAWN` (erased on request). The answer never
+carries an image, a document number or a birth date: Technas does not keep them. Server side only, test keys
+only for now (`live_not_open` otherwise).
 
 ## Tests
 

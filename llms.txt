@@ -1,6 +1,6 @@
 # technas (Node, TypeScript)
 
-> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), six produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise ; `t.functions` héberge le code du bot (pilote) ; `t.llm` donne accès à l'IA de Technas seule, payée en crédits IA prépayés.
+> SDK Node/TypeScript (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), sept produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours de conversation (bots sans code) joués par Technas, IA comprise ; `t.functions` héberge le code du bot (pilote) ; `t.llm` donne accès à l'IA de Technas seule, payée en crédits IA prépayés.
 
 Agents de code : lisez d'abord AGENTS.md, qui donne les règles courtes (installation, sécurité du secret, parcours WhatsApp, erreurs). Pour les paiements, les règles détaillées sont dans `node_modules/@technas/pay/AGENTS.md`.
 
@@ -29,3 +29,5 @@ Recettes par besoin (AGENTS.md, « Recettes ») : encaisser, connecter par numé
 - [src/llm.d.ts](src/llm.d.ts) : types de l'IA (`models`, `balance`, `chat`, `stream`)
 - [src/speech.d.ts](src/speech.d.ts) : types de la voix (`transcribe`, `synthesize`, `voices`, `realtime`, `realtimeEndpoint`), payée en crédits IA
 - [src/index.d.ts](src/index.d.ts) : le client complet
+
+`t.identity` (entrée `technas/identity`, clés de test pour l'instant) : `t.identity.start({ person, declaredName, returnUrl?, country? })` rend un lien Technas (photo de la pièce d'identité et selfie en direct, une fois par personne et par app) ; `t.identity.status({ person })` rend `{ verified, state, name, since, document }`, où `name` est le nom écrit sur la pièce. États : `IdentityState.VERIFIED`, `TO_REVIEW`, `REJECTED`… Jamais d'image ni de numéro de pièce.

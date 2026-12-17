@@ -27,6 +27,7 @@ await t.functions.deploy("./suivi_commande");    // votre propre code derrière 
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                       // Voice.ALBA
+const id = await t.identity.status({ person: "wa:22890000000" });   // id.name : tel qu'écrit sur la pièce d'identité, vérifié une fois
 ```
 
 ## Choisir son paquet
@@ -44,9 +45,10 @@ code, plusieurs découpes :
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
+| Le nom vérifié seul (clés de test pour l'instant) | `import { createTechnasIdentity } from "technas/identity"` |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
-autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` et `technas/speech` laissent un empaqueteur ne garder que le produit que vous importez.
+autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech` et `technas/identity` laissent un empaqueteur ne garder que le produit que vous importez.
 
 ## Installer
 
@@ -1476,6 +1478,27 @@ for await (const evenement of session) { /* chaque tour est débité à son resp
 
 Un outil qui parle déjà OpenAI Realtime (LiveKit, Pipecat…) se branche avec
 `t.speech.realtimeEndpoint()` : donnez-lui `baseUrl` et `apiKey`. Côté serveur seulement.
+
+## Nom vérifié (`identity`)
+
+`t.identity` répond à une question : est-ce le nom écrit sur la pièce d'identité de la personne ? La personne
+le fait une fois, dans le navigateur, depuis un lien Technas : une photo de la pièce et un selfie en direct.
+Chaque carte ou attestation suivante reprend la réponse.
+
+```js
+const v = await t.identity.start({ person: "wa:22890000000", declaredName: "Kossi Agbeko",
+  returnUrl: "https://wa.me/22890000000" });
+if (v.url) envoyerALaPersonne(v.url);              // null si déjà vérifiée ou en revue
+
+const s = await t.identity.status({ person: "wa:22890000000" });
+if (s.state === IdentityState.VERIFIED) afficher(`${s.name}, nom vérifié sur pièce d'identité le ${s.since.toLocaleDateString("fr-FR")}`);
+```
+
+`name` est le nom TEL QU'ÉCRIT SUR LA PIÈCE, jamais celui tapé. `IdentityState` (de `"technas/identity"`) :
+`OPEN`, `IN_PROGRESS`, `VERIFIED`, `TO_REVIEW` (nom presque identique : une personne de votre équipe tranche
+dans la console), `REJECTED` (un autre nom), `EXPIRED`, `CANCELED`, `WITHDRAWN` (effacée à la demande). La
+réponse ne porte jamais d'image, de numéro de pièce ni de date de naissance : Technas ne les garde pas. Côté
+serveur seulement, clés de test seulement pour l'instant (sinon `live_not_open`).
 
 ## Tests
 

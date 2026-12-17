@@ -8,10 +8,11 @@
 //   await t.functions.deploy("./my_bot");                   // your own code behind the bot, hosted by Technas
 //   const { content } = await t.llm.chat({ model, messages: [{ role: "user", content: "Bonjour" }] });
 //   const { text } = await t.speech.transcribe({ audio, language: "fr" });
+//   const { verified, name } = await t.identity.status({ person: "wa:22890000000" });   // name as on the ID
 //
 // The FULL package: it depends on the thin ones (@technas/pay, @technas/accounts) and adds only
 // this entry point. Want one product in your bundle? Import "technas/pay", "technas/accounts" or
-// "technas/whatsapp", "technas/functions", "technas/llm" or "technas/speech". The code of a hosted bot
+// "technas/whatsapp", "technas/functions", "technas/llm", "technas/speech" or "technas/identity". The code of a hosted bot
 // is written with "technas/bot" (Bot, Reply, t…): one file, which travels with the code you deploy.
 // A hosted web app (a request comes in, JSON goes out) is written with "technas/web" (App, Json, Request…).
 import { createTechnasAccounts } from "@technas/accounts";
@@ -20,6 +21,7 @@ import { createPay } from "./pay.js";
 import { resolveSecret } from "./secret.js";
 import { createTechnasLlm } from "./llm.js";
 import { createTechnasSpeech } from "./speech.js";
+import { createTechnasIdentity } from "./identity.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
@@ -36,6 +38,7 @@ export function createTechnas(options = {}) {
   let functions;
   let llm;
   let speech;
+  let identity;
   // Each product is created the first time you touch it, with the same secret.
   const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
   return {
@@ -56,6 +59,9 @@ export function createTechnas(options = {}) {
     },
     get speech() {
       return (speech ??= createTechnasSpeech(shared()));
+    },
+    get identity() {
+      return (identity ??= createTechnasIdentity(shared()));
     },
   };
 }
