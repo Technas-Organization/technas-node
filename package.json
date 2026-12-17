@@ -15,7 +15,8 @@
     "./bot": { "types": "./src/bot.d.mts", "default": "./src/bot.mjs" },
     "./web": { "types": "./src/web.d.mts", "default": "./src/web.mjs" },
     "./llm": { "types": "./src/llm.d.ts", "default": "./src/llm.js" },
-    "./speech": { "types": "./src/speech.d.ts", "default": "./src/speech.js" }
+    "./speech": { "types": "./src/speech.d.ts", "default": "./src/speech.js" },
+    "./identity": { "types": "./src/identity.d.ts", "default": "./src/identity.js" }
   },
   "bin": { "technas": "./bin/technas.js" },
   "files": ["src", "bin", "README.md", "README.fr.md", "AGENTS.md", "llms.txt", "LICENSE"],
@@ -26,7 +27,7 @@
     "@technas/accounts": "~0.1.0",
     "@technas/pay": "~0.14.0"
   },
-  "keywords": ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot", "functions", "bot", "web", "json api", "cli", "llm", "ai", "speech-to-text", "text-to-speech", "voice"],
+  "keywords": ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot", "functions", "bot", "web", "json api", "cli", "llm", "ai", "speech-to-text", "text-to-speech", "voice", "identity", "kyc"],
   "repository": { "type": "git", "url": "git+https://github.com/Technas-Organization/technas-node.git" },
   "homepage": "https://github.com/Technas-Organization/technas-node#readme"
 }

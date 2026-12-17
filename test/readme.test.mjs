@@ -15,8 +15,8 @@ const ENTRIES = Object.keys(pkg.exports).filter((k) => k !== ".").map((k) => k.s
 const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ secret: "tps_test_pk_x.whsec_y" }))).sort();
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
-test("the guard sees the six modules, the bot entry and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "llm", "pay", "speech", "web", "whatsapp"]);
+test("the guard sees the seven modules, the bot entry and the constants", () => {
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "identity", "llm", "pay", "speech", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
   assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "web"));
   assert.deepEqual(CONSTANTS, ["Model", "Voice"]);
@@ -49,20 +49,20 @@ for (const name of ["AGENTS.md", "llms.txt"]) {
 }
 
 // Les agents de code des clients lisent AGENTS.md : il part du besoin, et dit ce qui n'existe pas.
-test("AGENTS.md: seven recipes by need, each saying what works in test and what needs Technas", () => {
+test("AGENTS.md: eight recipes by need, each saying what works in test and what needs Technas", () => {
   const text = read("AGENTS.md");
   const start = text.indexOf("## Recettes : partir du besoin");
   assert.ok(start > 0);
   const recipes = text.slice(start, text.indexOf("\n## ", start + 1));
-  const rows = recipes.split("\n").filter((line) => /^\| [1-7] \|/.test(line));
-  assert.equal(rows.length, 7);
+  const rows = recipes.split("\n").filter((line) => /^\| [1-8] \|/.test(line));
+  assert.equal(rows.length, 8);
   for (const row of rows) assert.equal(row.split("|").filter((c) => c.trim()).length, 5, row);
-  assert.ok(rows[6].includes("pas dans le SDK"));
+  assert.ok(rows[7].includes("pas dans le SDK"));
   assert.ok(recipes.includes("Automatiser un process d'entreprise"));
   assert.deepEqual(PRODUCTS.filter((p) => !recipes.includes(`technas.${p}.`) && p !== "whatsapp"), []);
   assert.ok(recipes.includes("technas.whatsapp.flows.validate"));
-  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("six produits"));
-  assert.ok(!text.includes("quatre produits") && !text.includes("cinq produits"));
+  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("sept produits"));
+  assert.ok(!text.includes("quatre produits") && !text.includes("cinq produits") && !text.includes("six produits"));
 });
 
 

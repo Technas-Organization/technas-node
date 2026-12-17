@@ -2,7 +2,7 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, sept produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`) et le nom vérifié sur pièce d'identité (`t.identity`, clés de test pour l'instant). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` ou `technas/speech`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech` ou `technas/identity`.
 
 ## Quel produit pour quoi
 
@@ -1270,6 +1270,23 @@ se dit à l'utilisateur sans réessayer.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
 - Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.
 
+
+## Nom vérifié : `technas.identity`
+
+Une personne prouve UNE fois que son nom est celui de sa pièce d'identité (photo de la pièce et selfie en
+direct, dans le navigateur, depuis un lien Technas). Chaque carte ou attestation suivante relit la réponse.
+
+| Besoin | Appel | Rendu |
+|---|---|---|
+| Ouvrir la vérification | `technas.identity.start({ person, declaredName, returnUrl?, country? })` | `{ url, expiresAt, verified, state, name, since, document }` ; `url` vaut `null` si déjà vérifiée ou en revue |
+| Lire le résultat | `technas.identity.status({ person })` | `{ verified, state, name, since, document: { type, country }, assurance }` |
+
+`name` est le nom TEL QU'ÉCRIT SUR LA PIÈCE (`"AGBEKO KOSSI"`), jamais celui tapé : c'est lui qui va sur la carte,
+avec la mention « nom vérifié sur pièce d'identité le … » (`since`). États : `IdentityState.OPEN`, `IN_PROGRESS`,
+`VERIFIED`, `TO_REVIEW` (nom presque identique : un membre de l'équipe tranche dans la Console), `REJECTED`
+(autre nom : relancer `start` avec le bon), `EXPIRED`, `CANCELED`, `WITHDRAWN` (effacée à la demande : retirer
+ce qui porte le nom). Jamais d'image, de numéro de pièce ni de date de naissance dans la réponse. Clés de
+test seulement pour l'instant : une clé live reçoit `live_not_open`. Dans un bot hébergé : `ctx.technas.identity`.
 ## Recettes : partir du besoin
 
 Sept besoins courants, et ce qu'il faut pour chacun. « En test » : marche tout de suite avec un secret `tps_test_`. « Demande Technas » : ce que l'utilisateur doit avoir ouvert ou acheté avant la production. Dites-le-lui, ne le contournez pas.
@@ -1282,7 +1299,8 @@ Sept besoins courants, et ce qu'il faut pour chacun. « En test » : marche tout
 | 4 | Vendre dans la conversation | action `paiement` du parcours (Technas crée le lien) | oui, sur le numéro pilote | un numéro relié et la production ouverte |
 | 5 | Faire répondre, résumer, classer par l'IA | `technas.llm.chat(…)`, ou l'action `ia` d'un parcours | oui, tant que le solde de test a des crédits IA | des crédits IA |
 | 6 | Notes vocales : transcrire un audio, dire un texte | `technas.speech.transcribe(…)`, `technas.speech.synthesize(…)` | oui, tant qu'il reste des crédits IA | des crédits IA |
-| 7 | Appels téléphoniques | **pas dans le SDK aujourd'hui** | non | ne l'inventez pas : dites-le à l'utilisateur |
+| 7 | Mettre le vrai nom sur une carte ou une attestation (pièce d'identité + selfie, une fois par personne) | `technas.identity.start({ person, declaredName })` puis `technas.identity.status({ person })` : `name` est celui écrit sur la pièce | oui, en clés de test seulement | Technas Identity ouvert en production (pas encore) |
+| 8 | Appels téléphoniques | **pas dans le SDK aujourd'hui** | non | ne l'inventez pas : dites-le à l'utilisateur |
 
 ### 1. Encaisser
 

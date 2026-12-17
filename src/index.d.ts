@@ -2,6 +2,7 @@ import type { TechnasAccounts } from "@technas/accounts";
 import type { Pay } from "./pay.js";
 import type { TechnasLlm } from "./llm.js";
 import type { TechnasSpeech } from "./speech.js";
+import type { TechnasIdentity } from "./identity.js";
 import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
@@ -31,6 +32,8 @@ export interface Technas {
   readonly llm: TechnasLlm;
   /** Speech-to-text, text-to-speech and voice-to-voice, paid with the same AI credits. Server side only. */
   readonly speech: TechnasSpeech;
+  /** The name on a person's identity document, verified once (document photo and live selfie). Server side only. Test keys only for now. */
+  readonly identity: TechnasIdentity;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;
