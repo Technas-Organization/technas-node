@@ -19,9 +19,9 @@
 import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
-import { TechnasError } from "./whatsapp.js";
+import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
-export { TechnasError };
+export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.20.0";
@@ -1802,8 +1802,7 @@ export function createTechnasFunctions(options = {}) {
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
-        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? [], stringList(data?.defects));
+      throw errorOf(response, data);
     }
     return data;
   }

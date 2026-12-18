@@ -1,4 +1,4 @@
-import { TechnasError } from "./whatsapp.js";
+import { LimitReached, TechnasError } from "./whatsapp.js";
 import { Model } from "./names.js";
 import type { ModelName } from "./names.js";
 
@@ -8,7 +8,7 @@ import type { ModelName } from "./names.js";
  * `insufficient_credits` (402: never retryable, tell the user), `ai_not_available` (404),
  * `unknown_model` (422), `rate_limited` (429), `unavailable` (503 or 0).
  */
-export { TechnasError, Model };
+export { LimitReached, TechnasError, Model };
 export type { ModelName };
 
 export declare const DEFAULT_BASE_URL: string;

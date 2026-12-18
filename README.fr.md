@@ -1508,6 +1508,30 @@ for await (const evenement of session) { /* chaque tour est débité à son resp
 Un outil qui parle déjà OpenAI Realtime (LiveKit, Pipecat…) se branche avec
 `t.speech.realtimeEndpoint()` : donnez-lui `baseUrl` et `apiKey`. Côté serveur seulement.
 
+## Une limite atteinte : `LimitReached`
+
+Chaque limite qui peut couper un bot ou un appel est dans la Console (Développeurs › Limites) : sa valeur,
+l'usage du jour, ce qui se passe quand elle est atteinte. Un appel qui en atteint une lève `LimitReached`,
+quel que soit le produit, avec la limite en constante. Le titulaire et l'équipe du compte sont prévenus aussi,
+une fois par jour et par limite.
+
+```js
+import { Limit, LimitReached, Period } from "technas";
+
+try {
+  await t.pay.payments.create({ amount: new Money(5000, Currency.XOF), reference: "commande-42", customer, returnUrl });
+} catch (error) {
+  if (!(error instanceof LimitReached)) throw error;
+  if (error.limit === Limit.SANDBOX_REQUESTS_PER_DAY) { /* la clé de test a fini sa journée : prenez une clé live */ }
+  else if (error.period === Period.MINUTE) await new Promise((r) => setTimeout(r, (error.retryAfter ?? 60) * 1000));
+}
+```
+
+`error.limit` est un code de `Limit` (null quand le serveur n'en nomme aucune), `error.value` la limite
+elle-même, `error.period` une `Period`, `error.retryAfter` des secondes ou null. C'est aussi l'erreur de son
+produit (`TechnasError`, `TechnasPayError` sous la forme `PayLimitReached`) : le code qui les attrape continue
+de marcher, et `instanceof` répond LimitReached.
+
 ## Tests
 
 ```bash

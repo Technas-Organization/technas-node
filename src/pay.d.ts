@@ -1,6 +1,15 @@
 import type { AskForPaymentInput, createTechnasPay } from "@technas/pay";
 
 export * from "@technas/pay";
+import { TechnasPayError } from "@technas/pay";
+
+/** A limit reached on a payment call (see `technas/limits`). Also a `TechnasPayError`; `instanceof LimitReached` is true. */
+export declare class PayLimitReached extends TechnasPayError {
+  readonly limit: import("./limits.js").LimitCode | (string & {}) | null;
+  readonly value: number | null;
+  readonly period: import("./limits.js").PeriodCode | (string & {}) | null;
+  readonly retryAfter: number | null;
+}
 
 type Client = ReturnType<typeof createTechnasPay>;
 

@@ -1,0 +1,24 @@
+export declare const Limit: {
+  readonly MESSAGES_PER_PERSON_DAY: "messages_per_person_day";
+  readonly TEAM_MESSAGES_PER_PERSON_DAY: "team_messages_per_person_day";
+  readonly BURST_PER_PERSON: "burst_per_person";
+  readonly MESSAGE_SIZE: "message_size";
+  readonly HANDOFF_NOTICES_PER_HOUR: "handoff_notices_per_hour";
+  readonly AI_TOKENS_PER_DAY: "ai_tokens_per_day";
+  readonly AI_CREDITS: "ai_credits";
+  readonly FUNCTION_CALLS_PER_DAY: "function_calls_per_day";
+  readonly FUNCTION_CALLS_PER_MINUTE: "function_calls_per_minute";
+  readonly FUNCTION_CONCURRENT_CALLS: "function_concurrent_calls";
+  readonly PENDING_REMINDERS: "pending_reminders";
+  readonly WEB_REQUESTS_PER_DAY: "web_requests_per_day";
+  readonly WEB_REQUESTS_PER_MINUTE: "web_requests_per_minute";
+  readonly WEB_REQUESTS_PER_VISITOR_MINUTE: "web_requests_per_visitor_minute";
+  readonly API_REQUESTS_PER_MINUTE: "api_requests_per_minute";
+  readonly SANDBOX_REQUESTS_PER_MINUTE: "sandbox_requests_per_minute";
+  readonly SANDBOX_REQUESTS_PER_DAY: "sandbox_requests_per_day";
+  readonly COLLECT_CAP_INDIVIDUAL: "collect_cap_individual";
+};
+export type LimitCode = (typeof Limit)[keyof typeof Limit];
+export declare const Period: { readonly MINUTE: "minute"; readonly HOUR: "hour"; readonly DAY: "day"; readonly MONTH: "month" };
+export type PeriodCode = (typeof Period)[keyof typeof Period];
+export { LimitReached } from "./whatsapp.js";

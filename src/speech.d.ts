@@ -1,4 +1,4 @@
-import { TechnasError } from "./whatsapp.js";
+import { LimitReached, TechnasError } from "./whatsapp.js";
 import { Voice } from "./names.js";
 import type { VoiceName } from "./names.js";
 
@@ -9,7 +9,7 @@ import type { VoiceName } from "./names.js";
  * `too_many_sessions`, `session_expired`, `idle_timeout` (voice to voice), `rate_limited` (429),
  * `realtime_not_available` (0: no WebSocket), `unavailable` (503 or 0).
  */
-export { TechnasError, Voice };
+export { LimitReached, TechnasError, Voice };
 export type { VoiceName };
 
 export declare const DEFAULT_BASE_URL: string;

@@ -10,6 +10,7 @@
 //
 // Un secret tps_test_ voit les numéros de test (plus le numéro pilote partagé de Technas), un
 // secret tps_live_ ceux de production. Le parcours est du JSON à clés françaises : il part tel quel.
+import { fill, isLimit } from "./limits.js";
 import { resolveSecret } from "./secret.js";
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
@@ -39,6 +40,32 @@ export class TechnasError extends Error {
   get retryable() {
     return RETRYABLE.has(this.code) || this.status >= 500;
   }
+}
+
+/**
+ * A limit reached (see `technas/limits`): `limit` (a `Limit` code, or null when the server named none), `value`,
+ * `period` (a `Period`), `retryAfter` (seconds, or null). Also a `TechnasError`.
+ */
+export class LimitReached extends TechnasError {
+  constructor(code, message, status = 429, data = null, retryAfter = null) {
+    super(code, message, status, data?.errors ?? []);
+    this.name = "LimitReached";
+    fill(this, data, retryAfter);
+  }
+
+  static [Symbol.hasInstance](error) {
+    return error != null && error.isLimitReached === true;
+  }
+}
+
+/** @internal The error of a refused HTTP call: `LimitReached` for a limit, `TechnasError` otherwise. */
+export function errorOf(response, data) {
+  if (isLimit(response.status, data)) {
+    return new LimitReached(data?.code ?? "rate_limited", data?.message ?? `HTTP ${response.status}`, response.status, data,
+      response.headers?.get?.("retry-after") ?? null);
+  }
+  return new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
+    data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? [], stringList(data?.defects));
 }
 
 function parseSecret(secret) {
@@ -182,8 +209,7 @@ export function createTechnasWhatsApp(options = {}) {
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
-        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? [], stringList(data?.defects));
+      throw errorOf(response, data);
     }
     return data;
   }

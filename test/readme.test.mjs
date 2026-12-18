@@ -19,7 +19,7 @@ test("the guard sees the six modules, the bot entry and the constants", () => {
   assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "llm", "pay", "speech", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
   assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "web"));
-  assert.deepEqual(CONSTANTS, ["Model", "Voice"]);
+  assert.deepEqual(CONSTANTS, ["Limit", "LimitReached", "Model", "Period", "Voice"]);
 });
 
 for (const name of ["README.md", "README.fr.md"]) {

@@ -1482,6 +1482,29 @@ for await (const event of session) { /* each turn is charged when response.done 
 A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
 `t.speech.realtimeEndpoint()`: give it `baseUrl` and `apiKey`. Server side only.
 
+## A limit reached: `LimitReached`
+
+Every limit that can stop a bot or a call is in the Console (Developers › Limits): its value, today's usage,
+what happens when it is reached. A call that hits one throws `LimitReached`, whatever the product, with the
+limit as a constant. The owner and the team of the account are told too, once a day per limit.
+
+```js
+import { Limit, LimitReached, Period } from "technas";
+
+try {
+  await t.pay.payments.create({ amount: new Money(5000, Currency.XOF), reference: "order-42", customer, returnUrl });
+} catch (error) {
+  if (!(error instanceof LimitReached)) throw error;
+  if (error.limit === Limit.SANDBOX_REQUESTS_PER_DAY) { /* a test key is done for today: use a live key */ }
+  else if (error.period === Period.MINUTE) await new Promise((r) => setTimeout(r, (error.retryAfter ?? 60) * 1000));
+}
+```
+
+`error.limit` is a `Limit` code (null when the server named none), `error.value` the limit itself,
+`error.period` a `Period`, `error.retryAfter` seconds or null. It is also the error of its product
+(`TechnasError`, `TechnasPayError` as `PayLimitReached`): code that catches those keeps working, and
+`instanceof` says LimitReached.
+
 ## Tests
 
 ```bash

@@ -1,6 +1,6 @@
-import type { TechnasError } from "./whatsapp.js";
+import type { LimitReached, TechnasError } from "./whatsapp.js";
 
-export { TechnasError };
+export { LimitReached, TechnasError };
 export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
 /** The manifest file, at the root of the folder you deploy: `technas.json`. */
