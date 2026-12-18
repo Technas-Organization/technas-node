@@ -111,6 +111,17 @@ const MAX_FILE_NAME = LIMITS.mediaNameLength;
 const MAX_QUOTE = LIMITS.quoteLength;
 /** The e-mail address of the team, in the manifest: one address, as `Team` of technas/bot checks it. */
 const MAX_EMAIL = LIMITS.emailLength;
+
+/** The `equipe` of a manifest: `{ email?, whatsapp?, avis? }`, one contact at least; `{ email }` alone stays valid. */
+function teamIsValid(team) {
+  if (!isObject(team)) return false;
+  const keys = Object.keys(team);
+  if (keys.some((key) => !["email", "whatsapp", "avis"].includes(key))) return false;
+  if (!("email" in team) && !("whatsapp" in team)) return false;
+  if ("email" in team && !(typeof team.email === "string" && team.email.length <= MAX_EMAIL && EMAIL_RE.test(team.email))) return false;
+  if ("whatsapp" in team && !(typeof team.whatsapp === "string" && /^[0-9]{8,15}$/.test(team.whatsapp))) return false;
+  return !("avis" in team) || team.avis === "les_deux" || team.avis === "le_premier";
+}
 const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 /** The number of a person: its country code then the number, digits only, with or without a "+" in front. */
 const NUMBER_RE = /^\+?[0-9]{6,15}$/;
@@ -308,10 +319,10 @@ function manifestDefects(m) {
   if ("medias" in m && typeof m.medias !== "boolean") {
     defects.push("`medias` is true or false: true when the bot reads the files people send (the Bot object sets it for bot.onMedia and { media: true })");
   }
-  if ("equipe" in m && !(isObject(m.equipe) && Object.keys(m.equipe).length === 1 && typeof m.equipe.email === "string"
-    && m.equipe.email.length <= MAX_EMAIL && EMAIL_RE.test(m.equipe.email))) {
-    defects.push(`\`equipe\` is { "email": "equipe@example.com" }: one e-mail address, ${MAX_EMAIL} characters at most, and nothing else `
-      + "(the Bot object writes it for new Bot(name, { team: new Team({ email }) }))");
+  if ("equipe" in m && !teamIsValid(m.equipe)) {
+    defects.push(`\`equipe\` is { "email"?: "equipe@example.com", "whatsapp"?: "22890000000", "avis"?: "les_deux" | "le_premier" }, `
+      + `with an e-mail or a number at least: one address of ${MAX_EMAIL} characters at most, a number of 8 to 15 digits without +, `
+      + "and nothing else (the Bot object writes it for new Bot(name, { team: new Team({ email, whatsapp }) }))");
   }
   if ("memoire_mo" in m && !(Number.isInteger(m.memoire_mo) && m.memoire_mo > 0 && m.memoire_mo <= MAX_MEMORY_MB)) {
     defects.push(`\`memoire_mo\` is a whole number, ${MAX_MEMORY_MB} at most (memory is fixed at ${MAX_MEMORY_MB} MB: leave the key out)`);

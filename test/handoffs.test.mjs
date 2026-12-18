@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { Bot, BotError, LIMITS, Reply, Team } from "../src/bot.mjs";
+import { Bot, BotError, LIMITS, Notify, Reply, Team } from "../src/bot.mjs";
 import { Handoff, HandoffBy, TechnasError, createTechnasFunctions, readManifest } from "../src/functions.js";
 import { GUIDE, commandHelp, guideText } from "../src/guide.js";
 import { handedOver, span, strip } from "../src/tui.js";
@@ -76,11 +76,68 @@ test("Team: one e-mail address, checked when it is built, and never changed afte
   }
   refused(() => new Team({ email: "a@b.c, d@e.f" }), BotError, "ONE e-mail address", "a group or a shared mailbox");
   refused(() => new Team({ email: `${"a".repeat(243)}@exemple.com` }), BotError, "255 characters, 254 at most");
-  for (const wrong of [undefined, null, 42, ["equipe@example.com"]]) refused(() => new Team({ email: wrong }), BotError, "`email` is the e-mail address of your team");
+  for (const wrong of [null, 42, ["equipe@example.com"]]) refused(() => new Team({ email: wrong }), BotError, "`email` is the e-mail address of your team");
+  refused(() => new Team({ email: undefined }), BotError, "A team needs a contact");
+  refused(() => new Team({}), BotError, "A team needs a contact", 'new Team({ whatsapp: "+22890000000" })');
   refused(() => new Team("equipe@example.com"), BotError, 'new Team({ email: "equipe@example.com" })');
   refused(() => new Team(), BotError, 'new Team({ email: "equipe@example.com" })');
   refused(() => new Team({ email: "equipe@example.com", phone: "22890000000" }), BotError, "Unknown field `phone`");
   assert.equal(refused(() => new Team({ email: "x" }), BotError).code, "invalid_bot");
+});
+
+test("Team: an e-mail, a WhatsApp number, or both; Notify says how, and the manifest stays compatible", () => {
+  assert.deepEqual({ ...Notify }, { Both: "les_deux", First: "le_premier" });
+  assert.ok(Object.isFrozen(Notify));
+  const both = new Team({ email: "equipe@example.com", whatsapp: " +22890000000 " });
+  assert.deepEqual([both.email, both.whatsapp, both.notify, both.toWire()],
+    ["equipe@example.com", "22890000000", Notify.Both, { email: "equipe@example.com", whatsapp: "22890000000" }]);
+  const first = new Team({ email: "equipe@example.com", whatsapp: "22890000000", notify: Notify.First });
+  assert.deepEqual(first.toWire(), { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
+  const phone = new Team({ whatsapp: "+33752956448" });
+  assert.deepEqual([phone.email, phone.toWire()], [null, { whatsapp: "33752956448" }]);
+  assert.deepEqual(new Team({ email: "equipe@example.com" }).toWire(), { email: "equipe@example.com" }, "the old shape, unchanged");
+  assert.deepEqual(new Team({ email: "a@b.co", notify: Notify.Both }).toWire(), { email: "a@b.co" }, "avis left out for the default");
+  assert.equal(new Team({ whatsapp: "12345678" }).whatsapp, "12345678");
+  assert.equal(new Team({ whatsapp: "123456789012345" }).whatsapp, "123456789012345");
+  for (const wrong of ["", "1234567", "1234567890123456", "+228 90 00 00 00", "228-90000000", "++22890000000", "abc", 22890000000, null]) {
+    refused(() => new Team({ whatsapp: wrong }), BotError, "`whatsapp` is the number of your team", "8 to 15");
+  }
+  for (const wrong of ["les_deux_", "both", "BOTH", 1, null, { both: true }]) refused(() => new Team({ email: "a@b.co", notify: wrong }), BotError, "Notify.Both or Notify.First");
+  refused(() => new Team({ notify: Notify.First }), BotError, "A team needs a contact");
+  assert.ok(Object.isFrozen(both));
+  assert.deepEqual(new Bot("accueil", { team: first }).onMessage(() => "Bonjour").manifest().equipe, { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
+});
+
+test("the manifest: `equipe` takes an e-mail, a number, or both, and `avis`; the old { email } stays valid", async () => {
+  const bare = "export const handle = () => ({ actions: [{ type: \"texte\", texte: \"Bonjour\" }] });\n";
+  const written = (equipe) => folder({ "bot.mjs": bare, "technas.json": JSON.stringify({ nom: "accueil", runtime: "node", entree: "bot.mjs", equipe }) });
+  for (const right of [{ email: "equipe@example.com" }, { whatsapp: "22890000000" }, { email: "a@b.co", whatsapp: "22890000000", avis: "le_premier" },
+    { email: "a@b.co", avis: "les_deux" }]) {
+    assert.deepEqual((await readManifest(written(right))).equipe, right);
+  }
+  for (const wrong of [{ avis: "le_premier" }, { whatsapp: "+22890000000" }, { whatsapp: "1234567" }, { whatsapp: 22890000000 }, { email: "a@b.co", avis: "both" },
+    { email: "a@b.co", telephone: "22890000000" }]) {
+    await rejected(readManifest(written(wrong)), TechnasError, "`equipe` is {");
+  }
+});
+
+test("check and deploy: the `team` line with a WhatsApp number says the 24 h window, and both or first", async () => {
+  const withNumber = (fields) => folder({ "bot.mjs": `import { Bot, Notify, Reply, Team } from "technas/bot";
+const bot = new Bot("accueil", { fallback: "Un instant.", team: new Team(${fields}) });
+bot.onMessage(() => Reply.text("Bonjour !"));
+export const handle = bot.handle;
+` });
+  let r = await technas(["check", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000" }')]);
+  assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both\n"), r.out);
+  r = await technas(["check", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.First }')]);
+  assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), first\n"), r.out);
+  r = await technas(["check", withNumber('{ whatsapp: "+22890000000" }')]);
+  assert.ok(r.out.includes("\n  team      +22890000000 (WhatsApp when its 24 h window is open)\n"), r.out);
+  const hosted = { name: "accueil", runtime: "node", version: 1, events: ["whatsapp.message"], tools: [], timeout_s: 3, versions: [], secrets: [] };
+  r = await technas(["deploy", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.First }')],
+    { reply: () => ({ status: 200, body: hosted }), env: { TECHNAS_PLAIN: "1" } });
+  assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), first\n"), r.out);
+  assert.deepEqual(r.seen[0].body.manifest.equipe, { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
 });
 
 test("Bot: `team` takes a Team and nothing else; the manifest carries `equipe` only when a team is declared", () => {
@@ -108,24 +165,24 @@ test("the manifest read from a folder: `equipe` with a team, absent without, and
   const written = (equipe) => folder({ "bot.mjs": bare, "technas.json": JSON.stringify({ nom: "accueil", runtime: "node", entree: "bot.mjs", equipe }) });
   assert.deepEqual((await readManifest(written({ email: "equipe@example.com" }))).equipe, { email: "equipe@example.com" });
   for (const wrong of ["equipe@example.com", {}, { email: "equipe" }, { email: "a@b.c", nom: "Awa" }, { email: `${"a".repeat(243)}@exemple.com` }, ["a@b.c"], null]) {
-    const error = await rejected(readManifest(written(wrong)), TechnasError, "`equipe` is { \"email\": \"equipe@example.com\" }");
+    const error = await rejected(readManifest(written(wrong)), TechnasError, "`equipe` is { \"email\"?: \"equipe@example.com\", \"whatsapp\"?: \"22890000000\"");
     assert.equal(error.code, "invalid_function");
   }
 });
 
 // ---- check et deploy --------------------------------------------------------------------------------
 
-test("check: the `team` line says who is told, or, in yellow, that nobody is", async () => {
+test("check: the `team` line says who is told, or, in yellow, that the account owner is", async () => {
   const told = folder({ "bot.mjs": WITH_TEAM });
   const nobody = folder({ "bot.mjs": WITHOUT_TEAM });
   let r = await technas(["check", told]);
   assert.equal(r.code, 0);
   assert.ok(r.out.includes("\n  team      equipe@example.com (told by e-mail at each hand-off)\n  sdk       technas/bot only"), r.out);
   r = await technas(["check", nobody]);
-  assert.ok(r.out.includes("\n  team      none: nobody is told when the bot hands over\n  sdk       technas/bot only"), r.out);
+  assert.ok(r.out.includes("\n  team      none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads\n  sdk       technas/bot only"), r.out);
   assert.ok(!r.out.includes(ESC));
   r = await technas(["check", nobody], { outTty: true, env: { FORCE_COLOR: "1" } });
-  assert.ok(r.out.includes(`${ESC}[33mnone: nobody is told when the bot hands over${ESC}[0m`), "yellow on a terminal");
+  assert.ok(r.out.includes(`${ESC}[33mnone declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads${ESC}[0m`), "yellow on a terminal");
   r = await technas(["check", told], { outTty: true, env: { FORCE_COLOR: "1" } });
   assert.ok(strip(r.out).includes("equipe@example.com (told by e-mail at each hand-off)") && !r.out.includes(`${ESC}[33m`));
   // --json : le manifeste, avec `equipe` quand elle est déclarée, et rien de plus qu'avant sans elle.
@@ -143,7 +200,7 @@ test("deploy: the same `team` line in its table, the address sent in the manifes
   assert.ok(r.out.includes("\n  timeout   3 s\n  calls     your code answers each turn (onCallSpeech)\n  team      equipe@example.com (told by e-mail at each hand-off)\nTry it:"), r.out);
   assert.deepEqual(r.seen[0].body.manifest.equipe, { email: "equipe@example.com" });
   r = await technas(["deploy", folder({ "bot.mjs": WITHOUT_TEAM })], { reply, env: { TECHNAS_PLAIN: "1" } });
-  assert.ok(r.out.includes("\n  timeout   3 s\n  calls     your code answers each turn (onCallSpeech)\n  team      none: nobody is told when the bot hands over\nTry it:"), r.out);
+  assert.ok(r.out.includes("\n  timeout   3 s\n  calls     your code answers each turn (onCallSpeech)\n  team      none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads\nTry it:"), r.out);
   assert.ok(!("equipe" in r.seen[0].body.manifest));
   r = await technas(["deploy", folder({ "bot.mjs": WITH_TEAM }), "--json"], { reply });
   assert.deepEqual(Object.keys(JSON.parse(r.out)), ["name", "runtime", "version", "events", "tools", "timeoutS", "memoryMb", "fallback", "instructions", "media", "updatedAt", "versions", "secrets"]);
@@ -193,9 +250,10 @@ test("HandoffBy: frozen constants, the same in the code and in the types, as lit
   // Un littéral, pas `string` : une faute de frappe dans `handoff.by === "…"` ne compile pas.
   assert.ok(types.includes("export type HandoffByName = (typeof HandoffBy)[keyof typeof HandoffBy];") && types.includes("readonly by: HandoffByName;"));
   for (const word of ["handoffs(): Promise<HandoffList>;", "handBack(number: string): Promise<boolean>;", "handBackAll(): Promise<number>;", "readonly silentFor: number;",
-    "readonly waiting: boolean;", "readonly at: Date;", "equipe?: { email: string };"]) assert.ok(types.includes(word), word);
+    "readonly waiting: boolean;", "readonly at: Date;", 'equipe?: { email?: string; whatsapp?: string; avis?: "les_deux" | "le_premier" };']) assert.ok(types.includes(word), word);
   const botTypes = read("src/bot.d.mts");
-  for (const word of ["export declare class Team {", "constructor(fields: { email: string });", "team?: Team | null;", "readonly team: Team | null;", "equipe?: { email: string };"]) {
+  for (const word of ["export declare class Team {", "constructor(fields: TeamFields);", "team?: Team | null;", "readonly team: Team | null;",
+    'equipe?: { email?: string; whatsapp?: string; avis?: "le_premier" };', "export declare const Notify: {", 'readonly Both: "les_deux";', 'readonly First: "le_premier";']) {
     assert.ok(botTypes.includes(word), word);
   }
 });
@@ -270,7 +328,7 @@ test("technas handoffs: who handed over, how long is left, nobody, and the warni
   assert.deepEqual(await shown({ handoffs: [], pause_s: 7200, team: true }), ["No one is with your team.", ""]);
   assert.deepEqual(await shown({ handoffs: [one({ silent_s: 0 })], pause_s: 7200, team: true }), ["+22890000001  2026-12-11 14:40:00Z  bot  Bonjour  bot answers", ""]);
   // Sans adresse sur le compte : l'avertissement, dans la forme node.
-  const warning = 'No team address on this account: nobody is told. Add team: new Team({ email: "…" }) to your bot.';
+  const warning = 'Nobody can be told on this account, so the bot does not hand over. Add team: new Team({ email: "…" }) to your bot.';
   assert.deepEqual(await shown({ handoffs: [], pause_s: 7200, team: false }), ["No one is with your team.", warning, ""]);
   assert.deepEqual((await shown({ handoffs: [one({})], pause_s: 7200, team: false })).slice(1), [warning, "Hand a conversation back: technas handback +22890000001", ""]);
   const coloured = await technas(["handoffs"], { reply: () => ({ status: 200, body: { handoffs: [], pause_s: 7200, team: false } }), outTty: true, env: { FORCE_COLOR: "1" } });
@@ -337,10 +395,11 @@ test("the help and the guide: both commands, the chapter on hand-offs, what hand
   assert.equal(GUIDE.handoffs.what_happens.length, 4);
   const text = guideText();
   for (const word of ["8. HAND-OFFS TO YOUR TEAM", "new Team({ email", "technas handoffs", "technas handback +22890000001", "technas handback --all", "for 2 hours", "20 messages",
-    "30 e-mails an hour", "A failure is not a hand-off", "Voice calls are still answered during the silence", "nobody is told", "functions.handBack(", "functions.handBackAll()",
+    "30 e-mails an hour", "A failure is not a hand-off", "Voice calls are still answered during the silence", "the owner of the account is told by e-mail", "When nobody can be told", "Notify.First", "24 h window", "functions.handBack(", "functions.handBackAll()",
     "HandoffBy.Bot", "HandoffBy.AI", "HandoffBy.Call", "HandoffBy.Failure", "pauseS", "/handback", "equipe"]) assert.ok(text.includes(word), word);
   const members = (name) => Object.fromEntries(GUIDE.classes.find((c) => c.name === name).members.map((m) => [m.name, m.summary]));
-  assert.ok(members("Bot").team.includes("new Team({ email })") && members("Team").email.includes("ONE e-mail address"));
+  assert.ok(members("Bot").team.includes("new Team({ email, whatsapp })") && members("Team").email.includes("ONE e-mail address") && members("Team").whatsapp.includes("8 to 15"));
+  assert.deepEqual(Object.keys(members("Notify")), ["Both", "First"]);
   assert.ok(members("Reply").handoff.includes("for 2 hours") && members("Reply").handoff.includes("technas handback <number>") && members("Say").handoff.includes("still answered"));
 });
 
@@ -351,9 +410,15 @@ test("the docs and the models: what a hand-off does, in every file a developer o
     for (const word of ["new Team({ email", "technas handoffs", "technas handback", "--all", "functions.handoffs()", "functions.handBack(", "functions.handBackAll()", "HandoffBy.Bot", "HandoffBy.AI",
       "HandoffBy.Call", "HandoffBy.Failure", ".silentFor", ".waiting", "pauseS", "/handback", "0.9.0", "20 messages", english ? "2 hours" : "2 heures",
       english ? "30 e-mails an hour" : "30 e-mails par heure", english ? "A failure is not a hand-off" : "ne panne n'est pas un renvoi",
-      english ? "nobody is told" : "personne n'est prévenu", english ? "Voice calls are still answered" : "es appels vocaux restent décrochés"]) {
+      english ? "the e-mail goes to the owner of the account" : "titulaire du compte", english ? "Voice calls are still answered" : "es appels vocaux restent décrochés"]) {
       assert.ok(text.includes(word), `${name}: ${word}`);
     }
+    // Les deux contacts de l'équipe, la fenêtre de 24 h, la réponse de l'équipe, et personne de joignable.
+    const twoContacts = name === "llms.txt" ? ["whatsapp:", "Notify.Both", "Notify.First", "pas de renvoi"]
+      : ["new Team({ email, whatsapp, notify })", "Notify.Both", "Notify.First", "Réponse de l'équipe", "wa.me",
+        english ? "24 h window is open" : "fenêtre de 24 h est ouverte", english ? "When nobody can be told" : "Quand personne ne peut être prévenu",
+        english ? "the bot does not go silent" : "le bot ne se tait pas", english ? "Declare `team` anyway" : "Déclarez `team` quand même"];
+    for (const word of twoContacts) assert.ok(text.includes(word), `${name}: ${word}`);
     assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => text.includes(word)), [], name);
   }
   const model = read("src/templates/node-more/bot.mjs");
@@ -361,7 +426,7 @@ test("the docs and the models: what a hand-off does, in every file a developer o
     "what they wrote", "technas handoffs", "technas handback <number>", "for 2 hours", "Team, Timezone"]) assert.ok(model.includes(word), word);
   assert.ok(read("src/templates/node-more/bot.test.mjs").includes("manifest.equipe.email"));
   for (const name of ["src/bot.mjs", "src/bot.d.mts"]) {
-    for (const word of ["What happens in production, exactly:", "for 2 hours", "20 messages", "30 e-mails an hour", "Without `team`, nobody is told", "A failure is not a hand-off",
+    for (const word of ["What happens in production, exactly:", "for 2 hours", "20 messages", "30 e-mails an hour", "Without `team`, the owner of the account is told", "A failure is not a hand-off",
       "Voice calls are still answered", "technas handback <number>"]) assert.ok(read(name).includes(word), `${name}: ${word}`);
   }
   // Les 2 heures ne sont écrites qu'à un endroit du code de la commande : là où Technas n'est pas appelé.
@@ -371,7 +436,7 @@ test("the docs and the models: what a hand-off does, in every file a developer o
 
 // ---- run, invoke ------------------------------------------------------------------------------------
 
-test("run after a hand-off: what happens next in production, under the line of the hand-off; in yellow when nobody is told", async () => {
+test("run after a hand-off: what happens next in production, under the line of the hand-off; in yellow when no team is declared", async () => {
   const told = folder({ "bot.mjs": WITH_TEAM });
   const nobody = folder({ "bot.mjs": WITHOUT_TEAM });
   let r = await technas(["run", told, "--message", "conseiller", "--sender", "22890000001"]);
@@ -381,9 +446,9 @@ test("run after a hand-off: what happens next in production, under the line of t
   assert.ok(r.out.split("\n")[5].startsWith("ok · local"), "then the state of the run, as before");
   r = await technas(["run", nobody, "--message", "conseiller"]);
   assert.deepEqual(r.out.split("\n").slice(2, 6), ["Bot › Je préviens l'équipe.", "      handed over to a person of your team", `      ${HINT} +22890000000`,
-    "      no team declared: nobody is told"]);
+    "      no team declared: the account owner is told by e-mail"]);
   r = await technas(["run", nobody, "--message", "conseiller"], { outTty: true, env: { FORCE_COLOR: "1" } });
-  assert.ok(r.out.includes(`      ${ESC}[2m${HINT} +22890000000${ESC}[0m\n      ${ESC}[33mno team declared: nobody is told${ESC}[0m\n`), "dim, then yellow");
+  assert.ok(r.out.includes(`      ${ESC}[2m${HINT} +22890000000${ESC}[0m\n      ${ESC}[33mno team declared: the account owner is told by e-mail${ESC}[0m\n`), "dim, then yellow");
   // Un appel qui se termine par un renvoi : la même chose sous la voix.
   r = await technas(["run", told, "--call-speech", "Un conseiller"]);
   assert.deepEqual(r.out.split("\n").slice(0, 4), ["Caller › Un conseiller", "Bot (voice) › Je préviens l'équipe, on vous rappelle.", "      handed over to a person of your team",
@@ -415,7 +480,7 @@ test("run and invoke after a hand-off: --json and --raw are what they were", asy
   assert.equal(r.out, `${JSON.stringify(wire, null, 2)}\n`);
   // La ligne seule, pour qui dessine une conversation : le numéro manquant se dit `<number>`.
   assert.deepEqual(handedOver({ pause: "2 hours" }), [`      ${HINT} <number>`]);
-  assert.deepEqual(handedOver({ number: "+22890000001", pause: "2 hours", team: false }), [`      ${HINT} +22890000001`, "      no team declared: nobody is told"]);
+  assert.deepEqual(handedOver({ number: "+22890000001", pause: "2 hours", team: false }), [`      ${HINT} +22890000001`, "      no team declared: the account owner is told by e-mail"]);
 });
 
 // ---- technas chat -----------------------------------------------------------------------------------
@@ -437,12 +502,12 @@ test("chat after a hand-off: the bot stays silent as in production, the margin s
     "Conversation over · 2 messages · next: technas check " + root, ""]);
 });
 
-test("chat after a hand-off without a team: the margin says nobody is told, in yellow", async () => {
+test("chat after a hand-off without a team: the margin says the account owner is told, in yellow", async () => {
   const root = folder({ "bot.mjs": WITHOUT_TEAM });
   let r = await technas(["chat", root], { outTty: true, keys: ["conseiller\r", "\u0003"], env: { NO_COLOR: "1" } });
-  assert.deepEqual(played(r.out).slice(7, 10), ["  │ ok · N ms · with your team", "  │ no team declared: nobody is told", ""]);
+  assert.deepEqual(played(r.out).slice(7, 10), ["  │ ok · N ms · with your team", "  │ no team declared: the account owner is told by e-mail", ""]);
   r = await technas(["chat", root], { outTty: true, keys: ["conseiller\r", "encore\r", "\u0003"] });
-  assert.ok(r.out.includes(`${ESC}[33mwith your team${ESC}[0m`) && r.out.includes(`${ESC}[33mno team declared: nobody is told${ESC}[0m`));
+  assert.ok(r.out.includes(`${ESC}[33mwith your team${ESC}[0m`) && r.out.includes(`${ESC}[33mno team declared: the account owner is told by e-mail${ESC}[0m`));
   assert.ok(r.out.includes(`  ${ESC}[2m│ with your team: the bot stays silent  (/handback gives it back)${ESC}[0m`), "the silence: dim");
   assert.ok(strip(r.out).trimEnd().endsWith(`Conversation over · 1 message · next: technas check ${root}`), "a message that is not played is not counted");
 });

@@ -80,8 +80,12 @@ export interface FunctionManifest {
   consignes?: string;
   /** `true`: the bot reads the files people send. Without it no file is kept nor sent to the code. */
   medias?: boolean;
-  /** Who is told by e-mail at each hand-off: one address, 254 characters at most. Without it nobody is told. */
-  equipe?: { email: string };
+  /**
+   * Who is told at each hand-off: an e-mail address (254 characters at most) and/or a WhatsApp number (8 to 15
+   * digits, no `+`), one at least; `avis`: "le_premier" (WhatsApp first, else the e-mail), left out for "les_deux".
+   * `{ email }` alone stays valid. Without it the owner of the account is told by e-mail.
+   */
+  equipe?: { email?: string; whatsapp?: string; avis?: "les_deux" | "le_premier" };
   /**
    * A web app (written by the App object of `technas/web`): 1 to 20 routes, and the sites whose pages may read
    * the answers from a browser (5 addresses at most, or `["*"]` alone). Goes with `evenements: ["web.request"]`
@@ -544,7 +548,7 @@ export interface HandoffList {
   readonly handoffs: readonly Handoff[];
   /** How long the bot stays silent for a person after a hand-off, in seconds. Null when Technas did not say. */
   readonly pauseS: number | null;
-  /** True when an e-mail address is declared on the account. False: nobody is told at a hand-off. */
+  /** True when someone is told at a hand-off: the team, or else the owner of the account. False: nobody can be told, and the bot does not hand over. */
   readonly team: boolean;
   /** The answer as Technas sent it. */
   toWire(): { handoffs: HandoffWire[]; pause_s: number; team: boolean };

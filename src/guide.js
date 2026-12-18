@@ -219,8 +219,8 @@ const CLASSES = [
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
       attribute("media", "True when the bot was built with { media: true }: the files people send then reach onMessage, in `message.media`."),
       attribute("receivesMedia", "True when files reach this bot: it has onMedia, or it was built with { media: true }. No other bot receives a file, and Technas keeps none for it."),
-      attribute("team", "Who is told by e-mail when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email }) }). "
-        + "Null: nobody is told (`technas check` says so, and `technas handoffs` still lists who waits)."),
+      attribute("team", "Who is told when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email, whatsapp }) }). "
+        + "Null: the owner of the account is told by e-mail (`technas check` says so, and `technas handoffs` lists who waits)."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("settings", "The `Setting`s the bot declares: values the owner changes WITHOUT deploying (`technas settings set`), read with `ctx.settings`."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
@@ -297,12 +297,19 @@ const CLASSES = [
     members: [method("get", "get(name, fallback)", "The value of a setting, or `fallback` when the bot declares none of that name: "
       + "`ctx.settings.get(\"images\", \"noir_et_blanc\")`. `ctx.settings.images` reads it too."),
       method("has", "has(name)", "Whether the bot declares that setting.")] },
-  { name: "Team", summary: "The people behind the bot: who is told when it hands a conversation over. At each hand-off Technas writes to this address: the first name "
-      + "of the person, the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. The address is checked when the object "
-      + "is built, and is never shown to the people who write.",
-    constructor: "new Team({ email })",
-    members: [attribute("email", "ONE e-mail address, 254 characters at most. For several people: the address of a group or of a shared mailbox.", "string"),
+  { name: "Team", summary: "The people behind the bot: who is told when it hands a conversation over. At each hand-off Technas tells the team, by e-mail and/or WhatsApp: "
+      + "the first name of the person, the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. One contact at least. "
+      + "WhatsApp only goes out when its 24 h window is open, else the notice goes by e-mail. The contacts are checked when the object is built, and are never shown "
+      + "to the people who write.",
+    constructor: "new Team({ email, whatsapp, notify })",
+    members: [attribute("email", "ONE e-mail address, 254 characters at most, or null. For several people: the address of a group or of a shared mailbox.", "string | null"),
+      attribute("whatsapp", "The number of the team, digits only (8 to 15; a + given is taken off), or null.", "string | null"),
+      attribute("notify", "Notify.Both (the default: both ways) or Notify.First (WhatsApp first, else the e-mail).", "string"),
       method("toWire", "toWire()")] },
+  { name: "Notify", summary: "How a team with two contacts is told at a hand-off, as a constant: `new Team({ email, whatsapp, notify: Notify.First })`.",
+    constructor: "Notify.Both, Notify.First",
+    members: [attribute("Both", "\"les_deux\": a WhatsApp message (when its 24 h window is open) and an e-mail. The default."),
+      attribute("First", "\"le_premier\": the first that works, WhatsApp first, else the e-mail.")] },
   { name: "Timezone", summary: "The time zones, as constants: the editor completes them and a typo is refused. Each one is the IANA name of the zone. "
       + "A string is still read (as in 0.6.0); an unknown one is refused by `technas check`, with the closest constant.",
     constructor: "Timezone.AfricaLome, Timezone.EuropeParis, Timezone.AmericaNewYork, Timezone.UTC…",
@@ -395,8 +402,8 @@ const CLASSES = [
       method("text", "Reply.text(text) or reply.text(text)", "Add one message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
         + "sent after the one before. One message on two lines: a single text with \\n."),
       method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply. "
-        + "In production: the person receives the sentence; your team is told by e-mail at the address of the bot (new Bot(name, { team: new Team({ email }) }); without it "
-        + "nobody is told); the bot stops answering THIS person for 2 hours, or until your team gives the conversation back (technas handback <number>). "
+        + "In production: the person receives the sentence; your team is told by e-mail and/or WhatsApp at the contacts of the bot (new Bot(name, { team: new Team({ email, whatsapp }) }); without it "
+        + "the owner of the account is told by e-mail; when nobody can be told, the sentence is sent but the bot does not go silent); the bot stops answering THIS person for 2 hours, or until your team gives the conversation back (technas handback <number>). "
         + "A failure of the code is not a hand-off: the bot keeps answering. See the chapter on hand-offs."),
       method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply. A title WRITTEN instead of picked is read as the pick; `{ freeText: true }` among the choices turns that off (a written answer, the buttons only a way out)."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
@@ -1061,14 +1068,21 @@ export const handle = bot.handle;
       + "It starts when your code returns Reply.handoff(…), when a call ends with say.handoff(), or when the Technas AI has no answer.",
     what_happens: [
       "The person receives the sentence of the hand-off.",
-      "Your team is told by e-mail, at the address the bot declares: new Bot(name, { team: new Team({ email: \"equipe@example.com\" }) }). The e-mail gives the first name, "
-        + "the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. 30 e-mails an hour per account at most.",
+      "Your team is told by e-mail and/or WhatsApp, at the contacts the bot declares: new Bot(name, { team: new Team({ email: \"equipe@example.com\", whatsapp: \"+22890000000\", "
+        + "notify: Notify.Both }) }) (one contact at least; Notify.Both, the default, both ways; Notify.First, WhatsApp first, else the e-mail). The notice gives the first name, "
+        + "the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. 30 e-mails an hour per account at most. "
+        + "WhatsApp only goes out when the 24 h window is open between the number of the team and the line of the bot, else the notice goes by e-mail; each day the bot "
+        + "sends that number a summary of the hand-offs and asks for an answer (one word is enough) to keep the window open. Your team answers the e-mail of the notice, "
+        + "or quotes the notice on WhatsApp: the bot sends the answer to the person (\"Réponse de l'équipe : …\") and takes the conversation back.",
       "The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the conversation back. What the person writes meanwhile "
         + "is kept (20 messages) and sent to your team by e-mail.",
       "The bot answers again when your team gives the conversation back (technas handback <number>), or by itself after the 2 hours.",
     ],
     honest: [
-      "Without a team (no `team` given to the Bot), nobody is told: `technas check` and `technas deploy` say so in yellow. `technas handoffs` still lists who waits.",
+      "Without a team (no `team` given to the Bot), the owner of the account is told by e-mail (the address they sign in to the Technas Console with): `technas check` and "
+        + "`technas deploy` say so in yellow. Declare `team` anyway, with a mailbox your team reads: the owner is not always the one who answers your customers.",
+      "When nobody can be told (no team, no owner to write to), there is no hand-off: the Technas AI says it does not have the answer and the person can ask something "
+        + "else; a Reply.handoff sends its sentence as it is, but the bot does not go silent.",
       "A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your team is told (the e-mail says \"a failure\"), "
         + "but the bot does not go silent: the next message is played again.",
       "Voice calls are still answered during the silence (nobody else would answer them): only the written messages go to your team.",
@@ -1076,11 +1090,13 @@ export const handle = bot.handle;
       "On your machine nothing is silent: `technas run` plays every message, and says under a hand-off what happens in production. `technas chat` shows the silence: "
         + "after a hand-off the messages are not played until /handback.",
     ],
-    example: `import { Bot, Reply, Team } from "technas/bot";
+    example: `import { Bot, Notify, Reply, Team } from "technas/bot";
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
-  team: new Team({ email: "equipe@example.com" }),         // who is told at each hand-off
+  team: new Team({ email: "equipe@example.com",            // who is told at each hand-off
+                   whatsapp: "+22890000000",                // on WhatsApp when its 24 h window is open
+                   notify: Notify.Both }),                  // or Notify.First: WhatsApp first, else the e-mail
 });
 
 bot.onMessage((message, ctx) =>
@@ -1295,7 +1311,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest_rules: "reglages: optional, what the owner changes without deploying: up to 20 { nom (a lowercase letter, then up to 39 lowercase letters, digits or underscores), "
       + "type (texte, nombre or booleen), defaut (of that type), choix (optional, 1 to 20 values of that type, defaut among them), description (optional, 200 characters) }; "
       + "EVERY event then carries settings: { <nom>: the value set, else defaut }. "
-      + "equipe: optional, who is told by e-mail at each hand-off: { email } and nothing else, one address of 254 characters at most (without it nobody is told). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
+      + "equipe: optional, who is told at each hand-off: { email?, whatsapp?, avis? }, one contact at least: one address of 254 characters at most, a number of 8 to 15 digits without +, avis \"le_premier\" (left out for \"les_deux\"); { email } alone stays valid (without it the owner of the account is told by e-mail). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     profile: "EVERY event with a person carries profile: what this bot keeps of THIS person, {} when nothing, null without a person (web). The answer may carry "
       + "profil: an object replaces it (only the keys this run changed are applied), null or {} erases it, absent leaves it. 4096 bytes of JSON at most, no end date. "

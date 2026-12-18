@@ -320,7 +320,7 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 | Objet | Ce qu'il donne |
 |---|---|
 | `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media, team })` | Le bot. `name` : comment VOUS appelez ce bot sur votre compte, dans `technas deploy/invoke/logs <nom>` et dans un parcours ; les personnes ne le voient jamais. Le changer puis déposer crée UN AUTRE bot : l'ancien reste en service, avec ses secrets et sa mémoire. `fallback` : ce que la personne lit quand le code échoue ou répond trop tard. `timeout` : le temps qu'une réponse peut prendre, en secondes : vous choisissez, de 1 à 30 (3 par défaut) ; au-delà, la personne reçoit le repli. Avec au moins un outil appelé par notre IA (`bot.tool`), 6 au plus, pour tout le bot (messages compris) : l'IA attend l'outil pendant une conversation en direct ; les mêmes 6 quand le bot répond aux appels vocaux ou reprend la main sur l'IA. `network` : les hôtes que votre code appelle. `sdk: true` : tout le SDK dans le bot |
-| `new Team({ email })` | Le `team` du bot : qui est prévenu par e-mail quand il passe la main. Une seule adresse, vérifiée quand l'objet est construit. Sans lui personne n'est prévenu (voir « Le renvoi à l'équipe ») |
+| `new Team({ email, whatsapp, notify })` | Le `team` du bot : qui est prévenu par e-mail et/ou WhatsApp quand il passe la main. Un contact au moins, vérifié quand l'objet est construit. Sans lui le titulaire du compte est prévenu par e-mail (voir « Le renvoi à l'équipe ») |
 | `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | Le `timezone` du bot, en constante : une par ville de la liste IANA, complétée par l'éditeur, une faute refusée. Préférez une ville : elle suit l'heure d'été. `Timezone.offset(1)` est un décalage fixe, une heure EN AVANCE sur le temps universel (envoyé `Etc/GMT-1` : la norme écrit le signe à l'envers, la constante le cache) |
 | `Language.Fr`, `Language.En`, `Language.FrFR` | Le `language` du bot, en constante. Une chaîne est encore lue ; une inconnue est refusée par `technas check`, avec la constante la plus proche |
 | `bot.onMessage((message, ctx) => …)` | Répond à chaque message. Rendez un `Reply`, ou un texte |
@@ -1097,9 +1097,11 @@ quand un appel se termine par `new Say(…).handoff()`, ou quand l'IA de Technas
 Ensuite, en production :
 
 1. La personne reçoit la phrase du renvoi.
-2. Votre équipe est prévenue par e-mail, à l'adresse que le bot déclare (`team`, plus bas) : le
-   prénom, le numéro, ce que la personne a écrit, un lien pour lui répondre sur WhatsApp, et comment
-   rendre la main. 30 e-mails par heure et par compte au plus.
+2. Votre équipe est prévenue par e-mail et/ou sur WhatsApp, aux contacts que le bot déclare
+   (`team`, plus bas) : le prénom, le numéro, ce que la personne a écrit, un lien pour lui répondre
+   sur WhatsApp, et comment rendre la main. 30 e-mails par heure et par compte au plus. Sans `team`,
+   l'e-mail part au titulaire du compte : l'adresse avec laquelle il se connecte à la Technas Console
+   (plus tard, le chat de la Console aussi).
 3. Le bot ne répond plus à **cette** personne (les autres ne sont pas touchées) pendant 2 heures,
    ou jusqu'à ce que votre équipe rende la main. Ce qu'elle écrit entre-temps est gardé
    (20 messages) et transmis à votre équipe par e-mail.
@@ -1107,11 +1109,13 @@ Ensuite, en production :
    seul au bout des 2 heures.
 
 ```js
-import { Bot, Reply, Team } from "technas/bot";
+import { Bot, Notify, Reply, Team } from "technas/bot";
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
-  team: new Team({ email: "equipe@example.com" }),         // qui est prévenu à chaque renvoi
+  team: new Team({ email: "equipe@example.com",            // qui est prévenu à chaque renvoi
+                   whatsapp: "+22890000000",                // prévenu sur WhatsApp quand sa fenêtre de 24 h est ouverte
+                   notify: Notify.Both }),                  // ou Notify.First : WhatsApp d'abord, sinon l'e-mail
 });
 
 bot.onMessage((message, ctx) =>
@@ -1122,9 +1126,22 @@ bot.onMessage((message, ctx) =>
 export const handle = bot.handle;
 ```
 
-`new Team({ email })` prend UNE adresse e-mail (254 signes au plus), vérifiée quand l'objet est
-construit ; pour plusieurs personnes, donnez l'adresse d'un groupe ou d'une boîte partagée.
-L'adresse n'est jamais montrée aux personnes qui écrivent, et ne revient jamais de Technas.
+`new Team({ email, whatsapp, notify })` prend un contact ou deux, au moins un, vérifiés quand
+l'objet est construit. `email` : UNE adresse e-mail (254 signes au plus) ; pour plusieurs personnes,
+donnez l'adresse d'un groupe ou d'une boîte partagée. `whatsapp` : le numéro de votre équipe, des
+chiffres, 8 à 15, un `+` devant si vous voulez. `notify` : `Notify.Both` (par défaut : les deux
+moyens) ou `Notify.First` (le premier qui marche : WhatsApp d'abord, sinon l'e-mail). Les contacts
+ne sont jamais montrés aux personnes qui écrivent, et ne reviennent jamais de Technas.
+
+- **WhatsApp ne part que si la fenêtre de 24 h est ouverte** entre le numéro de votre équipe et la
+  ligne du bot. Sinon l'avis part par e-mail. Chaque jour, le bot envoie au numéro de votre équipe
+  un récapitulatif des renvois et lui demande de répondre (un mot suffit) pour garder la fenêtre
+  ouverte.
+- **Votre équipe répond là où elle est prévenue.** Elle répond à l'e-mail d'avis, ou cite l'avis sur
+  WhatsApp : le bot transmet la réponse à la personne (« Réponse de l'équipe : … ») et reprend la
+  main. Le lien wa.me de l'avis permet aussi d'écrire à la personne depuis son propre numéro.
+- **Déclarez `team` quand même**, avec une boîte que votre équipe lit vraiment : le titulaire du
+  compte n'est pas toujours celui qui répond à vos clients.
 
 ```bash
 npx technas handoffs                    # qui est avec votre équipe, et combien de temps le bot se tait encore
@@ -1143,14 +1160,19 @@ Depuis le code, avec des objets : `const { handoffs, pauseS, team } = await t.fu
 Chaque `Handoff` a `.number`, `.at` (une `Date`), `.by` (une constante `HandoffBy` : `HandoffBy.Bot`,
 `HandoffBy.AI`, `HandoffBy.Call`, `HandoffBy.Failure`), `.said`, `.silentFor` (en secondes ; 0 : le
 bot répond), `.waiting` et `.since` (ce que la personne a écrit depuis : `.at`, `.said`). `pauseS`
-est la durée du silence, en secondes ; `team` est vrai quand une adresse est déclarée.
+est la durée du silence, en secondes ; `team` est vrai quand quelqu'un est prévenu : l'équipe, sinon le titulaire du compte.
 `await t.functions.handBack("+22890000001")` rend `true` (ou `false` : le bot lui répondait déjà),
 `await t.functions.handBackAll()` le nombre de personnes à qui le bot répond de nouveau.
 
 À savoir avant de construire dessus :
 
-- Sans `team`, personne n'est prévenu. `technas check` et `technas deploy` le disent sur leur ligne
-  `team`, et `technas handoffs` liste quand même qui attend.
+- Sans `team`, l'e-mail part au titulaire du compte. `technas check` et `technas deploy` le disent
+  en jaune sur leur ligne `team` (`none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads`) ; avec un numéro :
+  `equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`.
+- Quand personne ne peut être prévenu (ni `team`, ni titulaire à qui écrire), il n'y a pas de
+  renvoi. L'IA de Technas ne dit pas qu'elle transmet : elle dit qu'elle n'a pas la réponse, et la
+  personne peut poser une autre question. Un `Reply.handoff` de votre code envoie toujours sa
+  phrase telle quelle, mais le bot ne se tait pas.
 - Une panne n'est pas un renvoi : quand le code tombe ou dépasse son délai, la personne reçoit le
   `fallback` et votre équipe est prévenue (l'e-mail dit « a failure »), mais le bot ne se tait pas.
 - Les appels vocaux restent décrochés pendant le silence : seul l'écrit va à votre équipe.

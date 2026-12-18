@@ -1456,9 +1456,10 @@ export declare class Reply {
    *
    * What happens in production, exactly:
    * 1. The person receives the sentence.
-   * 2. Your team is told by e-mail, at the address the bot declares (`new Bot(name, { team: new Team({ email }) })`):
-   *    the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the conversation
-   *    back. 30 e-mails an hour per account at most. Without `team`, nobody is told.
+   * 2. Your team is told by e-mail and/or WhatsApp, at the contacts the bot declares (`new Bot(name, { team: new Team({ email,
+   *    whatsapp }) })`): the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the
+   *    conversation back. 30 e-mails an hour per account at most. Without `team`, the owner of the account is told by
+   *    e-mail. When nobody can be told, there is no hand-off: the sentence is sent, but the bot does not go silent.
    * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
    *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
    * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
@@ -1610,7 +1611,7 @@ export declare class Say {
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
    * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
-   * nobody is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
    * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is NOT transferred to a phone. Ends the turn: nothing can follow.
    */
@@ -1789,8 +1790,8 @@ export interface BotOptions {
    */
   media?: boolean;
   /**
-   * Who is told by e-mail when the bot hands a conversation over: `new Team({ email: "equipe@example.com" })`.
-   * Default: no team, and nobody is told (`technas handoffs` still lists who waits).
+   * Who is told when the bot hands a conversation over: `new Team({ email: "equipe@example.com", whatsapp: "+228…" })`.
+   * Default: no team, and the owner of the account is told by e-mail (`technas handoffs` lists who waits).
    */
   team?: Team | null;
   /**
@@ -1814,13 +1815,36 @@ export interface BotOptions {
  * wrote, a link to answer on WhatsApp, and how to give the conversation back to the bot. The address is checked
  * when the object is built (`BotError` "invalid_bot") and is never shown to the people who write.
  */
+/**
+ * How a team with two contacts is told at a hand-off: `Notify.Both` (the default: a WhatsApp message when its
+ * 24 h window is open, and an e-mail) or `Notify.First` (the first that works: WhatsApp first, else the e-mail).
+ */
+export declare const Notify: {
+  readonly Both: "les_deux";
+  readonly First: "le_premier";
+};
+/** A `Notify` constant. */
+export type NotifyMode = (typeof Notify)[keyof typeof Notify];
+
+/** The contacts of a team: one at least. */
+export type TeamFields =
+  | { email: string; whatsapp?: string; notify?: NotifyMode }
+  | { email?: string; whatsapp: string; notify?: NotifyMode };
+
 export declare class Team {
-  /** The address Technas writes to at each hand-off. */
-  readonly email: string;
-  /** @param fields email: ONE e-mail address, 254 characters at most */
-  constructor(fields: { email: string });
-  /** The team as it travels in the manifest. */
-  toWire(): { email: string };
+  /** The address Technas writes to at each hand-off, or null. */
+  readonly email: string | null;
+  /** The WhatsApp number of the team, digits only (no `+`), or null. WhatsApp goes out when its 24 h window is open. */
+  readonly whatsapp: string | null;
+  /** `Notify.Both` (the default) or `Notify.First`. */
+  readonly notify: NotifyMode;
+  /**
+   * @param fields email: ONE e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front
+   *   if you like; notify: `Notify.Both` or `Notify.First`. One contact at least.
+   */
+  constructor(fields: TeamFields);
+  /** The team as it travels in the manifest (`avis` left out for `Notify.Both`). */
+  toWire(): { email?: string; whatsapp?: string; avis?: "le_premier" };
 }
 
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
@@ -1873,8 +1897,8 @@ export interface BotManifest {
   consignes?: string;
   /** True when the bot reads the files people send (`bot.onMedia`, or `{ media: true }`). Absent otherwise. */
   medias?: true;
-  /** Who is told by e-mail at each hand-off (`new Bot(name, { team })`). Absent without a team. */
-  equipe?: { email: string };
+  /** Who is told at each hand-off (`new Bot(name, { team })`): `avis` left out for `Notify.Both`. Absent without a team. */
+  equipe?: { email?: string; whatsapp?: string; avis?: "le_premier" };
 }
 
 /** What `bot.testMessage` gives back. */
@@ -2241,7 +2265,7 @@ export declare class Bot {
   readonly handle: Handle;
   /** True when the bot was built with `{ media: true }`. */
   readonly media: boolean;
-  /** Who is told when the bot hands a conversation over, or null: nobody is told. */
+  /** Who is told when the bot hands a conversation over, or null: the owner of the account is told. */
   readonly team: Team | null;
   /** Who answers a voice call: a `Calls` constant, or null when `calls` was left out. */
   readonly calls: CallsMode | null;

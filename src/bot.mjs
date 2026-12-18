@@ -4,7 +4,7 @@
 //
 //   const bot = new Bot("suivi_commande", {
 //     fallback: "Un conseiller vous répond dans un instant.",
-//     team: new Team({ email: "equipe@example.com" }),   // who is told when the bot hands a conversation over
+//     team: new Team({ email: "equipe@example.com" }),   // who is told when the bot hands a conversation over (whatsapp too)
 //     timezone: Timezone.AfricaLome,          // a constant, never a string: the editor completes it
 //     language: Language.Fr,
 //   });
@@ -2191,9 +2191,10 @@ export class Reply {
    *
    * What happens in production, exactly:
    * 1. The person receives the sentence.
-   * 2. Your team is told by e-mail, at the address the bot declares (`new Bot(name, { team: new Team({ email }) })`):
-   *    the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the conversation
-   *    back. 30 e-mails an hour per account at most. Without `team`, nobody is told.
+   * 2. Your team is told by e-mail and/or WhatsApp, at the contacts the bot declares (`new Bot(name, { team: new Team({ email,
+   *    whatsapp }) })`): the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the
+   *    conversation back. 30 e-mails an hour per account at most. Without `team`, the owner of the account is told by
+   *    e-mail. When nobody can be told, there is no hand-off: the sentence is sent, but the bot does not go silent.
    * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
    *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
    * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
@@ -2767,7 +2768,7 @@ export class Say {
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
    * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
-   * nobody is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
    * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is not transferred to a phone. Ends the turn: nothing can follow.
    */
@@ -3319,41 +3320,81 @@ function stateOf(state) {
 }
 
 /**
+ * How a team with two contacts is told at a hand-off: `new Team({ email, whatsapp, notify: Notify.First })`.
+ * - `Notify.Both` (the default): both ways, a WhatsApp message (when its 24 h window is open) and an e-mail.
+ * - `Notify.First`: the first that works, WhatsApp first (when its 24 h window is open), else the e-mail.
+ */
+export const Notify = Object.freeze({ Both: "les_deux", First: "le_premier" });
+
+/** A WhatsApp number: digits only, 8 to 15, a `+` in front if you like. */
+const WHATSAPP_RE = /^\+?[0-9]{8,15}$/;
+
+/**
  * The people behind the bot: who is told when it hands a conversation over.
  *
- *   new Bot("suivi_commande", { team: new Team({ email: "equipe@example.com" }) })
+ *   new Bot("suivi_commande", { team: new Team({ email: "equipe@example.com", whatsapp: "+22890000000" }) })
  *
- * At each hand-off (`Reply.handoff`, `say.handoff()`, the Technas AI that has no answer) Technas writes to this
- * address: the first name of the person, the number, what the person wrote, a link to answer on WhatsApp, and how
- * to give the conversation back to the bot. Without a team nobody is told. The address is checked here, when the
- * object is built, and is never shown to the people who write.
+ * One contact is enough, at least one is needed. At each hand-off (`Reply.handoff`, `say.handoff()`, the Technas
+ * AI that has no answer) Technas tells the team: the first name of the person, the number, what the person wrote,
+ * a link to answer on WhatsApp, and how to give the conversation back to the bot. WhatsApp only goes out when the
+ * 24 h window is open between the number of the team and the line of the bot; else the notice goes by e-mail. Each
+ * day the bot sends that number a summary of the hand-offs and asks for an answer (one word is enough) to keep the
+ * window open. The team answers the e-mail of the notice, or quotes the notice on WhatsApp: the bot sends the answer
+ * to the person ("Réponse de l'équipe : …") and takes the conversation back.
+ * Without a team, the e-mail goes to the owner of the account (the address they sign in to the Technas Console
+ * with). When nobody can be told, there is no hand-off: the sentence is sent, but the bot does not go silent.
+ * The contacts are checked here, when the object is built, and are never shown to the people who write.
  */
 export class Team {
-  /** @param {{ email: string }} fields email: one e-mail address, 254 characters at most */
+  /**
+   * @param {{ email?: string, whatsapp?: string, notify?: "les_deux" | "le_premier" }} fields
+   *   email: one e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front if you
+   *   like; notify: `Notify.Both` (the default) or `Notify.First`. One contact at least.
+   */
   constructor(fields) {
     if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@example.com" }), received ${show(fields)}.`);
-    const unknown = Object.keys(fields).find((key) => key !== "email");
-    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, e.g. new Team({ email: "equipe@example.com" }).`);
-    const { email } = fields;
-    if (typeof email !== "string" || !email.trim()) {
-      throw new BotError("invalid_bot", `\`email\` is the e-mail address of your team, e.g. new Team({ email: "equipe@example.com" }), received ${show(email)}.`);
+    const unknown = Object.keys(fields).find((key) => !["email", "whatsapp", "notify"].includes(key));
+    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, whatsapp and notify, e.g. new Team({ email: "equipe@example.com" }).`);
+    const { email, whatsapp, notify = Notify.Both } = fields;
+    if (email === undefined && whatsapp === undefined) {
+      throw new BotError("invalid_bot", 'A team needs a contact: new Team({ email: "equipe@example.com" }), new Team({ whatsapp: "+22890000000" }), or both.');
     }
-    const address = email.trim();
-    if (address.length > LIMITS.emailLength) {
-      throw new BotError("invalid_bot", `\`email\` has ${address.length} characters, ${LIMITS.emailLength} at most: give a shorter address.`);
+    if (email !== undefined) {
+      if (typeof email !== "string" || !email.trim()) {
+        throw new BotError("invalid_bot", `\`email\` is the e-mail address of your team, e.g. new Team({ email: "equipe@example.com" }), received ${show(email)}.`);
+      }
+      const address = email.trim();
+      if (address.length > LIMITS.emailLength) {
+        throw new BotError("invalid_bot", `\`email\` has ${address.length} characters, ${LIMITS.emailLength} at most: give a shorter address.`);
+      }
+      if (!EMAIL_RE.test(address)) {
+        throw new BotError("invalid_bot", `\`email\` is ONE e-mail address, e.g. "equipe@example.com" (no name, no list), received ${show(email)}. `
+          + "To tell several people, give the address of a group or a shared mailbox.");
+      }
     }
-    if (!EMAIL_RE.test(address)) {
-      throw new BotError("invalid_bot", `\`email\` is ONE e-mail address, e.g. "equipe@example.com" (no name, no list), received ${show(email)}. `
-        + "To tell several people, give the address of a group or a shared mailbox.");
+    if (whatsapp !== undefined && (typeof whatsapp !== "string" || !WHATSAPP_RE.test(whatsapp.trim()))) {
+      throw new BotError("invalid_bot", `\`whatsapp\` is the number of your team, digits only, 8 to 15, a + in front if you like, `
+        + `e.g. new Team({ whatsapp: "+22890000000" }), received ${show(whatsapp)}.`);
     }
-    /** The address Technas writes to at each hand-off. */
-    this.email = address;
+    if (!Object.values(Notify).includes(notify)) {
+      throw new BotError("invalid_bot", `\`notify\` is Notify.Both or Notify.First, received ${show(notify)}.`);
+    }
+    /** The address Technas writes to at each hand-off, or null. */
+    this.email = email === undefined ? null : email.trim();
+    /** The WhatsApp number of the team, digits only (no `+`), or null. */
+    this.whatsapp = whatsapp === undefined ? null : whatsapp.trim().replace(/^\+/, "");
+    /** `Notify.Both` or `Notify.First`. */
+    this.notify = notify;
     Object.freeze(this);
   }
 
-  /** The team as it travels in the manifest: `{ email }`. */
+  /** The team as it travels in the manifest: `{ email?, whatsapp?, avis? }` (`avis` left out for `Notify.Both`). */
   toWire() {
-    return { email: this.email };
+    return {
+      ...(this.email !== null ? { email: this.email } : {}),
+      ...(this.whatsapp !== null ? { whatsapp: this.whatsapp } : {}),
+      ...(this.notify !== Notify.Both ? { avis: this.notify } : {}),
+    };
   }
 }
 
@@ -3384,7 +3425,7 @@ export class Bot {
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
-   *   team: a `Team`, who is told by e-mail when the bot hands a conversation over (without it, nobody is told);
+   *   team: a `Team`, who is told by e-mail and/or WhatsApp when the bot hands a conversation over (without it, the owner of the account is told by e-mail);
    *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
    *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`);
    *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`
@@ -3449,7 +3490,7 @@ export class Bot {
     this.sdk = withSdk;
     /** True when the bot was built with `{ media: true }`. See `receivesMedia`. */
     this.media = media;
-    /** Who is told when the bot hands a conversation over: a `Team`, or null (nobody is told). */
+    /** Who is told when the bot hands a conversation over: a `Team`, or null (the owner of the account is told). */
     this.team = team ?? null;
     /** Who answers a voice call: `Calls.AI`, `Calls.Code`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
     this.calls = calls ?? null;
@@ -3882,7 +3923,7 @@ export class Bot {
       ...(byAi ? { appels: { mode: Calls.AI } } : {}),
       // Only a bot that reads files asks for them: Technas keeps no file for the others.
       ...(this.receivesMedia ? { medias: true } : {}),
-      // Who is told at each hand-off. Left out without a team: nobody is told.
+      // Who is told at each hand-off. Left out without a team: the owner of the account is told.
       ...(this.team ? { equipe: this.team.toWire() } : {}),
       // What the owner changes without deploying: Technas checks each value against this list, and sends them all with each event.
       ...(this.#settings.size ? { reglages: [...this.#settings.values()].map((setting) => setting.toWire()) } : {}),
