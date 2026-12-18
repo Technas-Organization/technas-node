@@ -31,8 +31,11 @@ export const GAP = 0.08;
 const SMALL_WORDS = new Set("de du des d la le les l un une a au aux en et ou the to of an my mon ma mes ton ta tes son sa ses".split(" "));
 const NEGATIONS = new Set("ne n pas non jamais aucun aucune not no dont never nicht kein keine".split(" "));
 const PAYMENT = /\b(?:pay(?!s\b)|paie|achat|achet|buy|purchase|checkout|commande|recharg|abonn|subscri|credit|pack|paquet|caisse|tarif|prix|kauf|zahl|bezahl)/;
-const MARK = /^\s*(?:(\d{1,2})(?:️?⃣|\s*[.):\-])|([A-Za-z])\s*[.):\-])\s*/;
-const MARK_TYPED = /^(?:(?:option|choix|numero|num|no|n|le|la|reponse|answer|nummer)\s+)?(\d{1,2}|[a-z])$/;
+// « 2 · Sobre noir », « 2) … », « 2 - … », « 3️⃣ … »: a NUMBERED title, read on its own (a list may end with an option
+// without a number, « Autres styles »). « A) went »: a LETTERED list, only when all its titles are, in order.
+const NUMBER = /^\s*(\d{1,2})(?:\ufe0f?\u20e3|\s*[.):·•\-–—])\s*/;
+const LETTER = /^\s*([A-Za-z])\s*[.):\-–—]\s*/;
+const MARK_TYPED = /^(?:(?:option|choix|numero|num|no|n|le|la|style|reponse|answer|nummer)\s+)?(\d{1,2}|[a-z])$/;
 
 /** Lowercase, no accents, no punctuation nor emoji, spaces squeezed. */
 export function normalize(text) {
@@ -86,16 +89,17 @@ const same = (x, y) => x.length === y.length && x.every((w, i) => w === y[i]);
 const contains = (words, run) => run.length > 0 && words.some((_, i) => i + run.length <= words.length && same(words.slice(i, i + run.length), run));
 const isPayment = (option) => PAYMENT.test(normalize(option.id)) || PAYMENT.test(normalize(option.title));
 
-function marks(options) {
+function numberOf(option) {
+  const m = NUMBER.exec(option.title);
+  return m ? Number(m[1]) : null;
+}
+
+function letters(options) {
   const seen = [];
   for (const o of options) {
-    const m = MARK.exec(o.title);
+    const m = LETTER.exec(o.title);
     if (!m) return null;
-    seen.push((m[1] ?? m[2] ?? "").toLowerCase());
-  }
-  if (seen.every((v) => /^\d+$/.test(v))) {
-    const first = Number(seen[0]);
-    return (first === 0 || first === 1) && seen.every((v, i) => Number(v) === first + i) ? seen : null;
+    seen.push(m[1].toLowerCase());
   }
   return seen.every((v, i) => v === String.fromCharCode(97 + i)) ? seen : null;
 }
@@ -110,10 +114,11 @@ function marks(options) {
 export function match(text, options, { quoted = false } = {}) {
   const words = normalize(text).split(" ").filter(Boolean);
   if (!words.length || !options?.length || words.length > MAX_WORDS) return null;
-  const marked = marks(options);
+  const lettered = letters(options);
   const cards = [];
   for (const o of options) {
-    const t = normalize(marked ? o.title.replace(MARK, "") : o.title).split(" ").filter(Boolean);
+    const bare = o.title.replace(NUMBER, ""); // « sobre noir » is « 2 · Sobre noir »
+    const t = normalize(lettered ? bare.replace(LETTER, "") : bare).split(" ").filter(Boolean);
     if (t.length) cards.push({ o, t, pay: isPayment(o) });
   }
   if (!cards.length) return null;
@@ -123,10 +128,19 @@ export function match(text, options, { quoted = false } = {}) {
   if (equal.size === 1) return { option: [...equal.values()][0], how: "equal" };
   if (equal.size > 1) return null;
 
-  if (marked) {
-    const m = MARK_TYPED.exec(phrase);
-    if (m && marked.includes(m[1])) {
-      const picked = options[marked.indexOf(m[1])];
+  // A number alone is the ONE title that opens with that exact number (« 1 » is neither « 10 » nor « 12 »); two titles
+  // with it, or a payment: nothing. A letter only in a lettered list.
+  const m = MARK_TYPED.exec(phrase);
+  if (m) {
+    const mark = m[1];
+    if (/^\d+$/.test(mark)) {
+      const numbered = options.filter((o) => numberOf(o) !== null);
+      if (numbered.length) {
+        const carriers = numbered.filter((o) => numberOf(o) === Number(mark));
+        return carriers.length === 1 && !isPayment(carriers[0]) ? { option: carriers[0], how: "mark" } : null;
+      }
+    } else if (lettered && lettered.includes(mark)) {
+      const picked = options[lettered.indexOf(mark)];
       return isPayment(picked) ? null : { option: picked, how: "mark" };
     }
   }
