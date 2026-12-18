@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.19.0";
+export const VERSION = "0.19.1";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
