@@ -158,7 +158,7 @@ test("check and deploy in a pipe: one line per step, no control character, then 
   lines = r.out.trimEnd().split("\n");
   assert.ok(/^✓ Send · \d+\.\d KB · \d+ ms$/.test(lines[3]) && lines[4] === "✓ Put in service · v3", r.out);
   assert.deepEqual(lines.slice(5), ["", "✓ Deployed suivi_commande · v3 · node", "  events    whatsapp.message, connector.tool", "  tools     etat_commande", "  timeout   2 s",
-    "  team      none: nobody is told when the bot hands over", 'Try it: technas invoke suivi_commande --message "42"', "It is live. WhatsApp will not know what hit it."]);
+    "  team      none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads", 'Try it: technas invoke suivi_commande --message "42"', "It is live. WhatsApp will not know what hit it."]);
 });
 
 test("the closing line of a deploy varies, is never data, and TECHNAS_PLAIN=1 cuts it", async () => {

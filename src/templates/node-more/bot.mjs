@@ -95,8 +95,10 @@ export const bot = new Bot("__NAME__", {
   fallback: "Un conseiller vous répond dans un instant.",
 
   // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
-  // what they wrote. Put the address of your team here. Without this line nobody is told, and
-  // `technas check` says so. See who is with your team:   technas handoffs
+  // what they wrote. Put the address your team reads here. Without this line the owner of the
+  // account is told instead, and `technas check` says so. Add whatsapp: "+228…" to tell the team on
+  // WhatsApp too (when its 24 h window is open), and notify: Notify.First (import Notify) for
+  // WhatsApp first, else the e-mail. See who is with your team:   technas handoffs
   team: new Team({ email: "equipe@example.com" }),
 
   // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (8 at most): import Calls, and remove bot.onCallSpeech

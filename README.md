@@ -313,7 +313,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | Object | What it gives |
 |---|---|
 | `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media, team })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot. `media: true`: the files people send reach `onMessage` (below) |
-| `new Team({ email })` | The `team` of the bot: who is told by e-mail when it hands a conversation over. One address, checked when the object is built. Without it nobody is told (see "Hand-offs to your team") |
+| `new Team({ email, whatsapp, notify })` | The `team` of the bot: who is told by e-mail and/or WhatsApp when it hands a conversation over. One contact at least, checked when the object is built. Without it the owner of the account is told by e-mail (see "Hand-offs to your team") |
 | `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
 | `Language.Fr`, `Language.En`, `Language.FrFR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
@@ -1078,9 +1078,11 @@ Since 0.9.0 a hand-off does what it says. It starts when your code returns `Repl
 a call ends with `new Say(…).handoff()`, or when the Technas AI has no answer. Then, in production:
 
 1. The person receives the sentence of the hand-off.
-2. Your team is told by e-mail, at the address the bot declares (`team`, below): the first name, the
-   number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation
-   back. 30 e-mails an hour per account at most.
+2. Your team is told by e-mail and/or on WhatsApp, at the contacts the bot declares (`team`, below):
+   the first name, the number, what the person wrote, a link to answer on WhatsApp, and how to give
+   the conversation back. 30 e-mails an hour per account at most. Without `team`, the e-mail goes to
+   the owner of the account: the address they use to sign in to the Technas Console (later, the
+   chat of the Console too).
 3. The bot stops answering **this** person (the others are not touched) for 2 hours, or until your
    team gives the conversation back. What the person writes meanwhile is kept (20 messages) and sent
    to your team by e-mail.
@@ -1088,11 +1090,13 @@ a call ends with `new Say(…).handoff()`, or when the Technas AI has no answer.
    or by itself after the 2 hours.
 
 ```js
-import { Bot, Reply, Team } from "technas/bot";
+import { Bot, Notify, Reply, Team } from "technas/bot";
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
-  team: new Team({ email: "equipe@example.com" }),         // who is told at each hand-off
+  team: new Team({ email: "equipe@example.com",            // who is told at each hand-off
+                   whatsapp: "+22890000000",                // told on WhatsApp when its 24 h window is open
+                   notify: Notify.Both }),                  // or Notify.First: WhatsApp first, else the e-mail
 });
 
 bot.onMessage((message, ctx) =>
@@ -1103,9 +1107,22 @@ bot.onMessage((message, ctx) =>
 export const handle = bot.handle;
 ```
 
-`new Team({ email })` takes ONE e-mail address (254 characters at most), checked when the object is
-built; for several people, give the address of a group or of a shared mailbox. The address is never
-shown to the people who write, and never comes back from Technas.
+`new Team({ email, whatsapp, notify })` takes one contact or two, at least one, checked when the
+object is built. `email`: ONE e-mail address (254 characters at most); for several people, give the
+address of a group or of a shared mailbox. `whatsapp`: the number of your team, digits only, 8 to 15,
+a `+` in front if you like. `notify`: `Notify.Both` (the default: both ways) or `Notify.First` (the
+first that works: WhatsApp first, else the e-mail). The contacts are never shown to the people who
+write, and never come back from Technas.
+
+- **WhatsApp only goes out when its 24 h window is open** between the number of your team and the
+  line of the bot. Otherwise the notice goes by e-mail. Each day the bot sends the number of your
+  team a summary of the hand-offs and asks for an answer (one word is enough) to keep the window open.
+- **Your team answers where it is told.** It answers the e-mail of the notice, or quotes the notice
+  on WhatsApp: the bot sends the answer to the person ("Réponse de l'équipe : …") and takes the
+  conversation back. The wa.me link of the notice also lets your team write to the person from its
+  own number.
+- **Declare `team` anyway**, with a mailbox your team reads: the owner of the account is not always
+  the one who answers your customers.
 
 ```bash
 npx technas handoffs                    # who is with your team, and for how long the bot stays silent
@@ -1124,14 +1141,20 @@ From code, with objects: `const { handoffs, pauseS, team } = await t.functions.h
 `Handoff` has `.number`, `.at` (a `Date`), `.by` (a `HandoffBy` constant: `HandoffBy.Bot`,
 `HandoffBy.AI`, `HandoffBy.Call`, `HandoffBy.Failure`), `.said`, `.silentFor` (seconds; 0: the bot
 answers), `.waiting` and `.since` (what the person wrote since: `.at`, `.said`). `pauseS` is how long
-the silence lasts, in seconds; `team` is true when an address is declared.
+the silence lasts, in seconds; `team` is true when someone is told: the team, or else the owner of
+the account.
 `await t.functions.handBack("+22890000001")` gives `true` (or `false`: the bot was already
 answering), `await t.functions.handBackAll()` how many people the bot answers again.
 
 To know before you build on it:
 
-- Without `team`, nobody is told. `technas check` and `technas deploy` say so on their `team` line,
-  and `technas handoffs` still lists who waits.
+- Without `team`, the e-mail goes to the owner of the account. `technas check` and `technas deploy`
+  say so in yellow on their `team` line (`none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads`); with a number:
+  `equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`.
+- When nobody can be told (no `team` and no owner to write to), there is no hand-off. The Technas AI
+  does not say it passes the question on: it says it does not have the answer, and the person can
+  ask something else. A `Reply.handoff` of your code still sends its sentence as it is, but the bot
+  does not go silent.
 - A failure is not a hand-off: when the code crashes or is too slow, the person receives the
   `fallback` and your team is told (the e-mail says "a failure"), but the bot does not go silent.
 - Voice calls are still answered during the silence: only the written messages go to your team.

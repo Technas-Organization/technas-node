@@ -390,7 +390,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallKeys", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallStart", "CallTurn", "CallKeys", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
@@ -1072,7 +1072,7 @@ test("run shows a call and the steps around the AI as a conversation: who speaks
   assert.deepEqual(await shown("--unknown", "Vous livrez sur Mars ?", ...state), ["Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Je note.",
     "Bot › Un conseiller vous écrit.", `${under}handed over to a person of your team`,
     `${under}handed to your team · in production the bot then stays silent for this person for 2 hours, or until: technas handback +22890000000`,
-    `${under}no team declared: nobody is told`, "ok · local"]);
+    `${under}no team declared: the account owner is told by e-mail`, "ok · local"]);
   assert.deepEqual(await shown("--unknown", "Bonjour", "--reason", "off", ...state),
     ["Test › Bonjour", "AI › does not know (off)", `${under}the Technas handover is sent`, "ok · local"]);
 

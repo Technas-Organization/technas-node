@@ -64,7 +64,7 @@ export const HANDED_TO_TEAM = "handed to your team";
 /** The state of a conversation the team has: in `technas handoffs`, and in the margin of `technas chat`. */
 export const WITH_TEAM = "with your team";
 /** Said, in yellow, when the bot hands a conversation over and declares no team. */
-export const NO_TEAM = "no team declared: nobody is told";
+export const NO_TEAM = "no team declared: the account owner is told by e-mail";
 /** What is shown under a message that answers one message in particular, before the id of that message. */
 export const REPLYING_TO = "replying to";
 /** What is shown in place of a file that did not reach the bot, before the reason. */
@@ -242,8 +242,8 @@ export const place = (latitude, longitude, paint = PLAIN) => paint.bold(`[${LOCA
 export const replying = (id, paint = PLAIN, under = UNDER) => under + paint.dim(`${REPLYING_TO} ${id}`);
 
 /**
- * Under a hand-off played on this machine: what happens next in production, dim, then, in yellow, that nobody is
- * told when the bot declares no team.
+ * Under a hand-off played on this machine: what happens next in production, dim, then, in yellow, that the account
+ * owner is told when the bot declares no team.
  *
  * @param {{ number?: string | null, pause: string, team?: boolean | null }} handoff number: the person, digits only;
  *   pause: how long the bot stays silent, as words ("2 hours"); team: false when the bot declares no team

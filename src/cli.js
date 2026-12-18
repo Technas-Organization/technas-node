@@ -91,9 +91,9 @@ const LOCAL_PAUSE = "2 hours";
 const BY = Object.freeze({ [HandoffBy.Bot]: "bot", [HandoffBy.AI]: "AI", [HandoffBy.Call]: "call", [HandoffBy.Failure]: "failure" });
 /** What `check` and `deploy` say of the team of a bot. */
 const TEAM_TOLD = "(told by e-mail at each hand-off)";
-const TEAM_NONE = "none: nobody is told when the bot hands over";
-/** Said by `technas handoffs` when the account declares no address. */
-const NO_TEAM_ADDRESS = "No team address on this account: nobody is told. Add team: new Team({ email: \"…\" }) to your bot.";
+const TEAM_NONE = "none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads";
+/** Said by `technas handoffs` when nobody can be told on the account (no team, no owner to write to). */
+const NO_TEAM_ADDRESS = "Nobody can be told on this account, so the bot does not hand over. Add team: new Team({ email: \"…\" }) to your bot.";
 /** The most characters of the id given to --reply-to. */
 const MAX_QUOTE = 200;
 /** Milliseconds between two looks of `logs --follow`: the server has no stream. */
@@ -832,8 +832,16 @@ const callsHere = (directory) => `calls: our AI answers the phone with the tools
 /** The same for `invoke`, said when Technas refuses a call turn: the bot in service may be one whose calls are led by our AI. */
 const callsInService = (name) => `When our AI answers the phone (calls: Calls.AI), no call turn reaches your code. Play a tool of the version in service: technas invoke ${name} --tool NAME --arg KEY=VALUE. The voice itself is not simulated.`;
 
-/** What `check` and `deploy` say of the team: its address, or, in yellow, that nobody is told. */
-const teamRow = (manifest, paint) => ["team", typeof manifest?.equipe?.email === "string" ? `${manifest.equipe.email} ${TEAM_TOLD}` : paint.yellow(TEAM_NONE)];
+/** What `check` and `deploy` say of the team: its contacts, or, in yellow, that the account owner is told. */
+const teamRow = (manifest, paint) => {
+  const email = typeof manifest?.equipe?.email === "string" ? manifest.equipe.email : null;
+  const number = typeof manifest?.equipe?.whatsapp === "string" ? manifest.equipe.whatsapp : null;
+  if (!email && !number) return ["team", paint.yellow(TEAM_NONE)];
+  if (!number) return ["team", `${email} ${TEAM_TOLD}`];
+  const told = `+${number} (WhatsApp when its 24 h window is open)`;
+  if (!email) return ["team", told];
+  return ["team", `${email} · ${told}, ${manifest.equipe.avis === "le_premier" ? "first" : "both"}`];
+};
 
 const size = tui.weight;
 const ARCHIVE_MOST = 10 * 1024 * 1024;
