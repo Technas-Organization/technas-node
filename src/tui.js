@@ -63,6 +63,8 @@ export const HANDED_OVER = "handed over to a person of your team";
 export const HANDED_TO_TEAM = "handed to your team";
 /** The state of a conversation the team has: in `technas handoffs`, and in the margin of `technas chat`. */
 export const WITH_TEAM = "with your team";
+/** Said under a hand-off for a bot whose team declares `silence: Duration.ZERO`. */
+export const NEVER_SILENT = "in production your team is told, and the bot never goes silent for this person";
 /** Said, in yellow, when the bot hands a conversation over and declares no team. */
 export const NO_TEAM = "no team declared: the account owner is told by e-mail";
 /** What is shown under a message that answers one message in particular, before the id of that message. */
@@ -245,13 +247,15 @@ export const replying = (id, paint = PLAIN, under = UNDER) => under + paint.dim(
  * Under a hand-off played on this machine: what happens next in production, dim, then, in yellow, that the account
  * owner is told when the bot declares no team.
  *
- * @param {{ number?: string | null, pause: string, team?: boolean | null }} handoff number: the person, digits only;
- *   pause: how long the bot stays silent, as words ("2 hours"); team: false when the bot declares no team
+ * @param {{ number?: string | null, pause: string, team?: boolean | null, never?: boolean }} handoff number: the person, digits only;
+ *   pause: how long the bot stays silent, as words ("2 hours"); team: false when the bot declares no team; never: true when
+ *   the team declares silence: Duration.ZERO
  * @returns {string[]}
  */
-export function handedOver({ number = null, pause, team = null }, paint = PLAIN, under = UNDER) {
+export function handedOver({ number = null, pause, team = null, never = false }, paint = PLAIN, under = UNDER) {
   const whom = number ? `+${String(number).replace(/^\++/, "")}` : "<number>";
-  return [under + paint.dim(state(HANDED_TO_TEAM, `in production the bot then stays silent for this person for ${pause}, or until: technas handback ${whom}`)),
+  return [under + paint.dim(state(HANDED_TO_TEAM, never ? NEVER_SILENT
+    : `in production the bot then stays silent for this person for ${pause}, or until: technas handback ${whom}`)),
     ...(team === false ? [under + paint.yellow(NO_TEAM)] : [])];
 }
 
@@ -384,7 +388,7 @@ const LEFT = { "ai.before_reply": "left to the Technas AI", "ai.after_reply": "s
  *
  * @param {unknown} response the answer on the wire: { actions, etat }, { contenu, liens }, { dire, fin }, { passer }, { decision }
  * @param {unknown} [event] the event it answers: it tells a call and a step around the AI from a written message
- * @param {{ number?: string | null, pause: string, team?: boolean | null } | null} [handoff] what to say under a hand-off
+ * @param {{ number?: string | null, pause: string, team?: boolean | null, never?: boolean } | null} [handoff] what to say under a hand-off
  *   (see `handedOver`); null: nothing more
  * @returns {string[]}
  */

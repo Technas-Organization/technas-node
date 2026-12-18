@@ -83,9 +83,10 @@ export interface FunctionManifest {
   /**
    * Who is told at each hand-off: an e-mail address (254 characters at most) and/or a WhatsApp number (8 to 15
    * digits, no `+`), one at least; `avis`: "le_premier" (WhatsApp first, else the e-mail), left out for "les_deux".
+   * `silence_min`: the minutes the bot stays silent after a hand-off (0 to 1440; 0: never), left out for the default.
    * `{ email }` alone stays valid. Without it the owner of the account is told by e-mail.
    */
-  equipe?: { email?: string; whatsapp?: string; avis?: "les_deux" | "le_premier" };
+  equipe?: { email?: string; whatsapp?: string; avis?: "les_deux" | "le_premier"; silence_min?: number };
   /**
    * A web app (written by the App object of `technas/web`): 1 to 20 routes, and the sites whose pages may read
    * the answers from a browser (5 addresses at most, or `["*"]` alone). Goes with `evenements: ["web.request"]`

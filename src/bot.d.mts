@@ -1460,10 +1460,13 @@ export declare class Reply {
    *    whatsapp }) })`): the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the
    *    conversation back. 30 e-mails an hour per account at most. Without `team`, the owner of the account is told by
    *    e-mail. When nobody can be told, there is no hand-off: the sentence is sent, but the bot does not go silent.
-   * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
-   *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
+   * 3. The bot stops answering THIS person (the others are not touched) for `silence` (2 hours by default;
+   *    `Duration.ZERO`: never silent), or until your team gives the conversation back. What the person writes
+   *    meanwhile is kept (20 messages) and sent to your team by e-mail. Right after the hand-off the person receives
+   *    a "Continuer ici" button, in their language, which gives the conversation back to the bot at once (your team
+   *    stays told).
    * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
-   *    itself after the 2 hours. `technas handoffs` lists who is with your team.
+   *    itself after `silence`. `technas handoffs` lists who is with your team.
    *
    * A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your
    * team is told, but the bot does not go silent. Voice calls are still answered during the silence.
@@ -1611,7 +1614,7 @@ export declare class Say {
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
    * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
-   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for `silence` (2 hours by default), or until your
    * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is NOT transferred to a phone. Ends the turn: nothing can follow.
    */
@@ -1816,6 +1819,25 @@ export interface BotOptions {
  * when the object is built (`BotError` "invalid_bot") and is never shown to the people who write.
  */
 /**
+ * A length of time, as an object: `Duration.minutes(30)`, `Duration.hours(2)`, `Duration.ZERO`. Never a bare number.
+ */
+export declare class Duration {
+  /** @param seconds whole seconds, 0 or more. Prefer `Duration.seconds`, `Duration.minutes`, `Duration.hours`. */
+  constructor(seconds: number);
+  static seconds(count: number): Duration;
+  static minutes(count: number): Duration;
+  static hours(count: number): Duration;
+  /** No time at all: `silence: Duration.ZERO`, a bot that is never silent after a hand-off. */
+  static readonly ZERO: Duration;
+  /** The whole seconds of this duration. */
+  readonly seconds: number;
+  /** The minutes of this duration. */
+  readonly minutes: number;
+  /** `30 min`, `2 h`, `90 s`. */
+  toString(): string;
+}
+
+/**
  * How a team with two contacts is told at a hand-off: `Notify.Both` (the default: a WhatsApp message when its
  * 24 h window is open, and an e-mail) or `Notify.First` (the first that works: WhatsApp first, else the e-mail).
  */
@@ -1828,8 +1850,8 @@ export type NotifyMode = (typeof Notify)[keyof typeof Notify];
 
 /** The contacts of a team: one at least. */
 export type TeamFields =
-  | { email: string; whatsapp?: string; notify?: NotifyMode }
-  | { email?: string; whatsapp: string; notify?: NotifyMode };
+  | { email: string; whatsapp?: string; notify?: NotifyMode; silence?: Duration }
+  | { email?: string; whatsapp: string; notify?: NotifyMode; silence?: Duration };
 
 export declare class Team {
   /** The address Technas writes to at each hand-off, or null. */
@@ -1838,13 +1860,15 @@ export declare class Team {
   readonly whatsapp: string | null;
   /** `Notify.Both` (the default) or `Notify.First`. */
   readonly notify: NotifyMode;
+  /** How long the bot stays silent after a hand-off (0 to 24 h, to the minute), or null: the default of Technas (2 hours). */
+  readonly silence: Duration | null;
   /**
    * @param fields email: ONE e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front
    *   if you like; notify: `Notify.Both` or `Notify.First`. One contact at least.
    */
   constructor(fields: TeamFields);
   /** The team as it travels in the manifest (`avis` left out for `Notify.Both`). */
-  toWire(): { email?: string; whatsapp?: string; avis?: "le_premier" };
+  toWire(): { email?: string; whatsapp?: string; avis?: "le_premier"; silence_min?: number };
 }
 
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
@@ -1898,7 +1922,7 @@ export interface BotManifest {
   /** True when the bot reads the files people send (`bot.onMedia`, or `{ media: true }`). Absent otherwise. */
   medias?: true;
   /** Who is told at each hand-off (`new Bot(name, { team })`): `avis` left out for `Notify.Both`. Absent without a team. */
-  equipe?: { email?: string; whatsapp?: string; avis?: "le_premier" };
+  equipe?: { email?: string; whatsapp?: string; avis?: "le_premier"; silence_min?: number };
 }
 
 /** What `bot.testMessage` gives back. */
