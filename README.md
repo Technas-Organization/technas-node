@@ -420,7 +420,7 @@ export const handle = bot.handle;
 | `new Say("…")` or `Say.text("…")` | What the voice says: 1 to 600 characters |
 | `.text("…")`, `.link(text, { button, url })` | A WhatsApp message sent to the caller during the call: 3 at most per turn, 2 links |
 | `.hangup()` | The voice says the sentence, then hangs up. Nothing follows it |
-| `.handoff()` | The voice says the sentence, the call ends, and what a written hand-off does happens: your team is told by e-mail, and the bot stops answering the written messages of this person for 2 hours, or until `technas handback <number>` (calls are still answered). Nothing follows it |
+| `.handoff()` | The voice says the sentence, the call ends, and what a written hand-off does happens: your team is told by e-mail, and the bot stops answering the written messages of this person for `silence` (2 hours by default; `Duration.ZERO`: never silent), or until `technas handback <number>` (calls are still answered). Nothing follows it |
 | `await bot.testCallStart()`, `await bot.testCallSpeech("…", { turn, elapsed, state })`, `await bot.testCallKeys("1234", { end })`, `await bot.testCallEnd({ reason, duration, turns, transcript })` | Play a call in your own tests: `{ say, state }`, then `{ reply, passed, state }` for the end |
 
 ```bash
@@ -1083,20 +1083,24 @@ a call ends with `new Say(…).handoff()`, or when the Technas AI has no answer.
    the conversation back. 30 e-mails an hour per account at most. Without `team`, the e-mail goes to
    the owner of the account: the address they use to sign in to the Technas Console (later, the
    chat of the Console too).
-3. The bot stops answering **this** person (the others are not touched) for 2 hours, or until your
-   team gives the conversation back. What the person writes meanwhile is kept (20 messages) and sent
-   to your team by e-mail.
+3. The bot stops answering **this** person (the others are not touched) for `silence` (2 hours by
+   default; `Duration.ZERO`: never silent), or until your team gives the conversation back. What the
+   person writes meanwhile is kept (20 messages) and sent to your team by e-mail. Right after the
+   hand-off the person receives a "Continuer ici" button, in their language (the `langue` of their
+   profile, else the `langue` of the bot): it gives the conversation back to the bot at once, and
+   your team stays told.
 4. The bot answers again when your team gives the conversation back (`technas handback <number>`),
-   or by itself after the 2 hours.
+   when the person picks "Continuer ici", or by itself after `silence`.
 
 ```js
-import { Bot, Notify, Reply, Team } from "technas/bot";
+import { Bot, Duration, Notify, Reply, Team } from "technas/bot";
 
 const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
   team: new Team({ email: "equipe@example.com",            // who is told at each hand-off
                    whatsapp: "+22890000000",                // told on WhatsApp when its 24 h window is open
-                   notify: Notify.Both }),                  // or Notify.First: WhatsApp first, else the e-mail
+                   notify: Notify.Both,                     // or Notify.First: WhatsApp first, else the e-mail
+                   silence: Duration.minutes(30) }),        // silent 30 min after a hand-off (Duration.ZERO: never)
 });
 
 bot.onMessage((message, ctx) =>
@@ -1107,12 +1111,15 @@ bot.onMessage((message, ctx) =>
 export const handle = bot.handle;
 ```
 
-`new Team({ email, whatsapp, notify })` takes one contact or two, at least one, checked when the
+`new Team({ email, whatsapp, notify, silence })` takes one contact or two, at least one, checked when the
 object is built. `email`: ONE e-mail address (254 characters at most); for several people, give the
 address of a group or of a shared mailbox. `whatsapp`: the number of your team, digits only, 8 to 15,
 a `+` in front if you like. `notify`: `Notify.Both` (the default: both ways) or `Notify.First` (the
-first that works: WhatsApp first, else the e-mail). The contacts are never shown to the people who
-write, and never come back from Technas.
+first that works: WhatsApp first, else the e-mail). `silence`: how long the bot stays silent after a
+hand-off, a `Duration` from 0 to 24 hours, to the minute (`Duration.minutes(30)`, `Duration.hours(1)`);
+a bare number is refused (`BotError`), and so are extra seconds. Left out: the default of Technas,
+2 hours. `Duration.ZERO`: your team is told, but the bot is never silent for this person. The
+contacts are never shown to the people who write, and never come back from Technas.
 
 - **WhatsApp only goes out when its 24 h window is open** between the number of your team and the
   line of the bot. Otherwise the notice goes by e-mail. Each day the bot sends the number of your
@@ -1150,7 +1157,8 @@ To know before you build on it:
 
 - Without `team`, the e-mail goes to the owner of the account. `technas check` and `technas deploy`
   say so in yellow on their `team` line (`none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads`); with a number:
-  `equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`.
+  `equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`, then
+  `, silent 30 min` or `, never silent` when `silence` is declared.
 - When nobody can be told (no `team` and no owner to write to), there is no hand-off. The Technas AI
   does not say it passes the question on: it says it does not have the answer, and the person can
   ask something else. A `Reply.handoff` of your code still sends its sentence as it is, but the bot
@@ -1158,7 +1166,7 @@ To know before you build on it:
 - A failure is not a hand-off: when the code crashes or is too slow, the person receives the
   `fallback` and your team is told (the e-mail says "a failure"), but the bot does not go silent.
 - Voice calls are still answered during the silence: only the written messages go to your team.
-- The 2 hours may change: read `pauseS`, or `technas handoffs`.
+- The default 2 hours may change: read `pauseS`, or `technas handoffs`.
 - On your machine nothing is silent: `technas run` plays every message and says, under a hand-off,
   what happens in production. `technas chat` shows the silence: after a hand-off the messages are
   not played until `/handback`.

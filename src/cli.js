@@ -87,6 +87,11 @@ const NO_MEDIA = "this bot does not receive files: add bot.onMedia (node) or @bo
  * because these commands do not ask Technas: `technas handoffs` reads the real duration (`pause_s`) instead.
  */
 const LOCAL_PAUSE = "2 hours";
+/** The minutes of silence the team of a manifest declares (`equipe.silence_min`), or null: the default. */
+const silenceOf = (team) => (Number.isInteger(team?.silence_min) ? team.silence_min : null);
+/** How long the bot stays silent, in words: the one the team declares, else the default of Technas. */
+const pauseWords = (minutes) => (minutes === null ? LOCAL_PAUSE
+  : minutes % 60 === 0 && minutes ? `${minutes / 60} hour${minutes > 60 ? "s" : ""}` : `${minutes} minute${minutes > 1 ? "s" : ""}`);
 /** Who handed a conversation over, as `technas handoffs` writes it. */
 const BY = Object.freeze({ [HandoffBy.Bot]: "bot", [HandoffBy.AI]: "AI", [HandoffBy.Call]: "call", [HandoffBy.Failure]: "failure" });
 /** What `check` and `deploy` say of the team of a bot. */
@@ -837,10 +842,12 @@ const teamRow = (manifest, paint) => {
   const email = typeof manifest?.equipe?.email === "string" ? manifest.equipe.email : null;
   const number = typeof manifest?.equipe?.whatsapp === "string" ? manifest.equipe.whatsapp : null;
   if (!email && !number) return ["team", paint.yellow(TEAM_NONE)];
-  if (!number) return ["team", `${email} ${TEAM_TOLD}`];
+  const minutes = silenceOf(manifest.equipe);
+  const silence = minutes === null ? "" : minutes === 0 ? ", never silent" : `, silent ${minutes} min`;
+  if (!number) return ["team", `${email} ${TEAM_TOLD}${silence}`];
   const told = `+${number} (WhatsApp when its 24 h window is open)`;
-  if (!email) return ["team", told];
-  return ["team", `${email} · ${told}, ${manifest.equipe.avis === "le_premier" ? "first" : "both"}`];
+  if (!email) return ["team", told + silence];
+  return ["team", `${email} · ${told}, ${manifest.equipe.avis === "le_premier" ? "first" : "both"}${silence}`];
 };
 
 const size = tui.weight;
@@ -994,7 +1001,7 @@ async function chat(flags, [directory = "."], out, io) {
     const answer = [...(due ? tui.asked(event, paint) : []), ...tui.answered(result.response, paint, event.type === "call.keys" || due ? event : null)];
     const handsNow = result.ok && handsOver(result.response) && !(due && handed);
     if (handsNow) {
-      handed = true;
+      handed = silenceOf(manifest.equipe) !== 0;     // 0: the team is told, the bot is never silent
       buttons = [];
     }
     // The memory goes to the margin with the journal: what the person reads stays on its own.
@@ -1213,7 +1220,10 @@ const LOCAL_COMMANDS = {
     if (result.calls === "ia") more.push(out.paint.dim(callsHere(directory)));
     // A hand-off: what happens next in production, and whether a team is told. The bot is read once more for its team.
     const handoff = result.ok && handsOver(result.response) && !out.asJson && !flags.raw
-      ? { number: personOf(event), pause: LOCAL_PAUSE, team: Boolean((await readManifest(directory)).equipe) } : null;
+      ? await (async () => {
+        const team = (await readManifest(directory)).equipe;
+        return { number: personOf(event), pause: pauseWords(silenceOf(team)), never: silenceOf(team) === 0, team: Boolean(team) };
+      })() : null;
     return showRun(result, "local", out, { event, raw: flags.raw, more, handoff, directory });
   },
   async upgrade(flags, args, out, io) {

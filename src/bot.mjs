@@ -2195,10 +2195,13 @@ export class Reply {
    *    whatsapp }) })`): the first name, the number, what the person wrote, a link to answer on WhatsApp, how to give the
    *    conversation back. 30 e-mails an hour per account at most. Without `team`, the owner of the account is told by
    *    e-mail. When nobody can be told, there is no hand-off: the sentence is sent, but the bot does not go silent.
-   * 3. The bot stops answering THIS person (the others are not touched) for 2 hours, or until your team gives the
-   *    conversation back. What the person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
+   * 3. The bot stops answering THIS person (the others are not touched) for `silence` (2 hours by default;
+   *    `Duration.ZERO`: never silent), or until your team gives the conversation back. What the person writes
+   *    meanwhile is kept (20 messages) and sent to your team by e-mail. Right after the hand-off the person receives
+   *    a "Continuer ici" button, in their language, which gives the conversation back to the bot at once (your team
+   *    stays told).
    * 4. The bot answers again when your team gives the conversation back (`technas handback <number>`), or by
-   *    itself after the 2 hours. `technas handoffs` lists who is with your team.
+   *    itself after `silence`. `technas handoffs` lists who is with your team.
    *
    * A failure is not a hand-off: when the code crashes or is too slow, the person receives the fallback and your
    * team is told, but the bot does not go silent. Voice calls are still answered during the silence.
@@ -2768,7 +2771,7 @@ export class Say {
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):
    * your team is told by e-mail at the address of `new Bot(name, { team: new Team({ email }) })` (without `team`,
-   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for 2 hours, or until your
+   * the owner of the account is told), and the bot stops answering the WRITTEN messages of this person for `silence` (2 hours by default), or until your
    * team gives the conversation back (`technas handback <number>`). Voice calls are still answered meanwhile.
    * The call is not transferred to a phone. Ends the turn: nothing can follow.
    */
@@ -3320,6 +3323,63 @@ function stateOf(state) {
 }
 
 /**
+ * A length of time, as an object: `Duration.minutes(30)`, `Duration.hours(2)`, `Duration.ZERO`. Never a bare
+ * number, so a unit is never guessed. Frozen; `.seconds` and `.minutes` read it back.
+ */
+export class Duration {
+  #seconds;
+
+  /** @param {number} seconds whole seconds, 0 or more. Prefer `Duration.seconds`, `Duration.minutes`, `Duration.hours`. */
+  constructor(seconds) {
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0) {
+      throw new BotError("invalid_bot", `A duration is a whole number of seconds, 0 or more: write Duration.minutes(30) or Duration.hours(2), received ${show(seconds)}.`);
+    }
+    this.#seconds = seconds;
+    Object.freeze(this);
+  }
+
+  /** @param {number} count @returns {Duration} */
+  static seconds(count) { return new Duration(Duration.#whole(count, 1, "seconds")); }
+
+  /** @param {number} count @returns {Duration} */
+  static minutes(count) { return new Duration(Duration.#whole(count, 60, "minutes")); }
+
+  /** @param {number} count @returns {Duration} */
+  static hours(count) { return new Duration(Duration.#whole(count, 3600, "hours")); }
+
+  static #whole(count, unit, name) {
+    if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
+      throw new BotError("invalid_bot", `Duration.${name}(…) takes a number, 0 or more, received ${show(count)}.`);
+    }
+    const seconds = count * unit;
+    if (!Number.isInteger(seconds)) {
+      throw new BotError("invalid_bot", `Duration.${name}(${count}) is not a whole number of seconds.`);
+    }
+    return seconds;
+  }
+
+  /** The whole seconds of this duration. */
+  get seconds() { return this.#seconds; }
+
+  /** The minutes of this duration (a fraction when it does not fall on a minute). */
+  get minutes() { return this.#seconds / 60; }
+
+  /** `30 min`, `2 h`, `90 s`. */
+  toString() {
+    if (this.#seconds % 3600 === 0 && this.#seconds) return `${this.#seconds / 3600} h`;
+    if (this.#seconds % 60 === 0) return `${this.#seconds / 60} min`;
+    return `${this.#seconds} s`;
+  }
+}
+
+/** No time at all: `silence: Duration.ZERO`, a bot that is never silent after a hand-off. */
+Duration.ZERO = new Duration(0);
+Object.freeze(Duration);
+
+/** The longest silence of a bot after a hand-off: one day. */
+const MAX_SILENCE_S = 24 * 3600;
+
+/**
  * How a team with two contacts is told at a hand-off: `new Team({ email, whatsapp, notify: Notify.First })`.
  * - `Notify.Both` (the default): both ways, a WhatsApp message (when its 24 h window is open) and an e-mail.
  * - `Notify.First`: the first that works, WhatsApp first (when its 24 h window is open), else the e-mail.
@@ -3347,15 +3407,17 @@ const WHATSAPP_RE = /^\+?[0-9]{8,15}$/;
  */
 export class Team {
   /**
-   * @param {{ email?: string, whatsapp?: string, notify?: "les_deux" | "le_premier" }} fields
+   * @param {{ email?: string, whatsapp?: string, notify?: "les_deux" | "le_premier", silence?: Duration }} fields
    *   email: one e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front if you
-   *   like; notify: `Notify.Both` (the default) or `Notify.First`. One contact at least.
+   *   like; notify: `Notify.Both` (the default) or `Notify.First`. One contact at least. silence: how long the bot
+   *   stays silent after a hand-off, a `Duration` from 0 to 24 hours, to the minute (`Duration.minutes(30)`);
+   *   left out, the default of Technas (2 hours); `Duration.ZERO`, your team is told but the bot is never silent.
    */
   constructor(fields) {
     if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@example.com" }), received ${show(fields)}.`);
-    const unknown = Object.keys(fields).find((key) => !["email", "whatsapp", "notify"].includes(key));
-    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, whatsapp and notify, e.g. new Team({ email: "equipe@example.com" }).`);
-    const { email, whatsapp, notify = Notify.Both } = fields;
+    const unknown = Object.keys(fields).find((key) => !["email", "whatsapp", "notify", "silence"].includes(key));
+    if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, whatsapp, notify and silence, e.g. new Team({ email: "equipe@example.com" }).`);
+    const { email, whatsapp, notify = Notify.Both, silence } = fields;
     if (email === undefined && whatsapp === undefined) {
       throw new BotError("invalid_bot", 'A team needs a contact: new Team({ email: "equipe@example.com" }), new Team({ whatsapp: "+22890000000" }), or both.');
     }
@@ -3379,21 +3441,35 @@ export class Team {
     if (!Object.values(Notify).includes(notify)) {
       throw new BotError("invalid_bot", `\`notify\` is Notify.Both or Notify.First, received ${show(notify)}.`);
     }
+    if (silence !== undefined) {
+      if (!(silence instanceof Duration)) {
+        throw new BotError("invalid_bot", `\`silence\` is a Duration, never a bare number: write silence: Duration.minutes(30), or Duration.ZERO for a bot that is never silent, received ${show(silence)}.`);
+      }
+      if (silence.seconds > MAX_SILENCE_S) {
+        throw new BotError("invalid_bot", `\`silence\` is from 0 to 24 hours, received ${silence}: e.g. silence: Duration.minutes(30).`);
+      }
+      if (silence.seconds % 60) {
+        throw new BotError("invalid_bot", `\`silence\` is counted to the minute, received ${silence}: e.g. silence: Duration.minutes(30).`);
+      }
+    }
     /** The address Technas writes to at each hand-off, or null. */
     this.email = email === undefined ? null : email.trim();
     /** The WhatsApp number of the team, digits only (no `+`), or null. */
     this.whatsapp = whatsapp === undefined ? null : whatsapp.trim().replace(/^\+/, "");
     /** `Notify.Both` or `Notify.First`. */
     this.notify = notify;
+    /** How long the bot stays silent after a hand-off, a `Duration`, or null: the default of Technas (2 hours). */
+    this.silence = silence ?? null;
     Object.freeze(this);
   }
 
-  /** The team as it travels in the manifest: `{ email?, whatsapp?, avis? }` (`avis` left out for `Notify.Both`). */
+  /** The team as it travels in the manifest: `{ email?, whatsapp?, avis?, silence_min? }` (`avis` left out for `Notify.Both`). */
   toWire() {
     return {
       ...(this.email !== null ? { email: this.email } : {}),
       ...(this.whatsapp !== null ? { whatsapp: this.whatsapp } : {}),
       ...(this.notify !== Notify.Both ? { avis: this.notify } : {}),
+      ...(this.silence !== null ? { silence_min: this.silence.minutes } : {}),
     };
   }
 }

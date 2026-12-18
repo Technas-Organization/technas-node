@@ -116,7 +116,8 @@ const MAX_EMAIL = LIMITS.emailLength;
 function teamIsValid(team) {
   if (!isObject(team)) return false;
   const keys = Object.keys(team);
-  if (keys.some((key) => !["email", "whatsapp", "avis"].includes(key))) return false;
+  if (keys.some((key) => !["email", "whatsapp", "avis", "silence_min"].includes(key))) return false;
+  if ("silence_min" in team && !(Number.isInteger(team.silence_min) && team.silence_min >= 0 && team.silence_min <= 1440)) return false;
   if (!("email" in team) && !("whatsapp" in team)) return false;
   if ("email" in team && !(typeof team.email === "string" && team.email.length <= MAX_EMAIL && EMAIL_RE.test(team.email))) return false;
   if ("whatsapp" in team && !(typeof team.whatsapp === "string" && /^[0-9]{8,15}$/.test(team.whatsapp))) return false;
@@ -320,7 +321,7 @@ function manifestDefects(m) {
     defects.push("`medias` is true or false: true when the bot reads the files people send (the Bot object sets it for bot.onMedia and { media: true })");
   }
   if ("equipe" in m && !teamIsValid(m.equipe)) {
-    defects.push(`\`equipe\` is { "email"?: "equipe@example.com", "whatsapp"?: "22890000000", "avis"?: "les_deux" | "le_premier" }, `
+    defects.push(`\`equipe\` is { "email"?: "equipe@example.com", "whatsapp"?: "22890000000", "avis"?: "les_deux" | "le_premier", "silence_min"?: 0 to 1440 }, `
       + `with an e-mail or a number at least: one address of ${MAX_EMAIL} characters at most, a number of 8 to 15 digits without +, `
       + "and nothing else (the Bot object writes it for new Bot(name, { team: new Team({ email, whatsapp }) }))");
   }

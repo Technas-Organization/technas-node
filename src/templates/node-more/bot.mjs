@@ -206,7 +206,7 @@ bot.onMessage(async (message, ctx) => {
 
   // Give the conversation to a person of your team. Nothing can follow in the reply. In production the
   // person receives this sentence, your team is told by e-mail (the `team` above), and the bot stops
-  // answering THIS person for 2 hours, or until your team gives the conversation back to the bot:
+  // answering THIS person for silence (2 hours by default; Duration.ZERO: never silent), or until your team gives the conversation back to the bot:
   //   technas handback <number>
   // Here, `technas chat .` shows that silence, and /handback ends it.
   if (word === Word.Adviser) return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.");
