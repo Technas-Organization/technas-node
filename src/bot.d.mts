@@ -1134,6 +1134,12 @@ export declare class Message {
   readonly location: Location | null;
   /** The id of the choice the person picked (see `Reply.choices`), or null. */
   readonly choice: string | null;
+  /**
+   * What the person WROTE when Technas read it as a pick (« changer langue » for « Changer de langue »): `choice` is
+   * that option and `text` its title, as for a tap. Null for a tap and any other message, and never for a question
+   * asked with `.choices(…, { freeText: true })`.
+   */
+  readonly choiceTyped: string | null;
   /** The person's number, digits only: "22890000000". */
   readonly sender: string;
   /** The person's first name on WhatsApp, or "". */
@@ -1149,7 +1155,7 @@ export declare class Message {
   readonly reason: UnknownReason | null;
   constructor(fields?: { text?: string; sender?: string; name?: string; id?: string | null; choice?: string | null;
     country?: string | null; language?: string | null; reason?: UnknownReason | null; channel?: ChannelName; media?: Media | null;
-    mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null });
+    mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null; choiceTyped?: string | null });
 }
 
 /** Why the Technas AI did not answer (`message.reason` in `bot.onUnknown`). */
@@ -1427,6 +1433,11 @@ export type WireAction =
 
 /** Choices as `{ id: "Title" }`, or as `Choice` objects. */
 export type Choices = Choice | Readonly<Record<string, string>>;
+/**
+ * Given once among the choices: `{ freeText: true }` says the answer to this question is WRITTEN (a conversation, a
+ * dictation), so a text is never read as a typed pick of a button.
+ */
+export interface ChoicesOptions { freeText: boolean }
 
 /**
  * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.image(...)`, `Reply.handoff(...)` or
@@ -1458,7 +1469,7 @@ export declare class Reply {
    */
   static handoff(text: string): Reply;
   /** A question (1,000 characters at most) and 1 to 10 choices: up to 3 buttons, then a WhatsApp list. Ends the reply. */
-  static choices(text: string, ...choices: Choices[]): Reply;
+  static choices(text: string, ...choices: (Choices | ChoicesOptions)[]): Reply;
   /** An image, by its https address. `caption`: the text under it. 3 files at most per reply. */
   static image(url: string, options?: CaptionOptions): Reply;
   /** A document (a PDF, any file), by its https address. `name`: the file name the person sees. */
@@ -1502,7 +1513,7 @@ export declare class Reply {
    * Asks a question with 1 to 10 choices (up to 3 buttons, then a WhatsApp list). Ends the reply: nothing can follow. The person's pick reaches
    * `bot.onChoice(id, …)`, or `message.choice` in `onMessage`.
    */
-  choices(text: string, ...choices: Choices[]): Reply;
+  choices(text: string, ...choices: (Choices | ChoicesOptions)[]): Reply;
 
   /** The actions, in order. */
   readonly actions: readonly ReplyAction[];
@@ -1516,6 +1527,8 @@ export declare class Reply {
   readonly quoted: string | null;
   /** The key given to `.track(key)`, or null: not tracked. */
   readonly tracked: string | null;
+  /** True when the question that ends the reply was asked with `{ freeText: true }`. */
+  readonly freeText: boolean;
   /** The choices offered, or an empty list. */
   readonly options: readonly Choice[];
   /** True when the reply hands the conversation to a person. */
@@ -1973,6 +1986,11 @@ export interface TestMessageOptions {
   id?: string | null;
   /** The id of the message the person answers: read in `message.replyTo.id`. */
   replyTo?: string;
+  /**
+   * The result this message answers. When it ended with buttons and the text names one (« changer langue » for
+   * « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` set, `message.choiceTyped` the text.
+   */
+  after?: MessageResult;
   /** The place the person shares: read in `message.location`. */
   location?: { latitude: number; longitude: number };
   /** A file that could not come: `message.media` is null and `message.mediaRefused` holds this. */

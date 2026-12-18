@@ -255,7 +255,7 @@ const CLASSES = [
       method("manifest", "manifest()", "What `technas deploy` sends for this bot, in the format Technas reads. Nothing to write by hand."),
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
       method("testMessage", "await testMessage(text, { choice, state, profile, sender, name, secrets, now, log, technas, id, replyTo, … })",
-        "Play one message as the channel would, here. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
+        "Play one message as the channel would, here. `after`: the result this message answers; a text that names one of its buttons arrives as the tap (`message.choiceTyped`), as on WhatsApp. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
         + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`, `.profile`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
         + "default) and its result has `.profile`, the profile after the handler: give it to the next test."),
       method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
@@ -334,6 +334,7 @@ const CLASSES = [
     members: [attribute("TooLarge", "\"too_large\": more than 16 MB."), attribute("Unavailable", "\"unavailable\": the file could not be read or stored.")] },
   { name: "Message", summary: "What a person sent to the bot.", constructor: "(given to your handlers)",
     members: [attribute("text", "What the person wrote. With a file: its caption, or \"\".", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
+      attribute("choiceTyped", "What the person WROTE when Technas read it as a pick (« changer langue » for « Changer de langue »): `choice` is that option, `text` its title. Null for a tap and any other message.", "string | null"),
       attribute("id", "The id of this message. Give the message to `.quote(…)` to answer it in particular.", "string | null"),
       attribute("channel", "Where the message comes from: a `Channel` constant.", "string"),
       attribute("media", "The file the person sent, or null. Only for a bot with onMedia, or built with { media: true }.", "Media | null"),
@@ -397,7 +398,7 @@ const CLASSES = [
         + "In production: the person receives the sentence; your team is told by e-mail at the address of the bot (new Bot(name, { team: new Team({ email }) }); without it "
         + "nobody is told); the bot stops answering THIS person for 2 hours, or until your team gives the conversation back (technas handback <number>). "
         + "A failure of the code is not a hand-off: the bot keeps answering. See the chapter on hand-offs."),
-      method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply."),
+      method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply. A title TYPED instead of tapped is read as the tap; `{ freeText: true }` among the choices turns that off (a written answer, the buttons only a way out)."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
       method("image", "Reply.image(url, { caption }) or reply.image(url, { caption })", "Send an image, by its https address. `caption`: the text under it, 1,000 characters at most. "
         + "3 files at most per reply, each one a separate message."),
@@ -410,6 +411,7 @@ const CLASSES = [
       attribute("texts", "Every sentence the person reads, in order (texts, captions, question, hand-off sentence)."), attribute("links"),
       attribute("attachments", "The files the reply sends, in order: `Attachment` objects."), attribute("quoted", "The id of the message the reply quotes, or null."),
       attribute("options", "The choices offered, when the reply ends with a question."),
+      attribute("freeText", "True when the question was asked with `{ freeText: true }`: a text is never read as a typed pick."),
       attribute("handsOff", "True when the reply hands the conversation over to a person."),
       method("toWire", "toWire()", "The answer in the format Technas reads: `{\"actions\": […]}`."),
     ] },

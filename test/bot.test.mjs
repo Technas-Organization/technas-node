@@ -43,8 +43,9 @@ function orderBot() {
 test("the module is one file that imports nothing: it is copied as is into the archive", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.ok(!/^\s*import\s/m.test(source) && !/\brequire\(/.test(source));
-  // Deux portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, et { sdk: true } qui charge le SDK posé à côté.
-  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")']);
+  // Trois portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, { sdk: true } qui charge le SDK posé à côté,
+  // et la règle du choix tapé, lue par testMessage(…, { after }) seulement (un essai sur le poste, jamais dans l'archive).
+  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")', 'import("./typed_choice.js")']);
   assert.ok(!/\bprocess\.|\bBuffer\b/.test(source), "nothing of Node either");
 });
 
@@ -285,10 +286,10 @@ test("Message: every field of the event, read only", async () => {
     language: "fr-FR", timezone: "Africa/Lome", now: 1797000000, state: {} }, {});
   assert.ok(seen instanceof Message && Object.isFrozen(seen));
   assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
   await bot.handle({ type: "whatsapp.message", text: "a", from: "228" }, {});
   assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
 });
 
 test("Context.secret: the value, or MissingSecret with the command to run", async () => {
@@ -749,7 +750,7 @@ test("handle ai.before_reply: the bot answers, or lets the AI answer", async () 
   assert.deepEqual(await reader.handle({ type: "ai.before_reply", text: "Bonjour", name: "Awa", ...PERSON, state: {} }, {}), { passer: true, etat: { asked: true } });
   assert.ok(seen instanceof Message);
   assert.deepEqual({ ...seen }, { id: null, text: "Bonjour", choice: null, sender: "22890000000", name: "Awa", country: "TG", language: "fr", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
 
   const answers = (returned) => new Bot("avant").beforeReply(() => returned).handle({ type: "ai.before_reply", text: "a" }, {});
   assert.deepEqual(await answers("Bonjour !"), { actions: [{ type: "texte", texte: "Bonjour !" }] }, "a string is Reply.text");
@@ -1015,7 +1016,7 @@ test("the types list the same constants as the code, as literals: a typo does no
 test("technas/bot still travels alone: one file, no import, with its zones written in it", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^\s*import\s[^(]/gm), null, "no static import");
-  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"'],
+  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"', '"./typed_choice.js"'],
     "a file of this machine and the SDK, only when asked for");
   assert.ok(source.includes("Lome") && source.includes("Buenos_Aires") && !source.includes("supportedValuesOf"), "nothing is read when it runs");
 });

@@ -342,7 +342,7 @@ test("technas profile get, delete, export and erase", async () => {
 
 // ---- Said everywhere -------------------------------------------------------------------------------
 
-test("the guide, the limits and the docs say it, with 0.18.0", () => {
+test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
   assert.equal(LIMITS.profile, 4096);
   assert.deepEqual(GUIDE.commands.filter((c) => c.name.startsWith("profile")).map((c) => c.name), ["profile get", "profile delete", "profile export", "profile erase"]);
   assert.ok(GUIDE.classes.find((c) => c.name === "Context").members.some((m) => m.name === "profile" && m.summary.includes("Not for sensitive data")));
@@ -360,6 +360,6 @@ test("the guide, the limits and the docs say it, with 0.18.0", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.18.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.19.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

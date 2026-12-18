@@ -34,6 +34,7 @@ import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIM
   callbackEvent, createTechnasFunctions, dueEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
+import { match as matchTyped } from "./typed_choice.js";
 import { installSpec, notice, upgrade } from "./update.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
@@ -952,6 +953,8 @@ async function chat(flags, [directory = "."], out, io) {
   const keys = tui.keyboard(io.stdin);
   const steps = tui.progress({ stream: io.stdout, live: ui.live, paint });
   let buttons = [];
+  // The question of `buttons` is answered in words ({ freeText: true }): nothing typed is read as one of them.
+  let free = false;
   let turns = 0;
   // After a hand-off the team has the conversation, as in production: the bot stays silent until /handback.
   let handed = false;
@@ -976,7 +979,10 @@ async function chat(flags, [directory = "."], out, io) {
     const options = result.response?.actions?.at?.(-1);
     const offered = result.ok && options?.type === "choix" && Array.isArray(options.options) ? options.options : [];
     // A reminder that says nothing keeps the buttons of the last answer; one that is not sent too.
-    if (!due || (result.ok && !handed && offered.length)) buttons = offered;
+    if (!due || (result.ok && !handed && offered.length)) {
+      buttons = offered;
+      free = offered.length > 0 && options.libre === true;
+    }
     const answer = [...(due ? tui.asked(event, paint) : []), ...tui.answered(result.response, paint, event.type === "call.keys" || due ? event : null)];
     const handsNow = result.ok && handsOver(result.response) && !(due && handed);
     if (handsNow) {
@@ -1136,9 +1142,18 @@ async function chat(flags, [directory = "."], out, io) {
         // What the person sent, as the bot receives it: its kind, its name, its weight.
         write(tui.asked(event, paint));
       } else {
-        const picked = typed.choice === undefined ? null : buttons[typed.choice];
+        let picked = typed.choice === undefined ? null : buttons[typed.choice];
+        let written = null;
+        if (!picked && buttons.length && !free && typed.text) {
+          // As on WhatsApp: the title of a button written instead of tapped is read as the tap (no AI).
+          const found = matchTyped(typed.text, buttons.map((b) => ({ id: b.id, title: b.titre })));
+          if (found) {
+            [picked, written] = [buttons.find((b) => b.id === found.option.id), typed.text];
+            write(tui.margin([`typed, read as the button [ ${picked.titre} ] (as on WhatsApp)`], paint));
+          }
+        }
         // As the channel sends a button: its title as the text, its id as the choice.
-        event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id });
+        event = messageEvent(picked ? picked.titre : typed.text, { from, name: who, choice: picked?.id, choiceTyped: written });
       }
       await play(event);
     }
