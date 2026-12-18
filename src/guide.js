@@ -255,7 +255,7 @@ const CLASSES = [
       method("manifest", "manifest()", "What `technas deploy` sends for this bot, in the format Technas reads. Nothing to write by hand."),
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
       method("testMessage", "await testMessage(text, { choice, state, profile, sender, name, secrets, now, log, technas, id, replyTo, … })",
-        "Play one message as the channel would, here. `after`: the result this message answers; a text that names one of its buttons arrives as the tap (`message.choiceTyped`), as on WhatsApp. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
+        "Play one message as the channel would, here. `after`: the result this message answers; a text that names one of its buttons arrives as the pick (`message.choiceTyped`), as on WhatsApp. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
         + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`, `.profile`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
         + "default) and its result has `.profile`, the profile after the handler: give it to the next test."),
       method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
@@ -398,7 +398,7 @@ const CLASSES = [
         + "In production: the person receives the sentence; your team is told by e-mail at the address of the bot (new Bot(name, { team: new Team({ email }) }); without it "
         + "nobody is told); the bot stops answering THIS person for 2 hours, or until your team gives the conversation back (technas handback <number>). "
         + "A failure of the code is not a hand-off: the bot keeps answering. See the chapter on hand-offs."),
-      method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply. A title TYPED instead of tapped is read as the tap; `{ freeText: true }` among the choices turns that off (a written answer, the buttons only a way out)."),
+      method("choices", "Reply.choices(text, { id: \"Title\" }, ...) or reply.choices(text, new Choice(id, title), ...)", "Ask a question with 1 to 3 buttons. Ends the reply. A title WRITTEN instead of picked is read as the pick; `{ freeText: true }` among the choices turns that off (a written answer, the buttons only a way out)."),
       method("link", "link(text, { button, url })", "Add a button that opens a page (`https://` only). 2 links at most, after at least one text."),
       method("image", "Reply.image(url, { caption }) or reply.image(url, { caption })", "Send an image, by its https address. `caption`: the text under it, 1,000 characters at most. "
         + "3 files at most per reply, each one a separate message."),
