@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.18.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.19.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -321,8 +321,8 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `bot.onMedia((message, ctx) => …)` | Answers the person who sent a file: `message.media` (below) |
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
 | `export const handle = bot.handle` | The line that makes the file deployable |
-| `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below) |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was |
+| `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below), `.choiceTyped` (a title typed instead of tapped: what was written) |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was. A title the person TYPES instead of tapping it (« changer langue » for « Changer de langue ») arrives as the tap: same `message.choice`, the title in `message.text`, what was written in `message.choiceTyped`; never for a payment or a purchase unless written exactly, never when two options are as close. `{ freeText: true }` among the choices turns that off for a question whose answer is written (a conversation, a dictation) |
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
@@ -331,7 +331,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `ctx.technas` | The Technas SDK, already connected (below) |
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | The parameters of a tool; the arguments reach your function checked and typed |
 | `new ToolResult(content).link(text, { button, url })` | What a tool answers, with a link sent beside the AI's sentence. `content` is a text, a list or an object, and the object may be one of your own classes: `new ToolResult(new OrderSummary(order))` is written with its own fields (nested objects and lists too, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure: the conversion is one walk over its fields, far below the time of a network call. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the result is built, with the place where it sits |
-| `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testMedia("./photo.jpg", { caption })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult` |
+| `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testMedia("./photo.jpg", { caption })`, `await bot.testTool(name, args)` | Play the bot in your own tests: `{ reply, state }` and a `ToolResult`; `{ after: turn }`: the message answers that turn, a title typed there is the tap |
 | `Say`, `bot.onCallStart`, `bot.onCallSpeech`, `bot.onCallKeys`, `bot.onCallEnd` | Voice calls (below) |
 | `bot.instructions`, `bot.beforeReply`, `bot.onToolCall`, `bot.afterReply`, `bot.onUnknown` | Step in around the Technas AI (below) |
 

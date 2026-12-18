@@ -24,7 +24,7 @@ import { TechnasError } from "./whatsapp.js";
 export { TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.18.0";
+export const VERSION = "0.19.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1318,8 +1318,9 @@ export function webEvent(method, path, { query, body, headers, origin } = {}) {
  * A `whatsapp.message` event to give to `invoke` or `run`, as your code receives it from a real person.
  * `media`: the file the person sends (see `mediaFromFile` for `run`, `mediaFromUrl` for `invoke`);
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
+ * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick (`text` is then the title).
  */
-export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location } = {}) {
+export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped } = {}) {
   if (media != null && !(media instanceof Media) && !isObject(media)) {
     throw new TechnasError("invalid_request", "media is a file: build it with await mediaFromFile(\"./photo.jpg\") for `run`, or mediaFromUrl(\"https://…\") for `invoke`");
   }
@@ -1330,7 +1331,8 @@ export function messageEvent(text, { from = "22890000000", name = "Test", choice
   if (location != null && !(isObject(location) && degrees(location.latitude, 90) && degrees(location.longitude, 180))) {
     throw new TechnasError("invalid_request", "location is a place: { latitude: 6.13, longitude: 1.22 } (latitude from -90 to 90, longitude from -180 to 180)");
   }
-  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }), ...(state == null ? {} : { state }),
+  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }),
+    ...(choice == null || !choiceTyped ? {} : { choice_typed: choiceTyped }), ...(state == null ? {} : { state }),
     ...(id == null ? {} : { id }), ...(media == null ? {} : { media: media instanceof Media ? media.toWire() : media }),
     ...(replyTo == null ? {} : { reply_to: { id: replyTo } }),
     ...(location == null ? {} : { location: { latitude: location.latitude, longitude: location.longitude } }) };

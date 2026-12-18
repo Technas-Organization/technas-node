@@ -625,10 +625,11 @@ export declare function run(directory: string, event: FunctionEvent | Record<str
 export declare function responseDefects(eventType: FunctionEventType | (string & {}), response: unknown, offered?: string[] | null): string[];
 /**
  * A `whatsapp.message` event to give to `invoke` or `run`. `media`: what `mediaFromFile` or `mediaFromUrl` gives;
- * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
+ * `replyTo`: the id of the message the person answers; `location`: the place the person shares;
+ * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick.
  */
 export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown>;
-  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number } }): MessageEvent;
+  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number }; choiceTyped?: string }): MessageEvent;
 /** A file of this machine as the `media` of a message, for `run`: its kind and type are read from the end of its name. */
 /**
  * A `web.request` event to give to `invoke` or `run`: a visitor asks this path of a web app. The query may

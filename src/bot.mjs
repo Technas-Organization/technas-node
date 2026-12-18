@@ -790,10 +790,10 @@ export class Message {
    * @param {{ text?: string, sender?: string, name?: string, id?: string | null, choice?: string | null,
    *   country?: string | null, language?: string | null, reason?: string | null, channel?: string, media?: Media | object | null,
    *   mediaRefused?: string | null, replyTo?: Quoted | { id: string } | string | null,
-   *   location?: Location | { latitude: number, longitude: number } | null }} [fields]
+   *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null }} [fields]
    */
   constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
-    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null } = {}) {
+    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null } = {}) {
     /** The id the channel gave to this message, or null. Give the message to `.quote(...)` to answer it in particular. */
     this.id = id ?? null;
     /** Where the message comes from: a `Channel` constant. */
@@ -817,6 +817,12 @@ export class Message {
     this.location = location instanceof Location ? location : isObject(location) ? new Location(location) : null;
     /** The id of the choice the person picked (see `Reply.choices`), or null. */
     this.choice = choice ?? null;
+    /**
+     * What the person WROTE when Technas read it as a pick: they typed « changer langue » instead of tapping
+     * « Changer de langue », and `choice` is that option, `text` its title, as for a tap. Null for a tap and for any
+     * other message. Never for a question asked with `.choices(…, { freeText: true })`.
+     */
+    this.choiceTyped = this.choice !== null && typeof choiceTyped === "string" && choiceTyped ? choiceTyped : null;
     /** The person's number, digits only: "22890000000". */
     this.sender = String(sender ?? "");
     /** The person's first name on the channel, or "". */
@@ -2367,12 +2373,24 @@ export class Reply {
    *   .choices("On vous livre ?", { oui: "Oui", non: "Non" })
    *   .choices("On vous livre ?", new Choice("oui", "Oui"), new Choice("non", "Non"))
    *
+   * A person who TYPES a title instead of tapping it (« changer langue » for « Changer de langue ») is read as a tap:
+   * same `message.choice`, and what they wrote in `message.choiceTyped`. `{ freeText: true }` turns that off for this
+   * question: the answer is written (a conversation, a dictation) and the buttons are only a way out.
+   *
+   *   .choices("Écris la phrase, ou :", { terminer: "Terminer" }, { freeText: true })
+   *
    * @param {string} text the question, 1,000 characters at most
    * @param {...(Choice | Record<string, string>)} choices
    */
   choices(text, ...choices) {
     textOf(ReplyError, "The question above the choices", text, LIMITS.choicesTextLength);
-    const list = choices.flatMap((choice) => {
+    // `{ freeText: true }`: an option of the question, never a choice (an id has no capital letter).
+    const options = choices.filter((choice) => isPlain(choice) && "freeText" in choice);
+    if (options.length > 1 || options.some((o) => Object.keys(o).length !== 1 || typeof o.freeText !== "boolean")) {
+      throw new ReplyError("{ freeText: true } is given once, alone in its object: .choices(\"…\", { terminer: \"Terminer\" }, { freeText: true }).");
+    }
+    const freeText = options[0]?.freeText === true;
+    const list = choices.filter((choice) => !options.includes(choice)).flatMap((choice) => {
       if (choice instanceof Choice) return [choice];
       if (isPlain(choice)) return Object.entries(choice).map(([id, title]) => new Choice(id, title));
       throw new ReplyError(`Choices are { id: "Title" } or new Choice(id, title), received ${show(choice)}.`);
@@ -2382,7 +2400,7 @@ export class Reply {
     }
     const twice = list.find((choice, i) => list.findIndex((other) => other.id === choice.id) !== i);
     if (twice) throw new ReplyError(`Two choices have the id "${twice.id}": each id is unique.`);
-    return this.#add({ kind: "choices", text, choices: Object.freeze(list) });
+    return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText });
   }
 
   /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", or a `MediaKind` for a file. */
@@ -2415,6 +2433,11 @@ export class Reply {
     return this.#tracked;
   }
 
+  /** True when the question that ends the reply was asked with `{ freeText: true }`. */
+  get freeText() {
+    return this.#actions.find((action) => action.kind === "choices")?.freeText === true;
+  }
+
   /** The choices offered, or an empty list. */
   get options() {
     return this.#actions.find((action) => action.kind === "choices")?.choices ?? [];
@@ -2440,7 +2463,7 @@ function actionWire(action) {
   if (action.kind === "link") return { type: "lien", texte: action.text, bouton: action.button, url: action.url };
   if (action.kind === "handoff") return { type: "humain", texte: action.text };
   if (isSent(action)) return fileWire(action);
-  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()) };
+  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}) };
 }
 
 /**
@@ -3887,7 +3910,8 @@ export class Bot {
   #message(event, language, reason = null) {
     const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WhatsApp);
     return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
-      channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location });
+      channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location,
+      choiceTyped: event.choice_typed });
   }
 
   async #answerMessage(event, raw) {
@@ -4116,15 +4140,31 @@ export class Bot {
    * `technas`: what `ctx.technas` is during the test, e.g. a fake client, so that nothing is called.
    * `replyTo`: the id of the message the person answers. `location`: the place the person shares.
    * `id`: the id of this message (what `.quote(message)` quotes). For a file, see `testMedia`.
+   * `after`: the result this message answers. When it ended with buttons and `text` names one of them (« changer
+   * langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` is set and
+   * `message.choiceTyped` keeps what was written.
+   *
+   *   const menu = await bot.testMessage("menu");
+   *   const next = await bot.testMessage("changer langue", { state: menu.state, after: menu });
    *
    * @param {string} text what the person writes
    * @param {{ state?: Record<string, unknown>, choice?: string, sender?: string, name?: string, country?: string,
    *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, id?: string | null, replyTo?: string,
-   *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string }} [options]
+   *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string,
+   *   after?: MessageResult }} [options]
    * @returns {Promise<MessageResult>}
    */
   async testMessage(text = "", options = {}) {
-    const { state = {}, choice = null, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
+    let { choice = null } = options;
+    let typed = null;
+    const after = options.after?.reply;
+    if (choice === null && after instanceof Reply && String(text).trim() && after.options.length && !after.freeText) {
+      // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
+      const { match: matchTyped } = await import("./typed_choice.js");
+      const found = matchTyped(String(text), after.options.map((c) => ({ id: c.id, title: c.title })));
+      if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
+    }
+    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
       id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile } = options;
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
     if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {
@@ -4141,7 +4181,7 @@ export class Bot {
     }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
-    const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, from: sender, name, country, language: this.language, timezone: this.timezone,
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
