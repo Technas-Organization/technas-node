@@ -5,6 +5,7 @@
 // thin client takes; a bare number and a plain object pass through untouched.
 import { TechnasPayError, createTechnasPay } from "@technas/pay";
 
+import { fill, isLimit } from "./limits.js";
 import { resolveSecret } from "./secret.js";
 
 export * from "@technas/pay";
@@ -277,21 +278,46 @@ function topUpInput(input) {
   return Object.keys(out).length ? { ...input, ...out } : input;
 }
 
+/**
+ * A limit reached on a payment call (see `technas/limits`): `limit`, `value`, `period`, `retryAfter`. Also a
+ * `TechnasPayError`, so code that catches it keeps working; `err instanceof LimitReached` is true too.
+ */
+export class PayLimitReached extends TechnasPayError {
+  constructor(error) {
+    super(error.code, error.message, error.status, error.errors, error.details);
+    this.name = "PayLimitReached";
+    const d = error.details ?? {};
+    fill(this, { limit_code: d.limitCode ?? d.limit_code, limit: d.limit, period: d.period, retry_after: d.retryAfter ?? d.retry_after });
+  }
+}
+
+// The thin client's 429 becomes `PayLimitReached`; the other errors pass unchanged.
+const limited = (call) => async (...args) => {
+  try {
+    return await call(...args);
+  } catch (error) {
+    if (error instanceof TechnasPayError && !error.isLimitReached && isLimit(error.status, { code: error.code })) {
+      throw new PayLimitReached(error);
+    }
+    throw error;
+  }
+};
+
 /** @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options] */
 export function createPay(options = {}) {
   const client = createTechnasPay({ ...options, secret: resolveSecret(options.secret) ?? "" });
   return {
     client,
     payments: {
-      create: async (input) => client.askForPayment(paymentInput(input)),
-      get: (id) => client.getPayment(id),
-      getByReference: (reference) => client.getPaymentByReference(reference),
-      cancel: (id) => client.cancelPayment(id),
-      refund: (id, input) => client.refund(id, input),
-      list: (input) => client.listTransactions(input),
+      create: limited(async (input) => client.askForPayment(paymentInput(input))),
+      get: limited((id) => client.getPayment(id)),
+      getByReference: limited((reference) => client.getPaymentByReference(reference)),
+      cancel: limited((id) => client.cancelPayment(id)),
+      refund: limited((id, input) => client.refund(id, input)),
+      list: limited((input) => client.listTransactions(input)),
     },
-    refunds: { get: (id) => client.getRefund(id) },
-    balance: { get: () => client.getBalance(), topUp: async (input) => client.topUpBalance(topUpInput(input)) },
+    refunds: { get: limited((id) => client.getRefund(id)) },
+    balance: { get: limited(() => client.getBalance()), topUp: limited(async (input) => client.topUpBalance(topUpInput(input))) },
     webhooks: {
       verify: (rawBody, signatureHeader) => client.verifyWebhook(rawBody, signatureHeader),
       handle: (rawBody, signatureHeader, handlers) => client.handleWebhook(rawBody, signatureHeader, handlers),

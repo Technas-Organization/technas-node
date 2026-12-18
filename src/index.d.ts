@@ -7,6 +7,8 @@ import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
 export { Model, Voice } from "./names.js";
+export { Limit, LimitReached, Period } from "./limits.js";
+export type { LimitCode, PeriodCode } from "./limits.js";
 export type { ModelName, VoiceName } from "./names.js";
 
 export interface TechnasOptions {

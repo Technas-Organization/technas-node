@@ -13,10 +13,10 @@
 // Côté serveur seulement : le secret ne va jamais dans un navigateur ni dans une app mobile.
 // Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
 import { resolveSecret } from "./secret.js";
-import { TechnasError } from "./whatsapp.js";
+import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 import { Model } from "./names.js";
 
-export { TechnasError, Model };
+export { LimitReached, TechnasError, Model };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.5.0";
@@ -110,8 +110,7 @@ export function createTechnasLlm(options = {}) {
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
-        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+      throw errorOf(response, data);
     }
     return data;
   }
@@ -132,8 +131,7 @@ export function createTechnasLlm(options = {}) {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => null);
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
-        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+      throw errorOf(response, data);
     }
     const decoder = new TextDecoder();
     let buffer = "";

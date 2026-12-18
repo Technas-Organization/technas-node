@@ -16,6 +16,20 @@ export declare class TechnasError extends Error {
   constructor(code: string, message: string, status?: number, errors?: Array<{ field: string; message: string }>, defects?: string[]);
 }
 
+/**
+ * A limit reached (see `technas/limits` and Console › Developers › Limits). Also a `TechnasError`.
+ * `err instanceof LimitReached` is true for a `PayLimitReached` too.
+ */
+export declare class LimitReached extends TechnasError {
+  /** A `Limit` code; a code this version does not know yet stays readable; null when the server named none. */
+  readonly limit: import("./limits.js").LimitCode | (string & {}) | null;
+  /** The limit itself (a number of requests, tokens, messages…), when known. */
+  readonly value: number | null;
+  readonly period: import("./limits.js").PeriodCode | (string & {}) | null;
+  /** Seconds to wait before calling again, when Technas says it. */
+  readonly retryAfter: number | null;
+}
+
 // ---- The flow: JSON with French keys, sent as written -------------------------------------------
 
 /** Plain text. `{name}` inserts a value kept by `retenir` (and `{prenom}`, the person's first name). */

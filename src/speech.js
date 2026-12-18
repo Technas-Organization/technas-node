@@ -14,10 +14,10 @@
 // `{ WebSocket }` du paquet `ws`. Un outil qui parle déjà OpenAI Realtime (LiveKit, Pipecat…) se
 // branche avec `speech.realtimeEndpoint()` : `baseUrl` et `apiKey`.
 import { resolveSecret } from "./secret.js";
-import { TechnasError } from "./whatsapp.js";
+import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 import { Voice } from "./names.js";
 
-export { TechnasError, Voice };
+export { LimitReached, TechnasError, Voice };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.5.0";
@@ -154,8 +154,7 @@ export function createTechnasSpeech(options = {}) {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => null);
-      throw new TechnasError(data?.code ?? (response.status >= 500 ? "unavailable" : "request_refused"),
-        data?.message ?? `HTTP ${response.status}`, response.status, data?.errors ?? []);
+      throw errorOf(response, data);
     }
     return response;
   }

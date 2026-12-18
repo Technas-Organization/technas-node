@@ -25,6 +25,7 @@ import { createTechnasWhatsApp } from "./whatsapp.js";
 
 export const VERSION = "0.20.0";
 export { Model, Voice } from "./names.js";
+export { Limit, LimitReached, Period } from "./limits.js";
 
 /**
  * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, WebSocket?: any }} [options]
