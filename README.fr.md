@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.26.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.27.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1186,6 +1186,35 @@ await t.functions.setAutoTopUp(new RechargeAuto({ seuil: Seuil.pourcentage(30), 
 bot.onEnvelope(Seuil.pourcentage(20), (alerte, ctx) => console.log(`${alerte.remaining} messages restants`));
 bot.limits({ message: new MessageDeLimite("À demain !", { fois: 1 }) });
 ```
+
+Les appels ont les mêmes limites que les messages. Technas garde des plafonds contre les abus (par personne :
+20 appels par jour, 200 par mois, 120 minutes par jour, 1 200 par mois ; pour tout le bot : 2 000 appels par
+jour, 30 000 par mois, 6 000 minutes par jour, 100 000 par mois ; un appel : 30 minutes) ; tu les baisses,
+jamais tu ne les montes. Au-delà d'une limite, l'appel n'est pas pris : la voix dit ton `callMessage` et
+raccroche, et `bot.onLimit` est prévenu.
+
+```js
+import { Bot, Channel, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Reply } from "technas/bot";
+
+bot.limits(new PerUser({ calls: 3, per: Period.DAY }), new PerUser({ callMinutes: 60, per: Period.MONTH }),
+  new PerBot({ callMinutes: 2000, per: Period.MONTH }), new MaxCallDuration({ minutes: 10 }),
+  { callAlerts: [80, 95], callMessage: new MessageDeLimite("Plus d'appel pour le moment. Rappelle-moi {reprise}.") });
+bot.onLimit((hit, ctx) => {                       // un message ou un appel au-delà d'une limite : hit.channel, hit.scope, hit.period
+  if (hit.channel === Channel.Call && hit.first) return Reply.text(`Tu pourras me rappeler ${hit.repriseLocale()}.`);
+  return null;                                    // rien n'est écrit
+});
+bot.onLimitNear((near, ctx) => ctx.log(`${near.percent} % : il reste ${near.remaining}`));   // exige callAlerts
+```
+
+`hit.calls`, `hit.callMinutes` ou `hit.messages` porte la limite atteinte (les deux autres valent null), avec
+`hit.count`, `hit.resetsAt` (une `Date`) et `hit.first`. Ce que `onLimit` rend pour un appel refusé est écrit à
+la personne, seulement tant que les 24 heures de WhatsApp sont ouvertes. Lever une limite pour une personne, une
+chose par accord : `ctx.limits.grant(hit.sender, { calls: 2 })`, `{ callMinutes: 30 }`,
+`{ unlimitedCalls: true }`, `ctx.limits.revokeCalls(hit.sender)` ; pour les messages `{ messages: 100 }`,
+`{ unlimited: true }`, `ctx.limits.revoke(personne)`. `new PerUser({ messages: 50, per: Period.DAY })` limite de
+la même façon les messages de chaque personne. Un pays se refuse aussi au prix de la minute d'appel :
+`bot.pays(new Autorises(Pays.TG), new PrixMaxParMinute({ euros: 0.08 }))`, avec `PrixMaxParMinute` de
+`technas/functions`.
 
 
 À savoir avant de construire dessus :

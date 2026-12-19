@@ -1325,6 +1325,130 @@ export declare class MessageDePays extends CountryMessage {
   constructor(texte: string, options?: { fois?: number });
   static silence(): MessageDePays;
 }
+/** The period of a limit. A limit of a bot takes `Period.DAY` or `Period.MONTH`. */
+export declare const Period: { readonly MINUTE: "minute"; readonly HOUR: "hour"; readonly DAY: "day"; readonly MONTH: "month" };
+export type PeriodCode = (typeof Period)[keyof typeof Period];
+/** Who a limit counts: each person (`LimitScope.USER`) or everybody together (`LimitScope.BOT`). */
+export declare const LimitScope: { readonly USER: "user"; readonly BOT: "bot" };
+export type LimitScopeCode = (typeof LimitScope)[keyof typeof LimitScope];
+type LimitPeriod = typeof Period.DAY | typeof Period.MONTH;
+type PerPeriod = Readonly<Record<LimitPeriod, number>>;
+/** The most a limit may say, by scope, measure and period: the caps Technas keeps against abuse. */
+export declare const LIMIT_CAPS: {
+  readonly user: { readonly messages: PerPeriod; readonly calls: PerPeriod; readonly callMinutes: PerPeriod };
+  readonly bot: { readonly calls: PerPeriod; readonly callMinutes: PerPeriod };
+};
+export declare const MAX_CALL_DURATION_MIN: number;
+export declare const MAX_CALL_ALERTS: number;
+export declare const MAX_GRANT: number;
+export declare const MAX_GRANTS: number;
+/**
+ * A limit YOU put on each person: `new PerUser({ messages: 50, per: Period.DAY })`, `new PerUser({ calls: 3, per: Period.DAY })`,
+ * `new PerUser({ callMinutes: 60, per: Period.MONTH })`. One measure per object; `per` is `Period.DAY` without it.
+ * Calls: 20 a day, 200 a month at most; call minutes: 120 a day, 1,200 a month at most.
+ */
+export declare class PerUser {
+  constructor(options: { messages: number; per?: LimitPeriod } | { calls: number; per?: LimitPeriod } | { callMinutes: number; per?: LimitPeriod });
+  readonly messages: number | null;
+  readonly calls: number | null;
+  readonly callMinutes: number | null;
+  readonly per: LimitPeriod;
+  readonly scope: typeof LimitScope.USER;
+  toWire(): Record<string, unknown>;
+}
+/**
+ * A limit on ALL the calls of the bot: `new PerBot({ calls: 500, per: Period.DAY })`, `new PerBot({ callMinutes: 2000, per: Period.MONTH })`.
+ * Calls: 2,000 a day, 30,000 a month at most; call minutes: 6,000 a day, 100,000 a month at most.
+ */
+export declare class PerBot {
+  constructor(options: { calls: number; per?: LimitPeriod } | { callMinutes: number; per?: LimitPeriod });
+  readonly messages: null;
+  readonly calls: number | null;
+  readonly callMinutes: number | null;
+  readonly per: LimitPeriod;
+  readonly scope: typeof LimitScope.BOT;
+  toWire(): Record<string, unknown>;
+}
+/** The longest one call lasts: `new MaxCallDuration({ minutes: 10 })`, from 1 to 30. */
+export declare class MaxCallDuration {
+  constructor(options: { minutes: number });
+  readonly minutes: number;
+}
+/** What a person gets past a limit: `new LimitMessage("See you {reprise}.", { times: 1 })`; `times` from 1 to 5. */
+export declare class LimitMessage {
+  constructor(text: string, o?: { times?: number });
+  readonly text: string; readonly times: number;
+  toWire(): { texte: string; fois: number };
+}
+export declare class MessageDeLimite extends LimitMessage {
+  constructor(texte: string, o?: { fois?: number });
+}
+/** What `bot.onLimit` receives: a message or a call went past a limit and was not served. */
+export declare class LimitHit {
+  /** `Channel.WhatsApp` (a message) or `Channel.Call` (a call refused before it was answered). */
+  readonly channel: (typeof Channel)[keyof typeof Channel];
+  /** `LimitScope.USER` (the limit of this person) or `LimitScope.BOT` (the limit of the whole bot). */
+  readonly scope: LimitScopeCode;
+  readonly period: LimitPeriod;
+  /** The limit reached, under its measure; the two others are null. */
+  readonly messages: number | null;
+  readonly calls: number | null;
+  readonly callMinutes: number | null;
+  /** The limit reached, whatever its measure. */
+  readonly value: number;
+  /** What was counted in the period. */
+  readonly count: number;
+  /** When the period starts again. */
+  readonly resetsAt: Date;
+  /** True for the first refusal of the period. */
+  readonly first: boolean;
+  /** When the person may come back, at their time and in their language, ready to send; null when Technas did not say. */
+  readonly reprise: string | null;
+  /** What the person wrote; null for a call. */
+  readonly message: Message | null;
+  readonly sender: string;
+  /** The call refused; null for a message. */
+  readonly callId: string | null;
+  readonly onCall: boolean;
+  /** `reprise`, or the UTC time without it. */
+  localResume(): string;
+  repriseLocale(): string;
+}
+/** What `bot.onLimitNear` receives: a limit of calls crossed an alert of `bot.limits(..., { callAlerts: [80, 95] })`. */
+export declare class LimitNear {
+  /** The limit itself, also under its measure in `calls` or `callMinutes`. */
+  readonly limit: number;
+  /** The alert crossed, in percent. */
+  readonly percent: number;
+  readonly used: number;
+  readonly remaining: number;
+  readonly resetsAt: Date;
+  readonly channel: (typeof Channel)[keyof typeof Channel];
+  readonly scope: LimitScopeCode;
+  readonly period: LimitPeriod;
+  readonly messages: number | null;
+  readonly calls: number | null;
+  readonly callMinutes: number | null;
+  readonly sender: string;
+}
+/** One thing `ctx.limits.grant(person, grant)` gives: exactly one key. */
+export type LimitGrant = { messages: number } | { unlimited: boolean } | { revoke: true } | { calls: number } | { callMinutes: number }
+  | { unlimitedCalls: boolean } | { revokeCalls: true };
+/**
+ * `ctx.limits`: lift your limits for one person, from a handler of a conversation.
+ * `ctx.limits.grant(hit.sender, { calls: 2 })`, `{ callMinutes: 30 }`, `{ unlimitedCalls: true }`, `{ messages: 100 }`.
+ */
+export declare class Limits {
+  grant(person: string | { readonly sender: string } | User, grant: LimitGrant): void;
+  /** Back to the limits of messages for this person. */
+  revoke(person: string | { readonly sender: string } | User): void;
+  /** Back to the limits of calls for this person. */
+  revokeCalls(person: string | { readonly sender: string } | User): void;
+  /** What this handler asked, as Technas receives it. */
+  readonly granted: ReadonlyArray<Readonly<Record<string, unknown>>>;
+}
+export type LimitHandler = (hit: LimitHit, ctx: Context) => Reply | string | null | undefined | void | Promise<Reply | string | null | undefined | void>;
+export type LimitNearHandler = (near: LimitNear, ctx: Context) => void | Promise<void>;
 /** The person who wrote: `ctx.user`. */
 export declare class User {
   constructor(phone: string, country?: CountryCode | null);
@@ -1377,6 +1501,8 @@ export declare class Context {
    * Assigning an object replaces everything it holds.
    */
   get profile(): Profile;
+  /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
+  readonly limits: Limits;
   /** This person's referral link (`ctx.referral.link()`) and the milestone of this turn (`ctx.referral.reach(...)`). */
   get referral(): ReferralLink;
   set profile(value: Record<string, unknown>);
@@ -2465,6 +2591,17 @@ export declare class Bot {
   countries(...rules: Array<{ readonly countries?: readonly string[]; readonly eur?: number } | { refusalMessage?: CountryMessage; message?: { toWire(): object } }>): this;
   /** `bot.countries` in French: `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("…{pays}…") })`. */
   pays(...regles: Array<{ readonly countries?: readonly string[]; readonly euros?: number } | { messageDeRefus?: CountryMessage; message?: { toWire(): object } }>): this;
+  /**
+   * The limits you put on the bot, rules first, options last: `bot.limits(new PerUser({ calls: 3, per: Period.DAY }),
+   * new PerBot({ callMinutes: 2000, per: Period.MONTH }), new MaxCallDuration({ minutes: 10 }), { callAlerts: [80, 95],
+   * callMessage: new LimitMessage("See you {reprise}.") })`. `{ message }`: the text past a limit of messages.
+   */
+  limits(...rules: Array<PerUser | PerBot | MaxCallDuration | { message?: LimitMessage; abuseMessage?: LimitMessage; messageAntiAbus?: LimitMessage;
+    callAlerts?: readonly number[]; callMessage?: LimitMessage }>): this;
+  /** A message or a call went past a limit: return what the person gets (a `Reply`), or nothing. One per bot. */
+  onLimit(handler: LimitHandler): this;
+  /** A limit of calls crossed an alert of `bot.limits(..., { callAlerts })`. Nothing is sent to anybody. Needs `callAlerts`. */
+  onLimitNear(handler: LimitNearHandler): this;
   /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
   regrouper(regroupement: { readonly waitS: number }): this;
   onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;

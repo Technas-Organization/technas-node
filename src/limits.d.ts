@@ -19,8 +19,9 @@ export declare const Limit: {
   readonly COLLECT_CAP_INDIVIDUAL: "collect_cap_individual";
 };
 export type LimitCode = (typeof Limit)[keyof typeof Limit];
-export declare const Period: { readonly MINUTE: "minute"; readonly HOUR: "hour"; readonly DAY: "day"; readonly MONTH: "month" };
-export type PeriodCode = (typeof Period)[keyof typeof Period];
+export { LIMIT_CAPS, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
+export type { LimitScopeCode, PeriodCode } from "./bot.mjs";
+import type { LimitMessage } from "./bot.mjs";
 export { LimitReached } from "./whatsapp.js";
 
 export declare class Threshold {
@@ -43,23 +44,17 @@ export declare class AutoTopUp {
 export declare class RechargeAuto extends AutoTopUp {
   constructor(o: { seuil: Threshold; montant: number; plafondParMois: number; moyen?: "card" | "mobile_money" });
 }
-export declare class LimitMessage {
-  constructor(text: string, o?: { times?: number });
-  readonly text: string; readonly times: number;
-  toWire(): { texte: string; fois: number };
-}
-export declare class MessageDeLimite extends LimitMessage {
-  constructor(texte: string, o?: { fois?: number });
-}
-
 export { Country, CountryCode, CountryMessage, MessageDePays, Pays, User } from "./bot.mjs";
 import type { CountryCode, CountryMessage } from "./bot.mjs";
 export declare class Allowed { constructor(...countries: CountryCode[]); readonly countries: string[]; }
 export declare class Blocked { constructor(...countries: CountryCode[]); readonly countries: string[]; }
 export declare class MaxPricePerMessage { constructor(options: { eur: number }); readonly eur: number; }
+/** Refuses a CALL from every country whose minute costs more: `bot.countries(..., new MaxPricePerMinute({ eur: 0.08 }))`. */
+export declare class MaxPricePerMinute { constructor(options: { eur: number }); readonly eur: number; }
 export declare class Autorises extends Allowed {}
 export declare class Interdits extends Blocked {}
 export declare class PrixMaxParMessage extends MaxPricePerMessage { constructor(options: { euros: number }); }
+export declare class PrixMaxParMinute extends MaxPricePerMinute { constructor(options: { euros: number }); }
 export declare function countriesToWire(rules: Array<Allowed | Blocked | MaxPricePerMessage>, message?: LimitMessage | CountryMessage | null): Record<string, unknown>;
 export declare const MAX_BURST_WAIT_S: number;
 export declare class BurstGrouping { constructor(options?: { waitS?: number }); readonly waitS: number; toWire(): { attente_s: number }; }

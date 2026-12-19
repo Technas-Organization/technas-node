@@ -31,7 +31,8 @@ export const Limit = Object.freeze({
   COLLECT_CAP_INDIVIDUAL: "collect_cap_individual",
 });
 
-export const Period = Object.freeze({ MINUTE: "minute", HOUR: "hour", DAY: "day", MONTH: "month" });
+// The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
+export { LIMIT_CAPS, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
 
 // The error codes that mean "a limit was reached" when the server names no limit.
 const CODES = new Set(["rate_limited", "sandbox_rate_limited", "too_many_requests", "limit_reached"]);
@@ -145,31 +146,10 @@ export class RechargeAuto extends AutoTopUp {
   }
 }
 
-/**
- * What a person gets past a limit, without writing a function: `new LimitMessage("See you tomorrow!", { times: 1 })`.
- * `times` (1 to 5): how many times one person gets it in a period; then silence. A `bot.onLimit` comes first. This
- * refusal does not count in the limit of the person. `new MessageDeLimite("À demain !", { fois: 1 })` in French.
- */
-export class LimitMessage {
-  constructor(text, { times = 1 } = {}) {
-    if (typeof text !== "string" || !text.trim() || text.trim().length > 1000) throw new RangeError("LimitMessage(text) is a text of 1 to 1000 characters.");
-    if (!wholeIn(times, 1, 5)) throw new RangeError(`LimitMessage(text, { times }) is a whole number from 1 to 5 (got ${times}).`);
-    this.text = text.trim();
-    this.times = times;
-    Object.freeze(this);
-  }
-  toWire() { return { texte: this.text, fois: this.times }; }
-}
-
-/** `LimitMessage` in French. */
-export class MessageDeLimite extends LimitMessage {
-  constructor(texte, { fois = 1 } = {}) { super(texte, { times: fois }); }
-}
-
 // ── The countries a bot serves (19/12/2026) ─────────────────────────────────
 
 // The countries live in bot.mjs, which travels alone with a hosted bot (ctx.user.country): one table, here re-exported.
-import { Country, CountryMessage } from "./bot.mjs";
+import { Country, CountryMessage, LimitMessage } from "./bot.mjs";
 export { Country, CountryCode, CountryMessage, MessageDePays, Pays, User } from "./bot.mjs";
 
 function codes(given, what) {
@@ -192,9 +172,20 @@ export class MaxPricePerMessage {
     Object.freeze(this);
   }
 }
+/** The same rule for a CALL: refuses every country whose minute of call costs more, `new MaxPricePerMinute({ eur: 0.08 })`. */
+export class MaxPricePerMinute {
+  constructor({ eur } = {}) {
+    if (typeof eur !== "number" || !(eur > 0 && eur <= 10) || Math.round(eur * 1_000_000) < 1) {
+      throw new Error("MaxPricePerMinute({ eur }) is a price in euros for one minute of call, above 0 and at most 10.");
+    }
+    this.eur = eur;
+    Object.freeze(this);
+  }
+}
 export class Autorises extends Allowed {}
 export class Interdits extends Blocked {}
 export class PrixMaxParMessage extends MaxPricePerMessage { constructor({ euros } = {}) { super({ eur: euros }); } }
+export class PrixMaxParMinute extends MaxPricePerMinute { constructor({ euros } = {}) { super({ eur: euros }); } }
 
 /** The `pays` field of the manifest. */
 export function countriesToWire(rules, message) {
@@ -206,6 +197,9 @@ export function countriesToWire(rules, message) {
     } else if (rule instanceof MaxPricePerMessage) {
       if (wire.prix_max_ueur) throw new Error("One MaxPricePerMessage at most.");
       wire.prix_max_ueur = Math.round(rule.eur * 1_000_000);
+    } else if (rule instanceof MaxPricePerMinute) {
+      // Never dropped in silence: the price of a minute is read at deploy time only, for now.
+      throw new Error("MaxPricePerMinute is declared in the code of the bot, bot.countries(..., new MaxPricePerMinute({ eur })), then deployed: it cannot be changed without deploying yet.");
     } else {
       throw new Error("countries take Allowed, Blocked or MaxPricePerMessage objects.");
     }

@@ -28,6 +28,10 @@ export declare const STATUS_EVENT: "whatsapp.status";
 export declare const STATUSES: readonly ["sent", "delivered", "read", "failed"];
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
 export type FunctionEventType = (typeof EVENTS)[number];
+/** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
+export declare const LIMIT_EVENTS: readonly ["envelope.threshold", "limit.reached", "limit.near"];
+export declare const LIMIT_EVENT: "limit.reached";
+export declare const LIMIT_NEAR_EVENT: "limit.near";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export declare const WEB_EVENT: "web.request";
 /** The methods a route of a web app answers. */
@@ -809,4 +813,5 @@ export interface TechnasFunctions {
 
 export declare function createTechnasFunctions(options?: TechnasFunctionsOptions): TechnasFunctions;
 export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
+export { LimitHit, LimitNear, LimitScope, MaxCallDuration, MaxPricePerMinute, PerBot, PerUser, Period, PrixMaxParMinute } from "./limits.js";
 export { Allowed, Autorises, Blocked, Country, CountryCode, CountryMessage, Interdits, MaxPricePerMessage, MessageDePays, Pays, PrixMaxParMessage, User, BurstGrouping, Regroupement } from "./limits.js";
