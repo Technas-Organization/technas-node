@@ -91,6 +91,7 @@ const DUE = "task.due";
 const CALLBACK = "task.callback";
 // WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
 const STATUS = "whatsapp.status";
+const ENVELOPE = "envelope.threshold";
 // How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps (seconds).
 const WINDOW_SECONDS = 24 * 3600 - 15 * 60;
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
@@ -3484,6 +3485,8 @@ export class Bot {
   #onDue = null;
   #onCallback = null;
   #onStatus = null;
+  #onEnvelope = null;
+  #limitMessage = null;
   #statusKinds = [];
   #onChoice = new Map();
   #tools = new Map();
@@ -3684,6 +3687,37 @@ export class Bot {
    * @param {string[] | ((status: Status, ctx: Context) => void | Promise<void>)} kindsOrHandler
    * @param {(status: Status, ctx: Context) => void | Promise<void>} [handler]
    */
+  /**
+   * The envelope of the account crossed one of these thresholds (`Threshold.percent(20)`, `Threshold.messages(100)`,
+   * from "technas/limits"; `Seuil.pourcentage(20)` in French). Each fires once a month, and again after a top-up;
+   * the Console shows it too. What the handler returns is sent to nobody. One to five thresholds.
+   *
+   *     bot.onEnvelope(Threshold.percent(20), Threshold.messages(100), (alert, ctx) => ctx.log(`${alert.remaining} left`));
+   */
+  onEnvelope(...args) {
+    const handler = args.pop();
+    const ok = (t) => t !== null && typeof t === "object" && (t.kind === "percent" || t.kind === "messages") && typeof t.toWire === "function";
+    if (typeof handler !== "function" || !args.length || args.length > 5 || !args.every(ok)) {
+      throw new BotError("invalid_bot", "bot.onEnvelope(Threshold.percent(20), (alert, ctx) => ...): one to five Threshold objects, then the handler. Never a number or a plain object.");
+    }
+    if (this.#onEnvelope) throw new BotError("invalid_bot", "A bot has ONE bot.onEnvelope: give it every threshold.");
+    this.#onEnvelope = { thresholds: args, handler };
+    return this;
+  }
+
+  /**
+   * The text a person gets past a limit, without a function: `bot.limits({ message: new LimitMessage("See you tomorrow!", { times: 1 }) })`
+   * (`new MessageDeLimite("À demain !", { fois: 1 })` in French). It goes on the protection Technas puts on each person.
+   */
+  limits({ message } = {}) {
+    if (!message || typeof message.toWire !== "function" || typeof message.text !== "string") {
+      throw new BotError("invalid_bot", "bot.limits({ message: new LimitMessage(\"...\", { times: 1 }) }): a LimitMessage, never a bare text.");
+    }
+    if (this.#limitMessage) throw new BotError("invalid_bot", "bot.limits(...) is called once.");
+    this.#limitMessage = message;
+    return this;
+  }
+
   onStatus(kindsOrHandler, handler) {
     let kinds = [];
     if (typeof kindsOrHandler === "function" && handler === undefined) {
@@ -3954,6 +3988,9 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onCallback and nothing that answers a written message: a return address follows a `
         + "conversation, asked with ctx.callback(...) in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
+    if (this.#onEnvelope && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onEnvelope and nothing that answers a written message: the envelope counts the messages your bots answer. Add bot.onMessage(...).`);
+    }
     if (this.#onStatus && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and nothing that answers a written message: a status follows a message the bot `
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
@@ -3985,7 +4022,10 @@ export class Bot {
     return {
       nom: this.name,
       evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
-        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : [])],
+        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
+        ...(this.#onEnvelope ? [ENVELOPE] : [])],
+      ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
+      ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
       // Only the kinds named: left out, the four come.
       ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
@@ -4239,6 +4279,14 @@ export class Bot {
       return { ...result.toWire(), ...profiled.wire };
     }
     // A message of any channel ("whatsapp.message", and the channels to come) is answered the same way.
+    if (event.type === ENVELOPE) {
+      if (!this.#onEnvelope) throw new BotError("invalid_event", `The bot ${this.name} received ${ENVELOPE} and has no bot.onEnvelope: add one.`);
+      const t = event.threshold ?? {};
+      const alert = Object.freeze({ threshold: Object.freeze(Number.isInteger(t.percent) ? { kind: "percent", value: t.percent } : { kind: "messages", value: t.messages }),
+        remaining: Number(event.remaining) || 0, total: Number(event.total) || 0, credits: typeof event.credits === "number" ? event.credits : null });
+      await this.#onEnvelope.handler(alert, raw);
+      return { actions: [] };
+    }
     if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)

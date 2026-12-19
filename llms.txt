@@ -31,3 +31,5 @@ Recettes par besoin (AGENTS.md, « Recettes ») : encaisser, connecter par numé
 - [src/index.d.ts](src/index.d.ts) : le client complet
 
 Une limite atteinte : `LimitReached` (aussi `TechnasError`, et `PayLimitReached` pour les paiements). `error.limit` est un code de `Limit.` (ex. `Limit.SANDBOX_REQUESTS_PER_DAY`), `error.period` une `Period.` (`Period.DAY`), `error.retryAfter` des secondes. Toutes les limites sont dans la Console, Développeurs › Limites. Tester avec `instanceof LimitReached.`
+
+Envelope: `t.functions.envelope()`, `t.functions.setDailyCap(n)`, `t.functions.setAlerts(Threshold.percent(20))`, `t.functions.setAutoTopUp(new AutoTopUp({ threshold, amountEur, monthlyCapEur }))`, `t.functions.messagePrice({ country: "TG" })`, `t.functions.messagePrices()`; `bot.onEnvelope(Threshold.percent(20), handler)`, `bot.limits({ message: new LimitMessage("...", { times: 1 }) })` (objects from `technas/functions`; French: `Seuil`, `RechargeAuto`, `MessageDeLimite`).

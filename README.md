@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.21.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.22.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1152,6 +1152,21 @@ the silence lasts, in seconds; `team` is true when someone is told: the team, or
 the account.
 `await t.functions.handBack("+22890000001")` gives `true` (or `false`: the bot was already
 answering), `await t.functions.handBackAll()` how many people the bot answers again.
+
+The envelope of the account: 20 messages a month are included; past them, each message is paid from your
+credits at the price of the country of the person (Meta's rate × 2). `await t.functions.envelope()` reads it,
+`t.functions.setDailyCap(n)` sets the cap of a day (20 by default), `t.functions.messagePrice({ country: "TG" })`
+and `t.functions.messagePrices()` give the prices. Alerts and the automatic top-up are objects of `technas/functions`:
+
+```js
+import { AutoTopUp, LimitMessage, Threshold } from "technas/functions";
+
+await t.functions.setAlerts(Threshold.percent(20), Threshold.messages(100));
+await t.functions.setAutoTopUp(new AutoTopUp({ threshold: Threshold.percent(30), amountEur: 20, monthlyCapEur: 60 }));
+bot.onEnvelope(Threshold.percent(20), (alert, ctx) => console.log(`${alert.remaining} messages left`));
+bot.limits({ message: new LimitMessage("See you tomorrow!", { times: 1 }) });
+```
+
 
 To know before you build on it:
 
