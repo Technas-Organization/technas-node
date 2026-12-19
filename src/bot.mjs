@@ -4053,7 +4053,7 @@ export class Bot {
     if (typeof handler !== "function") throw new BotError("invalid_bot", "bot.onReferralReward takes a function: (reward, ctx) => Reply.text(\"...\").");
     if (this.#onReferralReward) throw new BotError("invalid_bot", "bot.onReferralReward is already set: a bot has one. Branch inside it on reward.role.");
     this.#onReferralReward = handler;
-    return handler;
+    return this;
   }
 
   onDue(handler) {
