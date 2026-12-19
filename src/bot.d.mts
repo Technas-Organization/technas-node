@@ -1140,6 +1140,13 @@ export declare class Message {
    * asked with `.choices(…, { freeText: true })`.
    */
   readonly choiceTyped: string | null;
+  /**
+   * Every text of a burst, in order (see `bot.groupBursts`): three bubbles in a row, or photos forwarded with captions.
+   * One text for a message alone, none for a file without a caption.
+   */
+  readonly texts: readonly string[];
+  /** Every file of a burst, in order (`media` is the first). Same rule as `media`: a bot that reads files. */
+  readonly medias: readonly Media[];
   /** The person's number, digits only: "22890000000". */
   readonly sender: string;
   /** The person's first name on WhatsApp, or "". */
@@ -1155,7 +1162,8 @@ export declare class Message {
   readonly reason: UnknownReason | null;
   constructor(fields?: { text?: string; sender?: string; name?: string; id?: string | null; choice?: string | null;
     country?: string | null; language?: string | null; reason?: UnknownReason | null; channel?: ChannelName; media?: Media | null;
-    mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null; choiceTyped?: string | null });
+    mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null; choiceTyped?: string | null;
+    texts?: string[]; medias?: Array<Media | object> });
 }
 
 /** Why the Technas AI did not answer (`message.reason` in `bot.onUnknown`). */
@@ -2339,6 +2347,13 @@ export declare class Bot {
    * One per bot; needs `onMessage`.
    */
   onStatus(handler: StatusHandler): this;
+  /**
+   * How long Technas waits for the person to stop typing, then hands the bot their messages ONCE (`message.texts`,
+   * `message.medias`): `bot.groupBursts(new BurstGrouping({ waitS: 3 }))`. Without the call, 2.5 seconds.
+   */
+  groupBursts(grouping: { readonly waitS: number }): this;
+  /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
+  regrouper(regroupement: { readonly waitS: number }): this;
   onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;
   /** The kinds `bot.onStatus([...], …)` named; empty when it receives all four. */
   readonly statusKinds: readonly StatusKindName[];

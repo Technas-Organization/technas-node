@@ -61,3 +61,6 @@ export declare class Autorises extends Allowed {}
 export declare class Interdits extends Blocked {}
 export declare class PrixMaxParMessage extends MaxPricePerMessage { constructor(options: { euros: number }); }
 export declare function countriesToWire(rules: Array<Allowed | Blocked | MaxPricePerMessage>, message?: LimitMessage | null): Record<string, unknown>;
+export declare const MAX_BURST_WAIT_S: number;
+export declare class BurstGrouping { constructor(options?: { waitS?: number }); readonly waitS: number; toWire(): { attente_s: number }; }
+export declare class Regroupement extends BurstGrouping { constructor(options?: { attenteS?: number }); }

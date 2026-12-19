@@ -794,7 +794,8 @@ export class Message {
    *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null }} [fields]
    */
   constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
-    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null } = {}) {
+    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null,
+    texts = null, medias = null } = {}) {
     /** The id the channel gave to this message, or null. Give the message to `.quote(...)` to answer it in particular. */
     this.id = id ?? null;
     /** Where the message comes from: a `Channel` constant. */
@@ -824,6 +825,15 @@ export class Message {
      * other message. Never for a question asked with `.choices(…, { freeText: true })`.
      */
     this.choiceTyped = this.choice !== null && typeof choiceTyped === "string" && choiceTyped ? choiceTyped : null;
+    /**
+     * Every text of a burst, in order (see `bot.groupBursts`): three bubbles in a row, or photos forwarded with
+     * captions. One text for a message alone, none for a file without a caption.
+     */
+    this.texts = Object.freeze(Array.isArray(texts) ? texts.filter((t) => typeof t === "string" && t).map(String)
+      : this.text ? [this.text] : []);
+    /** Every file of a burst, in order (`media` is the first). Same rule as `media`: a bot that reads files. */
+    this.medias = Object.freeze((Array.isArray(medias) ? medias : [this.media])
+      .map((m) => (m instanceof Media ? m : isObject(m) && m.url ? new Media(m) : null)).filter(Boolean));
     /** The person's number, digits only: "22890000000". */
     this.sender = String(sender ?? "");
     /** The person's first name on the channel, or "". */
@@ -3488,6 +3498,7 @@ export class Bot {
   #onEnvelope = null;
   #limitMessage = null;
   #abuseMessage = null;
+  #bursts = null;
   #countries = null;
   #statusKinds = [];
   #onChoice = new Map();
@@ -3765,6 +3776,25 @@ export class Bot {
 
   /** `bot.countries` in French: `bot.pays(new Autorises(Pays.TG, Pays.BJ))`. */
   pays(...args) { return this.countries(...args); }
+
+  /**
+   * How long Technas waits for the person to stop typing, then hands the bot their messages ONCE:
+   * `bot.groupBursts(new BurstGrouping({ waitS: 3 }))`. Three bubbles in a row, or five photos forwarded at once,
+   * reach onMessage as one Message: `message.texts`, `message.medias`. Without this call Technas waits 2.5 seconds;
+   * `new BurstGrouping({ waitS: 0 })` hands each message at once. `bot.regrouper(new Regroupement({ attenteS: 3 }))`
+   * in French.
+   */
+  groupBursts(grouping) {
+    if (!["BurstGrouping", "Regroupement"].includes(grouping?.constructor?.name) || typeof grouping.waitS !== "number") {
+      throw new BotError("invalid_bot", "bot.groupBursts(new BurstGrouping({ waitS: 3 })): a BurstGrouping, never a bare number.");
+    }
+    if (this.#bursts) throw new BotError("invalid_bot", "bot.groupBursts(...) is called once.");
+    this.#bursts = { attente_s: grouping.waitS };
+    return this;
+  }
+
+  /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
+  regrouper(regroupement) { return this.groupBursts(regroupement); }
 
   onStatus(kindsOrHandler, handler) {
     let kinds = [];
@@ -4076,6 +4106,7 @@ export class Bot {
       ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
       ...(this.#abuseMessage ? { mot_anti_abus: this.#abuseMessage.toWire() } : {}),
       ...(this.#countries ? { pays: this.#countries } : {}),
+      ...(this.#bursts ? { regroupement: this.#bursts } : {}),
       // Only the kinds named: left out, the four come.
       ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
@@ -4118,7 +4149,7 @@ export class Bot {
     const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WhatsApp);
     return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
       channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location,
-      choiceTyped: event.choice_typed });
+      choiceTyped: event.choice_typed, texts: event.texts ?? null, medias: event.medias ?? null });
   }
 
   async #answerMessage(event, raw) {

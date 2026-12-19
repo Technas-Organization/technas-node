@@ -286,10 +286,10 @@ test("Message: every field of the event, read only", async () => {
     language: "fr-FR", timezone: "Africa/Lome", now: 1797000000, state: {} }, {});
   assert.ok(seen instanceof Message && Object.isFrozen(seen));
   assert.deepEqual({ ...seen }, { id: "wamid.1", text: "Oui", choice: "oui", sender: "22890000000", name: "Awa", country: "TG", language: "fr-FR", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null, texts: ["Oui"], medias: [] });
   await bot.handle({ type: "whatsapp.message", text: "a", from: "228" }, {});
   assert.deepEqual({ ...seen }, { id: null, text: "a", choice: null, sender: "228", name: "", country: null, language: "fr-FR", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null, texts: ["a"], medias: [] });
 });
 
 test("Context.secret: the value, or MissingSecret with the command to run", async () => {
@@ -750,7 +750,7 @@ test("handle ai.before_reply: the bot answers, or lets the AI answer", async () 
   assert.deepEqual(await reader.handle({ type: "ai.before_reply", text: "Bonjour", name: "Awa", ...PERSON, state: {} }, {}), { passer: true, etat: { asked: true } });
   assert.ok(seen instanceof Message);
   assert.deepEqual({ ...seen }, { id: null, text: "Bonjour", choice: null, sender: "22890000000", name: "Awa", country: "TG", language: "fr", reason: null,
-    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null });
+    channel: "whatsapp", media: null, mediaRefused: null, replyTo: null, location: null, choiceTyped: null, texts: ["Bonjour"], medias: [] });
 
   const answers = (returned) => new Bot("avant").beforeReply(() => returned).handle({ type: "ai.before_reply", text: "a" }, {});
   assert.deepEqual(await answers("Bonjour !"), { actions: [{ type: "texte", texte: "Bonjour !" }] }, "a string is Reply.text");

@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.23.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.24.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1521,6 +1521,8 @@ try {
 `instanceof` says LimitReached.
 
 `bot.countries(new Allowed(Country.TG, Country.BJ))`, `new Blocked(Country.FR)` or `new MaxPricePerMessage({ eur: 0.01 })` (import them from "technas/functions"; `bot.pays(new Autorises(Pays.TG))`, `Interdits`, `PrixMaxParMessage` in French): a message from a country refused never reaches the bot, is logged (`pays.refuse`) and costs nothing; `{ message: new LimitMessage("...") }` answers it. `t.functions.setCountries("shop", new Allowed(Country.TG))` and `t.functions.countries("shop")` change and read it without deploying. `bot.limits({ abuseMessage: new LimitMessage("...") })`: your text at the anti-abuse cap of Technas, once a day. In every text, `{reprise}` becomes the time the conversation starts again, at the time of the person.
+
+**Bursts.** A person who writes in three bubbles, or forwards five photos at once, reaches `onMessage` ONCE: Technas waits 2.5 seconds of calm, then hands you `message.texts` (every text, in order; `message.text` joins them) and `message.medias` (every file; `message.media` is the first). A message alone is unchanged. `bot.groupBursts(new BurstGrouping({ waitS: 3 }))` sets the wait, 0 to 5 seconds (import it from "technas/functions"; `bot.regrouper(new Regroupement({ attenteS: 3 }))` in French). A tap, a shared place, « stop » or a payment word never waits. The anti-abuse cap only stops robots (more than 30 messages in 10 seconds).
 
 ## Tests
 
