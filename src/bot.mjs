@@ -805,6 +805,7 @@ export const MAX_GRANTS = 20;
 
 const PERIOD_WIRE = Object.freeze({ [Period.DAY]: "jour", [Period.MONTH]: "mois" });
 const MEASURE_WIRE = Object.freeze({ messages: "messages", calls: "appels", callMinutes: "minutes" });
+const SETTING_OF_LIMIT = Object.freeze({ [Period.DAY]: "messages_per_day", [Period.MONTH]: "messages_per_month" });
 const spell = (n) => n.toLocaleString("en-US");
 
 // One limit: exactly one measure the scope knows, a whole number from 1 to its cap, per day or per month.
@@ -812,7 +813,7 @@ function limitOf(self, name, scope, given) {
   const measures = Object.keys(LIMIT_CAPS[scope]);
   const form = `new ${name}({ ${measures.join(" | ")}: n, per: Period.DAY | Period.MONTH })`;
   if (!isPlain(given)) throw new TypeError(`${form}: an object of options (got ${show(given)}).`);
-  const { per = Period.DAY, ...rest } = given;
+  const { per = Period.DAY, adjustable = true, setting, ...rest } = given;
   const named = Object.keys(rest).filter((key) => rest[key] !== undefined);
   if (named.length !== 1 || !measures.includes(named[0])) {
     throw new TypeError(`${form}: exactly one of ${measures.join(", ")} (got ${named.length ? named.join(", ") : "none"}).`);
@@ -823,15 +824,24 @@ function limitOf(self, name, scope, given) {
   if (!Number.isInteger(rest[measure]) || rest[measure] < 1 || rest[measure] > most) {
     throw new RangeError(`${name}({ ${measure} }) per ${per} is a whole number from 1 to ${spell(most)} (got ${show(rest[measure])}).`);
   }
+  const counted = scope === LimitScope.USER && measure === "messages";
+  if (typeof adjustable !== "boolean") throw new TypeError(`${name}({ adjustable }) is true or false (got ${show(adjustable)}).`);
+  if (setting !== undefined && !counted) throw new TypeError(`${name}({ setting }) names the setting of a limit of messages per person; this limit has none.`);
+  if (setting !== undefined && !adjustable) throw new TypeError(`${name}({ adjustable: false }) is a limit without a setting: remove \`setting\`.`);
+  if (setting !== undefined && typeof setting !== "string") throw new TypeError(`${name}({ setting }) is the name of a setting (got ${show(setting)}).`);
   for (const key of Object.keys(MEASURE_WIRE)) self[key] = key === measure ? rest[measure] : null;
   self.per = per;
   self.scope = scope;
+  // A limit of messages per person is also a setting of the bot, unless it is fixed in the code (adjustable: false).
+  self.adjustable = counted && adjustable;
+  self.setting = self.adjustable ? (setting ?? SETTING_OF_LIMIT[per]) : null;
   Object.freeze(self);
 }
 
 function limitToWire(limit) {
   const measure = Object.keys(MEASURE_WIRE).find((key) => limit[key] !== null);
-  return { [MEASURE_WIRE[measure]]: limit[measure], periode: PERIOD_WIRE[limit.per], ...(limit.scope === LimitScope.BOT ? { portee: "bot" } : {}) };
+  return { [MEASURE_WIRE[measure]]: limit[measure], periode: PERIOD_WIRE[limit.per], ...(limit.scope === LimitScope.BOT ? { portee: "bot" } : {}),
+    ...(limit.setting ? { reglage: limit.setting } : {}) };
 }
 
 /**
@@ -839,6 +849,9 @@ function limitToWire(limit) {
  * `new PerUser({ callMinutes: 60, per: Period.MONTH })`. One measure per object. Calls: 20 a day and 200 a month at most;
  * call minutes: 120 a day and 1,200 a month at most. The day and the month are those of the conversation.
  * Past it the message or the call does not reach your handlers: `bot.onLimit` receives it.
+ * A limit of messages is also a setting of the bot (`messages_per_day`, `messages_per_month`, or `setting`): the owner
+ * changes it without deploying. `new PerUser({ messages: 500, per: Period.DAY, adjustable: false })` fixes it in the
+ * code instead: no setting, so it takes none of the 20 settings of the bot.
  */
 export class PerUser {
   constructor(options) { limitOf(this, "PerUser", LimitScope.USER, options); }
@@ -4523,6 +4536,18 @@ export class Bot {
       seen.add(key);
       (measure === "messages" ? messages : calls).push(rule);
     }
+    const added = new Map();
+    for (const limit of messages) {
+      if (limit.setting === null) continue;           // adjustable: false, fixed in the code
+      if (this.#settings.has(limit.setting) || added.has(limit.setting)) {
+        throw new SettingError(`The setting "${limit.setting}" already exists: the limit of messages per ${limit.per} declares it. Rename yours, or write new PerUser({ ..., setting: "another_name" }).`);
+      }
+      added.set(limit.setting, new Setting(limit.setting, { default: limit.messages, description: `Messages per person per ${limit.per}` }));
+    }
+    if (this.#settings.size + added.size > LIMITS.settings) {
+      throw new SettingError(`The bot would declare ${this.#settings.size + added.size} settings, ${LIMITS.settings} at most (each limit of messages is one; new PerUser({ ..., adjustable: false }) takes none).`);
+    }
+    for (const [name, setting] of added) this.#settings.set(name, setting);
     this.#limited = true;
     this.#limitMessage = message ?? null;
     this.#messageLimits = messages;

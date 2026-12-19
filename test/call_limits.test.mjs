@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import * as botModule from "../src/bot.mjs";
-import { Bot, BotError, Channel, LIMIT_CAPS, LimitHit, LimitNear, LimitScope, MaxCallDuration, PerBot, PerUser, Reply, ReplyError, Say } from "../src/bot.mjs";
+import { Bot, BotError, Setting, SettingError, Channel, LIMIT_CAPS, LimitHit, LimitNear, LimitScope, MaxCallDuration, PerBot, PerUser, Reply, ReplyError, Say } from "../src/bot.mjs";
 import * as functions from "../src/functions.js";
 import { LIMIT_EVENTS, check, responseDefects } from "../src/functions.js";
 import { Period } from "../src/index.js";
@@ -76,7 +76,8 @@ test("bot.limits writes limites_d_appel as the hub reads it, and limites for mes
     limites: [{ appels: 3, periode: "jour" }, { minutes: 60, periode: "mois" }, { minutes: 2000, periode: "mois", portee: "bot" }],
     duree_max_min: 30, alertes: [80, 95], mot: { texte: "Rappelle-moi {reprise}.", fois: 1 },
   });
-  assert.deepEqual(manifest.limites, [{ messages: 50, periode: "jour" }]);
+  assert.deepEqual(manifest.limites, [{ messages: 50, periode: "jour", reglage: "messages_per_day" }]);
+  assert.deepEqual(manifest.reglages, [{ nom: "messages_per_day", type: "nombre", defaut: 50, description: "Messages per person per day" }]);
   assert.deepEqual(manifest.mot_de_limite, { texte: "À demain !", fois: 2 });
   assert.ok(!manifest.evenements.includes("limit.reached") && !manifest.evenements.includes("limit.near"));
 
@@ -359,4 +360,21 @@ test("LimitMessage.perLanguage refuses what the hub would refuse, and where the 
   assert.deepEqual(countriesToWire([new Allowed(Country.TG)], new CountryMessage("Not yet.")).mot, { texte: "Not yet.", fois: 1 });
   // A look-alike is not a LimitMessage.
   refused(() => talking().limits({ message: { text: "x", times: 1, toWire: () => ({ texte: "x", textes: { xx: "y" }, fois: 1 }) } }), "a LimitMessage, never a bare text", BotError);
+});
+
+// 0.27.1: a limit of messages fixed in the code takes none of the 20 settings of the bot.
+test("a limit with adjustable: false takes no setting, so a bot with 20 settings declares its limits", () => {
+  const full = () => new Bot("coach", { settings: Array.from({ length: 20 }, (_, i) => new Setting(`s${i}`, { default: 1 })) })
+    .onMessage(() => Reply.text("hi"));
+  const manifest = full().limits(new PerUser({ messages: 500, per: Period.DAY, adjustable: false }),
+    new PerUser({ messages: 15000, per: Period.MONTH, adjustable: false })).manifest();
+  assert.deepEqual(manifest.limites, [{ messages: 500, periode: "jour" }, { messages: 15000, periode: "mois" }]);
+  assert.equal(manifest.reglages.length, 20);
+  assert.ok(!manifest.reglages.some((r) => r.nom === "messages_per_day"));
+  assert.throws(() => full().limits(new PerUser({ messages: 500, per: Period.DAY })), SettingError);     // the 21st
+  assert.throws(() => new PerUser({ messages: 5, adjustable: false, setting: "mine" }), TypeError);
+  assert.throws(() => new PerUser({ calls: 3, setting: "mine" }), TypeError);
+  const named = new PerUser({ messages: 5, per: Period.MONTH, setting: "quota" });
+  assert.deepEqual([named.adjustable, named.setting, named.toWire().reglage], [true, "quota", "quota"]);
+  assert.deepEqual([new PerUser({ calls: 3 }).adjustable, new PerUser({ calls: 3 }).setting], [false, null]);
 });

@@ -1348,7 +1348,11 @@ export declare const MAX_GRANTS: number;
  * Calls: 20 a day, 200 a month at most; call minutes: 120 a day, 1,200 a month at most.
  */
 export declare class PerUser {
-  constructor(options: { messages: number; per?: LimitPeriod } | { calls: number; per?: LimitPeriod } | { callMinutes: number; per?: LimitPeriod });
+  constructor(options: { messages: number; per?: LimitPeriod; adjustable?: boolean; setting?: string } | { calls: number; per?: LimitPeriod } | { callMinutes: number; per?: LimitPeriod });
+  /** True for a limit of messages that is also a setting of the bot; `adjustable: false` fixes it in the code. */
+  readonly adjustable: boolean;
+  /** The name of that setting (`messages_per_day`, `messages_per_month`, or yours), or null. */
+  readonly setting: string | null;
   readonly messages: number | null;
   readonly calls: number | null;
   readonly callMinutes: number | null;
