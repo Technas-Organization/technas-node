@@ -224,3 +224,25 @@ export function countriesToWire(rules, message) {
   }
   return wire;
 }
+
+/** The longest wait for a burst, in seconds. */
+export const MAX_BURST_WAIT_S = 5;
+
+/**
+ * How long Technas waits for the person to stop typing before the bot gets their messages:
+ * `bot.groupBursts(new BurstGrouping({ waitS: 3 }))`. Three bubbles in a row, or five photos forwarded at once, reach
+ * onMessage ONCE: `message.texts` (every text, in order; `message.text` joins them), `message.medias` (every file;
+ * `message.media` is the first). `waitS`: 0 (each message at once, as before) to 5 seconds; without the call, 2.5.
+ * A tap, a shared place, « stop » or a payment word never waits. `new Regroupement({ attenteS: 3 })` in French.
+ */
+export class BurstGrouping {
+  constructor({ waitS = 2.5 } = {}) {
+    if (typeof waitS !== "number" || !(waitS >= 0 && waitS <= MAX_BURST_WAIT_S)) {
+      throw new Error(`BurstGrouping({ waitS }) is a number of seconds from 0 to ${MAX_BURST_WAIT_S} (got ${JSON.stringify(waitS)}).`);
+    }
+    this.waitS = waitS;
+    Object.freeze(this);
+  }
+  toWire() { return { attente_s: this.waitS }; }
+}
+export class Regroupement extends BurstGrouping { constructor({ attenteS = 2.5 } = {}) { super({ waitS: attenteS }); } }
