@@ -32,7 +32,7 @@ export const Limit = Object.freeze({
 });
 
 // The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
-export { LIMIT_CAPS, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
+export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
 
 // The error codes that mean "a limit was reached" when the server names no limit.
 const CODES = new Set(["rate_limited", "sandbox_rate_limited", "too_many_requests", "limit_reached"]);
@@ -208,6 +208,9 @@ export function countriesToWire(rules, message) {
   if (message !== undefined && message !== null) {
     if (!(message instanceof LimitMessage) && !(message instanceof CountryMessage)) {
       throw new Error("refusalMessage: new CountryMessage(\"...{country}...\", { times: 1 }), never a bare text.");
+    }
+    if (message.isPerLanguage) {
+      throw new Error("The text to a refused country is ONE text, new CountryMessage(\"...\"), said as it is to everybody: LimitMessage.perLanguage(...) is for message and callMessage of bot.limits only.");
     }
     wire.mot = message.toWire();
   }

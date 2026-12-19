@@ -1194,17 +1194,26 @@ jamais tu ne les montes. Au-delà d'une limite, l'appel n'est pas pris : la voix
 raccroche, et `bot.onLimit` est prévenu.
 
 ```js
-import { Bot, Channel, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Reply } from "technas/bot";
+import { Bot, Channel, Language, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Reply } from "technas/bot";
 
 bot.limits(new PerUser({ calls: 3, per: Period.DAY }), new PerUser({ callMinutes: 60, per: Period.MONTH }),
   new PerBot({ callMinutes: 2000, per: Period.MONTH }), new MaxCallDuration({ minutes: 10 }),
-  { callAlerts: [80, 95], callMessage: new MessageDeLimite("Plus d'appel pour le moment. Rappelle-moi {reprise}.") });
+  { callAlerts: [80, 95], callMessage: MessageDeLimite.parLangue(new Map([
+    [Language.Fr, "Plus d'appel pour le moment. Rappelle-moi {reprise}."],
+    [Language.En, "No more calls for now. Call me again {reprise}."],
+  ]), { defaut: "Plus d'appel pour le moment. Rappelle-moi {reprise}.", fois: 1 }) });
 bot.onLimit((hit, ctx) => {                       // un message ou un appel au-delà d'une limite : hit.channel, hit.scope, hit.period
   if (hit.channel === Channel.Call && hit.first) return Reply.text(`Tu pourras me rappeler ${hit.repriseLocale()}.`);
   return null;                                    // rien n'est écrit
 });
 bot.onLimitNear((near, ctx) => ctx.log(`${near.percent} % : il reste ${near.remaining}`));   // exige callAlerts
 ```
+
+`new MessageDeLimite("…")` est dit TEL QUEL à tout le monde, quelle que soit la langue : seul `{reprise}` est écrit
+dans la langue de la personne. `MessageDeLimite.parLangue(new Map([[Language.Fr, "…"], [Language.En, "…"]]), { defaut: "…", fois: 1 })`
+donne un texte par langue de la personne (`Language.Fr`, `En`, `De`, `Es`, `Pt`, `It` ; sa langue est celle de son
+profil, sinon celle du pays de son numéro, sinon celle du bot), pour `message` et `callMessage` seulement ; sans
+`defaut`, les autres langues reçoivent la phrase de Technas, traduite.
 
 `hit.calls`, `hit.callMinutes` ou `hit.messages` porte la limite atteinte (les deux autres valent null), avec
 `hit.count`, `hit.resetsAt` (une `Date`) et `hit.first`. Ce que `onLimit` rend pour un appel refusé est écrit à

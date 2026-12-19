@@ -867,26 +867,93 @@ export class MaxCallDuration {
   }
 }
 
+/** The languages a `LimitMessage` may be written in: the ones Technas writes `{reprise}` in. */
+export const LIMIT_MESSAGE_LANGUAGES = Object.freeze([Language.Fr, Language.En, Language.De, Language.Es, Language.Pt, Language.It]);
+
+const LIMIT_MESSAGE_BUILT_HERE = Symbol("LimitMessage.perLanguage");
+const limitText = (text) => typeof text === "string" && text.trim().length >= 1 && text.trim().length <= 1000;
+const limitTimes = (times, where) => {
+  if (!Number.isInteger(times) || times < 1 || times > 5) throw new RangeError(`${where} is a whole number from 1 to 5 (got ${times}).`);
+  return times;
+};
+
 /**
  * What a person gets past a limit, without writing a function: `new LimitMessage("See you tomorrow!", { times: 1 })`.
  * `times` (1 to 5): how many times one person gets it in a period; then silence. A `bot.onLimit` comes first. This
- * refusal does not count in the limit of the person. `{reprise}` in the text becomes the time they may come back, at
- * their time and in their language. `new MessageDeLimite("À demain !", { fois: 1 })` in French.
+ * refusal does not count in the limit of the person. The text is sent AS IT IS to everybody, whatever their language:
+ * only `{reprise}` (the time they may come back, at their time) is written in the language of the person.
+ *
+ * One text per language of the person, for `message` and `callMessage` of `bot.limits`:
+ *
+ *     LimitMessage.perLanguage(new Map([[Language.Fr, "Tu pourras me rappeler {reprise}."],
+ *       [Language.En, "You can call me again {reprise}."]]), { default: "Call me again {reprise}.", times: 1 })
+ *
+ * The languages: `Language.Fr`, `En`, `De`, `Es`, `Pt`, `It` (`LIMIT_MESSAGE_LANGUAGES`). The language of a person is
+ * the one of their profile, else the one of the country of their number, else the one of the bot. `default` is sent
+ * in the languages you did not write; without it they get the sentence of Technas, translated.
+ * `new MessageDeLimite("À demain !", { fois: 1 })` and `MessageDeLimite.parLangue(textes, { defaut, fois })` in French.
  */
 export class LimitMessage {
-  constructor(text, { times = 1 } = {}) {
-    if (typeof text !== "string" || !text.trim() || text.trim().length > 1000) throw new RangeError("LimitMessage(text) is a text of 1 to 1000 characters.");
-    if (!Number.isInteger(times) || times < 1 || times > 5) throw new RangeError(`LimitMessage(text, { times }) is a whole number from 1 to 5 (got ${times}).`);
-    this.text = text.trim();
-    this.times = times;
+  constructor(text, { times = 1 } = {}, built = null) {
+    if (built?.key === LIMIT_MESSAGE_BUILT_HERE) {
+      this.text = built.text;
+      this.texts = built.texts;
+    } else {
+      if (!limitText(text)) throw new RangeError("LimitMessage(text) is a text of 1 to 1000 characters.");
+      this.text = text.trim();
+      this.texts = null;
+    }
+    this.times = built?.key === LIMIT_MESSAGE_BUILT_HERE ? built.times : limitTimes(times, "LimitMessage(text, { times })");
     Object.freeze(this);
   }
-  toWire() { return { texte: this.text, fois: this.times }; }
+
+  /**
+   * One text per language of the person: `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]),
+   * { default: "…", times: 1 })`. `texts`: a Map whose keys are `Language` constants among `LIMIT_MESSAGE_LANGUAGES`,
+   * one entry at least, each text of 1 to 1000 characters. `default`: the text of the other languages.
+   */
+  static perLanguage(texts, options = {}) {
+    const where = "LimitMessage.perLanguage(new Map([[Language.Fr, \"...\"], [Language.En, \"...\"]]), { default, times })";
+    if (!(texts instanceof Map)) throw new TypeError(`${where}: the texts are a Map of Language constants to texts (got ${show(texts)}).`);
+    if (!isPlain(options)) throw new TypeError(`${where}: the options are { default, times } (got ${show(options)}).`);
+    const unknown = Object.keys(options).find((key) => !["default", "times"].includes(key));
+    if (unknown) throw new TypeError(`${where}: the options are default and times (got ${unknown}).`);
+    if (!texts.size) throw new RangeError(`${where}: one language at least.`);
+    const written = {};
+    for (const [language, text] of texts) {
+      if (!LIMIT_MESSAGE_LANGUAGES.includes(language)) {
+        throw new RangeError(`${where}: a language is Language.Fr, Language.En, Language.De, Language.Es, Language.Pt or Language.It (got ${show(language)}).`);
+      }
+      if (!limitText(text)) throw new RangeError(`${where}: the text in "${language}" is a text of 1 to 1000 characters.`);
+      written[language] = text.trim();
+    }
+    const fallback = options.default;
+    if (fallback !== undefined && !limitText(fallback)) throw new RangeError(`${where}: default is a text of 1 to 1000 characters.`);
+    const sorted = Object.freeze(Object.fromEntries(Object.entries(written).sort(([a], [b]) => (a < b ? -1 : 1))));
+    return new this(null, {}, { key: LIMIT_MESSAGE_BUILT_HERE, text: fallback === undefined ? null : fallback.trim(),
+      texts: sorted, times: limitTimes(options.times ?? 1, "LimitMessage.perLanguage(texts, { times })") });
+  }
+
+  /** True when the message has one text per language (`LimitMessage.perLanguage`). */
+  get isPerLanguage() { return this.texts !== null; }
+
+  toWire() {
+    if (this.texts === null) return { texte: this.text, fois: this.times };
+    return { ...(this.text === null ? {} : { texte: this.text }), textes: { ...this.texts }, fois: this.times };
+  }
 }
 
-/** `LimitMessage` in French. */
+/** `LimitMessage` in French: `new MessageDeLimite("À demain !", { fois: 1 })`, `MessageDeLimite.parLangue(textes, { defaut, fois })`. */
 export class MessageDeLimite extends LimitMessage {
-  constructor(texte, { fois = 1 } = {}) { super(texte, { times: fois }); }
+  constructor(texte, { fois = 1 } = {}, built = null) { super(texte, { times: fois }, built); }
+  /** `perLanguage` in French: `MessageDeLimite.parLangue(new Map([[Language.Fr, "…"]]), { defaut: "…", fois: 1 })`. */
+  static parLangue(textes, options = {}) {
+    if (!isPlain(options)) throw new TypeError(`MessageDeLimite.parLangue(textes, { defaut, fois }): the options are { defaut, fois } (got ${show(options)}).`);
+    const unknown = Object.keys(options).find((key) => !["defaut", "fois"].includes(key));
+    if (unknown) throw new TypeError(`MessageDeLimite.parLangue(textes, { defaut, fois }): the options are defaut and fois (got ${unknown}).`);
+    return this.perLanguage(textes, { ...(options.defaut === undefined ? {} : { default: options.defaut }), ...(options.fois === undefined ? {} : { times: options.fois }) });
+  }
+  get estParLangue() { return this.isPerLanguage; }
 }
 
 const wholeOr = (value, otherwise) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : otherwise);
@@ -4398,20 +4465,26 @@ export class Bot {
    * default sentence of Technas. `callAlerts`: up to five percentages (1 to 99) where `bot.onLimitNear` is told.
    * `{ message }` alone puts your text on the protection Technas puts on each person; `abuseMessage`
    * (`messageAntiAbus`): your text at the anti-abuse cap of Technas, once a day. `{reprise}` in a text becomes the time
-   * the person may come back. `ctx.limits.grant(person, { ... })` lifts a limit for one person.
+   * the person may come back. A text is said as it is to everybody; `LimitMessage.perLanguage(...)` gives one text per
+   * language of the person, for `message` and `callMessage` (never `abuseMessage`).
+   * `ctx.limits.grant(person, { ... })` lifts a limit for one person.
    */
   limits(...rules) {
     const options = isPlain(rules[rules.length - 1]) ? rules.pop() : {};
     const unknown = Object.keys(options).find((key) => !["message", "abuseMessage", "messageAntiAbus", "callAlerts", "callMessage"].includes(key));
     if (unknown) throw new BotError("invalid_bot", `bot.limits(..., { ${unknown} }): the options are message, abuseMessage, callAlerts and callMessage.`);
     const { message, callAlerts, callMessage } = options;
-    const isMessage = (m) => m && typeof m.toWire === "function" && typeof m.text === "string";
+    const isMessage = (m) => m instanceof LimitMessage;
     const abuse = options.abuseMessage ?? options.messageAntiAbus;
     const rest = rules.length > 0 || message !== undefined || callAlerts !== undefined || callMessage !== undefined;
     if (abuse !== undefined) {
       // Your text at the anti-abuse cap of Technas (500 a day), once a day; the cap itself is not yours to change.
       if (!isMessage(abuse) || abuse.times !== 1) {
         throw new BotError("invalid_bot", "bot.limits({ abuseMessage: new LimitMessage(\"...\") }): a LimitMessage sent once a day (times 1), never a bare text.");
+      }
+      if (abuse.isPerLanguage) {
+        throw new BotError("invalid_bot", "bot.limits({ abuseMessage }): the anti-abuse text is ONE text, new LimitMessage(\"...\"), said as it is to everybody. "
+          + "LimitMessage.perLanguage(...) is for message and callMessage only.");
       }
       this.#abuseMessage = abuse;
       if (!rest) return this;
@@ -4540,6 +4613,10 @@ export class Bot {
     if (message !== undefined) {
       if (!message || typeof message.toWire !== "function") {
         throw new BotError("invalid_bot", "bot.countries(..., { refusalMessage: new CountryMessage(\"...\") }): never a bare text.");
+      }
+      if (message.isPerLanguage) {
+        throw new BotError("invalid_bot", "bot.countries(..., { message }): the text to a refused country is ONE text, new CountryMessage(\"...\"), said as it is to everybody. "
+          + "LimitMessage.perLanguage(...) is for message and callMessage of bot.limits only.");
       }
       wire.mot = message.toWire();
     }

@@ -18,6 +18,12 @@ The limits of calls, as for messages.
 - `MaxPricePerMinute` (`PrixMaxParMinute`) in `bot.countries(...)`: `prix_max_minute_ueur`, whole micro-euros.
 - `Period`, `LimitScope`, `PerUser`, `PerBot`, `MaxCallDuration`, `LimitMessage`, `LimitHit`, `LimitNear` are exported
   by `technas/bot`, so a hosted bot written with `technas/bot` alone can use them; `technas/functions` exports them too.
+- `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]), { default, times })`
+  (`MessageDeLimite.parLangue(textes, { defaut, fois })`): one text per language of the person, among `Language.Fr`,
+  `En`, `De`, `Es`, `Pt`, `It` (`LIMIT_MESSAGE_LANGUAGES`). It writes `textes` (and `texte` when a default is given) in
+  `mot_de_limite` and `limites_d_appel.mot`. `new LimitMessage("…")` is unchanged: its text is said as it is to
+  everybody, only `{reprise}` is written in the language of the person. A message per language is refused as
+  `abuseMessage` and as the text to a refused country.
 - Fixed: `technas check` and `technas deploy` refused a bot with `bot.onEnvelope` (`envelope.threshold` was not in the
   events the command knows).
 

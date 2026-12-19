@@ -1374,14 +1374,35 @@ export declare class MaxCallDuration {
   constructor(options: { minutes: number });
   readonly minutes: number;
 }
-/** What a person gets past a limit: `new LimitMessage("See you {reprise}.", { times: 1 })`; `times` from 1 to 5. */
+/** The languages a `LimitMessage` may be written in: fr, en, de, es, pt, it. */
+export type LimitMessageLanguage = typeof Language.Fr | typeof Language.En | typeof Language.De | typeof Language.Es | typeof Language.Pt | typeof Language.It;
+export declare const LIMIT_MESSAGE_LANGUAGES: readonly LimitMessageLanguage[];
+/**
+ * What a person gets past a limit: `new LimitMessage("See you {reprise}.", { times: 1 })`; `times` from 1 to 5. The
+ * text is sent AS IT IS to everybody: only `{reprise}` is written in the language of the person. One text per language:
+ * `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]), { default: "…", times: 1 })`, for
+ * `message` and `callMessage` of `bot.limits` only.
+ */
 export declare class LimitMessage {
   constructor(text: string, o?: { times?: number });
-  readonly text: string; readonly times: number;
-  toWire(): { texte: string; fois: number };
+  /**
+   * One text per language of the person (profile, else the country of the number, else the bot). `default`: the text
+   * of the languages not written; without it they get the sentence of Technas, translated.
+   */
+  static perLanguage(texts: ReadonlyMap<LimitMessageLanguage, string>, o?: { default?: string; times?: number }): LimitMessage;
+  /** The text; with `perLanguage`, the default one, or null without a default. */
+  readonly text: string | null;
+  /** The texts by language code with `perLanguage`, else null. */
+  readonly texts: Readonly<Partial<Record<LimitMessageLanguage, string>>> | null;
+  readonly times: number;
+  readonly isPerLanguage: boolean;
+  toWire(): { texte?: string; textes?: Partial<Record<LimitMessageLanguage, string>>; fois: number };
 }
 export declare class MessageDeLimite extends LimitMessage {
   constructor(texte: string, o?: { fois?: number });
+  /** `perLanguage` in French. */
+  static parLangue(textes: ReadonlyMap<LimitMessageLanguage, string>, o?: { defaut?: string; fois?: number }): MessageDeLimite;
+  readonly estParLangue: boolean;
 }
 /** What `bot.onLimit` receives: a message or a call went past a limit and was not served. */
 export declare class LimitHit {
