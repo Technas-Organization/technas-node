@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.22.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.23.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1547,6 +1547,8 @@ try {
 elle-même, `error.period` une `Period`, `error.retryAfter` des secondes ou null. C'est aussi l'erreur de son
 produit (`TechnasError`, `TechnasPayError` sous la forme `PayLimitReached`) : le code qui les attrape continue
 de marcher, et `instanceof` répond LimitReached.
+
+`bot.pays(new Autorises(Pays.TG, Pays.BJ))`, `new Interdits(Pays.FR)` ou `new PrixMaxParMessage({ euros: 0.01 })` (à importer de "technas/functions" ; `bot.countries(new Allowed(Country.TG))`, `Blocked`, `MaxPricePerMessage` en anglais) : un message d'un pays refusé n'atteint jamais le bot, il est journalisé (`pays.refuse`) et ne coûte rien ; `{ message: new MessageDeLimite("...") }` lui répond. `t.functions.setCountries("shop", new Allowed(Country.TG))` et `t.functions.countries("shop")` le changent et le lisent sans redéployer. `bot.limits({ messageAntiAbus: new MessageDeLimite("...") })` : votre texte au plafond anti-abus de Technas, une fois par jour. Dans chaque texte, `{reprise}` devient l'heure de reprise, à l'heure de la personne.
 
 ## Tests
 

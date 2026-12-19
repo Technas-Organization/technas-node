@@ -1,4 +1,4 @@
-// 0.22.0 : l'enveloppe par pays (Jonas, 19/12/2026). Seuils, recharge automatique, texte de limite : des objets typés,
+// 0.23.0 : l'enveloppe par pays (Jonas, 19/12/2026). Seuils, recharge automatique, texte de limite : des objets typés,
 // les mêmes qu'en Python. Aucun réseau.
 import assert from "node:assert/strict";
 import { test } from "node:test";

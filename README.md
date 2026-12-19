@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.22.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.23.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1519,6 +1519,8 @@ try {
 `error.period` a `Period`, `error.retryAfter` seconds or null. It is also the error of its product
 (`TechnasError`, `TechnasPayError` as `PayLimitReached`): code that catches those keeps working, and
 `instanceof` says LimitReached.
+
+`bot.countries(new Allowed(Country.TG, Country.BJ))`, `new Blocked(Country.FR)` or `new MaxPricePerMessage({ eur: 0.01 })` (import them from "technas/functions"; `bot.pays(new Autorises(Pays.TG))`, `Interdits`, `PrixMaxParMessage` in French): a message from a country refused never reaches the bot, is logged (`pays.refuse`) and costs nothing; `{ message: new LimitMessage("...") }` answers it. `t.functions.setCountries("shop", new Allowed(Country.TG))` and `t.functions.countries("shop")` change and read it without deploying. `bot.limits({ abuseMessage: new LimitMessage("...") })`: your text at the anti-abuse cap of Technas, once a day. In every text, `{reprise}` becomes the time the conversation starts again, at the time of the person.
 
 ## Tests
 
