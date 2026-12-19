@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.1
+
+- A limit of messages per person is now also a setting of the bot, as in the Python SDK: `messages_per_day`,
+  `messages_per_month`, or `new PerUser({ messages: 50, setting: "my_name" })`. The owner changes it without deploying.
+- `new PerUser({ messages: 500, per: Period.DAY, adjustable: false })`: a limit fixed in the code, without a setting.
+  It takes none of the 20 settings of the bot.
+
 ## 0.27.0
 
 The limits of calls, as for messages.
