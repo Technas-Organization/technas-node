@@ -21,13 +21,14 @@ import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
 export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
+export { LimitHit, LimitNear, LimitScope, MaxCallDuration, MaxPricePerMinute, PerBot, PerUser, Period, PrixMaxParMinute } from "./limits.js";
 export { Allowed, Autorises, Blocked, Country, CountryCode, CountryMessage, Interdits, MaxPricePerMessage, MessageDePays, Pays, PrixMaxParMessage, User, BurstGrouping, Regroupement } from "./limits.js";
 import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.26.0";
+export const VERSION = "0.27.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -43,12 +44,18 @@ export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
+/** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
+export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export const DUE_EVENT = "task.due";
 /**
  * A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives.
  */
 export const CALLBACK_EVENT = "task.callback";
+/** A message or a call went past a limit: what a bot with `bot.onLimit` receives. */
+export const LIMIT_EVENT = "limit.reached";
+/** A limit of calls crossed an alert of `bot.limits(..., { callAlerts })`: what a bot with `bot.onLimitNear` receives. */
+export const LIMIT_NEAR_EVENT = "limit.near";
 /** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
 export const STATUS_EVENT = "whatsapp.status";
 /** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
@@ -248,8 +255,8 @@ function manifestDefects(m) {
   } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
-  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e)))) {
-    defects.push(`\`evenements\` is a list among ${EVENTS.map((e) => `"${e}"`).join(", ")}`);
+  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && !LIMIT_EVENTS.includes(e)))) {
+    defects.push(`\`evenements\` is a list among ${[...EVENTS, ...LIMIT_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
@@ -259,6 +266,12 @@ function manifestDefects(m) {
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(CALLBACK_EVENT) && !m.evenements.includes("whatsapp.message")) {
     defects.push("`evenements`: \"task.callback\" needs \"whatsapp.message\": a return address follows a conversation, asked with ctx.callback(...) in bot.onMessage");
+  }
+  if (Array.isArray(m.evenements) && m.evenements.includes(LIMIT_EVENT) && !m.evenements.some((e) => e === "whatsapp.message" || /^call\./.test(String(e)))) {
+    defects.push("`evenements`: \"limit.reached\" needs \"whatsapp.message\" or a call event: a limit counts the messages and the calls of a conversation");
+  }
+  if (Array.isArray(m.evenements) && m.evenements.includes(LIMIT_NEAR_EVENT) && !(isObject(m.limites_d_appel) && Array.isArray(m.limites_d_appel.alertes) && m.limites_d_appel.alertes.length)) {
+    defects.push("`evenements`: \"limit.near\" needs `limites_d_appel.alertes`, e.g. [80, 95]: without an alert it would never be called (bot.limits(..., { callAlerts: [80, 95] }))");
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(STATUS_EVENT) && !m.evenements.includes("whatsapp.message")) {
     defects.push("`evenements`: \"whatsapp.status\" needs \"whatsapp.message\": a status follows a message your bot sent with .track(key) in bot.onMessage");
@@ -1086,7 +1099,7 @@ export function responseDefects(eventType, response, offered = null) {
     || Buffer.byteLength(JSON.stringify(response.profil), "utf8") > MAX_PROFILE_BYTES)) {
     return [`\`profil\` is an object of ${MAX_PROFILE_BYTES} bytes at most as JSON, or null (what the bot keeps of the person)`];
   }
-  if (eventType === "connector.tool" || !EVENTS.includes(eventType)) {
+  if (eventType === "connector.tool" || (!EVENTS.includes(eventType) && !LIMIT_EVENTS.includes(eventType))) {
     if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
       return ["`contenu` is a text, an object or a list: what the AI reads"];
     }
@@ -1109,7 +1122,11 @@ export function responseDefects(eventType, response, offered = null) {
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
   // Played during the call (channel "call"), it may also say a sentence (`dire`, `fin`): the actions leave by message.
-  if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT) {
+  // An alert (the envelope, a limit nearly reached) sends nothing to anybody.
+  if (eventType === "envelope.threshold") return [];
+  if (eventType === LIMIT_NEAR_EVENT) return response.passer === true ? [] : ["a limit nearly reached answers { passer: true }: nothing goes to the person"];
+  // A limit reached answers as a reminder does: what is written to the person, or nothing.
+  if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT || eventType === LIMIT_EVENT) {
     if ("dire" in response || "fin" in response) {
       if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) {
         return [`\`dire\` is what the voice says during the call, 1 to ${MAX_SAY} characters`];

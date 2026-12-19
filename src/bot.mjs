@@ -92,6 +92,9 @@ const CALLBACK = "task.callback";
 // WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
 const STATUS = "whatsapp.status";
 const ENVELOPE = "envelope.threshold";
+// A message or a call went past a limit: bot.onLimit receives it. A limit of calls is nearly reached: bot.onLimitNear.
+const LIMIT = "limit.reached";
+const LIMIT_NEAR = "limit.near";
 // How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps (seconds).
 const WINDOW_SECONDS = 24 * 3600 - 15 * 60;
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
@@ -767,6 +770,311 @@ export class User {
     const given = event.country;
     return new User(phone, typeof given === "string" && Object.prototype.hasOwnProperty.call(Country, given) ? Country[given] : Country.fromPhone(phone));
   }
+}
+
+// ── The limits of a bot: messages, calls and call minutes, per person and for the whole bot (0.27.0) ─────────────
+
+/** The period of a limit. A limit of a bot takes `Period.DAY` or `Period.MONTH`. */
+export const Period = Object.freeze({ MINUTE: "minute", HOUR: "hour", DAY: "day", MONTH: "month" });
+
+/** Who a limit counts: each person (`LimitScope.USER`) or everybody together (`LimitScope.BOT`). */
+export const LimitScope = Object.freeze({ USER: "user", BOT: "bot" });
+
+/**
+ * The most a limit may say, by scope, measure and period: the caps Technas keeps against abuse. You declare from 1 up
+ * to the cap; without a declaration, the cap applies to calls (and the protection of Technas to messages).
+ */
+export const LIMIT_CAPS = Object.freeze({
+  [LimitScope.USER]: Object.freeze({
+    messages: Object.freeze({ [Period.DAY]: 1_000_000, [Period.MONTH]: 1_000_000 }),
+    calls: Object.freeze({ [Period.DAY]: 20, [Period.MONTH]: 200 }),
+    callMinutes: Object.freeze({ [Period.DAY]: 120, [Period.MONTH]: 1200 }),
+  }),
+  [LimitScope.BOT]: Object.freeze({
+    calls: Object.freeze({ [Period.DAY]: 2000, [Period.MONTH]: 30_000 }),
+    callMinutes: Object.freeze({ [Period.DAY]: 6000, [Period.MONTH]: 100_000 }),
+  }),
+});
+/** The longest one call may last, in minutes: `new MaxCallDuration({ minutes })` goes from 1 to this. */
+export const MAX_CALL_DURATION_MIN = 30;
+/** The most alerts `bot.limits(..., { callAlerts })` takes. */
+export const MAX_CALL_ALERTS = 5;
+/** The most `ctx.limits.grant(person, { ... })` gives at once, and the most grants in one answer. */
+export const MAX_GRANT = 1_000_000;
+export const MAX_GRANTS = 20;
+
+const PERIOD_WIRE = Object.freeze({ [Period.DAY]: "jour", [Period.MONTH]: "mois" });
+const MEASURE_WIRE = Object.freeze({ messages: "messages", calls: "appels", callMinutes: "minutes" });
+const spell = (n) => n.toLocaleString("en-US");
+
+// One limit: exactly one measure the scope knows, a whole number from 1 to its cap, per day or per month.
+function limitOf(self, name, scope, given) {
+  const measures = Object.keys(LIMIT_CAPS[scope]);
+  const form = `new ${name}({ ${measures.join(" | ")}: n, per: Period.DAY | Period.MONTH })`;
+  if (!isPlain(given)) throw new TypeError(`${form}: an object of options (got ${show(given)}).`);
+  const { per = Period.DAY, ...rest } = given;
+  const named = Object.keys(rest).filter((key) => rest[key] !== undefined);
+  if (named.length !== 1 || !measures.includes(named[0])) {
+    throw new TypeError(`${form}: exactly one of ${measures.join(", ")} (got ${named.length ? named.join(", ") : "none"}).`);
+  }
+  if (per !== Period.DAY && per !== Period.MONTH) throw new RangeError(`${name}({ per }) is Period.DAY or Period.MONTH (got ${show(per)}).`);
+  const [measure] = named;
+  const most = LIMIT_CAPS[scope][measure][per];
+  if (!Number.isInteger(rest[measure]) || rest[measure] < 1 || rest[measure] > most) {
+    throw new RangeError(`${name}({ ${measure} }) per ${per} is a whole number from 1 to ${spell(most)} (got ${show(rest[measure])}).`);
+  }
+  for (const key of Object.keys(MEASURE_WIRE)) self[key] = key === measure ? rest[measure] : null;
+  self.per = per;
+  self.scope = scope;
+  Object.freeze(self);
+}
+
+function limitToWire(limit) {
+  const measure = Object.keys(MEASURE_WIRE).find((key) => limit[key] !== null);
+  return { [MEASURE_WIRE[measure]]: limit[measure], periode: PERIOD_WIRE[limit.per], ...(limit.scope === LimitScope.BOT ? { portee: "bot" } : {}) };
+}
+
+/**
+ * A limit YOU put on each person: `new PerUser({ messages: 50, per: Period.DAY })`, `new PerUser({ calls: 3, per: Period.DAY })`,
+ * `new PerUser({ callMinutes: 60, per: Period.MONTH })`. One measure per object. Calls: 20 a day and 200 a month at most;
+ * call minutes: 120 a day and 1,200 a month at most. The day and the month are those of the conversation.
+ * Past it the message or the call does not reach your handlers: `bot.onLimit` receives it.
+ */
+export class PerUser {
+  constructor(options) { limitOf(this, "PerUser", LimitScope.USER, options); }
+  /** As the hub reads it, in the manifest of a bot. */
+  toWire() { return limitToWire(this); }
+}
+
+/**
+ * A limit on ALL the calls of the bot, everybody together: `new PerBot({ calls: 500, per: Period.DAY })` or
+ * `new PerBot({ callMinutes: 2000, per: Period.MONTH })`. Calls: 2,000 a day and 30,000 a month at most; call minutes:
+ * 6,000 a day and 100,000 a month at most.
+ */
+export class PerBot {
+  constructor(options) { limitOf(this, "PerBot", LimitScope.BOT, options); }
+  toWire() { return limitToWire(this); }
+}
+
+/** The longest one call lasts: `new MaxCallDuration({ minutes: 10 })`, from 1 to 30. A minute before, the voice says so. */
+export class MaxCallDuration {
+  constructor({ minutes } = {}) {
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_CALL_DURATION_MIN) {
+      throw new RangeError(`MaxCallDuration({ minutes }) is a whole number from 1 to ${MAX_CALL_DURATION_MIN} (got ${show(minutes)}).`);
+    }
+    this.minutes = minutes;
+    Object.freeze(this);
+  }
+}
+
+/** The languages a `LimitMessage` may be written in: the ones Technas writes `{reprise}` in. */
+export const LIMIT_MESSAGE_LANGUAGES = Object.freeze([Language.Fr, Language.En, Language.De, Language.Es, Language.Pt, Language.It]);
+
+const LIMIT_MESSAGE_BUILT_HERE = Symbol("LimitMessage.perLanguage");
+const limitText = (text) => typeof text === "string" && text.trim().length >= 1 && text.trim().length <= 1000;
+const limitTimes = (times, where) => {
+  if (!Number.isInteger(times) || times < 1 || times > 5) throw new RangeError(`${where} is a whole number from 1 to 5 (got ${times}).`);
+  return times;
+};
+
+/**
+ * What a person gets past a limit, without writing a function: `new LimitMessage("See you tomorrow!", { times: 1 })`.
+ * `times` (1 to 5): how many times one person gets it in a period; then silence. A `bot.onLimit` comes first. This
+ * refusal does not count in the limit of the person. The text is sent AS IT IS to everybody, whatever their language:
+ * only `{reprise}` (the time they may come back, at their time) is written in the language of the person.
+ *
+ * One text per language of the person, for `message` and `callMessage` of `bot.limits`:
+ *
+ *     LimitMessage.perLanguage(new Map([[Language.Fr, "Tu pourras me rappeler {reprise}."],
+ *       [Language.En, "You can call me again {reprise}."]]), { default: "Call me again {reprise}.", times: 1 })
+ *
+ * The languages: `Language.Fr`, `En`, `De`, `Es`, `Pt`, `It` (`LIMIT_MESSAGE_LANGUAGES`). The language of a person is
+ * the one of their profile, else the one of the country of their number, else the one of the bot. `default` is sent
+ * in the languages you did not write; without it they get the sentence of Technas, translated.
+ * `new MessageDeLimite("À demain !", { fois: 1 })` and `MessageDeLimite.parLangue(textes, { defaut, fois })` in French.
+ */
+export class LimitMessage {
+  constructor(text, { times = 1 } = {}, built = null) {
+    if (built?.key === LIMIT_MESSAGE_BUILT_HERE) {
+      this.text = built.text;
+      this.texts = built.texts;
+    } else {
+      if (!limitText(text)) throw new RangeError("LimitMessage(text) is a text of 1 to 1000 characters.");
+      this.text = text.trim();
+      this.texts = null;
+    }
+    this.times = built?.key === LIMIT_MESSAGE_BUILT_HERE ? built.times : limitTimes(times, "LimitMessage(text, { times })");
+    Object.freeze(this);
+  }
+
+  /**
+   * One text per language of the person: `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]),
+   * { default: "…", times: 1 })`. `texts`: a Map whose keys are `Language` constants among `LIMIT_MESSAGE_LANGUAGES`,
+   * one entry at least, each text of 1 to 1000 characters. `default`: the text of the other languages.
+   */
+  static perLanguage(texts, options = {}) {
+    const where = "LimitMessage.perLanguage(new Map([[Language.Fr, \"...\"], [Language.En, \"...\"]]), { default, times })";
+    if (!(texts instanceof Map)) throw new TypeError(`${where}: the texts are a Map of Language constants to texts (got ${show(texts)}).`);
+    if (!isPlain(options)) throw new TypeError(`${where}: the options are { default, times } (got ${show(options)}).`);
+    const unknown = Object.keys(options).find((key) => !["default", "times"].includes(key));
+    if (unknown) throw new TypeError(`${where}: the options are default and times (got ${unknown}).`);
+    if (!texts.size) throw new RangeError(`${where}: one language at least.`);
+    const written = {};
+    for (const [language, text] of texts) {
+      if (!LIMIT_MESSAGE_LANGUAGES.includes(language)) {
+        throw new RangeError(`${where}: a language is Language.Fr, Language.En, Language.De, Language.Es, Language.Pt or Language.It (got ${show(language)}).`);
+      }
+      if (!limitText(text)) throw new RangeError(`${where}: the text in "${language}" is a text of 1 to 1000 characters.`);
+      written[language] = text.trim();
+    }
+    const fallback = options.default;
+    if (fallback !== undefined && !limitText(fallback)) throw new RangeError(`${where}: default is a text of 1 to 1000 characters.`);
+    const sorted = Object.freeze(Object.fromEntries(Object.entries(written).sort(([a], [b]) => (a < b ? -1 : 1))));
+    return new this(null, {}, { key: LIMIT_MESSAGE_BUILT_HERE, text: fallback === undefined ? null : fallback.trim(),
+      texts: sorted, times: limitTimes(options.times ?? 1, "LimitMessage.perLanguage(texts, { times })") });
+  }
+
+  /** True when the message has one text per language (`LimitMessage.perLanguage`). */
+  get isPerLanguage() { return this.texts !== null; }
+
+  toWire() {
+    if (this.texts === null) return { texte: this.text, fois: this.times };
+    return { ...(this.text === null ? {} : { texte: this.text }), textes: { ...this.texts }, fois: this.times };
+  }
+}
+
+/** `LimitMessage` in French: `new MessageDeLimite("À demain !", { fois: 1 })`, `MessageDeLimite.parLangue(textes, { defaut, fois })`. */
+export class MessageDeLimite extends LimitMessage {
+  constructor(texte, { fois = 1 } = {}, built = null) { super(texte, { times: fois }, built); }
+  /** `perLanguage` in French: `MessageDeLimite.parLangue(new Map([[Language.Fr, "…"]]), { defaut: "…", fois: 1 })`. */
+  static parLangue(textes, options = {}) {
+    if (!isPlain(options)) throw new TypeError(`MessageDeLimite.parLangue(textes, { defaut, fois }): the options are { defaut, fois } (got ${show(options)}).`);
+    const unknown = Object.keys(options).find((key) => !["defaut", "fois"].includes(key));
+    if (unknown) throw new TypeError(`MessageDeLimite.parLangue(textes, { defaut, fois }): the options are defaut and fois (got ${unknown}).`);
+    return this.perLanguage(textes, { ...(options.defaut === undefined ? {} : { default: options.defaut }), ...(options.fois === undefined ? {} : { times: options.fois }) });
+  }
+  get estParLangue() { return this.isPerLanguage; }
+}
+
+const wholeOr = (value, otherwise) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : otherwise);
+const oneOf = (constants, value, otherwise) => (Object.values(constants).includes(value) ? value : otherwise);
+
+// What `limit` of an event says: the measure (messages, calls, callMinutes), its value, the period and the scope.
+function limitGiven(event) {
+  const given = isObject(event.limit) ? event.limit : {};
+  return {
+    messages: wholeOr(given.messages, null), calls: wholeOr(given.calls, null), callMinutes: wholeOr(given.call_minutes, null),
+    period: oneOf(Period, given.period, Period.DAY), scope: oneOf(LimitScope, given.scope, LimitScope.USER),
+    channel: oneOf(Channel, event.channel, Channel.WhatsApp),
+    resetsAt: new Date(wholeOr(event.resets_at, Math.floor(Date.now() / 1000)) * 1000),
+  };
+}
+
+/**
+ * What `bot.onLimit` receives: a message or a call went past a limit and was not served.
+ *
+ * `channel`: `Channel.WhatsApp` (a message) or `Channel.Call` (a call, refused before it was answered);
+ * `scope`: `LimitScope.USER` (the limit of this person) or `LimitScope.BOT` (the limit of the whole bot);
+ * `messages`, `calls`, `callMinutes`: the limit reached, under its measure (the two others are null); `value` is that number;
+ * `period`: `Period.DAY` or `Period.MONTH`; `count`: what was counted in the period; `resetsAt`: a `Date`, when it starts again;
+ * `first`: true for the first refusal of the period (answer then, stay quiet after, if you like);
+ * `reprise`: when the person may come back, at THEIR time and in their language, ready to send (« demain à partir de 1 h
+ * (heure de Paris) »), or null; `localResume()` always gives a text. `message`: what the person wrote (null for a call);
+ * `sender`: their number; `callId`: the call refused (null for a message).
+ */
+export class LimitHit {
+  constructor(event, message = null) {
+    Object.assign(this, limitGiven(event));
+    this.value = this.messages ?? this.calls ?? this.callMinutes ?? 0;
+    this.count = wholeOr(event.count, 0);
+    this.first = event.first !== false;
+    this.reprise = typeof event.reprise === "string" && event.reprise ? event.reprise : null;
+    this.message = message;
+    this.sender = typeof event.from === "string" ? event.from : "";
+    this.callId = typeof event.call === "string" ? event.call : null;
+    Object.freeze(this);
+  }
+  /** True when a CALL was refused: what you return is written to the person, if WhatsApp's 24 hours are open. */
+  get onCall() { return this.channel === Channel.Call; }
+  /** When the person may come back, at their time and in their language: `reprise`, or the UTC time without it. */
+  localResume() { return this.reprise ?? `${this.resetsAt.toISOString().slice(0, 16).replace("T", " ")} UTC`; }
+  /** `localResume()` in French. */
+  repriseLocale() { return this.localResume(); }
+}
+
+/**
+ * What `bot.onLimitNear` receives: a limit of calls crossed one of the alerts of `bot.limits(..., { callAlerts: [80, 95] })`.
+ *
+ * `percent`: the alert crossed; `limit`: the limit itself, a number, under its measure in `calls` or `callMinutes` too;
+ * `used` and `remaining`: counted in the period, and what is left; `period`, `scope`, `channel`, `resetsAt`: as in a
+ * `LimitHit`; `sender`: the person whose call crossed it.
+ */
+export class LimitNear {
+  constructor(event) {
+    Object.assign(this, limitGiven(event));
+    this.limit = this.messages ?? this.calls ?? this.callMinutes ?? 0;
+    this.percent = wholeOr(event.percent, 0);
+    this.used = wholeOr(event.used, 0);
+    this.remaining = wholeOr(event.remaining, Math.max(0, this.limit - this.used));
+    this.sender = typeof event.from === "string" ? event.from : "";
+    Object.freeze(this);
+  }
+}
+
+const grantsOf = new WeakMap();
+const PERSON_RE = /^\+?[0-9]{6,20}$/;
+// What `ctx.limits.grant` takes, and the key of `accorder` each one becomes: a whole number, or true / false.
+const GRANTS = Object.freeze({
+  messages: ["messages", "count"], unlimited: ["illimite", "switch"], revoke: ["retirer", "only true"],
+  calls: ["appels", "count"], callMinutes: ["minutes_d_appel", "count"], unlimitedCalls: ["appels_illimites", "switch"],
+  revokeCalls: ["retirer_appels", "only true"],
+});
+
+/**
+ * `ctx.limits`: lift YOUR limits for one person, from a handler of a conversation (`bot.onMessage`, `bot.onLimit`,
+ * `bot.onDue`, `bot.onCallback`, a call handler). One thing per grant:
+ *
+ *     ctx.limits.grant(message.sender, { messages: 100 });        // 100 messages more, used past the limits
+ *     ctx.limits.grant(hit.sender, { calls: 2 });                 // two calls more
+ *     ctx.limits.grant(hit.sender, { callMinutes: 30 });          // thirty minutes of call more
+ *     ctx.limits.grant(hit.sender, { unlimitedCalls: true });     // no call limit for this person (false: the limits again)
+ *     ctx.limits.revokeCalls(hit.sender);                         // back to the call limits, what was granted is erased
+ *
+ * `unlimited` and `revoke(person)` are the same for messages. Applied when Technas accepts the answer. What is granted
+ * is kept 400 days. The limit of the whole bot (`PerBot`) and the anti-abuse cap of Technas stay above.
+ */
+export class Limits {
+  constructor() { grantsOf.set(this, { asked: [], refused: null }); }
+
+  grant(person, given) {
+    const kept = grantsOf.get(this);
+    if (kept.refused) throw new BotError("invalid_bot", kept.refused);
+    const number = typeof person === "string" ? person : person?.sender ?? person?.phone;
+    if (typeof number !== "string" || !PERSON_RE.test(number)) {
+      throw new BotError("invalid_bot", `ctx.limits: the person is a number, digits only, e.g. message.sender (got ${show(number)}).`);
+    }
+    const named = isPlain(given) ? Object.keys(given).filter((key) => given[key] !== undefined) : [];
+    if (named.length !== 1 || !(named[0] in GRANTS)) {
+      throw new BotError("invalid_bot", `ctx.limits.grant(person, { calls: 2 }): exactly one of ${Object.keys(GRANTS).join(", ")} (got ${named.length ? named.join(", ") : show(given)}).`);
+    }
+    const [name] = named;
+    const [key, kind] = GRANTS[name];
+    const value = given[name];
+    if (kind === "count" && !(Number.isInteger(value) && value >= 1 && value <= MAX_GRANT)) {
+      throw new BotError("invalid_bot", `ctx.limits.grant(person, { ${name} }) is a whole number from 1 to ${spell(MAX_GRANT)} (got ${show(value)}).`);
+    }
+    if (kind === "switch" && typeof value !== "boolean") throw new BotError("invalid_bot", `ctx.limits.grant(person, { ${name} }) is true or false (got ${show(value)}).`);
+    if (kind === "only true" && value !== true) throw new BotError("invalid_bot", `ctx.limits.grant(person, { ${name}: true }): only true (got ${show(value)}).`);
+    if (kept.asked.length >= MAX_GRANTS) throw new BotError("invalid_bot", `ctx.limits: ${MAX_GRANTS} grants at most in one answer.`);
+    kept.asked.push(Object.freeze({ de: number.replace(/^\+/, ""), [key]: value }));
+  }
+
+  /** Back to the limits of messages for this person: unlimited lifted, messages granted erased. */
+  revoke(person) { this.grant(person, { revoke: true }); }
+  /** Back to the limits of calls for this person: unlimited lifted, calls and minutes granted erased. */
+  revokeCalls(person) { this.grant(person, { revokeCalls: true }); }
+  /** What this handler asked, in order, as Technas receives it (`accorder`). */
+  get granted() { return Object.freeze(grantsOf.get(this).asked.map((grant) => ({ ...grant }))); }
 }
 
 
@@ -2065,7 +2373,9 @@ function profileAfter(ctx) {
   const text = profileJson(kept.profile);
   const profile = JSON.parse(text);
   const reached = referralOf.get(ctx)?.reached;
-  const jalon = reached ? { jalon: reached } : {};
+  // What ctx.limits.grant asked rides along with every answer of a conversation (`accorder`).
+  const granted = ctx.limits.granted;
+  const jalon = { ...(reached ? { jalon: reached } : {}), ...(granted.length ? { accorder: granted } : {}) };
   if (kept.before === null || text === kept.before) return { profile, wire: { ...jalon } };
   return { profile, wire: { profil: Object.keys(profile).length ? profile : null, ...jalon } };
 }
@@ -2123,6 +2433,8 @@ export class Context {
     this.#connect = connect;
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
+    /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
+    this.limits = new Limits();
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
@@ -3879,6 +4191,12 @@ export class Bot {
   #onEnvelope = null;
   #limitMessage = null;
   #abuseMessage = null;
+  #limited = false;
+  #messageLimits = [];
+  #callLimits = null;
+  #callAlerts = [];
+  #onLimit = null;
+  #onLimitNear = null;
   #bursts = null;
   #countries = null;
   #statusKinds = [];
@@ -4133,25 +4451,125 @@ export class Bot {
   }
 
   /**
-   * The text a person gets past a limit, without a function: `bot.limits({ message: new LimitMessage("See you tomorrow!", { times: 1 }) })`
-   * (`new MessageDeLimite("À demain !", { fois: 1 })` in French). It goes on the protection Technas puts on each person.
+   * The limits YOU put on the bot, and the text a person gets past one. The rules first, the options last:
+   *
+   *     bot.limits(new PerUser({ messages: 50, per: Period.DAY }),                    // messages of each person
+   *       new PerUser({ calls: 3, per: Period.DAY }), new PerUser({ callMinutes: 60, per: Period.MONTH }),
+   *       new PerBot({ callMinutes: 2000, per: Period.MONTH }),                       // every call of the bot together
+   *       new MaxCallDuration({ minutes: 10 }),                                       // one call, 30 minutes at most
+   *       { callAlerts: [80, 95], callMessage: new LimitMessage("See you {reprise}.") });
+   *
+   * One limit per measure, scope and period. For calls you LOWER the caps of Technas, never raise them (`LIMIT_CAPS`).
+   * Past a limit the message or the call does not reach your handlers: `bot.onLimit` receives it, or the person gets
+   * `message` (written) or `callMessage` (said by the voice, then written when WhatsApp's 24 hours are open), or the
+   * default sentence of Technas. `callAlerts`: up to five percentages (1 to 99) where `bot.onLimitNear` is told.
+   * `{ message }` alone puts your text on the protection Technas puts on each person; `abuseMessage`
+   * (`messageAntiAbus`): your text at the anti-abuse cap of Technas, once a day. `{reprise}` in a text becomes the time
+   * the person may come back. A text is said as it is to everybody; `LimitMessage.perLanguage(...)` gives one text per
+   * language of the person, for `message` and `callMessage` (never `abuseMessage`).
+   * `ctx.limits.grant(person, { ... })` lifts a limit for one person.
    */
-  limits({ message, abuseMessage, messageAntiAbus } = {}) {
-    const isMessage = (m) => m && typeof m.toWire === "function" && typeof m.text === "string";
-    const abuse = abuseMessage ?? messageAntiAbus;
+  limits(...rules) {
+    const options = isPlain(rules[rules.length - 1]) ? rules.pop() : {};
+    const unknown = Object.keys(options).find((key) => !["message", "abuseMessage", "messageAntiAbus", "callAlerts", "callMessage"].includes(key));
+    if (unknown) throw new BotError("invalid_bot", `bot.limits(..., { ${unknown} }): the options are message, abuseMessage, callAlerts and callMessage.`);
+    const { message, callAlerts, callMessage } = options;
+    const isMessage = (m) => m instanceof LimitMessage;
+    const abuse = options.abuseMessage ?? options.messageAntiAbus;
+    const rest = rules.length > 0 || message !== undefined || callAlerts !== undefined || callMessage !== undefined;
     if (abuse !== undefined) {
       // Your text at the anti-abuse cap of Technas (500 a day), once a day; the cap itself is not yours to change.
       if (!isMessage(abuse) || abuse.times !== 1) {
         throw new BotError("invalid_bot", "bot.limits({ abuseMessage: new LimitMessage(\"...\") }): a LimitMessage sent once a day (times 1), never a bare text.");
       }
+      if (abuse.isPerLanguage) {
+        throw new BotError("invalid_bot", "bot.limits({ abuseMessage }): the anti-abuse text is ONE text, new LimitMessage(\"...\"), said as it is to everybody. "
+          + "LimitMessage.perLanguage(...) is for message and callMessage only.");
+      }
       this.#abuseMessage = abuse;
-      if (message === undefined) return this;
+      if (!rest) return this;
     }
-    if (!isMessage(message)) {
-      throw new BotError("invalid_bot", "bot.limits({ message: new LimitMessage(\"...\", { times: 1 }) }): a LimitMessage, never a bare text.");
+    if (!rest || (message !== undefined && !isMessage(message))) {
+      throw new BotError("invalid_bot", "bot.limits({ message: new LimitMessage(\"...\", { times: 1 }) }): a LimitMessage, never a bare text. "
+        + "Or limits: bot.limits(new PerUser({ calls: 3, per: Period.DAY })).");
     }
-    if (this.#limitMessage) throw new BotError("invalid_bot", "bot.limits(...) is called once.");
-    this.#limitMessage = message;
+    if (this.#limited) throw new BotError("invalid_bot", "bot.limits(...) is called once, with every limit.");
+    if (callMessage !== undefined && !isMessage(callMessage)) {
+      throw new BotError("invalid_bot", "bot.limits(..., { callMessage: new LimitMessage(\"... {reprise}\") }): a LimitMessage, never a bare text.");
+    }
+    if (callAlerts !== undefined && (!Array.isArray(callAlerts) || !callAlerts.length || callAlerts.length > MAX_CALL_ALERTS
+      || new Set(callAlerts).size !== callAlerts.length || callAlerts.some((a) => !Number.isInteger(a) || a < 1 || a > 99))) {
+      throw new BotError("invalid_bot", `bot.limits(..., { callAlerts: [80, 95] }): one to ${MAX_CALL_ALERTS} different whole numbers from 1 to 99, in percent of each call limit (got ${show(callAlerts)}).`);
+    }
+    const seen = new Set();
+    const messages = [];
+    const calls = [];
+    let duration = null;
+    for (const rule of rules) {
+      if (rule instanceof MaxCallDuration) {
+        if (duration !== null) throw new BotError("invalid_bot", "bot.limits: one MaxCallDuration at most.");
+        duration = rule.minutes;
+        continue;
+      }
+      if (!(rule instanceof PerUser) && !(rule instanceof PerBot)) {
+        throw new BotError("invalid_bot", `bot.limits takes PerUser, PerBot and MaxCallDuration objects, then the options (got ${show(rule)}): `
+          + "bot.limits(new PerUser({ calls: 3, per: Period.DAY })). Never a number or a plain object.");
+      }
+      const measure = rule.messages !== null ? "messages" : rule.calls !== null ? "calls" : "callMinutes";
+      const key = `${measure} ${rule.scope} ${rule.per}`;
+      if (seen.has(key)) {
+        throw new BotError("invalid_bot", `bot.limits: one limit of ${measure} per ${rule.per} for ${rule.scope === LimitScope.BOT ? "the bot" : "a person"}, not two.`);
+      }
+      seen.add(key);
+      (measure === "messages" ? messages : calls).push(rule);
+    }
+    this.#limited = true;
+    this.#limitMessage = message ?? null;
+    this.#messageLimits = messages;
+    this.#callAlerts = callAlerts ? [...callAlerts].sort((a, b) => a - b) : [];
+    if (calls.length || duration !== null || callAlerts || callMessage) {
+      this.#callLimits = {
+        ...(calls.length ? { limites: calls.map((limit) => limit.toWire()) } : {}),
+        ...(duration !== null ? { duree_max_min: duration } : {}),
+        ...(callAlerts ? { alertes: this.#callAlerts } : {}),
+        ...(callMessage ? { mot: callMessage.toWire() } : {}),
+      };
+    }
+    return this;
+  }
+
+  /**
+   * A message or a call went past a limit and was not served. Return what the person gets, a `Reply` (texts, a pay
+   * link, buttons), or nothing to send nothing:
+   *
+   *     bot.onLimit((hit, ctx) => {
+   *       if (!hit.first) return null;                                        // said once this period: quiet now
+   *       if (hit.channel === Channel.Call) return Reply.text(`No more calls for now. Call me again ${hit.localResume()}.`);
+   *       return Reply.text(`You used your ${hit.messages} messages. Write again ${hit.localResume()}.`);
+   *     });
+   *
+   * Called at EACH refusal (`hit.first` is true for the first of the period), for the limits you declared and for the
+   * ones Technas keeps. A refused call was answered by the voice, which said the text and hung up; what you return is
+   * WRITTEN to the person, only when WhatsApp's 24 hours are open. `ctx.limits.grant(hit.sender, { calls: 1 })` lifts
+   * the limit. One `onLimit` per bot: branch on `hit.channel`, `hit.scope`, `hit.period`.
+   */
+  onLimit(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", "bot.onLimit((hit, ctx) => Reply.text(\"...\")): a function.");
+    if (this.#onLimit) throw new BotError("invalid_bot", "A bot has ONE bot.onLimit: branch inside it on hit.channel, hit.scope or hit.period.");
+    this.#onLimit = handler;
+    return this;
+  }
+
+  /**
+   * A limit of calls is nearly reached: it crossed one of the percentages of `bot.limits(..., { callAlerts: [80, 95] })`.
+   * Each alert fires once per limit and per period. What the handler returns is sent to nobody.
+   *
+   *     bot.onLimitNear((near, ctx) => ctx.log(`${near.percent} %: ${near.remaining} left until ${near.resetsAt.toISOString()}`));
+   */
+  onLimitNear(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", "bot.onLimitNear((near, ctx) => { ... }): a function.");
+    if (this.#onLimitNear) throw new BotError("invalid_bot", "A bot has ONE bot.onLimitNear: branch inside it on near.scope or near.percent.");
+    this.#onLimitNear = handler;
     return this;
   }
 
@@ -4176,8 +4594,11 @@ export class Bot {
         wire[["Allowed", "Autorises"].includes(name) ? "autorises" : "interdits"] = rule.countries.map(String);
       } else if (typeof rule?.eur === "number" && ["MaxPricePerMessage", "PrixMaxParMessage"].includes(name)) {
         wire.prix_max_ueur = Math.round(rule.eur * 1_000_000);
+      } else if (typeof rule?.eur === "number" && ["MaxPricePerMinute", "PrixMaxParMinute"].includes(name)) {
+        // The same rule for a CALL: a country whose minute costs more is refused (the voice says the apology, then hangs up).
+        wire.prix_max_minute_ueur = Math.round(rule.eur * 1_000_000);
       } else {
-        throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): Allowed, Blocked or MaxPricePerMessage objects, never a bare text.");
+        throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): Allowed, Blocked, MaxPricePerMessage or MaxPricePerMinute objects, never a bare text.");
       }
     }
     if (!Object.keys(wire).length) throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): at least one rule.");
@@ -4192,6 +4613,10 @@ export class Bot {
     if (message !== undefined) {
       if (!message || typeof message.toWire !== "function") {
         throw new BotError("invalid_bot", "bot.countries(..., { refusalMessage: new CountryMessage(\"...\") }): never a bare text.");
+      }
+      if (message.isPerLanguage) {
+        throw new BotError("invalid_bot", "bot.countries(..., { message }): the text to a refused country is ONE text, new CountryMessage(\"...\"), said as it is to everybody. "
+          + "LimitMessage.perLanguage(...) is for message and callMessage of bot.limits only.");
       }
       wire.mot = message.toWire();
     }
@@ -4498,6 +4923,15 @@ export class Bot {
     if (this.#onEnvelope && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onEnvelope and nothing that answers a written message: the envelope counts the messages your bots answer. Add bot.onMessage(...).`);
     }
+    const takesCalls = [CALL_START, CALL_SPEECH, CALL_KEYS, CALL_END].some((event) => this.#hooks.has(event));
+    if (this.#onLimit && !hears && !takesCalls) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onLimit and nothing that answers a message or a call: a limit counts the messages `
+        + "and the calls of a conversation. Add bot.onMessage((message, ctx) => Reply.text(\"...\")) or bot.onCallSpeech(...).");
+    }
+    if (this.#onLimitNear && !this.#callAlerts.length) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onLimitNear and no alert: it would never be called. Declare when with `
+        + "bot.limits(..., { callAlerts: [80, 95] }), in percent of each call limit.");
+    }
     if (this.#onStatus && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and nothing that answers a written message: a status follows a message the bot `
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
@@ -4530,7 +4964,9 @@ export class Bot {
       nom: this.name,
       evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
-        ...(this.#onEnvelope ? [ENVELOPE] : [])],
+        ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
+      ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
+      ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
       ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
       ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
@@ -4630,6 +5066,45 @@ export class Bot {
       : `ctx.callback(...) calls this bot back in bot.onCallback, and the bot ${this.name} has none: add bot.onCallback((result, ctx) => Reply.text("...")).`;
   }
 
+  // A limit reached (bot.onLimit: what it returns is written to the person) or nearly reached (bot.onLimitNear: nothing is sent).
+  async #answerLimit(event, raw) {
+    const near = event.type === LIMIT_NEAR;
+    const handler = near ? this.#onLimitNear : this.#onLimit;
+    if (!handler) {
+      throw new BotError("no_handler", near ? `The bot ${this.name} received ${LIMIT_NEAR} and has no bot.onLimitNear: add bot.onLimitNear((near, ctx) => { ... }).`
+        : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
+    }
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+    if (near) {
+      const alert = new LimitNear(event);
+      const returned = await handler(alert, ctx);
+      if (returned !== undefined && returned !== null) {
+        throw new ReplyError(`The onLimitNear handler returned ${show(returned)}: an alert sends nothing to the person. Return nothing, and keep what you `
+          + "learn in ctx.state.");
+      }
+      // Nothing to send: `passer` is how an answer says so to an event that is not a conversation turn.
+      return { near: alert, wire: { passer: true }, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+    }
+    laterOf.get(ctx).refused = this.#onDue ? null
+      : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
+    callbackOf.get(ctx).refused = this.#callbackRefused();
+    cancelOf.get(ctx).refused = this.#cancelRefused();
+    const onCall = event.channel === Channel.Call;
+    const hit = new LimitHit(event, onCall ? null : this.#message({ ...event, type: MESSAGE }, language));
+    const returned = await handler(hit, ctx);
+    if (returned instanceof Say) {
+      throw new ReplyError("The onLimit handler returned a Say: the call was refused and is over, what you return is written on WhatsApp. Return a Reply, or nothing.");
+    }
+    const reply = returned === undefined || returned === null ? null : Reply.from(returned, "The onLimit handler");
+    const later = laterOf.get(ctx).asked;
+    const callbacks = callbackOf.get(ctx).asked;
+    const cancel = cancelOf.get(ctx);
+    return { hit, reply, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+  }
+
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
   async #answerDue(event, raw) {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
@@ -4701,6 +5176,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+    grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
     if (returned !== undefined && returned !== null) {
@@ -4718,6 +5194,7 @@ export class Bot {
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+    grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
     const wrong = [];
@@ -4821,8 +5298,10 @@ export class Bot {
       await this.#onEnvelope.handler(alert, raw);
       return { actions: [] };
     }
-    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS) {
+    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS
+      || event.type === LIMIT || event.type === LIMIT_NEAR) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
+        : event.type === LIMIT || event.type === LIMIT_NEAR ? this.#answerLimit(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
           : event.type === STATUS ? this.#answerStatus(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
@@ -4830,7 +5309,7 @@ export class Bot {
       if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
