@@ -1377,6 +1377,8 @@ export declare class Context {
    * Assigning an object replaces everything it holds.
    */
   get profile(): Profile;
+  /** This person's referral link (`ctx.referral.link()`) and the milestone of this turn (`ctx.referral.reach(...)`). */
+  get referral(): ReferralLink;
   set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
@@ -1945,6 +1947,50 @@ export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<S
 /** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
 export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
+/** A referral declared or used the wrong way: the message says how to write it. */
+export declare class ReferralError extends Error {}
+/** What the friend must reach for the rewards to fall, named by you: `new Milestone("test_done")`. */
+export declare class Milestone {
+  constructor(name: string);
+  readonly name: string;
+}
+/** The cap: rewards for ONE referrer per calendar month (UTC), 1 to 100. Over it, only the friend is rewarded. */
+export declare class PerMonth {
+  constructor(rewards: number);
+  readonly rewards: number;
+}
+/** The programme of a bot: `new Referral({ reward: "one free lesson", when: new Milestone("test_done"), cap: new PerMonth(5) })`. */
+export declare class Referral<R = unknown> {
+  constructor(options: { reward: R; when: Milestone; cap?: PerMonth });
+  readonly reward: R;
+  readonly when: Milestone;
+  readonly cap: PerMonth;
+}
+/** Who is rewarded in this run: the person who shared the link, or the friend who came by it. */
+export declare const ReferralRole: { readonly REFERRER: "referrer"; readonly REFERRED: "referred" };
+export type ReferralRole = (typeof ReferralRole)[keyof typeof ReferralRole];
+/** Given to `bot.onReferralReward`: one reward, for the person of this run (`ctx.profile` is theirs). */
+export declare class ReferralReward<R = unknown> {
+  readonly role: ReferralRole;
+  readonly milestone: Milestone;
+  /** The friend was rewarded but the referrer had reached the cap of the month. */
+  readonly capped: boolean;
+  /** What `new Referral({ reward })` declared. */
+  readonly reward: R;
+  /** False outside WhatsApp's 24 hours: give the reward anyway, only the message waits. */
+  readonly canReply: boolean;
+}
+/** `ctx.referral`: this person's own link and code, and the milestone this turn reaches. */
+export declare class ReferralLink {
+  /** This person's code (`K7F2`), or null (no person, e.g. a web request). */
+  readonly code: string | null;
+  /** This person's link to share (`https://wa.me/…?text=…%20K7F2`), or null. */
+  link(): string | null;
+  /** This person reached `milestone` in this turn: the friend who came by a link and the referrer are rewarded, once. */
+  reach(milestone: Milestone | string): void;
+}
+export type ReferralRewardHandler = (reward: ReferralReward, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
+
 export type DueHandler = (due: Due, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
 /** What `onCallback` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 export type CallbackHandler = (result: CallbackResult, ctx: Context) => MaybePromise<Reply | Say | string | null | undefined | void>;
@@ -2389,6 +2435,10 @@ export declare class Bot {
    * (`due.onCall`): the voice says the texts returned (a Say works too), links, files and choices leave by message.
    */
   onDue(handler: DueHandler): this;
+  /** Declare the referral programme of this bot (one per bot): each person gets a link, the milestone rewards both. */
+  referral(programme: Referral): Referral;
+  /** A reward of the referral programme falls, for the person of this run; its reply is their message. Needs `referral` and `onMessage`. */
+  onReferralReward(handler: ReferralRewardHandler): this;
   /**
    * A return address asked with `ctx.callback` was called by your server, or expired (`result.expired`). Answers like
    * `onDue`, or returns nothing to send nothing; may call `ctx.later` and `ctx.callback` again. One per bot; needs
