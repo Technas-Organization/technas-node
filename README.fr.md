@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.21.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.22.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1171,6 +1171,22 @@ bot répond), `.waiting` et `.since` (ce que la personne a écrit depuis : `.at`
 est la durée du silence, en secondes ; `team` est vrai quand quelqu'un est prévenu : l'équipe, sinon le titulaire du compte.
 `await t.functions.handBack("+22890000001")` rend `true` (ou `false` : le bot lui répondait déjà),
 `await t.functions.handBackAll()` le nombre de personnes à qui le bot répond de nouveau.
+
+L'enveloppe du compte : 20 messages par mois sont inclus ; au-delà, chaque message est payé avec tes crédits au
+prix du pays de la personne (le tarif de Meta × 2). `await t.functions.envelope()` la lit,
+`t.functions.setDailyCap(n)` règle le plafond du jour (20 par défaut), `t.functions.messagePrice({ country: "TG" })`
+et `t.functions.messagePrices()` donnent les prix. Les alertes et la recharge automatique sont des objets de
+`technas/functions` :
+
+```js
+import { MessageDeLimite, RechargeAuto, Seuil } from "technas/functions";
+
+await t.functions.setAlerts(Seuil.pourcentage(20), Seuil.messages(100));
+await t.functions.setAutoTopUp(new RechargeAuto({ seuil: Seuil.pourcentage(30), montant: 20, plafondParMois: 60 }));
+bot.onEnvelope(Seuil.pourcentage(20), (alerte, ctx) => console.log(`${alerte.remaining} messages restants`));
+bot.limits({ message: new MessageDeLimite("À demain !", { fois: 1 }) });
+```
+
 
 À savoir avant de construire dessus :
 

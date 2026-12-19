@@ -19,12 +19,14 @@
 import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
+import { AutoTopUp, Threshold } from "./limits.js";
+export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
 import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.21.0";
+export const VERSION = "0.22.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1722,6 +1724,35 @@ export const HandoffBy = Object.freeze({ Bot: "bot", AI: "ai", Call: "call", Fai
 
 const dateOf = (epoch) => new Date((typeof epoch === "number" && Number.isFinite(epoch) ? epoch : 0) * 1000);
 
+function priceOf(d) {
+  const w = isObject(d) ? d : {};
+  return Object.freeze({ country: w.country ?? null, name: w.name ?? "", callingCode: w.calling_code ?? null, market: w.market ?? "",
+    byCategory: Object.freeze({ ...(isObject(w.price_eur) ? w.price_eur : {}) }) });
+}
+
+function ownNumberOf(d) {
+  const w = isObject(d) ? d : {};
+  return Object.freeze({ monthlyEur: w.monthly_eur ?? null, per1000MessagesEur: w.per_1000_messages_eur ?? null });
+}
+
+function envelopeOf(d) {
+  const w = isObject(d) ? d : {};
+  const day = isObject(w.day) ? w.day : {}, month = isObject(w.month) ? w.month : {}, credits = isObject(w.credits) ? w.credits : {};
+  return Object.freeze({
+    day: Object.freeze({ used: day.used ?? 0, cap: day.cap ?? 0, remaining: day.remaining ?? 0 }),
+    dailySetByYou: day.set_by_you === true, dailyDefault: day.default_cap ?? 0,
+    included: month.included ?? 0, includedRemaining: month.included_remaining ?? 0,
+    monthUsed: month.used ?? 0, monthPaid: month.paid ?? 0, monthSpentEur: month.spent_eur ?? 0, remaining: month.remaining ?? null,
+    credits: credits.balance ?? null, referencePriceEur: credits.reference_price_eur ?? null,
+    alerts: Object.freeze((w.alerts ?? []).map(Threshold.parse).filter(Boolean)),
+    autoTopUp: AutoTopUp.parse(w.auto_top_up),
+    recentAlerts: Object.freeze((w.recent_alerts ?? []).map((a) => Object.freeze({ at: a.at, source: a.source, threshold: Threshold.parse(a.threshold),
+      remaining: a.remaining, total: a.total, topUp: a.top_up ?? null }))),
+    ownNumber: ownNumberOf(w.own_number),
+    toWire: () => structuredClone(w),
+  });
+}
+
 /** One person handed to your team: what `functions.handoffs()` lists. Never changes once built. */
 export class Handoff {
   #wire;
@@ -2011,6 +2042,52 @@ export function createTechnasFunctions(options = {}) {
      * a hand-off, in seconds, and `team`, true when an e-mail address is declared on the account (false: nobody
      * is told). `toWire()` is the answer as Technas sent it.
      */
+    /**
+     * The messages your hosted bots may still answer and your credits: 20 included a month, then each message is paid
+     * at the price of the country of the person (Meta's rate × 2). `toWire()` is the answer as Technas sent it.
+     */
+    async envelope() {
+      return envelopeOf(await call("GET", "/v1/envelope"));
+    },
+
+    /** The most messages your bots answer in one day (1 to 1,000,000); null: back to 20. */
+    async setDailyCap(messages) {
+      if (messages !== null && !(Number.isInteger(messages) && messages >= 1 && messages <= 1_000_000)) {
+        throw new RangeError("setDailyCap(messages) is a whole number from 1 to 1,000,000, or null.");
+      }
+      return envelopeOf(await call("PUT", "/v1/envelope", { body: { daily_cap: messages } }));
+    },
+
+    /** The thresholds where the Console, the e-mail and the WhatsApp of your team tell you: `setAlerts(Threshold.percent(20))`. */
+    async setAlerts(...thresholds) {
+      if (thresholds.length > 5 || !thresholds.every((t) => t instanceof Threshold)) {
+        throw new TypeError("setAlerts(Threshold.percent(20), ...): up to five Threshold objects, never a number or a plain object.");
+      }
+      return envelopeOf(await call("PUT", "/v1/envelope", { body: { alerts: thresholds.length ? thresholds.map((t) => t.toApi()) : null } }));
+    },
+
+    /** The automatic top-up (`new AutoTopUp({ threshold, amountEur, monthlyCapEur })`), or null to stop it. */
+    async setAutoTopUp(topUp) {
+      if (topUp !== null && !(topUp instanceof AutoTopUp)) throw new TypeError("setAutoTopUp(new AutoTopUp({ threshold, amountEur, monthlyCapEur })) or null.");
+      return envelopeOf(await call("PUT", "/v1/envelope", { body: { auto_top_up: topUp ? topUp.toApi() : null } }));
+    },
+
+    /** What ONE message costs to a country: `messagePrice({ country: "TG" })` or `{ number: "+228…" }`, `category` (service by default). */
+    async messagePrice({ country, number, category = "service" } = {}) {
+      if (!country === !number) throw new TypeError("messagePrice({ country: \"TG\" }) or messagePrice({ number: \"+228…\" }): one of the two.");
+      const q = new URLSearchParams({ category, ...(country ? { country } : { number }) });
+      const d = await call("GET", `/v1/envelope/prices?${q}`);
+      return Object.freeze({ ...priceOf(d), category: d?.category ?? category, priceEur: d?.price_eur_per_message ?? null });
+    },
+
+    /** The price of one message for every country (Meta's rate × 2). */
+    async messagePrices() {
+      const raw = await call("GET", "/v1/envelope/prices");
+      const d = isObject(raw) ? raw : {};
+      return Object.freeze({ rateCard: d.rate_card ?? null, nextRateCard: d.next_rate_card ?? null, multiplier: d.multiplier ?? null,
+        countries: Object.freeze((d.countries ?? []).map(priceOf)), ownNumber: ownNumberOf(d.own_number) });
+    },
+
     async handoffs() {
       const d = await call("GET", "/v1/handoffs");
       const wire = isObject(d) ? d : {};

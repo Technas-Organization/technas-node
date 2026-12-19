@@ -74,7 +74,7 @@ const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).f
 for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
   test(`${name}: hosted functions, every command and every method, the pilot, and nothing about what runs behind`, () => {
     const text = read(name);
-    assert.deepEqual(METHODS.sort(), ["deploy", "get", "handBack", "handBackAll", "handoffs", "invoke", "list", "logs", "remove", "rollback"]);
+    assert.deepEqual(METHODS.sort(), ["deploy", "envelope", "get", "handBack", "handBackAll", "handoffs", "invoke", "list", "logs", "messagePrice", "messagePrices", "remove", "rollback", "setAlerts", "setAutoTopUp", "setDailyCap"]);
     assert.deepEqual(COMMANDS.filter((c) => !text.includes(c)), []);
     assert.deepEqual([...METHODS, "secrets.put", "settings.set", "profiles.get", "profiles.export"].filter((m) => !text.includes(`functions.${m}(`) && !text.includes(`\`${m}\``)), []);
     for (const word of ["technas.json", "handle(event, ctx)", "whatsapp.message", "connector.tool", "fonction", "fonctions", "fn__",

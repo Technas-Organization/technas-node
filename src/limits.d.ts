@@ -22,3 +22,32 @@ export type LimitCode = (typeof Limit)[keyof typeof Limit];
 export declare const Period: { readonly MINUTE: "minute"; readonly HOUR: "hour"; readonly DAY: "day"; readonly MONTH: "month" };
 export type PeriodCode = (typeof Period)[keyof typeof Period];
 export { LimitReached } from "./whatsapp.js";
+
+export declare class Threshold {
+  readonly kind: "percent" | "messages";
+  readonly value: number;
+  static percent(n: number): Threshold;
+  static pourcentage(n: number): Threshold;
+  static messages(n: number): Threshold;
+  toWire(): { pourcentage: number } | { messages: number };
+  toApi(): { percent: number } | { messages: number };
+  equals(other: unknown): boolean;
+}
+export declare const Seuil: typeof Threshold;
+export declare const TopUpMethod: Readonly<{ CARD: "card"; MOBILE_MONEY: "mobile_money" }>;
+export declare class AutoTopUp {
+  constructor(o: { threshold: Threshold; amountEur: number; monthlyCapEur: number; method?: "card" | "mobile_money" });
+  readonly threshold: Threshold; readonly amountEur: number; readonly monthlyCapEur: number; readonly method: "card" | "mobile_money";
+  toApi(): object;
+}
+export declare class RechargeAuto extends AutoTopUp {
+  constructor(o: { seuil: Threshold; montant: number; plafondParMois: number; moyen?: "card" | "mobile_money" });
+}
+export declare class LimitMessage {
+  constructor(text: string, o?: { times?: number });
+  readonly text: string; readonly times: number;
+  toWire(): { texte: string; fois: number };
+}
+export declare class MessageDeLimite extends LimitMessage {
+  constructor(texte: string, o?: { fois?: number });
+}
