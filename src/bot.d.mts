@@ -1284,7 +1284,62 @@ export declare class LocalTime {
 export type State = Record<string, any>;
 
 /** The second argument of your handlers: secrets, log, time, the memory of the conversation, and the SDK. */
+/** One country: it IS its ISO code (`String(Country.TG) === "TG"`). Never built with new. */
+export declare class CountryCode extends String {
+  private constructor();
+  /** The two letters. */
+  readonly code: string;
+  /** The name for a person: `Country.BR.nameIn(Language.Fr)` is "Brésil" (fr, en, de, es, pt, it; English otherwise). */
+  nameIn(language: string): string;
+  /** `nameIn` in French. */
+  nomEn(langue: string): string;
+  /** The time zones of the country, as Timezone constants. */
+  readonly timezones: readonly string[];
+  /** `timezones` in French. */
+  readonly fuseaux: readonly string[];
+  /** The calling code, without "+": "228". */
+  readonly callingCode: string;
+  /** `callingCode` in French. */
+  readonly indicatif: string;
+  toJSON(): string;
+}
+/** The countries: `Country.TG`; `Country.fromPhone("+22890000000")` is `Country.TG` (null when unknown). */
+export declare const Country: { readonly [code: string]: CountryCode } & {
+  fromPhone(number: string): CountryCode | null;
+  depuisLeNumero(numero: string): CountryCode | null;
+};
+/** `Country` in French. */
+export declare const Pays: typeof Country;
+/** What a person of a refused country gets: `{country}` is the name of their country in their language. */
+export declare class CountryMessage {
+  constructor(text: string, options?: { times?: number });
+  readonly text: string | null;
+  readonly times: number;
+  readonly isSilent: boolean;
+  /** No answer to a refused country. */
+  static silent(): CountryMessage;
+  toWire(): { texte: string; fois: number } | { silence: true };
+}
+/** `CountryMessage` in French: `{pays}` in the text. */
+export declare class MessageDePays extends CountryMessage {
+  constructor(texte: string, options?: { fois?: number });
+  static silence(): MessageDePays;
+}
+/** The person who wrote: `ctx.user`. */
+export declare class User {
+  constructor(phone: string, country?: CountryCode | null);
+  readonly phone: string;
+  readonly country: CountryCode | null;
+  readonly pays: CountryCode | null;
+  readonly telephone: string;
+  static fromEvent(event: { from?: string; country?: string | null }): User | null;
+}
+
 export declare class Context {
+  /** The person who wrote: `ctx.user.phone`, `ctx.user.country`; null when nobody wrote (a web request). */
+  readonly user: User | null;
+  /** `ctx.user` in French. */
+  readonly utilisateur: User | null;
   /**
    * The Technas SDK, already connected: `ctx.technas.pay.payments.create(...)`, `ctx.technas.llm.chat(...)`,
    * `ctx.technas.whatsapp…`, the same client as `createTechnas()` on your machine. Needs a bot built with
@@ -2352,6 +2407,14 @@ export declare class Bot {
    * `message.medias`): `bot.groupBursts(new BurstGrouping({ waitS: 3 }))`. Without the call, 2.5 seconds.
    */
   groupBursts(grouping: { readonly waitS: number }): this;
+  /**
+   * The countries the bot serves: `bot.countries(new Allowed(Country.TG), { refusalMessage: new CountryMessage("…{country}…") })`.
+   * A refused country gets the apology of Technas (its name in the person's language, once a day) unless you give yours,
+   * or `CountryMessage.silent()`.
+   */
+  countries(...rules: Array<{ readonly countries?: readonly string[]; readonly eur?: number } | { refusalMessage?: CountryMessage; message?: { toWire(): object } }>): this;
+  /** `bot.countries` in French: `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("…{pays}…") })`. */
+  pays(...regles: Array<{ readonly countries?: readonly string[]; readonly euros?: number } | { messageDeRefus?: CountryMessage; message?: { toWire(): object } }>): this;
   /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
   regrouper(regroupement: { readonly waitS: number }): this;
   onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;

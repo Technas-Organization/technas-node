@@ -52,15 +52,15 @@ export declare class MessageDeLimite extends LimitMessage {
   constructor(texte: string, o?: { fois?: number });
 }
 
-export declare const Country: Readonly<Record<string, string>>;
-export declare const Pays: typeof Country;
-export declare class Allowed { constructor(...countries: string[]); readonly countries: string[]; }
-export declare class Blocked { constructor(...countries: string[]); readonly countries: string[]; }
+export { Country, CountryCode, CountryMessage, MessageDePays, Pays, User } from "./bot.mjs";
+import type { CountryCode, CountryMessage } from "./bot.mjs";
+export declare class Allowed { constructor(...countries: CountryCode[]); readonly countries: string[]; }
+export declare class Blocked { constructor(...countries: CountryCode[]); readonly countries: string[]; }
 export declare class MaxPricePerMessage { constructor(options: { eur: number }); readonly eur: number; }
 export declare class Autorises extends Allowed {}
 export declare class Interdits extends Blocked {}
 export declare class PrixMaxParMessage extends MaxPricePerMessage { constructor(options: { euros: number }); }
-export declare function countriesToWire(rules: Array<Allowed | Blocked | MaxPricePerMessage>, message?: LimitMessage | null): Record<string, unknown>;
+export declare function countriesToWire(rules: Array<Allowed | Blocked | MaxPricePerMessage>, message?: LimitMessage | CountryMessage | null): Record<string, unknown>;
 export declare const MAX_BURST_WAIT_S: number;
 export declare class BurstGrouping { constructor(options?: { waitS?: number }); readonly waitS: number; toWire(): { attente_s: number }; }
 export declare class Regroupement extends BurstGrouping { constructor(options?: { attenteS?: number }); }

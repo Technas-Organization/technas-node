@@ -809,4 +809,4 @@ export interface TechnasFunctions {
 
 export declare function createTechnasFunctions(options?: TechnasFunctionsOptions): TechnasFunctions;
 export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
-export { Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, BurstGrouping, Regroupement } from "./limits.js";
+export { Allowed, Autorises, Blocked, Country, CountryCode, CountryMessage, Interdits, MaxPricePerMessage, MessageDePays, Pays, PrixMaxParMessage, User, BurstGrouping, Regroupement } from "./limits.js";
