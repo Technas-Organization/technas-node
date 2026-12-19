@@ -1972,20 +1972,14 @@ export class ReferralLink {
     this.#given = isObject(given) ? given : {};
     this.#programme = programme ?? null;
   }
-  #ready(what) {
-    if (!this.#programme) {
-      throw new ReferralError(`ctx.referral.${what} needs a programme: bot.referral(new Referral({ reward, when: new Milestone("..."), cap: new PerMonth(5) })).`);
-    }
-  }
   /** This person's code (`K7F2`), or null (no person). */
-  get code() { this.#ready("code"); return this.#given.code ? String(this.#given.code) : null; }
+  get code() { return this.#given.code ? String(this.#given.code) : null; }
   /** This person's link to share, or null (no person). */
-  link() { this.#ready("link()"); return this.#given.link ? String(this.#given.link) : null; }
+  link() { return this.#given.link ? String(this.#given.link) : null; }
   /** This person reached `milestone` in this turn: the friend who came by a link and the referrer are rewarded (once). */
   reach(milestone) {
-    this.#ready("reach(...)");
     const name = milestone instanceof Milestone ? milestone.name : new Milestone(String(milestone)).name;
-    if (name !== this.#programme.when.name) {
+    if (this.#programme && name !== this.#programme.when.name) {
       throw new ReferralError(`ctx.referral.reach("${name}"): this bot's milestone is "${this.#programme.when.name}".`);
     }
     this.#reached = name;
