@@ -16,18 +16,18 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
 export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
-export { Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, BurstGrouping, Regroupement } from "./limits.js";
+export { Allowed, Autorises, Blocked, Country, CountryCode, CountryMessage, Interdits, MaxPricePerMessage, MessageDePays, Pays, PrixMaxParMessage, User, BurstGrouping, Regroupement } from "./limits.js";
 import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.24.0";
+export const VERSION = "0.25.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -2059,17 +2059,18 @@ export function createTechnasFunctions(options = {}) {
     /**
      * The countries the bot `name` serves, without deploying:
      * `setCountries("shop", new Allowed(Country.TG), new MaxPricePerMessage({ eur: 0.01 }))`. No rule: back to the code.
+     * `{ refusalMessage: new CountryMessage("…{country}…") }` or `CountryMessage.silent()`: what a refused country gets.
      */
     async setCountries(name, ...rules) {
       const last = rules[rules.length - 1];
       const options = last && last.constructor === Object ? rules.pop() : {};
       if (!rules.length) return countryRulesOf(await call("PUT", pathOf(name, "/countries"), { body: { countries: null } }));
-      const wire = countriesToWire(rules, options.message);
+      const wire = countriesToWire(rules, options.refusalMessage ?? options.messageDeRefus ?? options.message);
       const body = {
         ...(wire.autorises ? { allowed: wire.autorises } : {}),
         ...(wire.interdits ? { blocked: wire.interdits } : {}),
         ...(wire.prix_max_ueur ? { max_price_per_message_eur: wire.prix_max_ueur / 1_000_000 } : {}),
-        ...(wire.mot ? { message: { text: wire.mot.texte, times: wire.mot.fois } } : {}),
+        ...(wire.mot ? { message: wire.mot.silence ? { silent: true } : { text: wire.mot.texte, times: wire.mot.fois } } : {}),
       };
       return countryRulesOf(await call("PUT", pathOf(name, "/countries"), { body: { countries: body } }));
     },
@@ -2144,10 +2145,12 @@ export function createTechnasFunctions(options = {}) {
 function countryRulesOf(raw) {
   const force = raw?.in_force ?? {};
   return Object.freeze({
-    allowed: Object.freeze([...(force.allowed ?? [])]),
-    blocked: Object.freeze([...(force.blocked ?? [])]),
+    allowed: Object.freeze((force.allowed ?? []).filter((c) => Country[c]).map((c) => Country[c])),
+    blocked: Object.freeze((force.blocked ?? []).filter((c) => Country[c]).map((c) => Country[c])),
     maxPriceEur: typeof force.max_price_per_message_eur === "number" ? force.max_price_per_message_eur : null,
-    message: force.message ? Object.freeze({ text: force.message.text, times: force.message.times ?? 1 }) : null,
+    // A CountryMessage, CountryMessage.silent(), or null: the apology of Technas.
+    message: force.message?.silent === true ? CountryMessage.silent()
+      : force.message?.text ? new CountryMessage(force.message.text, { times: force.message.times ?? 1 }) : null,
     setByYou: raw?.set != null,
   });
 }

@@ -360,6 +360,6 @@ test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.24.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.25.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

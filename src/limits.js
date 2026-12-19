@@ -168,23 +168,16 @@ export class MessageDeLimite extends LimitMessage {
 
 // ── The countries a bot serves (19/12/2026) ─────────────────────────────────
 
-const COUNTRY_CODES = ("AE AF AL AM AO AR AT AU AZ BD BE BF BG BH BI BJ BO BR BW BY CA CG CH CI CL CM CN CO CR CZ DE DK DO DZ EC EG ER ES "
-  + "ET FI FR GA GB GE GH GM GR GT GW HK HN HR HT HU ID IE IL IN IQ IT JM JO JP KE KH KW KZ LA LB LK LR LS LT LV LY MA "
-  + "MD MG MK ML MN MR MW MX MY MZ NA NE NG NI NL NO NP NZ OM PA PE PG PH PK PL PR PT PY QA RO RS RU RW SA SD SE SG SI "
-  + "SK SL SN SO SS SV SZ TD TG TH TJ TM TN TR TW TZ UA UG US UY UZ VE VN YE ZA ZM ZW").split(" ");
-
-/** A country, by its ISO code: `Country.TG`. The same table as the prices; `Pays` in French. */
-export const Country = Object.freeze(Object.fromEntries(COUNTRY_CODES.map((c) => [c, c])));
-export const Pays = Country;
+// The countries live in bot.mjs, which travels alone with a hosted bot (ctx.user.country): one table, here re-exported.
+import { Country, CountryMessage } from "./bot.mjs";
+export { Country, CountryCode, CountryMessage, MessageDePays, Pays, User } from "./bot.mjs";
 
 function codes(given, what) {
   if (!given.length) throw new Error(`${what}(Country.TG, ...): at least one country.`);
   for (const c of given) {
-    if (typeof c !== "string" || !Object.prototype.hasOwnProperty.call(Country, c)) {
-      throw new Error(`${what} takes Country.XX (got ${JSON.stringify(c)}).`);
-    }
+    if (Country[String(c)] !== c) throw new Error(`${what} takes Country.XX (got ${JSON.stringify(c)}), never a bare text.`);
   }
-  return [...new Set(given)].sort();
+  return [...new Set(given.map(String))].sort();
 }
 
 /** Only these countries reach the bot: `bot.countries(new Allowed(Country.TG, Country.BJ))`. */
@@ -219,7 +212,9 @@ export function countriesToWire(rules, message) {
   }
   if (!Object.keys(wire).length) throw new Error("countries(new Allowed(Country.TG)): at least one rule.");
   if (message !== undefined && message !== null) {
-    if (!(message instanceof LimitMessage)) throw new Error("message: new LimitMessage(\"...\", { times: 1 }), never a bare text.");
+    if (!(message instanceof LimitMessage) && !(message instanceof CountryMessage)) {
+      throw new Error("refusalMessage: new CountryMessage(\"...{country}...\", { times: 1 }), never a bare text.");
+    }
     wire.mot = message.toWire();
   }
   return wire;

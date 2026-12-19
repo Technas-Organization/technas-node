@@ -507,6 +507,269 @@ export const Language = Object.freeze({
   PtPT: "pt-PT", PtBR: "pt-BR", EsES: "es-ES", EsMX: "es-MX", ArMA: "ar-MA", ArEG: "ar-EG", DeDE: "de-DE", ItIT: "it-IT",
 });
 
+// ── The countries (19/12/2026) ───────────────────────────────────────────────
+
+/**
+ * Each country of the table of the prices: its calling code, the prefixes that read it on a number (the longest wins:
+ * "1" is the United States, "1416" Canada), its name in French, English, German, Spanish, Portuguese and Italian, and
+ * its time zones (IANA). The hub reads the country of a person with the same table.
+ */
+const COUNTRY_DATA = {
+  AE: ["971", "971", "Émirats arabes unis|United Arab Emirates|Vereinigte Arabische Emirate|Emiratos Árabes Unidos|Emirados Árabes Unidos|Emirati Arabi Uniti", "Asia/Dubai"],
+  AF: ["93", "93", "Afghanistan|Afghanistan|Afghanistan|Afganistán|Afeganistão|Afghanistan", "Asia/Kabul"],
+  AL: ["355", "355", "Albanie|Albania|Albanien|Albania|Albânia|Albania", "Europe/Tirane"],
+  AM: ["374", "374", "Arménie|Armenia|Armenien|Armenia|Armênia|Armenia", "Asia/Yerevan"],
+  AO: ["244", "244", "Angola|Angola|Angola|Angola|Angola|Angola", "Africa/Luanda"],
+  AR: ["54", "54", "Argentine|Argentina|Argentinien|Argentina|Argentina|Argentina", "America/Argentina/Buenos_Aires America/Argentina/Cordoba America/Argentina/Salta America/Argentina/Jujuy America/Argentina/Tucuman America/Argentina/Catamarca America/Argentina/La_Rioja America/Argentina/San_Juan America/Argentina/Mendoza America/Argentina/San_Luis America/Argentina/Rio_Gallegos America/Argentina/Ushuaia"],
+  AT: ["43", "43", "Autriche|Austria|Österreich|Austria|Áustria|Austria", "Europe/Vienna"],
+  AU: ["61", "61", "Australie|Australia|Australien|Australia|Austrália|Australia", "Australia/Lord_Howe Antarctica/Macquarie Australia/Hobart Australia/Melbourne Australia/Sydney Australia/Broken_Hill Australia/Brisbane Australia/Lindeman Australia/Adelaide Australia/Darwin Australia/Perth Australia/Eucla"],
+  AZ: ["994", "994", "Azerbaïdjan|Azerbaijan|Aserbaidschan|Azerbaiyán|Azerbaijão|Azerbaigian", "Asia/Baku"],
+  BD: ["880", "880", "Bangladesh|Bangladesh|Bangladesch|Bangladesh|Bangladesh|Bangladesh", "Asia/Dhaka"],
+  BE: ["32", "32", "Belgique|Belgium|Belgien|Bélgica|Bélgica|Belgio", "Europe/Brussels"],
+  BF: ["226", "226", "Burkina Faso|Burkina Faso|Burkina Faso|Burkina Faso|Burquina Faso|Burkina Faso", "Africa/Ouagadougou"],
+  BG: ["359", "359", "Bulgarie|Bulgaria|Bulgarien|Bulgaria|Bulgária|Bulgaria", "Europe/Sofia"],
+  BH: ["973", "973", "Bahreïn|Bahrain|Bahrain|Bahráin|Bahrain|Bahrain", "Asia/Bahrain"],
+  BI: ["257", "257", "Burundi|Burundi|Burundi|Burundi|Burundi|Burundi", "Africa/Bujumbura"],
+  BJ: ["229", "229", "Benin|Benin|Benin|Benín|Benin|Benin", "Africa/Porto-Novo"],
+  BO: ["591", "591", "Bolivie|Bolivia|Bolivien|Bolivia|Bolívia|Bolivia", "America/La_Paz"],
+  BR: ["55", "55", "Brésil|Brazil|Brasilien|Brasil|Brasil|Brasile", "America/Noronha America/Belem America/Fortaleza America/Recife America/Araguaina America/Maceio America/Bahia America/Sao_Paulo America/Campo_Grande America/Cuiaba America/Santarem America/Porto_Velho America/Boa_Vista America/Manaus America/Eirunepe America/Rio_Branco"],
+  BW: ["267", "267", "Botswana|Botswana|Botsuana|Botsuana|Botsuana|Botswana", "Africa/Gaborone"],
+  BY: ["375", "375", "Biélo-Russie|Belarus|Belarus|Bielorrusia|Belarus|Bielorussia", "Europe/Minsk"],
+  CA: ["1", "1204 1226 1236 1249 1250 1257 1263 1273 1289 1306 1343 1354 1365 1367 1368 1382 1403 1416 1418 1428 1431 1437 1438 1450 1468 1474 1506 1514 1519 1548 1579 1581 1584 1587 1600 1604 1613 1622 1633 1639 1647 1672 1683 1705 1709 1742 1753 1778 1780 1782 1807 1819 1825 1867 1873 1879 1902 1905 1942", "Canada|Canada|Kanada|Canadá|Canadá|Canada", "America/St_Johns America/Halifax America/Glace_Bay America/Moncton America/Goose_Bay America/Blanc-Sablon America/Toronto America/Iqaluit America/Atikokan America/Winnipeg America/Resolute America/Rankin_Inlet America/Regina America/Swift_Current America/Edmonton America/Cambridge_Bay America/Inuvik America/Vancouver America/Creston America/Dawson_Creek America/Fort_Nelson America/Whitehorse America/Dawson"],
+  CG: ["242", "242", "Congo|Congo|Kongo|Congo|Congo - Brazzaville|Congo", "Africa/Brazzaville"],
+  CH: ["41", "41", "Suisse|Switzerland|Schweiz|Suiza|Suíça|Svizzera", "Europe/Zurich"],
+  CI: ["225", "225", "Côte d'Ivoire|Côte d'Ivoire|Elfenbeinküste|Costa de Marfil|Costa do Marfim|Costa d'Avorio", "Africa/Abidjan"],
+  CL: ["56", "56", "Chili|Chile|Chile|Chile|Chile|Cile", "America/Santiago America/Coyhaique America/Punta_Arenas Pacific/Easter"],
+  CM: ["237", "237", "Cameroun|Cameroon|Kamerun|Camerún|República dos Camarões|Camerun", "Africa/Douala"],
+  CN: ["86", "86", "Chine|China|China|China|China|Cina", "Asia/Shanghai Asia/Urumqi"],
+  CO: ["57", "57", "Colombie|Colombia|Kolumbien|Colombia|Colômbia|Colombia", "America/Bogota"],
+  CR: ["506", "506", "Costa Rica|Costa Rica|Costa Rica|Costa Rica|Costa Rica|Costa Rica", "America/Costa_Rica"],
+  CZ: ["420", "420", "République Tchèque|Czech Republic|Tschechische Republik|Chequia|República Tcheca|Repubblica Ceca", "Europe/Prague"],
+  DE: ["49", "49", "Allemagne|Germany|Deutschland|Alemania|Alemanha|Germania", "Europe/Berlin Europe/Busingen"],
+  DK: ["45", "45", "Danemark|Denmark|Dänemark|Dinamarca|Dinamarca|Danimarca", "Europe/Copenhagen"],
+  DO: ["1", "1809 1829 1849", "République Dominicaine|Dominican Republic|Dominikanische Republik|República Dominicana|República Dominicana|Repubblica Dominicana", "America/Santo_Domingo"],
+  DZ: ["213", "213", "Algérie|Algeria|Algerien|Argelia|Argélia|Algeria", "Africa/Algiers"],
+  EC: ["593", "593", "Équateur|Ecuador|Ecuador|Ecuador|Equador|Ecuador", "America/Guayaquil Pacific/Galapagos"],
+  EG: ["20", "20", "Égypte|Egypt|Ägypten|Egipto|Egito|Egitto", "Africa/Cairo"],
+  ER: ["291", "291", "Érythrée|Eritrea|Eritrea|Eritrea|Eritreia|Eritrea", "Africa/Asmara"],
+  ES: ["34", "34", "Espagne|Spain|Spanien|España|Espanha|Spagna", "Europe/Madrid Africa/Ceuta Atlantic/Canary"],
+  ET: ["251", "251", "Éthiopie|Ethiopia|Äthiopien|Etiopía|Etiópia|Etiopia", "Africa/Addis_Ababa"],
+  FI: ["358", "358", "Finlande|Finland|Finnland|Finlandia|Finlândia|Finlandia", "Europe/Helsinki"],
+  FR: ["33", "33", "France|France|Frankreich|Francia|França|Francia", "Europe/Paris"],
+  GA: ["241", "241", "Gabon|Gabon|Gabun|Gabón|Gabão|Gabon", "Africa/Libreville"],
+  GB: ["44", "44", "Royaume-Uni|United Kingdom|Vereinigtes Königreich|Reino Unido|Reino Unido|Regno Unito", "Europe/London"],
+  GE: ["995", "995", "Géorgie|Georgia|Georgien|Georgia|Geórgia|Georgia", "Asia/Tbilisi"],
+  GH: ["233", "233", "Ghana|Ghana|Ghana|Ghana|Gana|Ghana", "Africa/Accra"],
+  GM: ["220", "220", "Gambie|Gambia|Gambia|Gambia|Gâmbia|Gambia", "Africa/Banjul"],
+  GR: ["30", "30", "Grèce|Greece|Griechenland|Grecia|Grécia|Grecia", "Europe/Athens"],
+  GT: ["502", "502", "Guatemala|Guatemala|Guatemala|Guatemala|Guatemala|Guatemala", "America/Guatemala"],
+  GW: ["245", "245", "Guinée-Bissau|Guinea-Bissau|Guinea-Bissau|Guinea-Bissau|Guiné Bissau|Guinea Bissau", "Africa/Bissau"],
+  HK: ["852", "852", "Hong-Kong|Hong Kong|Hongkong|Hong Kong|Hong Kong, Região Admin. Especial da China|Hong Kong", "Asia/Hong_Kong"],
+  HN: ["504", "504", "Honduras|Honduras|Honduras|Honduras|Honduras|Honduras", "America/Tegucigalpa"],
+  HR: ["385", "385", "Croatie|Croatia|Kroatien|Croacia|Croácia|Croazia", "Europe/Zagreb"],
+  HT: ["509", "509", "Haïti|Haiti|Haiti|Haití|Haiti|Haiti", "America/Port-au-Prince"],
+  HU: ["36", "36", "Hongrie|Hungary|Ungarn|Hungría|Hungria|Ungheria", "Europe/Budapest"],
+  ID: ["62", "62", "Indonésie|Indonesia|Indonesien|Indonesia|Indonésia|Indonesia", "Asia/Jakarta Asia/Pontianak Asia/Makassar Asia/Jayapura"],
+  IE: ["353", "353", "Irlande|Ireland|Irland|Irlanda|Irlanda|Irlanda", "Europe/Dublin"],
+  IL: ["972", "972", "Israël|Israel|Israel|Israel|Israel|Israele", "Asia/Jerusalem"],
+  IN: ["91", "91", "Inde|India|Indien|India|Índia|India", "Asia/Kolkata"],
+  IQ: ["964", "964", "Irak|Iraq|Irak|Iraq|Iraque|Iraq", "Asia/Baghdad"],
+  IT: ["39", "39", "Italie|Italy|Italien|Italia|Itália|Italia", "Europe/Rome"],
+  JM: ["1", "1658 1876", "Jamaïque|Jamaica|Jamaika|Jamaica|Jamaica|Giamaica", "America/Jamaica"],
+  JO: ["962", "962", "Jordanie|Jordan|Jordanien|Jordania|Jordânia|Giordania", "Asia/Amman"],
+  JP: ["81", "81", "Japon|Japan|Japan|Japón|Japão|Giappone", "Asia/Tokyo"],
+  KE: ["254", "254", "Kenya|Kenya|Kenia|Kenia|Quênia|Kenya", "Africa/Nairobi"],
+  KH: ["855", "855", "Cambodge|Cambodia|Kambodscha|Camboya|Camboja|Cambogia", "Asia/Phnom_Penh"],
+  KW: ["965", "965", "Koweit|Kuwait|Kuwait|Kuwait|Kuwait|Kuwait", "Asia/Kuwait"],
+  KZ: ["7", "76 77", "Kazakhstan|Kazakhstan|Kasachstan|Kazajstán|Casaquistão|Kazakhstan", "Asia/Almaty Asia/Qyzylorda Asia/Qostanay Asia/Aqtobe Asia/Aqtau Asia/Atyrau Asia/Oral"],
+  LA: ["856", "856", "Laos|Laos|Laos|Laos|República Popular Democrática do Laos|Laos", "Asia/Vientiane"],
+  LB: ["961", "961", "Liban|Lebanon|Libanon|Líbano|Líbano|Libano", "Asia/Beirut"],
+  LK: ["94", "94", "Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka", "Asia/Colombo"],
+  LR: ["231", "231", "Liberia|Liberia|Liberia|Liberia|Libéria|Liberia", "Africa/Monrovia"],
+  LS: ["266", "266", "Lesotho|Lesotho|Lesotho|Lesoto|Lesoto|Lesotho", "Africa/Maseru"],
+  LT: ["370", "370", "Lithuanie|Lithuania|Litauen|Lituania|Lituânia|Lituania", "Europe/Vilnius"],
+  LV: ["371", "371", "Lettonie|Latvia|Lettland|Letonia|Letônia|Lettonia", "Europe/Riga"],
+  LY: ["218", "218", "Libye|Libya|Libyen|Libia|Líbia|Libia", "Africa/Tripoli"],
+  MA: ["212", "212", "Maroc|Morocco|Marokko|Marruecos|Marrocos|Marocco", "Africa/Casablanca"],
+  MD: ["373", "373", "Moldavie|Moldova|Moldau|Moldavia|Moldávia|Moldavia", "Europe/Chisinau"],
+  MG: ["261", "261", "Madagascar|Madagascar|Madagaskar|Madagascar|Madagascar|Madagascar", "Indian/Antananarivo"],
+  MK: ["389", "389", "Macédoine|Macedonia|Mazedonien|Macedonia|Macedônia|Macedonia", "Europe/Skopje"],
+  ML: ["223", "223", "Mali|Mali|Mali|Malí|Mali|Mali", "Africa/Bamako"],
+  MN: ["976", "976", "Mongolie|Mongolia|Mongolei|Mongolia|Mongólia|Mongolia", "Asia/Ulaanbaatar Asia/Hovd"],
+  MR: ["222", "222", "Mauritanie|Mauritania|Mauretanien|Mauritania|Mauritânia|Mauritania", "Africa/Nouakchott"],
+  MW: ["265", "265", "Malawi|Malawi|Malawi|Malaui|Malawi|Malawi", "Africa/Blantyre"],
+  MX: ["52", "52", "Mexique|Mexico|Mexiko|México|México|Messico", "America/Mexico_City America/Cancun America/Merida America/Monterrey America/Matamoros America/Chihuahua America/Ciudad_Juarez America/Ojinaga America/Mazatlan America/Bahia_Banderas America/Hermosillo America/Tijuana"],
+  MY: ["60", "60", "Malaisie|Malaysia|Malaysia|Malasia|Malásia|Malaysia", "Asia/Kuala_Lumpur Asia/Kuching"],
+  MZ: ["258", "258", "Mozambique|Mozambique|Mosambik|Mozambique|Moçambique|Mozambico", "Africa/Maputo"],
+  NA: ["264", "264", "Namibie|Namibia|Namibia|Namibia|Namíbia|Namibia", "Africa/Windhoek"],
+  NE: ["227", "227", "Niger|Niger|Niger|Níger|Níger|Niger", "Africa/Niamey"],
+  NG: ["234", "234", "Nigéria|Nigeria|Nigeria|Nigeria|Nigéria|Nigeria", "Africa/Lagos"],
+  NI: ["505", "505", "Nicaragua|Nicaragua|Nicaragua|Nicaragua|Nicarágua|Nicaragua", "America/Managua"],
+  NL: ["31", "31", "Pays-Bas|Netherlands|Niederlande|Holanda|Holanda|Paesi Bassi", "Europe/Amsterdam"],
+  NO: ["47", "47", "Norvège|Norway|Norwegen|Noruega|Noruega|Norvegia", "Europe/Oslo"],
+  NP: ["977", "977", "Népal|Nepal|Nepal|Nepal|Nepal|Nepal", "Asia/Kathmandu"],
+  NZ: ["64", "64", "Nouvelle-Zélande|New Zealand|Neuseeland|Nueva Zelanda|Nova Zelândia|Nuova Zelanda", "Pacific/Auckland Pacific/Chatham"],
+  OM: ["968", "968", "Oman|Oman|Oman|Omán|Omã|Oman", "Asia/Muscat"],
+  PA: ["507", "507", "Panama|Panama|Panama|Panamá|Panamá|Panama", "America/Panama"],
+  PE: ["51", "51", "Pérou|Peru|Peru|Perú|Peru|Perù", "America/Lima"],
+  PG: ["675", "675", "Papouasie-Nouvelle-Guinée|Papua New Guinea|Papua-Neuguinea|Papúa New Guinea|Papua-Nova Guiné|Papua Nuova Guinea", "Pacific/Port_Moresby Pacific/Bougainville"],
+  PH: ["63", "63", "Philippines|Philippines|Philippinen|Filipinas|Filipinas|Filippine", "Asia/Manila"],
+  PK: ["92", "92", "Pakistan|Pakistan|Pakistan|Paquistán|Paquistão|Pakistan", "Asia/Karachi"],
+  PL: ["48", "48", "Pologne|Poland|Polen|Polonia|Polônia|Polonia", "Europe/Warsaw"],
+  PR: ["1", "1787 1939", "Porto Rico|Puerto Rico|Puerto Rico|Puerto Rico|Porto Rico|Puerto Rico", "America/Puerto_Rico"],
+  PT: ["351", "351", "Portugal|Portugal|Portugal|Portugal|Portugal|Portogallo", "Europe/Lisbon Atlantic/Madeira Atlantic/Azores"],
+  PY: ["595", "595", "Paraguay|Paraguay|Paraguay|Paraguay|Paraguai|Paraguay", "America/Asuncion"],
+  QA: ["974", "974", "Qatar|Qatar|Katar|Qatar|Catar|Qatar", "Asia/Qatar"],
+  RO: ["40", "40", "Roumanie|Romania|Rumänien|Rumania|Romênia|Romania", "Europe/Bucharest"],
+  RS: ["381", "381", "Serbie|Serbia|Serbien|Serbia|Sérvia|Serbia", "Europe/Belgrade"],
+  RU: ["7", "7", "Russie|Russia|Russland|Rusia|Rússia|Russia", "Europe/Kaliningrad Europe/Moscow Europe/Kirov Europe/Volgograd Europe/Astrakhan Europe/Saratov Europe/Ulyanovsk Europe/Samara Asia/Yekaterinburg Asia/Omsk Asia/Novosibirsk Asia/Barnaul Asia/Tomsk Asia/Novokuznetsk Asia/Krasnoyarsk Asia/Irkutsk Asia/Chita Asia/Yakutsk Asia/Khandyga Asia/Vladivostok Asia/Ust-Nera Asia/Magadan Asia/Sakhalin Asia/Srednekolymsk Asia/Kamchatka Asia/Anadyr"],
+  RW: ["250", "250", "Rwanda|Rwanda|Ruanda|Ruanda|Ruanda|Ruanda", "Africa/Kigali"],
+  SA: ["966", "966", "Arabie saoudite|Saudi Arabia|Saudi-Arabien|Arabia Saudita|Arábia Saudita|Arabia Saudita", "Asia/Riyadh"],
+  SD: ["249", "249", "Soudan|Sudan|Sudan|Sudán|Sudão|Sudan", "Africa/Khartoum"],
+  SE: ["46", "46", "Suède|Sweden|Schweden|Suecia|Suécia|Svezia", "Europe/Stockholm"],
+  SG: ["65", "65", "Singapour|Singapore|Singapur|Singapur|Cingapura|Singapore", "Asia/Singapore"],
+  SI: ["386", "386", "Slovénie|Slovenia|Slowenien|Eslovenia|Eslovênia|Slovenia", "Europe/Ljubljana"],
+  SK: ["421", "421", "Slovaquie|Slovakia|Slowakei|Eslovaquia|Eslováquia|Slovacchia", "Europe/Bratislava"],
+  SL: ["232", "232", "Sierra Leone|Sierra Leone|Sierra Leone|Sierra Leona|Serra Leoa|Sierra Leone", "Africa/Freetown"],
+  SN: ["221", "221", "Sénégal|Senegal|Senegal|Senegal|Senegal|Senegal", "Africa/Dakar"],
+  SO: ["252", "252", "Somalie|Somalia|Somalia|Somalia|Somália|Somalia", "Africa/Mogadishu"],
+  SS: ["211", "211", "Sud-Soudan|South Sudan|Südsudan|Sudán del Sur|South Sudan|Sudan del Sud", "Africa/Juba"],
+  SV: ["503", "503", "El Salvador|El Salvador|El Salvador|El Salvador|El Salvador|El Salvador", "America/El_Salvador"],
+  SZ: ["268", "268", "Swaziland|Swaziland|Swasiland|Suazilandia|Suazilândia|Swaziland", "Africa/Mbabane"],
+  TD: ["235", "235", "Tchad|Chad|Tschad|Chad|Chade|Ciad", "Africa/Ndjamena"],
+  TG: ["228", "228", "Togo|Togo|Togo|Togo|Togo|Togo", "Africa/Lome"],
+  TH: ["66", "66", "Thaïlande|Thailand|Thailand|Tailandia|Tailândia|Thailandia", "Asia/Bangkok"],
+  TJ: ["992", "992", "Tadjikistan|Tajikistan|Tadschikistan|Tayikistán|Tadjiquistão|Tagikistan", "Asia/Dushanbe"],
+  TM: ["993", "993", "Turkménistan|Turkmenistan|Turkmenistan|Turkmenistán|Turcomenistão|Turkmenistan", "Asia/Ashgabat"],
+  TN: ["216", "216", "Tunisie|Tunisia|Tunesien|Túnez|Tunísia|Tunisia", "Africa/Tunis"],
+  TR: ["90", "90", "Turquie|Turkey|Türkei|Turquía|Turquia|Turchia", "Europe/Istanbul"],
+  TW: ["886", "886", "Taiwan|Taiwan|Taiwan|Taiwán|Taiwan|Taiwan", "Asia/Taipei"],
+  TZ: ["255", "255", "Tanzanie|Tanzania|Tansania|Tanzania|Tanzânia|Tanzania", "Africa/Dar_es_Salaam"],
+  UA: ["380", "380", "Ukraine|Ukraine|Ukraine|Ucrania|Ucrânia|Ucraina", "Europe/Simferopol Europe/Kyiv"],
+  UG: ["256", "256", "Ouganda|Uganda|Uganda|Uganda|Uganda|Uganda", "Africa/Kampala"],
+  US: ["1", "1", "États-Unis|United States|Vereinigte Staaten von Amerika|Estados Unidos|Estados Unidos|Stati Uniti", "America/New_York America/Detroit America/Kentucky/Louisville America/Kentucky/Monticello America/Indiana/Indianapolis America/Indiana/Vincennes America/Indiana/Winamac America/Indiana/Marengo America/Indiana/Petersburg America/Indiana/Vevay America/Chicago America/Indiana/Tell_City America/Indiana/Knox America/Menominee America/North_Dakota/Center America/North_Dakota/New_Salem America/North_Dakota/Beulah America/Denver America/Boise America/Phoenix America/Los_Angeles America/Anchorage America/Juneau America/Sitka America/Metlakatla America/Yakutat America/Nome America/Adak Pacific/Honolulu"],
+  UY: ["598", "598", "Uruguay|Uruguay|Uruguay|Uruguay|Uruguai|Uruguay", "America/Montevideo"],
+  UZ: ["998", "998", "Ouzbékistan|Uzbekistan|Usbekistan|Uzbekistán|Uzbequistão|Uzbekistan", "Asia/Samarkand Asia/Tashkent"],
+  VE: ["58", "58", "Vénézuela|Venezuela|Venezuela|Venezuela|Venezuela|Venezuela", "America/Caracas"],
+  VN: ["84", "84", "Vietnam|Vietnam|Vietnam|Vietnam|Vietnã|Vietnam", "Asia/Ho_Chi_Minh"],
+  YE: ["967", "967", "Yémen|Yemen|Jemen|Yemen|Iêmen|Yemen", "Asia/Aden"],
+  ZA: ["27", "27", "Afrique du Sud|South Africa|Südafrika|Sudáfrica|África do Sul|Sudafrica", "Africa/Johannesburg"],
+  ZM: ["260", "260", "Zambie|Zambia|Sambia|Zambia|Zâmbia|Zambia", "Africa/Lusaka"],
+  ZW: ["263", "263", "Zimbabwe|Zimbabwe|Simbabwe|Zimbabue|Zimbábue|Zimbabwe", "Africa/Harare"],
+};
+const NAME_LANGUAGES = ["fr", "en", "de", "es", "pt", "it"];
+const COUNTRY_BUILT_HERE = Symbol("country");
+
+/**
+ * One country: `Country.TG`. It IS its ISO code (`String(Country.TG) === "TG"`, `JSON.stringify` gives "TG") and knows
+ * `nameIn(Language.Fr)`, `timezones` (Timezone constants), `callingCode`. In French: `nomEn`, `fuseaux`, `indicatif`.
+ * Never built with new: `Country.fromPhone("+22890…")` or a `Country` constant.
+ */
+export class CountryCode extends String {
+  constructor(code, token) {
+    if (token !== COUNTRY_BUILT_HERE) throw new TypeError("A country is a Country constant (Country.TG) or Country.fromPhone(\"+228…\"), never built with new.");
+    super(code);
+    Object.freeze(this);
+  }
+  /** The two letters. */
+  get code() { return this.valueOf(); }
+  /** The name for a person: `Country.BR.nameIn(Language.Fr)` is "Brésil". English for a language other than fr, en, de, es, pt, it. */
+  nameIn(language) {
+    if (typeof language !== "string" || !Object.values(Language).includes(language)) {
+      throw new TypeError(`Country.nameIn(Language.Fr): a Language constant (got ${JSON.stringify(language)}).`);
+    }
+    const at = NAME_LANGUAGES.indexOf(language.slice(0, 2).toLowerCase());
+    return COUNTRY_DATA[this.code][2].split("|")[at < 0 ? 1 : at];
+  }
+  /** `nameIn` in French: `Pays.BR.nomEn(Language.Fr)`. */
+  nomEn(langue) { return this.nameIn(langue); }
+  /** The time zones of the country, as Timezone constants: `[Timezone.AfricaLome]` for Country.TG. */
+  get timezones() { return Object.freeze(COUNTRY_DATA[this.code][3].split(" ").filter((z) => Object.values(Timezone).includes(z))); }
+  /** `timezones` in French. */
+  get fuseaux() { return this.timezones; }
+  /** The calling code, without "+": "228" for Country.TG. */
+  get callingCode() { return COUNTRY_DATA[this.code][0]; }
+  /** `callingCode` in French. */
+  get indicatif() { return this.callingCode; }
+  toJSON() { return this.code; }
+  [Symbol.for("nodejs.util.inspect.custom")]() { return `Country.${this.code}`; }
+}
+
+/**
+ * The countries, by their ISO code: `Country.TG`. The same table as the prices: the country of a person is read on
+ * their calling code, `Country.fromPhone("+22890000000") === Country.TG`. `Pays` in French
+ * (`Pays.depuisLeNumero(…)`).
+ */
+export const Country = (() => {
+  const all = {};
+  for (const code of Object.keys(COUNTRY_DATA)) all[code] = new CountryCode(code, COUNTRY_BUILT_HERE);
+  const fromPhone = (number) => {
+    if (typeof number !== "string") throw new TypeError(`Country.fromPhone(number): the number as written, "+22890000000" (got ${JSON.stringify(number)}).`);
+    const digits = number.replace(/\D/g, "");
+    let best = null;
+    let size = 0;
+    for (const [code, [, prefixes]] of Object.entries(COUNTRY_DATA)) {
+      for (const prefix of prefixes.split(" ")) if (prefix.length > size && digits.startsWith(prefix)) { best = code; size = prefix.length; }
+    }
+    return best ? all[best] : null;
+  };
+  // Not listed with the countries: `Object.values(Country)` gives the countries only.
+  Object.defineProperty(all, "fromPhone", { value: fromPhone });
+  Object.defineProperty(all, "depuisLeNumero", { value: fromPhone });
+  return Object.freeze(all);
+})();
+/** `Country` in French: `Pays.TG`. */
+export const Pays = Country;
+
+/**
+ * What a person of a refused country gets (`bot.countries(…, { refusalMessage })`): `new CountryMessage("Sorry, we do not
+ * deliver to {country} yet.", { times: 1 })`, or `CountryMessage.silent()` for nothing. `{country}`: the name of their
+ * country in their language. Without it, Technas sends its own apology once a day, in the language of the person. Each
+ * one is a service message, at the price of that country. `new MessageDePays("Désolé, {pays}…", { fois: 1 })` in French.
+ */
+export class CountryMessage {
+  constructor(text, { times = 1 } = {}) {
+    if (text === COUNTRY_BUILT_HERE) {
+      this.text = null; this.times = 1; this.isSilent = true;
+    } else {
+      if (typeof text !== "string" || !text.trim() || text.trim().length > 1000) {
+        throw new RangeError("CountryMessage(text) is a text of 1 to 1000 characters; CountryMessage.silent() sends nothing.");
+      }
+      if (!Number.isInteger(times) || times < 1 || times > 5) throw new RangeError(`CountryMessage(text, { times }) is a whole number from 1 to 5 (got ${times}).`);
+      this.text = text.trim(); this.times = times; this.isSilent = false;
+    }
+    Object.freeze(this);
+  }
+  /** No answer to a refused country: the message is only logged. */
+  static silent() { return new this(COUNTRY_BUILT_HERE); }
+  toWire() { return this.isSilent ? { silence: true } : { texte: this.text, fois: this.times }; }
+}
+
+/** `CountryMessage` in French: `new MessageDePays("Nous ne livrons pas encore {pays}.", { fois: 1 })`, `MessageDePays.silence()`. */
+export class MessageDePays extends CountryMessage {
+  constructor(texte, { fois = 1 } = {}) { super(texte, { times: fois }); }
+  static silence() { return this.silent(); }
+}
+
+/** The person who wrote: `ctx.user.phone`, `ctx.user.country` (a Country, or null). `pays` / `telephone` in French. */
+export class User {
+  constructor(phone, country = null) {
+    this.phone = phone;
+    this.country = country;
+    Object.freeze(this);
+  }
+  get pays() { return this.country; }
+  get telephone() { return this.phone; }
+  /** From an event of Technas: its `from` and `country`; null when nobody wrote. */
+  static fromEvent(event) {
+    const phone = event?.from;
+    if (typeof phone !== "string" || !phone) return null;
+    const given = event.country;
+    return new User(phone, typeof given === "string" && Object.prototype.hasOwnProperty.call(Country, given) ? Country[given] : Country.fromPhone(phone));
+  }
+}
+
+
 /**
  * The AI models of Technas, for `ctx.technas.llm.chat({ model: Model.FAST, … })` in a bot built with
  * `{ sdk: true }`. The same names as `Model` of the `technas` package.
@@ -1733,12 +1996,14 @@ export class Context {
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
    * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
    *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null, settings?: Settings,
-   *   profile?: Record<string, unknown> | null }} [more]
+   *   profile?: Record<string, unknown> | null, user?: User | null }} [more]
    *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over);
    *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
   constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
-    profile = null } = {}) {
+    profile = null, user = null } = {}) {
+    /** The person who wrote: `ctx.user.phone`, `ctx.user.country` (`Country.TG`); null when nobody wrote (a web request). */
+    this.user = user instanceof User ? user : null;
     /** The name of the bot. */
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
@@ -1957,6 +2222,9 @@ export class Context {
    *
    * @returns {Settings}
    */
+  /** `ctx.user` in French: `ctx.utilisateur.pays`. */
+  get utilisateur() { return this.user; }
+
   get settings() {
     return this.#settings;
   }
@@ -3744,7 +4012,10 @@ export class Bot {
   /**
    * The countries the bot serves, read on the calling code of the person (the table of the prices):
    * `bot.countries(new Allowed(Country.TG, Country.BJ), new MaxPricePerMessage({ eur: 0.01 }), { message })`.
-   * A message from a country refused never reaches onMessage, is logged (`pays.refuse`) and costs nothing.
+   * A message from a country refused never reaches onMessage and is logged (`pays.refuse`); the person gets an apology
+   * that names their country in their language, once a day, at the price of that country. Your own text:
+   * `{ refusalMessage: new CountryMessage("We only deliver in Togo, not in {country}.") }`; none: `CountryMessage.silent()`.
+   * In French: `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("…{pays}…") })`.
    * `t.functions.setCountries(name, ...)` changes it without deploying. `bot.pays(new Autorises(Pays.TG))` in French.
    */
   countries(...args) {
@@ -3756,7 +4027,7 @@ export class Bot {
       const name = rule?.constructor?.name;
       if (Array.isArray(rule?.countries) && ["Allowed", "Autorises", "Blocked", "Interdits"].includes(name)) {
         if (wire.autorises || wire.interdits) throw new BotError("invalid_bot", "One Allowed(...) OR one Blocked(...), not both.");
-        wire[["Allowed", "Autorises"].includes(name) ? "autorises" : "interdits"] = [...rule.countries];
+        wire[["Allowed", "Autorises"].includes(name) ? "autorises" : "interdits"] = rule.countries.map(String);
       } else if (typeof rule?.eur === "number" && ["MaxPricePerMessage", "PrixMaxParMessage"].includes(name)) {
         wire.prix_max_ueur = Math.round(rule.eur * 1_000_000);
       } else {
@@ -3764,11 +4035,19 @@ export class Bot {
       }
     }
     if (!Object.keys(wire).length) throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): at least one rule.");
-    if (options.message !== undefined) {
-      if (!options.message || typeof options.message.toWire !== "function") {
-        throw new BotError("invalid_bot", "bot.countries(..., { message: new LimitMessage(\"...\") }): never a bare text.");
+    const refusal = options.refusalMessage ?? options.messageDeRefus;
+    if (refusal !== undefined && options.message !== undefined) {
+      throw new BotError("invalid_bot", "bot.countries(..., { refusalMessage: new CountryMessage(\"...\") }): one message, not two.");
+    }
+    if (refusal !== undefined && !(refusal instanceof CountryMessage)) {
+      throw new BotError("invalid_bot", "bot.countries(..., { refusalMessage: new CountryMessage(\"...{country}...\") }): a CountryMessage, never a bare text.");
+    }
+    const message = refusal ?? options.message;
+    if (message !== undefined) {
+      if (!message || typeof message.toWire !== "function") {
+        throw new BotError("invalid_bot", "bot.countries(..., { refusalMessage: new CountryMessage(\"...\") }): never a bare text.");
       }
-      wire.mot = options.message.toWire();
+      wire.mot = message.toWire();
     }
     this.#countries = wire;
     return this;
@@ -4155,7 +4434,7 @@ export class Bot {
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
@@ -4205,7 +4484,7 @@ export class Bot {
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
@@ -4225,7 +4504,7 @@ export class Bot {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
@@ -4246,7 +4525,7 @@ export class Bot {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
@@ -4264,7 +4543,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+      { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
     const wrong = [];
@@ -4297,7 +4576,7 @@ export class Bot {
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };

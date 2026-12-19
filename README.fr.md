@@ -62,7 +62,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.24.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.25.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1551,6 +1551,8 @@ de marcher, et `instanceof` répond LimitReached.
 `bot.pays(new Autorises(Pays.TG, Pays.BJ))`, `new Interdits(Pays.FR)` ou `new PrixMaxParMessage({ euros: 0.01 })` (à importer de "technas/functions" ; `bot.countries(new Allowed(Country.TG))`, `Blocked`, `MaxPricePerMessage` en anglais) : un message d'un pays refusé n'atteint jamais le bot, il est journalisé (`pays.refuse`) et ne coûte rien ; `{ message: new MessageDeLimite("...") }` lui répond. `t.functions.setCountries("shop", new Allowed(Country.TG))` et `t.functions.countries("shop")` le changent et le lisent sans redéployer. `bot.limits({ messageAntiAbus: new MessageDeLimite("...") })` : votre texte au plafond anti-abus de Technas, une fois par jour. Dans chaque texte, `{reprise}` devient l'heure de reprise, à l'heure de la personne.
 
 **Rafales.** Une personne qui écrit en trois bulles, ou transfère cinq photos d'un coup, atteint `onMessage` UNE fois : Technas attend 2,5 secondes de calme, puis vous remet `message.texts` (chaque texte, dans l'ordre ; `message.text` les joint) et `message.medias` (chaque fichier ; `message.media` est le premier). Un message seul ne change pas. `bot.regrouper(new Regroupement({ attenteS: 3 }))` règle l'attente, de 0 à 5 secondes (à importer de "technas/functions" ; `bot.groupBursts(new BurstGrouping({ waitS: 3 }))` en anglais). Un clic, une position, « stop » ou un mot de paiement n'attend jamais. Le plafond anti-abus n'arrête plus que les robots (plus de 30 messages en 10 secondes).
+
+**Pays.** `Pays.depuisLeNumero("+22890000000")` vaut `Pays.TG`, lu sur l'indicatif avec la même table que les prix (`+1` par indicatif régional : le Canada, sinon les États-Unis). `Pays.BR.nomEn(Language.Fr)` vaut « Brésil » (français, anglais, allemand, espagnol, portugais, italien), `Pays.TG.fuseaux` vaut `[Timezone.AfricaLome]`, `Pays.TG.indicatif` vaut « 228 » ; un `Pays` EST son code ISO (`String(Pays.TG) === "TG"`). Dans un handler, `ctx.utilisateur.pays` (ou `ctx.user.country`) est le pays de la personne qui écrit (`ctx.user.phone` : son numéro ; `ctx.user` vaut null quand personne n'a écrit). Une personne d'un pays que `bot.pays(...)` refuse reçoit une excuse qui nomme son pays dans sa langue, une fois par jour (« Désolé, ce service n'est pas encore disponible dans ton pays (Brésil). ») ; la vôtre : `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("Nous ne livrons pas encore {pays}.") })`, aucune : `MessageDePays.silence()`. Chaque excuse est un message de service, au prix de ce pays. `Pays`, `MessageDePays` et `User` s'importent de « technas/bot ». En anglais : `Country.fromPhone(...)`, `.nameIn(...)`, `.timezones`, `.callingCode`, `{ refusalMessage: new CountryMessage("…{country}…") }`, `CountryMessage.silent()`.
 
 ## Tests
 
