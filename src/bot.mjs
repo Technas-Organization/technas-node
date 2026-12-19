@@ -3487,6 +3487,8 @@ export class Bot {
   #onStatus = null;
   #onEnvelope = null;
   #limitMessage = null;
+  #abuseMessage = null;
+  #countries = null;
   #statusKinds = [];
   #onChoice = new Map();
   #tools = new Map();
@@ -3709,14 +3711,60 @@ export class Bot {
    * The text a person gets past a limit, without a function: `bot.limits({ message: new LimitMessage("See you tomorrow!", { times: 1 }) })`
    * (`new MessageDeLimite("À demain !", { fois: 1 })` in French). It goes on the protection Technas puts on each person.
    */
-  limits({ message } = {}) {
-    if (!message || typeof message.toWire !== "function" || typeof message.text !== "string") {
+  limits({ message, abuseMessage, messageAntiAbus } = {}) {
+    const isMessage = (m) => m && typeof m.toWire === "function" && typeof m.text === "string";
+    const abuse = abuseMessage ?? messageAntiAbus;
+    if (abuse !== undefined) {
+      // Your text at the anti-abuse cap of Technas (500 a day), once a day; the cap itself is not yours to change.
+      if (!isMessage(abuse) || abuse.times !== 1) {
+        throw new BotError("invalid_bot", "bot.limits({ abuseMessage: new LimitMessage(\"...\") }): a LimitMessage sent once a day (times 1), never a bare text.");
+      }
+      this.#abuseMessage = abuse;
+      if (message === undefined) return this;
+    }
+    if (!isMessage(message)) {
       throw new BotError("invalid_bot", "bot.limits({ message: new LimitMessage(\"...\", { times: 1 }) }): a LimitMessage, never a bare text.");
     }
     if (this.#limitMessage) throw new BotError("invalid_bot", "bot.limits(...) is called once.");
     this.#limitMessage = message;
     return this;
   }
+
+  /**
+   * The countries the bot serves, read on the calling code of the person (the table of the prices):
+   * `bot.countries(new Allowed(Country.TG, Country.BJ), new MaxPricePerMessage({ eur: 0.01 }), { message })`.
+   * A message from a country refused never reaches onMessage, is logged (`pays.refuse`) and costs nothing.
+   * `t.functions.setCountries(name, ...)` changes it without deploying. `bot.pays(new Autorises(Pays.TG))` in French.
+   */
+  countries(...args) {
+    const last = args[args.length - 1];
+    const options = last && !Array.isArray(last?.countries) && last.eur === undefined && typeof last === "object" ? args.pop() : {};
+    if (this.#countries) throw new BotError("invalid_bot", "bot.countries(...) is called once, with every rule.");
+    const wire = {};
+    for (const rule of args) {
+      const name = rule?.constructor?.name;
+      if (Array.isArray(rule?.countries) && ["Allowed", "Autorises", "Blocked", "Interdits"].includes(name)) {
+        if (wire.autorises || wire.interdits) throw new BotError("invalid_bot", "One Allowed(...) OR one Blocked(...), not both.");
+        wire[["Allowed", "Autorises"].includes(name) ? "autorises" : "interdits"] = [...rule.countries];
+      } else if (typeof rule?.eur === "number" && ["MaxPricePerMessage", "PrixMaxParMessage"].includes(name)) {
+        wire.prix_max_ueur = Math.round(rule.eur * 1_000_000);
+      } else {
+        throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): Allowed, Blocked or MaxPricePerMessage objects, never a bare text.");
+      }
+    }
+    if (!Object.keys(wire).length) throw new BotError("invalid_bot", "bot.countries(new Allowed(Country.TG)): at least one rule.");
+    if (options.message !== undefined) {
+      if (!options.message || typeof options.message.toWire !== "function") {
+        throw new BotError("invalid_bot", "bot.countries(..., { message: new LimitMessage(\"...\") }): never a bare text.");
+      }
+      wire.mot = options.message.toWire();
+    }
+    this.#countries = wire;
+    return this;
+  }
+
+  /** `bot.countries` in French: `bot.pays(new Autorises(Pays.TG, Pays.BJ))`. */
+  pays(...args) { return this.countries(...args); }
 
   onStatus(kindsOrHandler, handler) {
     let kinds = [];
@@ -4026,6 +4074,8 @@ export class Bot {
         ...(this.#onEnvelope ? [ENVELOPE] : [])],
       ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
       ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
+      ...(this.#abuseMessage ? { mot_anti_abus: this.#abuseMessage.toWire() } : {}),
+      ...(this.#countries ? { pays: this.#countries } : {}),
       // Only the kinds named: left out, the four come.
       ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),

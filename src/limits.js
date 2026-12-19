@@ -61,7 +61,7 @@ export function fill(error, data, retryAfter) {
 
 export { LimitReached } from "./whatsapp.js";
 
-// ── The envelope of the account: thresholds, automatic top-up, the text at a limit (0.22.0) ──────────────────────
+// ── The envelope of the account: thresholds, automatic top-up, the text at a limit (0.23.0) ──────────────────────
 
 const wholeIn = (n, low, high) => typeof n === "number" && Number.isInteger(n) && n >= low && n <= high;
 
@@ -164,4 +164,63 @@ export class LimitMessage {
 /** `LimitMessage` in French. */
 export class MessageDeLimite extends LimitMessage {
   constructor(texte, { fois = 1 } = {}) { super(texte, { times: fois }); }
+}
+
+// ── The countries a bot serves (19/12/2026) ─────────────────────────────────
+
+const COUNTRY_CODES = ("AE AF AL AM AO AR AT AU AZ BD BE BF BG BH BI BJ BO BR BW BY CA CG CH CI CL CM CN CO CR CZ DE DK DO DZ EC EG ER ES "
+  + "ET FI FR GA GB GE GH GM GR GT GW HK HN HR HT HU ID IE IL IN IQ IT JM JO JP KE KH KW KZ LA LB LK LR LS LT LV LY MA "
+  + "MD MG MK ML MN MR MW MX MY MZ NA NE NG NI NL NO NP NZ OM PA PE PG PH PK PL PR PT PY QA RO RS RU RW SA SD SE SG SI "
+  + "SK SL SN SO SS SV SZ TD TG TH TJ TM TN TR TW TZ UA UG US UY UZ VE VN YE ZA ZM ZW").split(" ");
+
+/** A country, by its ISO code: `Country.TG`. The same table as the prices; `Pays` in French. */
+export const Country = Object.freeze(Object.fromEntries(COUNTRY_CODES.map((c) => [c, c])));
+export const Pays = Country;
+
+function codes(given, what) {
+  if (!given.length) throw new Error(`${what}(Country.TG, ...): at least one country.`);
+  for (const c of given) {
+    if (typeof c !== "string" || !Object.prototype.hasOwnProperty.call(Country, c)) {
+      throw new Error(`${what} takes Country.XX (got ${JSON.stringify(c)}).`);
+    }
+  }
+  return [...new Set(given)].sort();
+}
+
+/** Only these countries reach the bot: `bot.countries(new Allowed(Country.TG, Country.BJ))`. */
+export class Allowed { constructor(...countries) { this.countries = codes(countries, "Allowed"); Object.freeze(this); } }
+/** Every country but these: `bot.countries(new Blocked(Country.FR))`. */
+export class Blocked { constructor(...countries) { this.countries = codes(countries, "Blocked"); Object.freeze(this); } }
+/** Refuses every country whose message costs more: `new MaxPricePerMessage({ eur: 0.01 })`. */
+export class MaxPricePerMessage {
+  constructor({ eur } = {}) {
+    if (typeof eur !== "number" || !(eur > 0 && eur <= 1)) throw new Error("MaxPricePerMessage({ eur }) is a price in euros, above 0 and at most 1.");
+    this.eur = eur;
+    Object.freeze(this);
+  }
+}
+export class Autorises extends Allowed {}
+export class Interdits extends Blocked {}
+export class PrixMaxParMessage extends MaxPricePerMessage { constructor({ euros } = {}) { super({ eur: euros }); } }
+
+/** The `pays` field of the manifest. */
+export function countriesToWire(rules, message) {
+  const wire = {};
+  for (const rule of rules) {
+    if (rule instanceof Allowed || rule instanceof Blocked) {
+      if (wire.autorises || wire.interdits) throw new Error("One Allowed(...) OR one Blocked(...), not both and not twice.");
+      wire[rule instanceof Allowed ? "autorises" : "interdits"] = [...rule.countries];
+    } else if (rule instanceof MaxPricePerMessage) {
+      if (wire.prix_max_ueur) throw new Error("One MaxPricePerMessage at most.");
+      wire.prix_max_ueur = Math.round(rule.eur * 1_000_000);
+    } else {
+      throw new Error("countries take Allowed, Blocked or MaxPricePerMessage objects.");
+    }
+  }
+  if (!Object.keys(wire).length) throw new Error("countries(new Allowed(Country.TG)): at least one rule.");
+  if (message !== undefined && message !== null) {
+    if (!(message instanceof LimitMessage)) throw new Error("message: new LimitMessage(\"...\", { times: 1 }), never a bare text.");
+    wire.mot = message.toWire();
+  }
+  return wire;
 }
