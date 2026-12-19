@@ -1896,6 +1896,111 @@ function settingValues(declared, given, strict, where = "settings") {
 
 // The methods of ctx.profile: a key of that name would hide them, so the code cannot write one.
 const PROFILE_METHODS = Object.freeze(["get", "clear"]);
+
+// ── The referral programme of a bot (technas.referral in Python): typed objects, nothing to store yourself ──
+
+const MILESTONE_NAME = /^[a-z0-9_]{1,40}$/;
+const MAX_PER_MONTH = 100;
+
+/** A referral declared or used the wrong way: the message says how to write it. */
+export class ReferralError extends Error {
+  constructor(message) { super(message); this.name = "ReferralError"; }
+}
+
+/** What the friend must reach for the rewards to fall, named by you: `new Milestone("test_done")`. */
+export class Milestone {
+  constructor(name) {
+    if (typeof name !== "string" || !MILESTONE_NAME.test(name)) {
+      throw new ReferralError(`new Milestone(name): lowercase letters, digits and _ (40 at most), e.g. new Milestone("test_done") (got ${JSON.stringify(name)}).`);
+    }
+    this.name = name;
+    Object.freeze(this);
+  }
+  toString() { return this.name; }
+}
+
+/** The cap: rewards for ONE referrer per calendar month (UTC), 1 to 100. Over it, only the friend is rewarded. */
+export class PerMonth {
+  constructor(rewards) {
+    if (!Number.isInteger(rewards) || rewards < 1 || rewards > MAX_PER_MONTH) {
+      throw new ReferralError(`new PerMonth(rewards): a whole number from 1 to ${MAX_PER_MONTH} (got ${JSON.stringify(rewards)}).`);
+    }
+    this.rewards = rewards;
+    Object.freeze(this);
+  }
+  toWire() { return { par_mois: this.rewards }; }
+}
+
+/** The programme: `new Referral({ reward: "one free lesson", when: new Milestone("test_done"), cap: new PerMonth(5) })`. */
+export class Referral {
+  constructor({ reward, when, cap = new PerMonth(MAX_PER_MONTH) } = {}) {
+    if (!(when instanceof Milestone)) throw new ReferralError('new Referral({ when }): a Milestone, when: new Milestone("test_done").');
+    if (!(cap instanceof PerMonth)) throw new ReferralError("new Referral({ cap }): a PerMonth, cap: new PerMonth(5).");
+    if (reward === undefined || reward === null) throw new ReferralError('new Referral({ reward }): what you give, e.g. reward: "one free lesson".');
+    this.reward = reward;
+    this.when = when;
+    this.cap = cap;
+    Object.freeze(this);
+  }
+  toWire() { return { jalon: this.when.name, plafond: this.cap.toWire() }; }
+}
+
+/** Who is rewarded in this run. */
+export const ReferralRole = Object.freeze({ REFERRER: "referrer", REFERRED: "referred" });
+
+/** Given to `bot.onReferralReward`: one reward, for the person of this run (`ctx.profile` is theirs). */
+export class ReferralReward {
+  constructor({ role, milestone, capped = false, reward, canReply = true }) {
+    this.role = role === ReferralRole.REFERRER ? ReferralRole.REFERRER : ReferralRole.REFERRED;
+    this.milestone = new Milestone(milestone || "milestone");
+    /** The friend was rewarded but the referrer had reached the cap of the month. */
+    this.capped = Boolean(capped);
+    /** What `new Referral({ reward })` declared. */
+    this.reward = reward;
+    /** False outside WhatsApp's 24 hours: give the reward anyway, only the message waits. */
+    this.canReply = canReply !== false;
+    Object.freeze(this);
+  }
+}
+
+/** `ctx.referral`: this person's own link and code, and the milestone this turn reaches. */
+export class ReferralLink {
+  #given;
+  #programme;
+  #reached = null;
+  constructor(given, programme) {
+    this.#given = isObject(given) ? given : {};
+    this.#programme = programme ?? null;
+  }
+  #ready(what) {
+    if (!this.#programme) {
+      throw new ReferralError(`ctx.referral.${what} needs a programme: bot.referral(new Referral({ reward, when: new Milestone("..."), cap: new PerMonth(5) })).`);
+    }
+  }
+  /** This person's code (`K7F2`), or null (no person). */
+  get code() { this.#ready("code"); return this.#given.code ? String(this.#given.code) : null; }
+  /** This person's link to share, or null (no person). */
+  link() { this.#ready("link()"); return this.#given.link ? String(this.#given.link) : null; }
+  /** This person reached `milestone` in this turn: the friend who came by a link and the referrer are rewarded (once). */
+  reach(milestone) {
+    this.#ready("reach(...)");
+    const name = milestone instanceof Milestone ? milestone.name : new Milestone(String(milestone)).name;
+    if (name !== this.#programme.when.name) {
+      throw new ReferralError(`ctx.referral.reach("${name}"): this bot's milestone is "${this.#programme.when.name}".`);
+    }
+    this.#reached = name;
+  }
+  /** @internal */
+  get reached() { return this.#reached; }
+}
+
+// The same, in French, like the rest of the SDK.
+export const Jalon = Milestone;
+export const ParMois = PerMonth;
+export const Parrainage = Referral;
+
+const referralOf = new WeakMap();
+
 const profileOf = new WeakMap();
 
 // A number written the way people read it (1,234): the messages of the profile say sizes so.
@@ -1965,8 +2070,10 @@ function profileAfter(ctx) {
   const kept = profileOf.get(ctx);
   const text = profileJson(kept.profile);
   const profile = JSON.parse(text);
-  if (kept.before === null || text === kept.before) return { profile, wire: {} };
-  return { profile, wire: { profil: Object.keys(profile).length ? profile : null } };
+  const reached = referralOf.get(ctx)?.reached;
+  const jalon = reached ? { jalon: reached } : {};
+  if (kept.before === null || text === kept.before) return { profile, wire: { ...jalon } };
+  return { profile, wire: { profil: Object.keys(profile).length ? profile : null, ...jalon } };
 }
 
 // A test on this machine: the profile it plays, checked as Technas would send it (always a person).
@@ -2001,7 +2108,7 @@ export class Context {
    *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
   constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
-    profile = null, user = null } = {}) {
+    profile = null, user = null, referral = null } = {}) {
     /** The person who wrote: `ctx.user.phone`, `ctx.user.country` (`Country.TG`); null when nobody wrote (a web request). */
     this.user = user instanceof User ? user : null;
     /** The name of the bot. */
@@ -2023,6 +2130,7 @@ export class Context {
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
+    referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
     // What Technas keeps of this person for this bot; `before` (its JSON as it came) is null without a person.
@@ -2247,6 +2355,15 @@ export class Context {
    */
   get profile() {
     return profileOf.get(this).profile;
+  }
+
+  /**
+   * This person's referral link and code, and the milestone this turn reaches:
+   * `ctx.referral.link()`, `ctx.referral.reach(TEST_DONE)`.
+   * @returns {ReferralLink}
+   */
+  get referral() {
+    return referralOf.get(this);
   }
 
   set profile(value) {
@@ -3761,6 +3878,8 @@ export class Bot {
   #onMessage = null;
   #onMedia = null;
   #onDue = null;
+  #referral = null;
+  #onReferralReward = null;
   #onCallback = null;
   #onStatus = null;
   #onEnvelope = null;
@@ -3910,6 +4029,39 @@ export class Bot {
    *
    * @param {(due: Due, ctx: Context) => Reply | Say | string | void | Promise<Reply | Say | string | void>} handler
    */
+  /**
+   * Declare the referral programme of this bot. Each person then has their own link (`ctx.referral.link()`);
+   * `ctx.referral.reach(milestone)` rewards the friend who came by a link and the person who shared it, each in
+   * `bot.onReferralReward`.
+   *
+   *   bot.referral(new Referral({ reward: "one free lesson", when: new Milestone("test_done"), cap: new PerMonth(5) }));
+   *
+   * @param {Referral} programme
+   */
+  referral(programme) {
+    if (!(programme instanceof Referral)) throw new ReferralError('bot.referral(...) takes a Referral: bot.referral(new Referral({ reward, when: new Milestone("test_done"), cap: new PerMonth(5) })).');
+    if (this.#referral) throw new ReferralError(`The bot ${this.name} already has a referral programme: one per bot.`);
+    this.#referral = programme;
+    return programme;
+  }
+
+  /**
+   * A reward of the referral programme falls, for the person of this run. Answers like `bot.onDue`.
+   *
+   *   bot.onReferralReward((reward, ctx) => {
+   *     ctx.profile.lessons = (ctx.profile.lessons ?? 0) + 1;
+   *     return Reply.text(reward.role === ReferralRole.REFERRER ? "Your friend finished the test: one free lesson!" : "Welcome gift: one free lesson!");
+   *   });
+   *
+   * @param {(reward: ReferralReward, ctx: Context) => Reply | string | void | Promise<Reply | string | void>} handler
+   */
+  onReferralReward(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", "bot.onReferralReward takes a function: (reward, ctx) => Reply.text(\"...\").");
+    if (this.#onReferralReward) throw new BotError("invalid_bot", "bot.onReferralReward is already set: a bot has one. Branch inside it on reward.role.");
+    this.#onReferralReward = handler;
+    return handler;
+  }
+
   onDue(handler) {
     if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onDue takes a function (due, ctx) => Reply or nothing, received ${show(handler)}.`);
     if (this.#onDue) throw new BotError("invalid_bot", "bot.onDue is already set: a bot has one reminder handler. Branch inside it on due.data, e.g. due.data.kind.");
@@ -4336,6 +4488,10 @@ export class Bot {
    */
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
+    if ((this.#referral || this.#onReferralReward) && (!this.#referral || !this.#onReferralReward || !hears)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} needs the three of a referral programme: bot.referral(new Referral(...)), `
+        + "bot.onReferralReward (it gives the reward) and bot.onMessage (the conversation where the milestone is reached).");
+    }
     const byAi = this.calls === Calls.AI;
     if (this.#onDue && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onDue and nothing that answers a written message: a reminder follows a conversation, `
@@ -4379,8 +4535,9 @@ export class Bot {
     return {
       nom: this.name,
       evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
-        ...(this.#onDue ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
+        ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
         ...(this.#onEnvelope ? [ENVELOPE] : [])],
+      ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
       ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
       ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
       ...(this.#abuseMessage ? { mot_anti_abus: this.#abuseMessage.toWire() } : {}),
@@ -4435,7 +4592,7 @@ export class Bot {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
@@ -4481,11 +4638,12 @@ export class Bot {
 
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
   async #answerDue(event, raw) {
+    if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -4499,13 +4657,35 @@ export class Bot {
     return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
+  // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
+  async #answerReward(event, raw) {
+    const language = event.language ?? this.language;
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+      { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
+        referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+    laterOf.get(ctx).refused = this.#onDue ? null : "ctx.later(...) needs bot.onDue.";
+    callbackOf.get(ctx).refused = this.#callbackRefused();
+    cancelOf.get(ctx).refused = null;
+    const r = event.referral_reward;
+    const reward = new ReferralReward({ role: r.role, milestone: r.milestone, capped: r.capped, reward: this.#referral?.reward, canReply: event.can_reply });
+    const due = new Due({ data: event.data, key: event.key, attempt: event.attempt, retry: event.retry, task: event.task, canReply: event.can_reply, blocked: event.blocked,
+      replyWindow: event.reply_window_s, late: event.late, origin: event.origin_id, sender: event.from, name: event.name, country: event.country,
+      language, channel: event.channel, callId: event.call });
+    const { reply, say, wire } = comeBack(await this.#onReferralReward(reward, ctx), false, "The onReferralReward handler", "reward");
+    const later = laterOf.get(ctx).asked;
+    const callbacks = callbackOf.get(ctx).asked;
+    const cancel = cancelOf.get(ctx);
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+  }
+
   // A return address asked with ctx.callback was called, or expired: the CallbackResult the handler receives, and what leaves on the wire.
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
@@ -4526,7 +4706,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
     if (returned !== undefined && returned !== null) {
@@ -4543,7 +4723,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
-      { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+      { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
     const wrong = [];
@@ -4577,7 +4757,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
