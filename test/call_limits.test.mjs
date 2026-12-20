@@ -362,7 +362,7 @@ test("LimitMessage.perLanguage refuses what the hub would refuse, and where the 
   refused(() => talking().limits({ message: { text: "x", times: 1, toWire: () => ({ texte: "x", textes: { xx: "y" }, fois: 1 }) } }), "a LimitMessage, never a bare text", BotError);
 });
 
-// 0.27.1: a limit of messages fixed in the code takes none of the 20 settings of the bot.
+// 0.28.0: a limit of messages fixed in the code takes none of the 20 settings of the bot.
 test("a limit with adjustable: false takes no setting, so a bot with 20 settings declares its limits", () => {
   const full = () => new Bot("coach", { settings: Array.from({ length: 20 }, (_, i) => new Setting(`s${i}`, { default: 1 })) })
     .onMessage(() => Reply.text("hi"));

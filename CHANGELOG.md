@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.0
+
+- `new Say("…").live(instructions, { tools })`: from this turn on, the voice leads the call ON ITS OWN, a real-time
+  conversation without the wait of a code turn (an answer in about half a second, 5 to 12 seconds before). Return it
+  from `bot.onCallSpeech` or `bot.onCallKeys`. `instructions` (4,000 characters at most) are added to the rules of
+  Technas; `tools` names the tools of the bot the voice may call (all of them when left out). `new Say("…").endLive()`
+  gives the call back to your code; the keypad always reaches `bot.onCallKeys`. When the account cannot pay for the
+  voice, the request is ignored and `bot.onCallSpeech` is called as before. The same as `Say(…).live(…)` in Python 0.39.0.
+
 ## 0.27.1
 
 - A limit of messages per person is now also a setting of the bot, as in the Python SDK: `messages_per_day`,
