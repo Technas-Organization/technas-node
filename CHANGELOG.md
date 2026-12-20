@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.29.0
+
+- `Bubbles.Joined`: the texts of a reply go INSIDE the bubble of the buttons (or of the link) that follows, instead of a
+  bubble of their own. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A", b: "B" })` is two
+  bubbles with `Bubbles.Separate` (the default, as before) and one with `Bubbles.Joined`, same words. For the bot
+  (`new Bot(name, { bubbles: Bubbles.Joined })`), one run (`ctx.bubbles = …`, e.g. from a setting, to change it without
+  redeploying) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over the bot. An image, video or document
+  without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file,
+  Technas sends separate bubbles and logs it.
+- `result.wire` and `result.bubblesSent` on `bot.testMessage`, and `bubblesSent(wire)`: how many bubbles an answer makes,
+  counted the way Technas sends it. The same as `Bubbles` in Python 0.40.0.
+
 ## 0.28.0
 
 - `new Say("…").live(instructions, { tools })`: from this turn on, the voice leads the call ON ITS OWN, a real-time

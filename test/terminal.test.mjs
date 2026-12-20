@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.28.0");
+  assert.equal(version, "0.29.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {
