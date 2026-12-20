@@ -27,6 +27,8 @@ await t.functions.deploy("./suivi_commande");    // your own code behind the bot
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
+const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
+await image.save("velo.png");                                                                  // the URL expires
 ```
 
 ## Pick your package
@@ -43,6 +45,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
+| Images only | `import { createTechnasImages } from "technas/images"`: `ImageProvider.FLUX` today (on Technas' own graphics card, open by default), paid in AI credits. Describe what you want to see: a negative instruction makes the thing appear, and FLUX renders text and hands poorly. One image at a time per environment, a daily cap (`Limit.IMAGES_PER_DAY`) |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
 another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
@@ -61,7 +64,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.29.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.30.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.0
+
+- `technas/images` (`t.images`): generate images, paid in the same AI credits as `t.llm`.
+  `await t.images.generate({ prompt, width, height, steps, seed })` gives an image (`url` that expires within minutes,
+  `save(path)`, `download()`, `creditsCharged`); `t.images.providers()` says which providers your environment may use.
+  Today the only one is `ImageProvider.FLUX` (FLUX.1 [schnell], on Technas' own graphics card), open by default; other
+  providers will be added to the same list, off until the environment opens them in the Technas Console. Describe what
+  you want to see: a negative instruction makes the thing appear, and FLUX renders text and hands poorly.
+- `Limit.IMAGES_PER_DAY` and `Limit.IMAGES_CONCURRENT`, thrown as `LimitReached`.
+
 ## 0.29.0
 
 - `Bubbles.Joined`: the texts of a reply go INSIDE the bubble of the buttons (or of the link) that follows, instead of a

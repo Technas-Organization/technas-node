@@ -27,6 +27,8 @@ await t.functions.deploy("./suivi_commande");    // votre propre code derrière 
 
 const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
 const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                       // Voice.ALBA
+const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
+await image.save("velo.png");                                                                  // l'adresse expire
 ```
 
 ## Choisir son paquet
@@ -44,6 +46,7 @@ code, plusieurs découpes :
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
+| Les images seules | `import { createTechnasImages } from "technas/images"` : `ImageProvider.FLUX` aujourd'hui (sur la carte graphique de Technas, ouvert par défaut), payé en crédits IA. Décrivez ce que vous voulez voir : une consigne négative fait apparaître ce qu'elle nomme, et FLUX rend mal le texte et les mains. Une image à la fois par environnement, un plafond par jour (`Limit.IMAGES_PER_DAY`) |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
 autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` et `technas/speech` laissent un empaqueteur ne garder que le produit que vous importez.
@@ -62,7 +65,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.29.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.30.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`

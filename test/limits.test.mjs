@@ -59,6 +59,7 @@ test("each limit of the Console is a constant", () => {
     "messages_per_person_day", "team_messages_per_person_day", "burst_per_person", "message_size", "handoff_notices_per_hour",
     "ai_tokens_per_day", "ai_credits", "function_calls_per_day", "function_calls_per_minute", "function_concurrent_calls",
     "pending_reminders", "web_requests_per_day", "web_requests_per_minute", "web_requests_per_visitor_minute",
-    "api_requests_per_minute", "sandbox_requests_per_minute", "sandbox_requests_per_day", "collect_cap_individual"]));
+    "api_requests_per_minute", "sandbox_requests_per_minute", "sandbox_requests_per_day", "collect_cap_individual",
+    "images_per_day", "images_concurrent"]));
   assert.ok(Object.isFrozen(Limit) && Object.isFrozen(Period));
 });

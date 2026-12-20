@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.29.0` ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.30.0` ; `technas/images` et `ImageProvider` avec la 0.30.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` ou `technas/speech`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech` ou `technas/images`.
 
 ## Quel produit pour quoi
 
@@ -1296,8 +1296,11 @@ se dit à l'utilisateur sans réessayer.
 | Choisir une voix | constante `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` | rien |
 | Converser à la voix (appel en direct) | `await technas.speech.realtime()` → session : `send(event)`, `for await`, `close()` | à chaque tour |
 | Brancher LiveKit, Pipecat… | `technas.speech.realtimeEndpoint()` → `{ url, baseUrl, apiKey }` | à chaque tour |
+| Générer une image (PNG, ~15 s) | `await technas.images.generate({ prompt, width?, height?, steps?, seed?, provider? })` → `{ url (expire vite), creditsCharged, width, height, seed, save(chemin), download() }` ; `provider` : `ImageProvider.FLUX`, seul aujourd'hui, ouvert par défaut | par image, seulement si elle revient |
+| Savoir quels fournisseurs d'images sont ouverts | `technas.images.providers()` → `{ providers, enabled, imagesPerDay }` | rien |
 | Recevoir la réponse au fil de l'eau | `for await (const c of technas.llm.stream({ model, messages }))` | à la fin du flux |
 
+- Images : décrire ce qu'on veut VOIR. Une consigne négative fait apparaître ce qu'elle nomme (« no bicycle » dessine un vélo) ; FLUX écrit mal un texte et dessine mal les mains : ajoutez le texte ensuite, par le code. Une image à la fois par environnement (`Limit.IMAGES_CONCURRENT`), un plafond par jour (`Limit.IMAGES_PER_DAY`), levés en `LimitReached`. Les autres fournisseurs (OpenAI, Google…) s'ajouteront à `ImageProvider`, fermés tant que l'environnement ne les ouvre pas dans la Console.
 - `voice` est une constante `Voice`, `model` une constante `Model` (`import { Model, Voice } from "technas"`) : n'inventez pas d'identifiant et n'écrivez pas celui d'un fournisseur. `technas.llm.models()` rend le prix de chaque modèle en crédits IA (`creditsPer1kInput`, `creditsPer1kOutput`).
 - Le voix à voix parle les événements OpenAI Realtime tels quels ; avant Node 22, passez `{ WebSocket }` du paquet `ws` à `createTechnas`.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
@@ -1338,7 +1341,7 @@ Sept besoins courants, et ce qu'il faut pour chacun. « En test » : marche tout
 | 3 | Accueillir sur WhatsApp (menu, réponses fixes) | `technas.whatsapp.flows.validate(flow)`, `flows.put(…)` | oui, sur le numéro pilote, une fois WhatsApp ouvert pour l'app dans la Console | un numéro WhatsApp relié à l'app pour la production |
 | 4 | Vendre dans la conversation | action `paiement` du parcours (Technas crée le lien) | oui, sur le numéro pilote | un numéro relié et la production ouverte |
 | 5 | Faire répondre, résumer, classer par l'IA | `technas.llm.chat(…)`, ou l'action `ia` d'un parcours | oui, tant que le solde de test a des crédits IA | des crédits IA |
-| 6 | Notes vocales : transcrire un audio, dire un texte | `technas.speech.transcribe(…)`, `technas.speech.synthesize(…)` | oui, tant qu'il reste des crédits IA | des crédits IA |
+| 6 | Notes vocales et images : transcrire un audio, dire un texte, générer une image | `technas.speech.transcribe(…)`, `technas.speech.synthesize(…)`, `technas.images.generate(…)` | oui, tant qu'il reste des crédits IA | des crédits IA |
 | 7 | Appels téléphoniques | **pas dans le SDK aujourd'hui** | non | ne l'inventez pas : dites-le à l'utilisateur |
 
 ### 1. Encaisser

@@ -6,6 +6,8 @@ export declare const Limit: {
   readonly HANDOFF_NOTICES_PER_HOUR: "handoff_notices_per_hour";
   readonly AI_TOKENS_PER_DAY: "ai_tokens_per_day";
   readonly AI_CREDITS: "ai_credits";
+  readonly IMAGES_PER_DAY: "images_per_day";
+  readonly IMAGES_CONCURRENT: "images_concurrent";
   readonly FUNCTION_CALLS_PER_DAY: "function_calls_per_day";
   readonly FUNCTION_CALLS_PER_MINUTE: "function_calls_per_minute";
   readonly FUNCTION_CONCURRENT_CALLS: "function_concurrent_calls";

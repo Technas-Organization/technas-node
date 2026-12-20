@@ -20,11 +20,12 @@ import { createPay } from "./pay.js";
 import { resolveSecret } from "./secret.js";
 import { createTechnasLlm } from "./llm.js";
 import { createTechnasSpeech } from "./speech.js";
+import { createTechnasImages } from "./images.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.29.0";
-export { Model, Voice } from "./names.js";
+export const VERSION = "0.30.0";
+export { ImageProvider, Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 
 /**
@@ -37,6 +38,7 @@ export function createTechnas(options = {}) {
   let functions;
   let llm;
   let speech;
+  let images;
   // Each product is created the first time you touch it, with the same secret.
   const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
   return {
@@ -57,6 +59,9 @@ export function createTechnas(options = {}) {
     },
     get speech() {
       return (speech ??= createTechnasSpeech(shared()));
+    },
+    get images() {
+      return (images ??= createTechnasImages(shared()));
     },
   };
 }

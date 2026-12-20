@@ -24,3 +24,8 @@ export declare const Voice: {
 };
 /** A `Voice` constant, or an id from `speech.voices()`. */
 export type VoiceName = (typeof Voice)[keyof typeof Voice] | (string & {});
+
+/** The image providers of `technas/images`. Only FLUX today, open by default; others will be added, off by default. */
+export declare const ImageProvider: {
+  readonly FLUX: "flux";
+};

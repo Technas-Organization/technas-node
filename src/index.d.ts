@@ -2,11 +2,12 @@ import type { TechnasAccounts } from "@technas/accounts";
 import type { Pay } from "./pay.js";
 import type { TechnasLlm } from "./llm.js";
 import type { TechnasSpeech } from "./speech.js";
+import type { TechnasImages } from "./images.js";
 import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
-export { Model, Voice } from "./names.js";
+export { ImageProvider, Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 export type { LimitCode, PeriodCode } from "./limits.js";
 export type { ModelName, VoiceName } from "./names.js";
@@ -33,6 +34,8 @@ export interface Technas {
   readonly llm: TechnasLlm;
   /** Speech-to-text, text-to-speech and voice-to-voice, paid with the same AI credits. Server side only. */
   readonly speech: TechnasSpeech;
+  /** Images (FLUX on Technas' own graphics card), paid with the same AI credits. Server side only. */
+  readonly images: TechnasImages;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;
