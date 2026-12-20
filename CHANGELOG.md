@@ -6,8 +6,9 @@
   bubble of their own. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A", b: "B" })` is two
   bubbles with `Bubbles.Separate` (the default, as before) and one with `Bubbles.Joined`, same words. For the bot
   (`new Bot(name, { bubbles: Bubbles.Joined })`), one run (`ctx.bubbles = …`, e.g. from a setting, to change it without
-  redeploying) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over the bot. Over 1,000
-  characters, or when a file comes first, Technas sends separate bubbles and logs it.
+  redeploying) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over the bot. An image, video or document
+  without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file,
+  Technas sends separate bubbles and logs it.
 - `result.wire` and `result.bubblesSent` on `bot.testMessage`, and `bubblesSent(wire)`: how many bubbles an answer makes,
   counted the way Technas sends it. The same as `Bubbles` in Python 0.40.0.
 

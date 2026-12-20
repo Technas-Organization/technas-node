@@ -1177,7 +1177,8 @@ export const Channel = Object.freeze({ WhatsApp: "whatsapp", Call: "call" });
  * is two bubbles with `Bubbles.Separate` (the default) and one with `Bubbles.Joined`: the texts go at the top of the bubble
  * of the buttons (or link) that follows, same words. For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run
  * (`ctx.bubbles = …`, e.g. from a setting) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over
- * the bot. Over 1,000 characters, or when a file comes first, Technas sends separate bubbles and logs it.
+ * the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before
+ * an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
  */
 export const Bubbles = Object.freeze({ Separate: "separees", Joined: "jointes" });
 
@@ -1201,9 +1202,15 @@ export function bubblesSent(wire) {
   const texts = actions.filter(isText).map((a) => String(a.texte).trim());
   const others = actions.filter((a) => !isText(a));
   if (actions.some((a) => a.type === "humain")) return 1;
-  if (texts.length && others.length && wire.bulles === Bubbles.Joined && ["choix", "lien"].includes(others[0].type)
-      && [...texts, String(others[0].texte ?? "").trim()].join("\n\n").length <= MAX_JOINED_BODY) {
-    return others.length;
+  const first = others[0] ?? {};
+  if (texts.length && others.length && wire.bulles === Bubbles.Joined) {
+    if (["choix", "lien"].includes(first.type) && [...texts, String(first.texte ?? "").trim()].join("\n\n").length <= MAX_JOINED_BODY) {
+      return others.length;
+    }
+    if (first.type === "media" && ["image", "video", "document"].includes(first.genre) && !first.legende
+        && texts.join("\n\n").length <= MAX_JOINED_BODY) {
+      return others.length;   // the texts become the caption of the image, video or document
+    }
   }
   return (texts.length ? 1 : 0) + others.length;
 }

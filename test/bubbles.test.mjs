@@ -51,7 +51,9 @@ test("le compte imite l'envoi", () => {
   const choix = { type: "choix", texte: "q", options: [{ id: "a", titre: "A" }] };
   assert.equal(bubblesSent({ actions: [t("a"), t("b")] }), 1);
   assert.equal(bubblesSent({ actions: [t("a"), { type: "lien", texte: "P", bouton: "P", url: "https://x" }], ...joint }), 1);
-  assert.equal(bubblesSent({ actions: [t("a"), { type: "media", genre: "image", url: "https://x" }, choix], ...joint }), 3);
+  assert.equal(bubblesSent({ actions: [t("a"), { type: "media", genre: "image", url: "https://x" }, choix], ...joint }), 2);
+  assert.equal(bubblesSent({ actions: [t("a"), { type: "media", genre: "audio", url: "https://x" }, choix], ...joint }), 3);
+  assert.equal(bubblesSent({ actions: [t("a"), { type: "media", genre: "image", url: "https://x", legende: "IA" }, choix], ...joint }), 3);
   assert.equal(bubblesSent({ actions: [t("x".repeat(MAX_JOINED_BODY)), choix], ...joint }), 2);
   assert.equal(bubblesSent({ actions: [t("a"), { type: "humain", texte: "b" }] }), 1);
   assert.equal(bubblesSent({ actions: [] }), 0);
