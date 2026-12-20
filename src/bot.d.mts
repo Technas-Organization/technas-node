@@ -68,6 +68,7 @@ export declare const LIMITS: Readonly<{
   /** Written messages (texts, links and files) sent during a call turn, or after the call: 3. */
   callActions: number;
   plays: number;
+  liveInstructions: number;
   playSeconds: number;
   playBytes: number;
   playUrlLength: number;
@@ -1826,6 +1827,17 @@ export declare class Say {
   /** Sends a video to the caller during the call. */
   video(url: string, options?: CaptionOptions): Say;
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
+  /**
+   * From this turn on, the voice leads the call on its own (a real-time conversation): `bot.onCallSpeech` is not
+   * called meanwhile. `instructions` (4,000 characters at most) are added to the rules of Technas; `tools`: the names
+   * of the tools of the bot the voice may call (all of them when left out). The keypad still reaches `bot.onCallKeys`.
+   * Not in `bot.onCallStart`.
+   */
+  live(instructions: string, options?: { tools?: string[] }): Say;
+  /** After `.live(...)`: the voice says the sentence and your code leads the call again. */
+  endLive(): Say;
+  /** null (nothing changes), what the voice follows after `.live(...)`, or false after `.endLive()`. */
+  readonly direct: { readonly instructions: string; readonly tools: ReadonlyArray<string> | null } | false | null;
   hangup(): Say;
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):

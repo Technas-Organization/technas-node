@@ -23,7 +23,7 @@ import { createTechnasSpeech } from "./speech.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.27.1";
+export const VERSION = "0.28.0";
 export { Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 

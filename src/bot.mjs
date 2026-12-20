@@ -156,6 +156,8 @@ export const LIMITS = Object.freeze({
   callActions: 3,
   /** Audio files one Say plays as they are (`Say.play`). */
   plays: 3,
+  /** The longest instructions of `say.live(...)`: what the voice follows while it leads a part of a call. */
+  liveInstructions: 4000,
   /** Seconds of one played file: Technas cuts it there. */
   playSeconds: 180,
   /** Bytes of one played file: a bigger one is not played (the call goes on). */
@@ -3329,13 +3331,34 @@ function playOf(url, after) {
   return Object.freeze({ url, after: after ?? null });
 }
 
+/** What the voice follows while it leads a part of a call: `new Say("...").live(instructions, { tools })`. */
+function liveOf(instructions, options = {}) {
+  if (typeof instructions !== "string" || !instructions.trim()) {
+    throw new ReplyError("say.live(instructions): write what the voice does in this part of the call: its role, the language, the subject.");
+  }
+  if (instructions.length > LIMITS.liveInstructions) {
+    throw new ReplyError(`say.live(instructions) has ${instructions.length} characters, ${LIMITS.liveInstructions} at most.`);
+  }
+  const given = options?.tools;
+  let tools = null;
+  if (given !== undefined && given !== null) {
+    if (!Array.isArray(given)) throw new ReplyError("say.live(instructions, { tools }) takes a list of tool names, e.g. { tools: [\"topics\"] }.");
+    tools = given.map((tool) => (typeof tool === "function" ? tool.name : tool));
+    if (tools.some((name) => typeof name !== "string" || !name.trim())) {
+      throw new ReplyError("say.live(instructions, { tools }) takes the names of the tools of the bot, e.g. { tools: [\"topics\", \"weakPoints\"] }.");
+    }
+    if (tools.length > LIMITS.tools) throw new ReplyError(`say.live(instructions, { tools }) gives ${LIMITS.tools} tools at most; this is ${tools.length}.`);
+  }
+  return Object.freeze({ instructions, tools: tools && Object.freeze(tools) });
+}
+
 export class Say {
   #actions;
   #plays;
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [], plays = [] } = token === BUILD ? more : {};
+    const { ending = null, actions = [], plays = [], live = null } = token === BUILD ? more : {};
     if (plays.length > LIMITS.plays) {
       throw new ReplyError(`A Say plays ${LIMITS.plays} files at most; this is the ${plays.length}th. Join them into one file, or play the next ones in the next turn.`);
     }
@@ -3346,6 +3369,8 @@ export class Say {
     this.ending = ending;
     this.#actions = Object.freeze(actions);
     this.#plays = Object.freeze(plays);
+    /** null (nothing changes), `{ instructions, tools }` after `.live(...)`, or false after `.endLive()`. */
+    this.direct = live;
     Object.freeze(this);
   }
 
@@ -3395,11 +3420,12 @@ export class Say {
     if (this.#actions.length >= LIMITS.callActions) {
       throw new ReplyError(`A call turn sends ${LIMITS.callActions} written messages at most (texts, links and files together): join two texts in one message.`);
     }
-    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)], plays: this.#plays });
+    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)], plays: this.#plays, live: this.direct });
   }
 
   #end(ending) {
     if (this.ending) throw new ReplyError(`This Say already ends with .${this.ending}(): a turn ends once.`);
+    if (this.direct !== null) throw new ReplyError(`.live(...) and .endLive() keep the call going: not with .${ending}().`);
     return new Say(this.sentence, BUILD, { ending, actions: this.#actions, plays: this.#plays });
   }
 
@@ -3413,7 +3439,37 @@ export class Say {
     if (this.ending) {
       throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .play(...) before it.`);
     }
-    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: [...this.#plays, playOf(url, after)] });
+    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: [...this.#plays, playOf(url, after)], live: this.direct });
+  }
+
+  /**
+   * From this turn on, the voice leads the call ON ITS OWN: a real-time conversation, no wait.
+   *
+   *     bot.onCallKeys((entry) => entry.keys === "3"
+   *       ? new Say("C'est parti. What did you do today?").live(
+   *           "You chat in English with a B1 learner about travel. Short sentences.", { tools: ["topics"] })
+   *       : new Say("Merci.").endLive());
+   *
+   * The voice says the sentence, then answers the caller by itself, in about half a second: `bot.onCallSpeech` is
+   * NOT called while it leads. `instructions` (`LIMITS.liveInstructions` characters at most) are added to the rules
+   * of Technas, never in their place. `tools`: the names of the tools of the bot the voice may call to read your
+   * data; leave it out for all of them. The keypad still reaches `bot.onCallKeys`: return `new Say("...").endLive()`
+   * there to lead again. If the account cannot pay for the voice, the request is ignored and `bot.onCallSpeech` is
+   * called as before. Not in `bot.onCallStart`.
+   *
+   * @param {string} instructions the role, the language and the subject of this part of the call
+   * @param {{ tools?: string[] }} [options]
+   */
+  live(instructions, options) {
+    if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): .live(...) keeps the call going.`);
+    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: this.#plays, live: liveOf(instructions, options) });
+  }
+
+  /** After `.live(...)`: the voice says the sentence and your code leads the call again (`bot.onCallSpeech`). */
+  endLive(...rest) {
+    if (rest.length) throw new ReplyError("say.endLive() takes nothing.");
+    if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): .endLive() keeps the call going.`);
+    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: this.#plays, live: false });
   }
 
   /** The files played as they are, in order: `{ url, after }`. */
@@ -3536,6 +3592,8 @@ export class Say {
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
       ...(this.#plays.length ? { jouer: this.#plays.map(({ url, after }) => (after ? { url, apres: after } : { url })) } : {}),
+      ...(this.direct === false ? { direct: false }
+        : this.direct ? { direct: { consignes: this.direct.instructions, ...(this.direct.tools ? { outils: [...this.direct.tools] } : {}) } } : {}),
     };
   }
 }
@@ -5268,6 +5326,17 @@ export class Bot {
         : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, ...person })
           : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, ...person });
       const say = Say.from(await handler(received, ctx), where);
+      if (say.direct !== null && event.type === CALL_START) {
+        throw new ReplyError(`${where} returns the greeting: .live(...) starts during the call, in bot.onCallSpeech or bot.onCallKeys. `
+          + "For a call the Technas AI leads from the first second, use new Bot(name, { calls: Calls.AI }).");
+      }
+      if (say.direct && say.direct.tools) {
+        const unknown = say.direct.tools.find((name) => !this.#tools.has(name));
+        if (unknown !== undefined) {
+          throw new ReplyError(`say.live(..., { tools }) names "${unknown}", which is not a tool of the bot ${this.name}: declare it with bot.tool(...)`
+            + (this.#tools.size ? ` (its tools: ${[...this.#tools.keys()].sort().join(", ")}).` : "."));
+        }
+      }
       if (event.type === CALL_START) {
         if (say.ending || say.actions.length) {
           throw new ReplyError(`${where} returns the greeting only: one sentence, without .${say.ending ?? say.actions[0].kind}(...). Messages and endings belong to bot.onCallSpeech.`);
