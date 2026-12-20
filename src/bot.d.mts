@@ -157,6 +157,19 @@ export declare const Channel: {
   readonly Call: "call";
 };
 /**
+ * How the texts of a reply reach the person: each in its own bubble (`Separate`, the default) or inside the bubble of the
+ * buttons or link that follows (`Joined`: one bubble billed by Meta instead of two, same words).
+ */
+export declare const Bubbles: {
+  readonly Separate: "separees";
+  readonly Joined: "jointes";
+};
+export type BubblesMode = (typeof Bubbles)[keyof typeof Bubbles];
+/** The body of a bubble that takes the texts with `Bubbles.Joined`. */
+export declare const MAX_JOINED_BODY: 1000;
+/** The bubbles an answer (`result.wire`) makes on WhatsApp, the way Technas sends it. */
+export declare function bubblesSent(wire: Record<string, unknown>): number;
+/**
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
  * `Calls.AI`: our AI leads the call with the tools of the bot (`bot.tool`, declared once for writing and for
  * voice), behind the same guard (`bot.onToolCall`), with `bot.instructions` ADDED to the instructions of
@@ -1520,6 +1533,8 @@ export declare class Context {
    * `ctx.settings.images`, `ctx.settings.get("images", "noir_et_blanc")`. Read only.
    */
   readonly settings: Settings;
+  /** How the texts of THIS run's replies reach the person, or null: the bot's choice. A reply's `.withBubbles(...)` wins. */
+  bubbles: BubblesMode | null;
   /**
    * What the bot keeps of THIS person, from one message to the next, with no end date: `ctx.profile.niveau = "B1"`,
    * `ctx.profile.get("langue", "fr")`, `ctx.profile.clear()`. 4,096 bytes of JSON at most (`ProfileError` beyond); kept
@@ -1728,6 +1743,10 @@ export declare class Reply {
    * `READ` may never come: never wait for it.
    */
   track(key: string): Reply;
+  /** This reply only: `Bubbles.Joined` or `Bubbles.Separate`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`. */
+  withBubbles(bubbles: BubblesMode): Reply;
+  /** `Bubbles.Joined`, `Bubbles.Separate`, or null: the run's or the bot's choice. */
+  readonly bubbles: BubblesMode | null;
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
   /**
@@ -2035,6 +2054,8 @@ export interface BotOptions {
    * `[new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })]`. 20 at most.
    */
   settings?: Setting[];
+  /** How the texts of every reply reach the person (`Bubbles.Joined`: inside the next bubble). Null: separate. */
+  bubbles?: BubblesMode | null;
 }
 
 /**
@@ -2201,6 +2222,10 @@ export interface BotManifest {
 export declare class MessageResult {
   /** What the bot answered. */
   readonly reply: Reply;
+  /** The exact answer sent to Technas. */
+  readonly wire: Record<string, unknown>;
+  /** How many WhatsApp bubbles this answer makes, as Technas sends them. */
+  readonly bubblesSent: number;
   /** The memory after the handler: give it to the next `testMessage` to play the next turn. */
   readonly state: State;
   /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */

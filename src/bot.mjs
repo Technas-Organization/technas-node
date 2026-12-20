@@ -1173,6 +1173,42 @@ function languageOf(value) {
 export const Channel = Object.freeze({ WhatsApp: "whatsapp", Call: "call" });
 
 /**
+ * How the texts of a reply reach the person. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })`
+ * is two bubbles with `Bubbles.Separate` (the default) and one with `Bubbles.Joined`: the texts go at the top of the bubble
+ * of the buttons (or link) that follows, same words. For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run
+ * (`ctx.bubbles = …`, e.g. from a setting) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over
+ * the bot. Over 1,000 characters, or when a file comes first, Technas sends separate bubbles and logs it.
+ */
+export const Bubbles = Object.freeze({ Separate: "separees", Joined: "jointes" });
+
+/** The body of a bubble that takes the texts with `Bubbles.Joined` (WhatsApp allows 1,024; Technas keeps a margin). */
+export const MAX_JOINED_BODY = 1000;
+
+function bubblesOf(value, where, ErrorClass = ReplyError) {
+  if (Object.values(Bubbles).includes(value)) return value;
+  throw new ErrorClass(...(ErrorClass === BotError ? ["invalid_bot"] : []),
+    `${where}: Bubbles.Joined (texts inside the next bubble) or Bubbles.Separate (one bubble each), received ${show(value)}.`);
+}
+
+/**
+ * The bubbles an answer (`turn.wire`) makes on WhatsApp, the way Technas sends it: every text together in ONE bubble, then one
+ * per link, file, card and question; with `bulles: "jointes"`, the texts go inside the first link or question when it comes
+ * first among them and the whole fits `MAX_JOINED_BODY`.
+ */
+export function bubblesSent(wire) {
+  const actions = (wire?.actions ?? []).filter((a) => a && typeof a === "object");
+  const isText = (a) => a.type === "texte" || a.type === "humain";
+  const texts = actions.filter(isText).map((a) => String(a.texte).trim());
+  const others = actions.filter((a) => !isText(a));
+  if (actions.some((a) => a.type === "humain")) return 1;
+  if (texts.length && others.length && wire.bulles === Bubbles.Joined && ["choix", "lien"].includes(others[0].type)
+      && [...texts, String(others[0].texte ?? "").trim()].join("\n\n").length <= MAX_JOINED_BODY) {
+    return others.length;
+  }
+  return (texts.length ? 1 : 0) + others.length;
+}
+
+/**
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
  *
  * - `Calls.AI`: our AI leads the call. It calls the tools of the bot (`bot.tool`, declared once, the same
@@ -2407,6 +2443,7 @@ function testProfile(profile, method) {
 }
 
 export class Context {
+  #bubbles = null;
   #secrets;
   #log;
   #now;
@@ -2609,6 +2646,15 @@ export class Context {
    * without it, throws MissingSecret. Its calls stop when the run does (`remaining()`), and count as
    * calls of your account: same quotas, same credits.
    */
+  /**
+   * How the texts of THIS run's replies reach the person (`Bubbles.Joined` or `Bubbles.Separate`), or null: the bot's
+   * choice. Set it from a setting to change it without redeploying: `ctx.bubbles = ctx.settings.get("bulles")`.
+   * A reply's own `.withBubbles(...)` wins over it.
+   */
+  get bubbles() { return this.#bubbles; }
+
+  set bubbles(value) { this.#bubbles = value === null || value === undefined ? null : bubblesOf(value, "ctx.bubbles"); }
+
   get technas() {
     if (this.#client) return this.#client;
     if (!this.#connect) {
@@ -2886,15 +2932,18 @@ export class Reply {
   #actions;
   #quoted;
   #tracked;
+  #bubbles;
 
   /** @internal Use Reply.text(...), Reply.image(...), Reply.handoff(...) or Reply.choices(...). */
-  constructor(token, actions, quoted = undefined, tracked = null) {
+  constructor(token, actions, quoted = undefined, tracked = null, bubbles = null) {
     if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.image(\"https://...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
     this.#actions = Object.freeze(actions);
     // undefined: .quote was not called. null: it was, with a message that has no id (nothing is quoted).
     this.#quoted = quoted;
     // The key of .track(key), or null: not tracked.
     this.#tracked = tracked;
+    // Bubbles.Joined, Bubbles.Separate, or null: the run's or the bot's choice.
+    this.#bubbles = bubbles;
     Object.freeze(this);
   }
 
@@ -2982,7 +3031,7 @@ export class Reply {
     if (this.#actions.length >= LIMITS.actions) {
       throw new ReplyError(`A reply has ${LIMITS.actions} actions at most: join two texts in one message.`);
     }
-    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted, this.#tracked);
+    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted, this.#tracked, this.#bubbles);
   }
 
   #file(kind, url, options = {}) {
@@ -3041,7 +3090,7 @@ export class Reply {
    */
   quote(messageOrId) {
     if (this.#quoted !== undefined) throw new ReplyError("A reply quotes one message: .quote(...) is already set. Keep one of the two.");
-    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId), this.#tracked);
+    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId), this.#tracked, this.#bubbles);
   }
 
   /**
@@ -3062,7 +3111,7 @@ export class Reply {
     if (typeof key !== "string" || !KEY_RE.test(key)) {
       throw new ReplyError(`Reply.track(key): a key is a short text, 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -, e.g. .track("q1"); received ${show(key)}.`);
     }
-    return new Reply(BUILD, [...this.#actions], this.#quoted, key);
+    return new Reply(BUILD, [...this.#actions], this.#quoted, key, this.#bubbles);
   }
 
   /** Adds a message. @param {string} text 3,500 characters at most */
@@ -3149,6 +3198,19 @@ export class Reply {
     return this.#quoted ?? null;
   }
 
+  /**
+   * This reply only: `Bubbles.Joined` (the texts inside the bubble of the buttons or link that follows: one bubble billed
+   * instead of two) or `Bubbles.Separate`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
+   */
+  withBubbles(bubbles) {
+    return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, bubblesOf(bubbles, "reply.withBubbles(...)"));
+  }
+
+  /** `Bubbles.Joined`, `Bubbles.Separate`, or null: the run's or the bot's choice. */
+  get bubbles() {
+    return this.#bubbles;
+  }
+
   /** The key given to `.track(key)`: WhatsApp's statuses of the last message of this reply reach `bot.onStatus` with it. Null: not tracked. */
   get tracked() {
     return this.#tracked;
@@ -3174,7 +3236,8 @@ export class Reply {
     if (!this.#actions.some((action) => action.kind !== "link")) {
       throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
     }
-    return { actions: this.#actions.map(actionWire), ...(this.#quoted ? { citer: this.#quoted } : {}), ...(this.#tracked === null ? {} : { suivre: this.#tracked }) };
+    return { actions: this.#actions.map(actionWire), ...(this.#quoted ? { citer: this.#quoted } : {}), ...(this.#tracked === null ? {} : { suivre: this.#tracked }),
+      ...(this.#bubbles === null ? {} : { bulles: this.#bubbles }) };
   }
 }
 
@@ -3821,9 +3884,13 @@ export class MessageResult {
    * @param {Callback[]} [callbacks]
    * @param {{ keys: string[], all: boolean }} [cancel]
    */
-  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}) {
+  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null) {
     /** What the bot answered. */
     this.reply = reply;
+    /** The exact answer sent to Technas. */
+    this.wire = wire ?? reply.toWire();
+    /** How many WhatsApp bubbles this answer makes, as Technas sends them (each one is billed by Meta). */
+    this.bubblesSent = bubblesSent(this.wire);
     /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
     this.profile = profile;
     /** The keys the handler cancelled with `ctx.cancel(key)`. */
@@ -4297,7 +4364,7 @@ export class Bot {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
     const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
@@ -4336,6 +4403,8 @@ export class Bot {
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
+    /** How the texts of every reply reach the person, unless the run or the reply says otherwise (`Bubbles`). Null: separate. */
+    this.bubbles = options.bubbles === undefined || options.bubbles === null ? null : bubblesOf(options.bubbles, "new Bot(name, { bubbles })", BotError);
     /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
     this.name = name;
     /** What the person receives when the code crashes or is too slow. Undefined: the sentence of Technas. */
@@ -5125,7 +5194,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, wire: this.#withLater(reply.toWire(), later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, wire: this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -5135,7 +5204,9 @@ export class Bot {
   }
 
   // The answer with annuler, plus_tard and retours: annuler names the kinds this bot has.
-  #withLater(wire, later, callbacks, cancel) {
+  #withLater(wire, later, callbacks, cancel, ctx = null) {
+    const bubbles = ctx?.bubbles ?? this.bubbles;
+    if (bubbles !== null && Array.isArray(wire.actions) && wire.actions.length && !("bulles" in wire)) wire = { ...wire, bulles: bubbles };
     if ("suivre" in wire && !this.#onStatus) {
       throw new ReplyError(`The reply is tracked (.track("${wire.suivre}")) and the bot ${this.name} has no bot.onStatus: nobody would receive the statuses. `
         + "Add bot.onStatus((status, ctx) => { ... }), or remove .track(...).");
@@ -5185,7 +5256,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { hit, reply, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { hit, reply, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
@@ -5206,7 +5277,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
@@ -5228,7 +5299,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // A return address asked with ctx.callback was called, or expired: the CallbackResult the handler receives, and what leaves on the wire.
@@ -5249,7 +5320,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // WhatsApp says what became of a tracked message: the Status the handler receives; nothing leaves but the memory.
@@ -5350,7 +5421,7 @@ export class Bot {
       const later = laterOf.get(ctx).asked;
       const callbacks = callbackOf.get(ctx).asked;
       const cancel = cancelOf.get(ctx);
-      return done(this.#withLater(say.toWire(), later, callbacks, cancel), { say, later, callbacks, cancel });
+      return done(this.#withLater(say.toWire(), later, callbacks, cancel, ctx), { say, later, callbacks, cancel });
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
@@ -5459,7 +5530,7 @@ export class Bot {
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage") };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000 });
-    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
+    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire);
   }
 
   /**

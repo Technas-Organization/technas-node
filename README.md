@@ -61,7 +61,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.28.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.29.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -457,6 +457,10 @@ To know before you build on it:
   (see "Hand-offs to your team").
 - Silence is not an event during the call. A long silence ends the call, and `onCallEnd` receives it
   with the reason `"silence"`.
+- **Joined bubbles** (0.29.0): Meta bills every bubble. With `Bubbles.Joined`, the texts of a reply go INSIDE the bubble of
+  the buttons or link that follows: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` makes one bubble instead of two.
+  For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run (`ctx.bubbles = …`) or one reply (`reply.withBubbles(…)`).
+  `result.bubblesSent` counts the bubbles of a test exchange.
 - **A live part** (0.28.0): return `new Say("C'est parti.").live("You chat in English with a B1 learner…", { tools: ["topics"] })`
   from `onCallSpeech` or `onCallKeys`, and the voice leads from there on its own, in about half a second; `onCallSpeech`
   is not called meanwhile. The keypad still reaches `onCallKeys`: `new Say("Merci.").endLive()` gives the call back.
