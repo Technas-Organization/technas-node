@@ -1,6 +1,6 @@
 {
   "name": "technas",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "description": "Technas: payments, user accounts, WhatsApp flows, hosted bot code, hosted JSON web apps and AI behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
   "license": "MIT",
   "type": "module",

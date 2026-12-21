@@ -26,7 +26,7 @@ import { createTechnasIdentity } from "./identity.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.33.0";
+export const VERSION = "0.34.0";
 export { ImageProvider, Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 

@@ -3413,8 +3413,10 @@ export class ReportQuestion {
    * @param {string} skill 40 characters at most
    * @param {boolean} correct
    * @param {number | null} [seconds] between the question sent and the answer received, 0 to 86,400; null: not measured
+   * @param {{ topic?: string | null }} [options] `topic`: the topic of the question in the reader's language
+   *   (« Logement »), 40 characters, shown in its own column; null: none. A topic, never the question.
    */
-  constructor(number, skill, correct, seconds = null) {
+  constructor(number, skill, correct, seconds = null, { topic = null } = {}) {
     if (!Number.isInteger(number) || number < 1 || number > 999) {
       throw new ReplyError(`ReportQuestion.number is a whole number from 1 to 999, received ${show(number)}.`);
     }
@@ -3423,17 +3425,22 @@ export class ReportQuestion {
     if (seconds !== null && seconds !== undefined && (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0 || seconds > 86400)) {
       throw new ReplyError(`ReportQuestion.seconds is between 0 and 86400, or null, received ${show(seconds)}.`);
     }
-    if (forbiddenWord(skill)) throw new ReplyError(`A report never says « certifié », « diplôme » or « TOEIC » (found ${show(skill)}).`);
+    if (topic !== null && topic !== undefined) reportText("The topic of a report line", topic, MAX_REPORT_SKILL, "write it, or leave it null.");
+    for (const text of [skill, topic ?? ""]) {
+      if (forbiddenWord(text)) throw new ReplyError(`A report never says « certifié », « diplôme » or « TOEIC » (found ${show(text)}).`);
+    }
     this.number = number;
     this.skill = skill;
     this.correct = correct;
     this.seconds = seconds ?? null;
+    this.topic = topic ?? null;
     Object.freeze(this);
   }
 
-  /** The line as Technas receives it: [number, skill, correct, whole seconds or null]. */
+  /** The line as Technas receives it: [number, skill, correct, whole seconds or null], then the topic when given. */
   toWire() {
-    return [this.number, this.skill, this.correct, this.seconds === null ? null : roundHalfEven(this.seconds)];
+    const line = [this.number, this.skill, this.correct, this.seconds === null ? null : roundHalfEven(this.seconds)];
+    return this.topic === null ? line : [...line, this.topic];
   }
 }
 
