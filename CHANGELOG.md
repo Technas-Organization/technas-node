@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.0
+
+- What each paid call was for, on the movements of the AI credits in the Console (instead of "AI by the API"):
+  `llm.chat({ …, label: "answer correction" })`, same for `llm.stream`. Sent in an `X-Technas-Label` header, never to
+  the model. In a bot built with `{ sdk: true }`, every call of `ctx.technas` also says the bot, the person (name, else
+  number, masked by Technas before it is written) and the message, so the Console groups the debits of one exchange.
 
 ## 0.34.0
 

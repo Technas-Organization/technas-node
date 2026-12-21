@@ -2696,6 +2696,43 @@ export function identityFromContext(access) {
   return new PersonIdentity(identityNotAvailable);
 }
 
+
+// ---- What a paid call was for (X-Technas-* headers, read by the Console) -------------------------------------
+
+const CALL_LABEL_MAX = 80;
+
+/** The bot, the person and the exchange of one run: the label of the paid calls made during it. */
+function callLabelOf(bot, event) {
+  const said = (v) => (v === null || v === undefined || v === "" ? null : String(v));
+  return {
+    source: said(bot),
+    person: said(event.name) ?? said(event.from),
+    exchange: said(event.id) ?? said(event.call) ?? said(event.run) ?? said(event.task),
+  };
+}
+
+/** The headers of a label: one line, 80 characters at most, percent-encoded. */
+function callLabelHeaders(label) {
+  const headers = {};
+  if (!isObject(label)) return headers;
+  for (const [key, name] of [["label", "Label"], ["source", "Source"], ["person", "Person"], ["exchange", "Exchange"]]) {
+    const value = label[key];
+    if (value === null || value === undefined) continue;
+    const text = String(value).split(/\s+/).filter(Boolean).join(" ").slice(0, CALL_LABEL_MAX);
+    if (text) headers[`X-Technas-${name}`] = encodeURIComponent(text);
+  }
+  return headers;
+}
+
+// What the call says itself (a `label` given to llm.chat) wins over the run's.
+function withCallLabel(headers, label) {
+  if (!label || !Object.keys(label).length) return headers;
+  const given = headers instanceof Headers ? Object.fromEntries(headers.entries()) : { ...(headers ?? {}) };
+  const lower = new Set(Object.keys(given).map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(label)) if (!lower.has(k.toLowerCase())) given[k] = v;
+  return given;
+}
+
 /**
  * The same `ctx.identity`, in memory, for your tests: same refusals, no network, no credits.
  * `started`: the names declared, in order. Move the person along as the provider would: `verify("KPODAR Akossiwa")`,
@@ -2774,6 +2811,7 @@ export class Context {
   #state;
   #client;
   #connect;
+  #callLabel;
   #window;
   #settings;
 
@@ -2807,6 +2845,7 @@ export class Context {
     this.#state = state;
     this.#client = technas;
     this.#connect = connect;
+    this.#callLabel = callLabelHeaders(raw.callLabel);
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
     /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
@@ -2990,7 +3029,8 @@ export class Context {
     this.#client = this.#connect({
       secret: this.secret(SDK_SECRET),
       // Never longer than the run itself: past the deadline the person has received the fallback.
-      fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([init.signal, left()]) : left() }),
+      fetch: (url, init = {}) => fetch(url, { ...init, headers: withCallLabel(init.headers, this.#callLabel),
+        signal: init.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([init.signal, left()]) : left() }),
     });
     return this.#client;
   }
@@ -6141,6 +6181,11 @@ export class Bot {
 
   async #handle(event, raw) {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
+    // What the paid calls of ctx.technas were for, on the movements of the AI credits in the Console: this bot, the
+    // person (their name, else their number, which Technas masks before writing it down) and the exchange.
+    // A copy that keeps what the launcher hid (`identite` is not enumerable).
+    raw = Object.defineProperties({}, { ...(isObject(raw) ? Object.getOwnPropertyDescriptors(raw) : {}),
+      callLabel: { value: callLabelOf(this.name, event), enumerable: true, configurable: true, writable: true } });
     if (event.type === TOOL) {
       // A tool may change what the bot keeps of the person: `profil` rides along with the content.
       const { result, profiled } = await this.#answerTool(event, raw, false);

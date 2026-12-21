@@ -23,7 +23,7 @@ export const VERSION = "0.5.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const ROLES = new Set(["system", "user", "assistant"]);
 const RESPONSE_FORMATS = new Set(["text", "json_object"]);
-const CHAT_KEYS = new Set(["model", "messages", "maxTokens", "temperature", "responseFormat"]);
+const CHAT_KEYS = new Set(["model", "messages", "maxTokens", "temperature", "responseFormat", "label"]);
 const MAX_MESSAGES = 100;
 const MAX_TOKENS = 4096;
 
@@ -83,6 +83,14 @@ function chatBody(request) {
   return body;
 }
 
+// `label`: what this call is for ("answer correction"), on the movement of the AI credits in the Console; never sent
+// to the model. In a bot, ctx.technas adds the bot, the person and the message by itself.
+function labelHeaders(label) {
+  if (label === null || label === undefined) return {};
+  const text = String(label).split(/\s+/).filter(Boolean).join(" ").slice(0, 80);
+  return text ? { "X-Technas-Label": encodeURIComponent(text) } : {};
+}
+
 const count = (n) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
 
 /**
@@ -94,14 +102,14 @@ export function createTechnasLlm(options = {}) {
   // Le secret est lu au premier appel : importer sans variable d'environnement ne casse rien.
   const secret = () => (parsed ??= parseSecret(options.secret));
 
-  async function call(method, path, { body } = {}) {
+  async function call(method, path, { body, label } = {}) {
     const { apiKey } = secret();
     const doFetch = options.fetch ?? fetch;
     let response;
     try {
       response = await doFetch(new URL(baseUrl + path), {
         method,
-        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`,
+        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`, ...labelHeaders(label),
           ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -116,14 +124,15 @@ export function createTechnasLlm(options = {}) {
   }
 
   // Le flux de la passerelle : des événements SSE, le dernier porte usage et credits_charged.
-  async function* technasStream(body) {
+  async function* technasStream(body, label) {
     const { apiKey } = secret();
     const doFetch = options.fetch ?? fetch;
     let response;
     try {
       response = await doFetch(new URL(baseUrl + "/v1/llm/chat/completions"), {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": `technas-node/${VERSION}`, ...labelHeaders(label),
+          "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, stream: true }),
       });
     } catch {
@@ -211,7 +220,7 @@ export function createTechnasLlm(options = {}) {
      */
     async chat(request) {
       const body = chatBody(request);
-      const d = await call("POST", "/v1/llm/chat/completions", { body });
+      const d = await call("POST", "/v1/llm/chat/completions", { body, label: request.label });
       const choice = d?.choices?.[0];
       const usage = d?.usage ?? {};
       return {
@@ -232,7 +241,7 @@ export function createTechnasLlm(options = {}) {
      */
     stream(request) {
       const body = chatBody(request);
-      return technasStream(body);
+      return technasStream(body, request.label);
     },
   };
 }

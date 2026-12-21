@@ -32,6 +32,12 @@ export interface LlmChatRequest {
   temperature?: number;
   /** `"json_object"` asks for a JSON answer. `{ type }` is accepted too. */
   responseFormat?: LlmResponseFormat | { type: LlmResponseFormat };
+  /**
+   * What this call is for (`"answer correction"`), shown on the movement of your AI credits in the Console; without
+   * it, the Console says "AI by the API". Never sent to the model. In a bot, `ctx.technas` adds the bot, the person
+   * and the message by itself. One line, 80 characters at most.
+   */
+  label?: string;
 }
 
 export interface LlmUsage {
