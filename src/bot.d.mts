@@ -1757,6 +1757,58 @@ export declare const MAX_REPORT_QUESTIONS: number;
 export declare const MAX_REPORT_SKILL: number;
 export declare const MAX_REPORT_FILE_NAME: number;
 
+/** How a test was taken: in writing, during a voice call, or listening questions (audios sent, answers written). */
+export declare const TestMode: {
+  readonly Written: "ecrit";
+  readonly Call: "appel";
+  readonly Listening: "oreille";
+};
+export type TestModeValue = (typeof TestMode)[keyof typeof TestMode];
+export declare const MAX_RUN_QUESTIONS: number;
+export declare const MAX_RUN_SKILLS: number;
+export declare const MAX_RUN_SKILL: number;
+
+/** The score of one skill in a test run: `new SkillScore("Écoute", 7, 10)` (7 right out of 10 asked). */
+export declare class SkillScore {
+  /** `name` 40 characters, `correct` 0 to `asked`, `asked` 1 or more. */
+  constructor(name: string, correct: number, asked: number);
+  readonly name: string;
+  readonly correct: number;
+  readonly asked: number;
+  toWire(): [string, number, number];
+}
+
+export interface TestRunFields {
+  mode: TestModeValue;
+  /** 1 to 200. */
+  questions: number;
+  /** The total time in seconds, rounded to the whole second (to the even one on a half); null: not measured. Counted from
+   * reading when read receipts are on, from sending otherwise. */
+  totalSeconds?: number | null;
+  /** 8 at most. */
+  skills?: SkillScore[];
+  /** True/false: the person's WhatsApp read receipts were on/off; null: not known. */
+  readReceipts?: boolean | null;
+}
+
+/** How the test went, shown on the page that confirms a report: mode, questions, total time, score per skill, read
+ * receipts. Never a question, an option or an answer. */
+export declare class TestRun {
+  constructor(fields: TestRunFields);
+  readonly mode: TestModeValue;
+  readonly questions: number;
+  readonly totalSeconds: number | null;
+  readonly skills: readonly SkillScore[];
+  readonly readReceipts: boolean | null;
+  toWire(): WireTestRun;
+}
+
+/** A test run as Technas receives it (`deroule`). */
+export type WireTestRun = {
+  mode: "ecrit" | "appel" | "oreille"; questions: number; temps_total_s: number | null;
+  competences: Array<[string, number, number]>; lecture: boolean | null;
+};
+
 /** One line of a report: number, skill measured, right or wrong, seconds. Never the question, options, answer or correction. */
 export declare class ReportQuestion {
   /** `number` 1 to 999, `skill` 40 characters, `seconds` 0 to 86,400 or null (not measured). */
@@ -1795,6 +1847,8 @@ export interface ReportFields {
   uiLanguage?: "fr" | "en" | "es" | "de" | "pt" | "it" | null;
   /** True (default): a QR code to the public page that confirms the report. */
   verifiable?: boolean;
+  /** How the test went, shown on the page that confirms the report; null: nothing said. */
+  run?: TestRun | null;
 }
 
 /** A level report: a PDF Technas draws and sends as a document. Built by `Reply.report(...)`. */
@@ -1817,6 +1871,7 @@ export declare class Report {
   readonly fileName: string | null;
   readonly uiLanguage: string | null;
   readonly verifiable: boolean;
+  readonly run: TestRun | null;
   /** The total time written on page 1, in seconds. */
   readonly total: number;
   toWire(): WireReport;
@@ -1826,7 +1881,7 @@ export declare class Report {
 export type WireReport = {
   type: "rapport"; style: string; nom: string; grand: string; langue: string; questions: Array<[number, string, boolean, number | null]>;
   temps_total_s: number; estime: boolean; verifiable: boolean; surtitre?: string; detail?: string; note?: string; legende?: string;
-  fichier?: string; langue_interface?: string; chiffres?: Array<[string, string]>; date?: string;
+  fichier?: string; langue_interface?: string; chiffres?: Array<[string, string]>; date?: string; deroule?: WireTestRun;
 };
 
 /** One file a reply sends: what `reply.attachments` lists. */

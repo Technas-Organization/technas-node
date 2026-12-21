@@ -3270,7 +3270,7 @@ const CARD_MAX = Object.freeze({ name: 120, big: 24, language: 30, detail: 60, f
 const CARD_FORBIDDEN_WORDS = Object.freeze(["certifi", "diplome", "toeic"]);
 const REPORT_FILE_NAME_RE = /^[\p{L}\p{N}_ .()-]{1,56}\.pdf$/u;
 const REPORT_OPTIONS = Object.freeze(["name", "big", "language", "questions", "overline", "detail", "figures", "on", "totalSeconds",
-  "estimate", "note", "caption", "fileName", "uiLanguage", "verifiable"]);
+  "estimate", "note", "caption", "fileName", "uiLanguage", "verifiable", "run"]);
 
 function forbiddenWord(text) {
   const flat = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -3311,6 +3311,93 @@ function reportDate(value) {
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())
     && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)) return value;
   throw new ReplyError(`The date of a report is a Date or "YYYY-MM-DD", received ${show(value)}.`);
+}
+
+/** How a test was taken, written on the page that confirms a report (`TestRun.mode`): in writing, during a voice call,
+ * or listening questions (audios sent, answers written). */
+export const TestMode = Object.freeze({ Written: "ecrit", Call: "appel", Listening: "oreille" });
+
+/** A test run (`TestRun`): 1 to 200 questions, 8 skills at most, a skill name of 40 characters. */
+export const MAX_RUN_QUESTIONS = 200;
+export const MAX_RUN_SKILLS = 8;
+export const MAX_RUN_SKILL = 40;
+const RUN_OPTIONS = Object.freeze(["mode", "questions", "totalSeconds", "skills", "readReceipts"]);
+
+/**
+ * The score of one skill in a test run: `new SkillScore("Écoute", 7, 10)` (7 right out of 10 asked).
+ */
+export class SkillScore {
+  /**
+   * @param {string} name 40 characters at most
+   * @param {number} correct 0 to `asked`
+   * @param {number} asked 1 or more
+   */
+  constructor(name, correct, asked) {
+    reportText("The name of a skill", name, MAX_RUN_SKILL, 'write it, e.g. "Écoute".');
+    for (const [what, value] of [["correct", correct], ["asked", asked]]) {
+      if (!Number.isInteger(value)) throw new ReplyError(`SkillScore.${what} is a whole number, received ${show(value)}.`);
+    }
+    if (asked < 1) throw new ReplyError(`SkillScore.asked is 1 or more, received ${show(asked)}.`);
+    if (correct < 0 || correct > asked) throw new ReplyError(`SkillScore.correct is between 0 and asked (${asked}), received ${show(correct)}.`);
+    if (forbiddenWord(name)) throw new ReplyError(`A test run never says « certifié », « diplôme » or « TOEIC » (found ${show(name)}).`);
+    this.name = name;
+    this.correct = correct;
+    this.asked = asked;
+    Object.freeze(this);
+  }
+
+  /** The score as Technas receives it: [name, correct, asked]. */
+  toWire() {
+    return [this.name, this.correct, this.asked];
+  }
+}
+
+/**
+ * How the test went, joined to a report (`run`) and shown on the public page that confirms it: the mode, the number of
+ * questions, the total time, the score per skill, and whether the person's WhatsApp read receipts were on. Never a
+ * question, an option or an answer.
+ *
+ *   new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })
+ *
+ * The time counts from the moment each question was READ when read receipts are on, from the moment it was SENT when
+ * they are off (`readReceipts: false`); null: not known.
+ */
+export class TestRun {
+  /**
+   * @param {{ mode: string, questions: number, totalSeconds?: number | null, skills?: SkillScore[], readReceipts?: boolean | null }} fields
+   */
+  constructor(fields) {
+    if (!isPlain(fields)) {
+      throw new ReplyError(`A test run takes { mode, questions, totalSeconds, skills, readReceipts }, e.g. new TestRun({ mode: TestMode.Written, `
+        + `questions: 20 }), received ${show(fields)}.`);
+    }
+    const unknown = Object.keys(fields).find((key) => !RUN_OPTIONS.includes(key));
+    if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a test run: it takes ${RUN_OPTIONS.join(", ")}.`);
+    const { mode, questions, totalSeconds = null, skills = [], readReceipts = null } = fields;
+    if (!Object.values(TestMode).includes(mode)) {
+      throw new ReplyError(`TestRun.mode is a TestMode constant (TestMode.Written, TestMode.Call, TestMode.Listening), received ${show(mode)}.`);
+    }
+    if (!Number.isInteger(questions) || questions < 1 || questions > MAX_RUN_QUESTIONS) {
+      throw new ReplyError(`TestRun.questions is a whole number from 1 to ${MAX_RUN_QUESTIONS}, received ${show(questions)}.`);
+    }
+    if (totalSeconds !== null && (typeof totalSeconds !== "number" || !Number.isFinite(totalSeconds) || totalSeconds < 0 || totalSeconds > 7 * 86400)) {
+      throw new ReplyError(`TestRun.totalSeconds is between 0 and a week, or null, received ${show(totalSeconds)}.`);
+    }
+    if (!Array.isArray(skills) || skills.length > MAX_RUN_SKILLS || !skills.every((s) => s instanceof SkillScore)) {
+      throw new ReplyError(`TestRun.skills lists ${MAX_RUN_SKILLS} new SkillScore(name, correct, asked) at most.`);
+    }
+    if (readReceipts !== null && typeof readReceipts !== "boolean") {
+      throw new ReplyError(`TestRun.readReceipts is true, false or null, received ${show(readReceipts)}.`);
+    }
+    Object.assign(this, { mode, questions, totalSeconds, skills: Object.freeze([...skills]), readReceipts });
+    Object.freeze(this);
+  }
+
+  /** The run as Technas receives it: `{ mode, questions, temps_total_s, competences, lecture }`. */
+  toWire() {
+    return { mode: this.mode, questions: this.questions, temps_total_s: this.totalSeconds === null ? null : roundHalfEven(this.totalSeconds),
+      competences: this.skills.map((s) => s.toWire()), lecture: this.readReceipts };
+  }
 }
 
 /**
@@ -3365,7 +3452,7 @@ export class Report {
    * @param {string} style one of CARD_STYLES
    * @param {{ name: string, big: string, language: string, questions: ReportQuestion[], overline?: string, detail?: string,
    *   figures?: Array<[string, string]>, on?: Date | string, totalSeconds?: number, estimate?: boolean, note?: string,
-   *   caption?: string, fileName?: string, uiLanguage?: string, verifiable?: boolean }} fields
+   *   caption?: string, fileName?: string, uiLanguage?: string, verifiable?: boolean, run?: TestRun }} fields
    */
   constructor(style, fields) {
     if (!CARD_STYLES.includes(style)) throw new ReplyError(`Unknown report style ${show(style)}: one of ${CARD_STYLES.join(", ")}.`);
@@ -3376,7 +3463,10 @@ export class Report {
     const unknown = Object.keys(fields).find((key) => !REPORT_OPTIONS.includes(key));
     if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a report: it takes ${REPORT_OPTIONS.join(", ")}.`);
     const { name, big, language, questions, overline = null, detail = null, figures = [], on = null, totalSeconds = null, estimate = true,
-      note = null, caption = null, fileName = null, uiLanguage = null, verifiable = true } = fields;
+      note = null, caption = null, fileName = null, uiLanguage = null, verifiable = true, run = null } = fields;
+    if (run !== null && !(run instanceof TestRun)) {
+      throw new ReplyError(`Reply.report(...): run is a new TestRun({ mode, questions, ... }) or null, received ${show(run)}.`);
+    }
     reportText("The name on a report", name, CARD_MAX.name, "write the name the person confirmed.");
     reportText("The big text of a report", big, CARD_MAX.big, 'write the level, e.g. "B2".');
     reportText("The language of a report", language, CARD_MAX.language, 'write it, e.g. "Anglais".');
@@ -3413,7 +3503,7 @@ export class Report {
       }
     }
     Object.assign(this, { style, name, big, language, questions: Object.freeze(lines), overline, detail,
-      figures: Object.freeze(pairs.map((pair) => Object.freeze(pair))), on: day, totalSeconds, estimate, note, caption, fileName, uiLanguage: ui, verifiable });
+      figures: Object.freeze(pairs.map((pair) => Object.freeze(pair))), on: day, totalSeconds, estimate, note, caption, fileName, uiLanguage: ui, verifiable, run });
     Object.freeze(this);
   }
 
@@ -3433,6 +3523,7 @@ export class Report {
     }
     if (this.figures.length) wire.chiffres = this.figures.map((pair) => [...pair]);
     if (this.on !== null) wire.date = this.on;
+    if (this.run !== null) wire.deroule = this.run.toWire();
     return wire;
   }
 }
@@ -3588,6 +3679,8 @@ export class Reply {
    * `verifiable` (true by default): a QR code to a public page that confirms the report, and the name read on the
    * identity document with an « Identité vérifiée » line only when Technas Identity verified this person.
    * `uiLanguage`: the language of the words Technas adds (`CARD_UI_LANGUAGES`; null: French).
+   * `run: new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`:
+   * how the test went (mode, questions, total time, score per skill, read receipts), shown on the page that confirms it.
    *
    * @param {string} style one of CARD_STYLES
    * @param {ConstructorParameters<typeof Report>[1]} fields

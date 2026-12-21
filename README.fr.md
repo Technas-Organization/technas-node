@@ -67,7 +67,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.31.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.32.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1626,6 +1626,12 @@ return Reply.report("kente", { name: "Akossiwa KPODAR", big: "B1", language: "An
 ```
 
 `style` est l'un des `CARD_STYLES` ; `uiLanguage` l'une des `CARD_UI_LANGUAGES` (fr, en, es, de, pt, it ; null : français).
+
+**Le déroulé du test.** `run: new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`
+joint la façon dont le test s'est passé (`TestMode.Written`, `TestMode.Call`, `TestMode.Listening` ; 1 à 200
+questions ; 8 compétences au plus). La page de vérification montre le mode, le nombre de questions, le temps total,
+le score par compétence et si les confirmations de lecture WhatsApp étaient activées (`readReceipts`) : le temps est
+compté depuis la lecture si oui, depuis l'envoi sinon. Jamais l'énoncé ni la réponse. Sans `run`, rien ne change.
 
 ## Une limite atteinte : `LimitReached`
 
