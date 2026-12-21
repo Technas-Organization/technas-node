@@ -16,9 +16,9 @@ const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ se
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
 test("the guard sees the six modules, the bot entry and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "identity", "images", "llm", "pay", "speech", "web", "whatsapp"]);
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "identity", "images", "listing", "llm", "pay", "speech", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
-  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "web"));
+  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "web" && e !== "listing"));
   assert.deepEqual(CONSTANTS, ["ImageProvider", "Limit", "LimitReached", "Model", "Period", "Voice"]);
 });
 
@@ -70,14 +70,14 @@ test("AGENTS.md: seven recipes by need, each saying what works in test and what 
 // Les fonctions hébergées : du dossier vide au retour en arrière, dans chaque fichier que lit un développeur ou son agent.
 const COMMANDS = ["technas guide", "technas run", "technas check", "technas upgrade", "TECHNAS_NO_UPDATE_CHECK", "technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
   "technas secrets unset", "technas secrets list", "technas settings set", "technas settings unset", "technas settings list", "technas profile get", "technas profile delete", "technas profile export", "technas profile erase", "technas logs", "technas invoke", "technas remove", "technas handoffs", "technas handback"];
-const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).functions).filter((k) => k !== "testMode" && k !== "secrets" && k !== "settings" && k !== "profiles");
+const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).functions).filter((k) => k !== "testMode" && k !== "secrets" && k !== "settings" && k !== "profiles" && k !== "listing");
 
 for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
   test(`${name}: hosted functions, every command and every method, the pilot, and nothing about what runs behind`, () => {
     const text = read(name);
     assert.deepEqual(METHODS.sort(), ["countries", "deploy", "envelope", "get", "handBack", "handBackAll", "handoffs", "invoke", "list", "logs", "messagePrice", "messagePrices", "remove", "rollback", "setAlerts", "setAutoTopUp", "setCountries", "setDailyCap"]);
     assert.deepEqual(COMMANDS.filter((c) => !text.includes(c)), []);
-    assert.deepEqual([...METHODS, "secrets.put", "settings.set", "profiles.get", "profiles.export"].filter((m) => !text.includes(`functions.${m}(`) && !text.includes(`\`${m}\``)), []);
+    assert.deepEqual([...METHODS, "secrets.put", "settings.set", "profiles.get", "profiles.export", "listing.get", "listing.put", "listing.remove"].filter((m) => !text.includes(`functions.${m}(`) && !text.includes(`\`${m}\``)), []);
     for (const word of ["technas.json", "handle(event, ctx)", "whatsapp.message", "connector.tool", "fonction", "fonctions", "fn__",
       "repli", "reseau", "node_modules", "unavailable", "invalid_function", "--json", "replyWithFunction", "aiWithFunctions"]) {
       assert.ok(text.includes(word), `${word} is missing`);

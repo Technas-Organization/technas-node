@@ -2888,6 +2888,10 @@ export declare class Bot {
   onDue(handler: DueHandler): this;
   /** Declare the referral programme of this bot (one per bot): each person gets a link, the milestone rewards both. */
   referral(programme: Referral): Referral;
+  /** Declare the listing of this bot (`technas/listing`): what a store shows of it. Once per bot. A listing is born a draft. */
+  listing(declared: import("./listing.mjs").Listing): import("./listing.mjs").Listing;
+  /** `listing`, in French. */
+  fiche(declared: import("./listing.mjs").Listing): import("./listing.mjs").Listing;
   /** A reward of the referral programme falls, for the person of this run; its reply is their message. Needs `referral` and `onMessage`. */
   onReferralReward(handler: ReferralRewardHandler): this;
   /**

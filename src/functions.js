@@ -20,6 +20,7 @@ import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, Me
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
+import { Listing } from "./listing.mjs";
 export { AutoTopUp, LimitMessage, MessageDeLimite, RechargeAuto, Seuil, Threshold, TopUpMethod } from "./limits.js";
 export { LimitHit, LimitNear, LimitScope, MaxCallDuration, MaxPricePerMinute, PerBot, PerUser, Period, PrixMaxParMinute } from "./limits.js";
 export { Allowed, Autorises, Blocked, Country, CountryCode, CountryMessage, Interdits, MaxPricePerMessage, MessageDePays, Pays, PrixMaxParMessage, User, BurstGrouping, Regroupement } from "./limits.js";
@@ -28,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.32.0";
+export const VERSION = "0.33.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -170,6 +171,32 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 const stringList = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
 const invalid = (defects) => new TechnasError("invalid_function", `Function refused before any call: ${defects[0]}`, 0, [], defects);
 
+/** Where a listing stands. Born a `DRAFT`; `PREVIEW`: Technas lets its page be seen by its link, unlisted. Nothing in the SDK changes a status. */
+export const ListingStatus = Object.freeze({ DRAFT: "draft", PREVIEW: "preview" });
+const statusOf = (raw) => (Object.values(ListingStatus).includes(raw) ? raw : null);
+const textOf = (raw) => (typeof raw === "string" && raw ? raw : null);
+const qrOf = (raw) => (Array.isArray(raw) ? raw.map(String) : []);
+const listingSummary = (d) => ({ slug: textOf(d.slug), name: textOf(d.name), status: statusOf(d.status), link: textOf(d.link), qr: qrOf(d.qr), page: textOf(d.page) });
+const listingState = (d) => ({ listing: isObject(d?.listing) ? Listing.fromWire(d.listing) : null, status: statusOf(d?.status), source: textOf(d?.source),
+  updatedAt: Number.isInteger(d?.updated_at) ? d.updated_at : null, link: textOf(d?.link), qr: qrOf(d?.qr), page: textOf(d?.page) });
+
+/**
+ * The QR code of a link (`listing.qr`) drawn for a terminal, two rows per line of text.
+ * `color: true` paints it black on white with ANSI colours (any terminal theme). Without colours the blocks are the
+ * LIGHT squares: right on a dark terminal, the usual case.
+ */
+export function qrText(rows, { color = false } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return "";
+  const all = rows.length % 2 ? [...rows, "0".repeat(rows[0].length)] : [...rows];
+  const signs = color ? { 11: "\u2588", 10: "\u2580", "01": "\u2584", "00": " " } : { "00": "\u2588", "01": "\u2580", 10: "\u2584", 11: " " };
+  const lines = [];
+  for (let at = 0; at < all.length; at += 2) {
+    const line = [...all[at]].map((top, column) => signs[`${top}${all[at + 1][column]}`]).join("");
+    lines.push(color ? `\u001b[30;47m${line}\u001b[0m` : line);
+  }
+  return lines.join("\n");
+}
+
 function hostedFunction(d) {
   return {
     name: String(d.name), runtime: d.runtime ?? null, version: d.version ?? null, events: stringList(d.events),
@@ -186,6 +213,8 @@ function hostedFunction(d) {
     secrets: stringList(d.secrets),
     // The settings the bot declares and the value of each now (`technas settings list`). Left out for a web app.
     ...(Array.isArray(d.settings) ? { settings: d.settings.filter(isObject).map(functionSetting) } : {}),
+    // The listing of the bot in short (`technas list`). Left out without a listing.
+    ...(isObject(d.listing) ? { listing: listingSummary(d.listing) } : {}),
     // A web app only: its public address, and how many routes and origins it declares.
     ...(isObject(d.web) ? { web: { url: typeof d.web.url === "string" ? d.web.url : null,
       routes: Array.isArray(d.web.routes) ? d.web.routes.length : typeof d.web.routes === "number" ? d.web.routes : null,
@@ -453,7 +482,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -555,7 +584,7 @@ async function play(root, manifest, mode, more = {}) {
   const result = path.join(box, "result.json");
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
-      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, ...more });
+      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -578,6 +607,8 @@ const PAY_MARK = /["']technas\/pay["']/;
 
 const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/(bot|web)["']/], python: [/\.py$/, /\btechnas\.(bot|web)\b|from\s+technas\s+import\s+[^\n]*\b(bot|web)\b/] };
 /** A web app is written with `technas/web`, which travels next to the bot module. */
+/** The listing of a bot is written with `technas/listing`, which travels next to the bot module when imported. */
+const LISTING_MARK = /["']technas\/listing["']/;
 const WEB_MARKS = { node: /["']technas\/web["']/, python: /\btechnas\.web\b|from\s+technas\s+import\s+[^\n]*\bweb\b/ };
 
 /** True when the code at the root of the folder is written with the App object of `technas/web`. */
@@ -865,8 +896,11 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
     } else {
       // A web app carries `technas/web` too, next to the bot module it imports.
       const web = usesWeb(fs, path, root, "node");
+      const listing = fs.readdirSync(root, { withFileTypes: true })
+        .some((entry) => entry.isFile() && SOURCES.node[0].test(entry.name) && LISTING_MARK.test(fs.readFileSync(path.join(root, entry.name), "utf8")));
       files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
-        exports: { "./bot": "./bot.mjs", ...(web ? { "./web": "./web.mjs" } : {}) } }, null, 2)}\n`));
+        exports: { "./bot": "./bot.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}) } }, null, 2)}\n`));
+      if (listing) files.set("node_modules/technas/listing.mjs", fs.readFileSync(new URL("./listing.mjs", import.meta.url)));
       files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
       if (web) files.set("node_modules/technas/web.mjs", fs.readFileSync(new URL("./web.mjs", import.meta.url)));
     }
@@ -1998,6 +2032,26 @@ export function createTechnasFunctions(options = {}) {
     },
 
     settings: settingsClient,
+
+    /** The listing of a bot (`technas/listing`): what a store shows of it. Written here without deploying. */
+    listing: Object.freeze({
+      /** The listing Technas keeps for the bot (`listing` is null when it has none), its status, its wa.me link, the QR code of the link, and its page when Technas shows it. */
+      async get(name) {
+        return listingState(await call("GET", pathOf(name, "/listing")));
+      },
+      /** `t.functions.listing.put("anglais", new Listing({...}))`: replaces the one kept; its status does not change (a new listing is a draft). */
+      async put(name, listing) {
+        const path = pathOf(name, "/listing");
+        if (!(listing instanceof Listing)) {
+          throw new TechnasError("invalid_request", 'listing is a Listing: import { Listing } from "technas/listing", then t.functions.listing.put(name, new Listing({ slug, name, ... }))');
+        }
+        return listingState(await call("PUT", path, { body: { listing: listing.toWire() } }));
+      },
+      /** Remove the listing of the bot: its slug is free again. True when there was one. */
+      async remove(name) {
+        return Boolean((await call("DELETE", pathOf(name, "/listing")))?.removed);
+      },
+    }),
 
     /**
      * What your bots keep of ONE person (`ctx.profile`), by phone number: never a list of everyone. A person asks what

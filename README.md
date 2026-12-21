@@ -44,6 +44,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
+| The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
@@ -66,7 +67,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.32.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.33.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -463,6 +464,19 @@ To know before you build on it:
   (see "Hand-offs to your team").
 - Silence is not an event during the call. A long silence ends the call, and `onCallEnd` receives it
   with the reason `"silence"`.
+- **Listing** (0.33.0, `technas/listing`): what a bot store shows of your bot, declared as objects.
+  `import { Listing, Texts, Price, PriceUnit, Category, Publisher } from "technas/listing"`, then
+  `bot.listing(new Listing({ slug: "my-bot", name: "My bot", icon: "https://example.com/icon.png", tagline: new Texts({ fr, en, pt, es, de, it }), description: new Texts({ fr, en, pt, es, de, it }), category: Category.EDUCATION, prices: [new Price(500, "XOF", { per: PriceUnit.MONTH, countries: [Country.TG] })], countries: [Country.TG], publisher: new Publisher("My company", { website: "https://example.com" }) }))`.
+  `slug` is the public name of the bot in its address, unique at Technas. `tagline` (10 to 80 characters) and
+  `description` (40 to 1500) take the six languages (`Texts.same("Pack")` writes one word everywhere). `icon` and
+  `screenshots` (8 at most) are https images. No price: the bot is free. A mistake throws `ListingError` when the
+  object is built, with `error.field` and what to write. `technas deploy` sends it; `technas list` shows the
+  `wa.me` link of the bot and the QR code of the link (`qrText` draws `listing.qr`). Without deploying:
+  `t.functions.listing.get(name)`, `functions.listing.put(name, listing)`, `t.functions.listing.remove(name)`; each
+  function of `t.functions.list()` carries its `listing` in short. A deploy replaces the listing kept by Technas only
+  when the one of the code changed: an edit made in the Console stays. A listing is born a draft
+  (`ListingStatus.DRAFT`) and nothing in the SDK publishes it: the status is never declared, and the store is not
+  open to the public yet.
 - **Joined bubbles** (0.29.0): Meta bills every bubble. With `Bubbles.Joined`, the texts of a reply go INSIDE the bubble of
   the buttons or link that follows: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` makes one bubble instead of two.
   For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run (`ctx.bubbles = …`) or one reply (`reply.withBubbles(…)`).
@@ -1403,7 +1417,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. After a hand-off the bot stays silent, as in production, until `/handback`. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1. Its `team` line says who is told at each hand-off, or, in yellow, that nobody is |
 | `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
-| `technas list` | Your functions |
+| `technas list` | Your functions; under a bot with a listing: its listing, its `wa.me` link and the QR code of the link |
 | `technas versions <name>` | The versions kept, and the one in service |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
