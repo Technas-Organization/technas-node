@@ -1,5 +1,12 @@
 # Changelog
 
+
+## 0.34.0
+
+- A report line can carry its topic: `new ReportQuestion(1, "Écoute", true, 41, { topic: "Logement" })`, in the
+  reader's language, 40 characters at most. The report and the verification page show it in a « Thème » column. A
+  topic, never the question. Without `topic`, nothing changes on the wire.
+
 ## 0.33.0
 
 - The listing of a bot (`technas/listing`): what a bot store shows of it. `bot.listing(new Listing({ slug, name, icon,

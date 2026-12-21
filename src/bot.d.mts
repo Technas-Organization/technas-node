@@ -1812,12 +1812,14 @@ export type WireTestRun = {
 /** One line of a report: number, skill measured, right or wrong, seconds. Never the question, options, answer or correction. */
 export declare class ReportQuestion {
   /** `number` 1 to 999, `skill` 40 characters, `seconds` 0 to 86,400 or null (not measured). */
-  constructor(number: number, skill: string, correct: boolean, seconds?: number | null);
+  constructor(number: number, skill: string, correct: boolean, seconds?: number | null, options?: { topic?: string | null });
   readonly number: number;
   readonly skill: string;
   readonly correct: boolean;
   readonly seconds: number | null;
-  toWire(): [number, string, boolean, number | null];
+  /** The topic shown in its own column (« Logement »), 40 characters; null: none. */
+  readonly topic: string | null;
+  toWire(): [number, string, boolean, number | null] | [number, string, boolean, number | null, string];
 }
 
 export interface ReportFields {

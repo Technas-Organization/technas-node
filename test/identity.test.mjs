@@ -292,3 +292,11 @@ test("a run is a TestRun object", () => {
   assert.throws(() => runReport({ run: RUN_WIRE }), ReplyError);
   assert.throws(() => new TestRun("ecrit"), ReplyError);
 });
+
+test("a report line carries its topic only when given", () => {
+  assert.deepEqual(new ReportQuestion(3, "Lecture", true, 12, { topic: "Logement" }).toWire(), [3, "Lecture", true, 12, "Logement"]);
+  assert.deepEqual(new ReportQuestion(3, "Lecture", true).toWire(), [3, "Lecture", true, null]);
+  for (const topic of ["", "x".repeat(41), "certifié"]) {
+    assert.throws(() => new ReportQuestion(1, "Lecture", true, null, { topic }), ReplyError);
+  }
+});
