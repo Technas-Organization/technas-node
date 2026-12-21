@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.0
+
+- The test run joined to a report: `Reply.report(style, { ..., run: new TestRun({ mode, questions, totalSeconds,
+  skills, readReceipts }) })` writes `deroule`, the same wire as the Python package (0.46.0). `TestMode`
+  (`Written`, `Call`, `Listening`) and `new SkillScore(name, correct, asked)`, checked when built (`ReplyError`). The
+  verification page shows the mode, the number of questions, the total time, the score per skill and whether
+  WhatsApp read receipts were on (time counted from reading when they are, from sending otherwise). Never a question
+  or an answer. Without `run`, nothing changes on the wire.
+
 ## 0.31.0
 
 - `technas/identity` (`t.identity`): Technas Identity checks that a name matches an ID document.

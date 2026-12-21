@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { createTechnas } from "../src/index.js";
 import {
   Bot, CARD_UI_LANGUAGES, IdentityError, IdentityNotAvailable, IdentityState, IdentityStatus, IdentityUnavailable, IdentityVerification,
-  MemoryIdentity, NoCreditsForIdentity, Reply, ReplyError, Report, ReportQuestion,
+  MemoryIdentity, NoCreditsForIdentity, Reply, ReplyError, Report, ReportQuestion, SkillScore, TestMode, TestRun,
 } from "../src/bot.mjs";
 import * as identityEntry from "../src/identity.js";
 
@@ -249,4 +249,46 @@ test("a report never says certified, and refuses what Technas would refuse", () 
   assert.throws(() => Reply.report("kente", { ...base, on: "2026-13-01" }), ReplyError);
   assert.throws(() => Reply.report("kente", { ...base, nope: 1 }), ReplyError);
   assert.deepEqual([...CARD_UI_LANGUAGES], ["fr", "en", "es", "de", "pt", "it"]);
+});
+
+// ── The test run joined to a report (the same wire as Python) ────────────────
+
+const RUN = () => new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540.5,
+  skills: [new SkillScore("Écoute", 7, 10), new SkillScore("Grammaire", 10, 10)], readReceipts: true });
+const RUN_WIRE = { mode: "ecrit", questions: 20, temps_total_s: 540,
+  competences: [["Écoute", 7, 10], ["Grammaire", 10, 10]], lecture: true };
+const runReport = (extra = {}) => Reply.report("kente", { name: "Awa", big: "B1", language: "Anglais",
+  questions: [new ReportQuestion(1, "Écoute", true, 12)], ...extra }).toWire().actions[0];
+
+test("a report carries its test run, and says nothing of it without one", () => {
+  assert.deepEqual(runReport({ run: RUN() }).deroule, RUN_WIRE);
+  assert.equal("deroule" in runReport(), false);
+  assert.equal("deroule" in runReport({ run: null }), false);
+  assert.deepEqual(runReport({ run: new TestRun({ mode: "appel", questions: 1 }) }).deroule,
+    { mode: "appel", questions: 1, temps_total_s: null, competences: [], lecture: null });
+  assert.equal(runReport({ run: new TestRun({ mode: TestMode.Listening, questions: 3, totalSeconds: 41.5, readReceipts: false }) }).deroule.temps_total_s, 42);
+  assert.equal(runReport({ run: new TestRun({ mode: TestMode.Listening, questions: 3, totalSeconds: 42.5 }) }).deroule.temps_total_s, 42);
+  assert.deepEqual(Object.values(TestMode), ["ecrit", "appel", "oreille"]);
+});
+
+for (const [name, correct, asked] of [["", 1, 1], ["x".repeat(41), 1, 1], ["Écoute", -1, 1], ["Écoute", 3, 2], ["Écoute", 0, 0],
+  ["Écoute", true, 1], ["Écoute", 1.5, 2], ["Niveau TOEIC", 1, 1], ["Diplôme", 1, 1]]) {
+  test(`a wrong skill score raises: ${JSON.stringify([name.slice(0, 12), correct, asked])}`, () => {
+    assert.throws(() => new SkillScore(name, correct, asked), ReplyError);
+  });
+}
+
+for (const fields of [{ mode: "oral", questions: 1 }, { mode: TestMode.Call, questions: 0 }, { mode: TestMode.Call, questions: 201 },
+  { mode: TestMode.Call, questions: true }, { mode: TestMode.Call, questions: 2.5 }, { mode: TestMode.Call, questions: 1, totalSeconds: -1 },
+  { mode: TestMode.Call, questions: 1, totalSeconds: "9" }, { mode: TestMode.Call, questions: 1, skills: [["Écoute", 1, 1]] },
+  { mode: TestMode.Call, questions: 1, skills: Array.from({ length: 9 }, (_, i) => new SkillScore(`S${i}`, 1, 1)) },
+  { mode: TestMode.Call, questions: 1, readReceipts: "oui" }, { mode: TestMode.Call, questions: 1, total_seconds: 9 }]) {
+  test(`a wrong test run raises: ${JSON.stringify(fields).slice(0, 80)}`, () => {
+    assert.throws(() => new TestRun(fields), ReplyError);
+  });
+}
+
+test("a run is a TestRun object", () => {
+  assert.throws(() => runReport({ run: RUN_WIRE }), ReplyError);
+  assert.throws(() => new TestRun("ecrit"), ReplyError);
 });
