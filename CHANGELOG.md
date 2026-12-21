@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 - `technas/identity` (`t.identity`): Technas Identity checks that a name matches an ID document.
   `await t.identity.start({ person, declaredName, returnUrl, country })` gives an `IdentityVerification` (`.url` to send
