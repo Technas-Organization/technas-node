@@ -3,6 +3,7 @@ import type { Pay } from "./pay.js";
 import type { TechnasLlm } from "./llm.js";
 import type { TechnasSpeech } from "./speech.js";
 import type { TechnasImages } from "./images.js";
+import type { TechnasIdentity } from "./identity.js";
 import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
@@ -36,6 +37,8 @@ export interface Technas {
   readonly speech: TechnasSpeech;
   /** Images (FLUX on Technas' own graphics card), paid with the same AI credits. Server side only. */
   readonly images: TechnasImages;
+  /** Technas Identity: is this name the one on the person's ID document? Paid in Technas credits. Server side only. */
+  readonly identity: TechnasIdentity;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;

@@ -1,6 +1,6 @@
 # Technas pour JavaScript et TypeScript
 
-Les paiements, les comptes de vos utilisateurs, vos parcours WhatsApp, le code de votre bot hébergé pour vous, l'IA et la voix derrière **un seul client et un seul secret**.
+Les paiements, les comptes de vos utilisateurs, vos parcours WhatsApp, le code de votre bot hébergé pour vous, l'IA, la voix et la vérification d'identité derrière **un seul client et un seul secret**.
 [Read in English](README.md). Ce qu'on construit avec : [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
@@ -29,6 +29,7 @@ const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonj
 const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                       // Voice.ALBA
 const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
 await image.save("velo.png");                                                                  // l'adresse expire
+const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });           // ce nom est-il celui de la pièce ?
 ```
 
 ## Choisir son paquet
@@ -46,10 +47,11 @@ code, plusieurs découpes :
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
+| La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
 | Les images seules | `import { createTechnasImages } from "technas/images"` : `ImageProvider.FLUX` aujourd'hui (sur la carte graphique de Technas, ouvert par défaut), payé en crédits IA. Décrivez ce que vous voulez voir : une consigne négative fait apparaître ce qu'elle nomme, et FLUX rend mal le texte et les mains. Une image à la fois par environnement, un plafond par jour (`Limit.IMAGES_PER_DAY`) |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
-autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` et `technas/speech` laissent un empaqueteur ne garder que le produit que vous importez.
+autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images` et `technas/identity` laissent un empaqueteur ne garder que le produit que vous importez.
 
 ## Installer
 
@@ -88,6 +90,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
 | `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
+| `t.identity` | `start` (un lien où la personne montre sa pièce d'identité), `status` (`IdentityStatus` : vérifiée, le nom lu sur la pièce, depuis quand). Dans un bot hébergé : `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-node/blob/main/README.fr.md). La référence complète de l'API est dans
@@ -1564,6 +1567,65 @@ for await (const evenement of session) { /* chaque tour est débité à son resp
 
 Un outil qui parle déjà OpenAI Realtime (LiveKit, Pipecat…) se branche avec
 `t.speech.realtimeEndpoint()` : donnez-lui `baseUrl` et `apiKey`. Côté serveur seulement.
+
+## Identité (`identity`)
+
+Technas Identity vérifie qu'un nom correspond à une pièce d'identité. La personne ouvre un lien Technas et montre sa
+pièce et son visage en direct au prestataire, dans le navigateur ; votre app ne voit jamais la pièce, seulement le
+verdict et le nom lu dessus. Une vérification par personne et par app : une fois vérifiée, `start` la rend sans
+nouveau lien. La réponse ne porte jamais d'image, de numéro de pièce ni de date de naissance. Payé par le compte en
+crédits Technas, au verdict facturé par le prestataire (une session abandonnée ne coûte rien). Le service est fermé
+par défaut : la Console Technas l'ouvre par environnement ; pour un bot hébergé, Technas l'ouvre compte par compte.
+
+```js
+import { IdentityState } from "technas/identity";
+
+const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah", country: "TG" });
+envoyerALaPersonne(v.url);                  // IdentityVerification : .url (non énumérable), .expiresAt, .state
+
+const s = await t.identity.status({ person: "user-42" });
+if (s.verified) console.log(s.name, s.since, s.document.country);   // le nom LU sur la pièce
+if (s.state === IdentityState.TO_REVIEW) { /* une personne de votre équipe tranche dans la Console */ }
+```
+
+`person` est VOTRE identifiant stable de la personne (lettres, chiffres et `. : @ + - _`, 128 au plus).
+`IdentityState` : `OPEN`, `IN_PROGRESS`, `VERIFIED`, `TO_REVIEW`, `REJECTED` (un autre nom : recommencer avec le
+bon), `EXPIRED`, `CANCELED`, `WITHDRAWN` (effacée sur demande) ; `status.pending` dit qu'une vérification est en
+cours. Une demande refusée avant le réseau est une `IdentityError` (`invalid_request`) ; ce que Technas refuse, une
+`TechnasError`.
+
+Dans un bot hébergé, `ctx.identity` parle pour la personne qui écrit : Technas sait qui c'est, le code ne peut pas
+vérifier quelqu'un d'autre. Ses erreurs sont typées : `IdentityNotAvailable` (compte non ouvert, ou bot déployé avec
+un paquet plus ancien : le redéployer), `NoCreditsForIdentity`, `IdentityUnavailable` (réessayer), `IdentityError`.
+
+```js
+import { Bot, Reply, ReportQuestion } from "technas/bot";
+
+bot.onMessage(async (message, ctx) => {
+  const s = await ctx.identity.status();
+  if (s.verified) return Reply.text(`Bonjour ${s.name}`);
+  const v = await ctx.identity.start("Awa Mensah", { country: "TG" });
+  return v.url ? Reply.link("Vérifie ton identité ici :", { button: "Ouvrir", url: v.url }) : Reply.text("Vérification en cours.");
+});
+
+// En test : personne n'est vérifié tant que vous ne le dites pas.
+bot.testIdentity.verify("MENSAH Awa");      // aussi .review(), .reject(), .withdraw(), .started, .closed = true
+```
+
+**Le document de niveau.** `Reply.report(style, { ... })` envoie un PDF dessiné par Technas : page 1 le résultat et
+le temps total, puis une ligne par question (`new ReportQuestion(number, skill, correct, seconds)` : jamais l'énoncé,
+les options, la réponse ni la correction), puis la signature, la ligne d'identité et un QR vers une page publique qui
+confirme le document (`verifiable`, vrai par défaut). Le nom lu sur la pièce et « Identité vérifiée » n'apparaissent
+que si Technas Identity a vérifié la personne : Technas les écrit, jamais le code. Il dit « niveau estimé »
+(`estimate`) ou « résultat d'entraînement », jamais « certifié ». Un document compte comme un fichier (3 par réponse).
+
+```js
+return Reply.report("kente", { name: "Akossiwa KPODAR", big: "B1", language: "Anglais",
+  questions: [new ReportQuestion(1, "Écoute", true, 14), new ReportQuestion(2, "Grammaire", false, 31)],
+  figures: [["Score", "14/20"]], uiLanguage: "fr", fileName: "niveau-anglais.pdf" });
+```
+
+`style` est l'un des `CARD_STYLES` ; `uiLanguage` l'une des `CARD_UI_LANGUAGES` (fr, en, es, de, pt, it ; null : français).
 
 ## Une limite atteinte : `LimitReached`
 

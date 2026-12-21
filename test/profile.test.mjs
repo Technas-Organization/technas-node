@@ -176,8 +176,9 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testAfterReply: [await bot.testAfterReply("Demain.", { profile }), { apres: true }],
     testUnknown: [await bot.testUnknown("Mars ?", { profile }), { inconnu: true }],
   };
-  // Every test… of the bot is here.
-  const methods = Object.getOwnPropertyNames(Bot.prototype).filter((name) => /^test[A-Z]/.test(name)).sort();
+  // Every test… of the bot is here (a method: `bot.testIdentity` is the identity its turns read, not a turn).
+  const methods = Object.getOwnPropertyNames(Bot.prototype)
+    .filter((name) => /^test[A-Z]/.test(name) && typeof Object.getOwnPropertyDescriptor(Bot.prototype, name).value === "function").sort();
   assert.deepEqual(Object.keys(played).sort(), methods);
   for (const [name, [result, added]] of Object.entries(played)) {
     assert.deepEqual(result.profile, { niveau: "B1", ...added }, name);

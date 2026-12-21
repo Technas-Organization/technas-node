@@ -2449,8 +2449,325 @@ function testProfile(profile, method) {
   return JSON.parse(profileJson(profile));
 }
 
+// ── Technas Identity (ctx.identity; t.identity reads the same objects) ─────────────────────────────────────
+//
+// Is this name the one on the person's identity document? Asked once per person and per app. In a hosted bot the
+// person is the one who wrote: Technas knows them, the code cannot verify somebody else.
+//
+//   const v = await ctx.identity.start("Kossi Agbeko", { country: "TG" });
+//   if (v.url) return Reply.link("Vérifie ton identité ici :", { button: "Ouvrir", url: v.url });
+//   const s = await ctx.identity.status();         // IdentityStatus: verified, state, name, since
+//
+// The answer never carries an image, a document number or a birth date: Technas does not keep them. Paid in
+// Technas credits at the verdict the provider charges (an abandoned session costs nothing). Opened account by
+// account: elsewhere every call throws IdentityNotAvailable. In your tests: `bot.testIdentity` (a MemoryIdentity).
+// No dependency: this part travels with a hosted bot.
+
+/** The longest name `start` takes. */
+export const MAX_DECLARED_NAME = 200;
+const IDENTITY_PERSON_RE = /^[\p{L}\p{N}_.:@+-]{1,128}$/u;
+const IDENTITY_COUNTRY_RE = /^[A-Za-z]{2}$/;
+const IDENTITY_TIMEOUT_MS = 20_000;
+const IDENTITY_USER_AGENT = "technas-node";
+
+/**
+ * Where a verification stands: `status.state === IdentityState.VERIFIED`. `OPEN` (link sent, not opened),
+ * `IN_PROGRESS`, `VERIFIED`, `TO_REVIEW` (the name is almost the one on the document: a person of your team decides
+ * in the Console), `REJECTED` (another name: start again with the right one), `EXPIRED`, `CANCELED`, `WITHDRAWN`
+ * (erased on request: remove what carries the name). `status.state` is null when nothing was ever asked.
+ */
+export const IdentityState = Object.freeze({
+  OPEN: "ouverte", IN_PROGRESS: "en_cours", VERIFIED: "verifiee", TO_REVIEW: "a_revoir",
+  REJECTED: "refusee", EXPIRED: "expiree", CANCELED: "annulee", WITHDRAWN: "retiree",
+});
+const IDENTITY_STATES = new Set(Object.values(IdentityState));
+const IDENTITY_PENDING = new Set([IdentityState.OPEN, IdentityState.IN_PROGRESS, IdentityState.TO_REVIEW]);
+
+/** Something Technas refused or could not do about an identity. `code` is stable, the message says why. */
+export class IdentityError extends BotError {
+  static code = "identity_error";
+  /** @param {string} message @param {string | null} [code] */
+  constructor(message, code = null) {
+    super(code || new.target.code, message);
+  }
+}
+
+/** `ctx.identity` is not offered here: outside a turn of a hosted bot, or not opened for this account. */
+export class IdentityNotAvailable extends IdentityError {
+  static code = "not_available";
+}
+
+/** Technas could not answer for now: try again. Nothing was charged. */
+export class IdentityUnavailable extends IdentityError {
+  static code = "unavailable";
+}
+
+/** The account has too few Technas credits for a verification: nothing was opened. */
+export class NoCreditsForIdentity extends IdentityError {
+  static code = "insufficient_credits";
+}
+
+const IDENTITY_ERRORS = Object.freeze({
+  identity_not_available: IdentityNotAvailable, not_available: IdentityNotAvailable, identity_disabled: IdentityNotAvailable,
+  live_not_open: IdentityNotAvailable, service_disabled: IdentityNotAvailable, unauthorized: IdentityNotAvailable,
+  identity_unavailable: IdentityUnavailable, unavailable: IdentityUnavailable, insufficient_credits: NoCreditsForIdentity,
+});
+
+/** The document Technas read: `type` (`passport`, `id_card` or `driving_license`) and `country` (two letters, `TG`). */
+export class IdentityDocument {
+  constructor(type = null, country = null) {
+    this.type = typeof type === "string" ? type : null;
+    this.country = typeof country === "string" ? country : null;
+    Object.freeze(this);
+  }
+}
+
+function identityDate(value) {
+  if (typeof value !== "string" || !value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// What Technas answers, as the fields of an IdentityStatus: the name, the date and the document only when verified.
+function identityFields(raw) {
+  const d = isObject(raw) ? raw : {};
+  const state = IDENTITY_STATES.has(d.state) ? d.state : null;
+  const verified = d.verified === true && (state === null || state === IdentityState.VERIFIED);
+  const doc = verified && isObject(d.document) ? d.document : null;
+  return {
+    verified, state,
+    verificationId: typeof d.verification_id === "string" ? d.verification_id : null,
+    name: verified && typeof d.name === "string" ? d.name : null,
+    since: verified ? identityDate(d.since) : null,
+    document: doc ? new IdentityDocument(doc.type, doc.country) : null,
+    assurance: verified && typeof d.assurance === "string" ? d.assurance : null,
+  };
+}
+
+/** Is the name verified, and when it is: `name` (AS WRITTEN ON THE DOCUMENT, not the one declared), `since`, `document`. */
+export class IdentityStatus {
+  /** @internal Read with IdentityStatus.parse(...), or given by `status()`. */
+  constructor(fields, freeze = true) {
+    /** True only once Technas Identity verified the name. */
+    this.verified = fields.verified === true;
+    /** An `IdentityState` constant; null: nothing was ever asked for this person. */
+    this.state = fields.state ?? null;
+    this.verificationId = fields.verificationId ?? null;
+    /** The name READ on the document. Only when `verified`. */
+    this.name = fields.name ?? null;
+    /** @type {Date | null} */
+    this.since = fields.since ?? null;
+    /** @type {IdentityDocument | null} */
+    this.document = fields.document ?? null;
+    this.assurance = fields.assurance ?? null;
+    if (freeze) Object.freeze(this);
+  }
+
+  /** A verification is under way (a link to open, the provider's page, a review): wait, do not start another one. */
+  get pending() {
+    return this.state !== null && IDENTITY_PENDING.has(this.state);
+  }
+
+  /** What Technas answers (`verified`, `state`, `verification_id`, `name`, `since`, `document`, `assurance`), as an object. */
+  static parse(raw) {
+    return new IdentityStatus(identityFields(raw));
+  }
+}
+
+/** What `start` gives: the status, plus the link to send when there is one (`url`, not enumerable: kept out of logs). */
+export class IdentityVerification extends IdentityStatus {
+  /** @internal */
+  constructor(fields, url = null, expiresAt = null) {
+    super(fields, false);
+    // The link opens the person's verification: out of JSON.stringify and console.log, like a secret.
+    Object.defineProperty(this, "url", { value: typeof url === "string" && url.startsWith("https://") ? url : null, enumerable: false });
+    /** @type {Date | null} */
+    this.expiresAt = expiresAt;
+    Object.freeze(this);
+  }
+
+  static parse(raw) {
+    const d = isObject(raw) ? raw : {};
+    return new IdentityVerification(identityFields(d), d.url, identityDate(d.expires_at));
+  }
+}
+
+// The same checks as Technas, before the network: a wrong request costs no call.
+/** @internal */
+export function identityPerson(person) {
+  if (typeof person !== "string" || !IDENTITY_PERSON_RE.test(person)) {
+    throw new IdentityError("person: letters, digits and . : @ + - _ only, 1 to 128 characters", "invalid_request");
+  }
+  return person;
+}
+
+/** @internal */
+export function identityStartBody(declaredName, returnUrl, country) {
+  if (typeof declaredName !== "string" || declaredName.trim().length < 2 || declaredName.trim().length > MAX_DECLARED_NAME) {
+    throw new IdentityError(`declaredName: the full name on the document, 2 to ${MAX_DECLARED_NAME} characters`, "invalid_request");
+  }
+  const body = { declared_name: declaredName.trim().split(/\s+/).join(" ") };
+  if (returnUrl !== undefined && returnUrl !== null) {
+    if (typeof returnUrl !== "string" || !returnUrl.startsWith("https://") || returnUrl.length > 500) {
+      throw new IdentityError("returnUrl: an https:// address, 500 characters at most", "invalid_request");
+    }
+    body.return_url = returnUrl;
+  }
+  if (country !== undefined && country !== null) {
+    if (typeof country !== "string" || !IDENTITY_COUNTRY_RE.test(country)) throw new IdentityError("country: two letters, for example TG", "invalid_request");
+    body.country = country.toUpperCase();
+  }
+  return body;
+}
+
+function identityOptions(options, where) {
+  if (options === undefined || options === null) return {};
+  if (!isPlain(options)) throw new IdentityError(`${where} takes the name, then { country, returnUrl }, received ${show(options)}.`, "invalid_request");
+  const unknown = Object.keys(options).find((key) => key !== "country" && key !== "returnUrl");
+  if (unknown) throw new IdentityError(`${where}: \`${unknown}\` is not an option (country, returnUrl).`, "invalid_request");
+  return options;
+}
+
+/**
+ * `ctx.identity`: the identity of the person who wrote. `await start(declaredName)` and `await status()`.
+ * In your tests: `bot.testIdentity` (a `MemoryIdentity`).
+ */
+export class PersonIdentity {
+  #ask;
+
+  /** @internal Given by the context: `ctx.identity`. */
+  constructor(ask) {
+    if (typeof ask !== "function") throw new IdentityError("ctx.identity is given by the context: read ctx.identity, or use bot.testIdentity in a test.");
+    this.#ask = ask;
+  }
+
+  /**
+   * Opens the verification of this person (or gives the one under way, or the verified one).
+   * `declaredName`: the full name the person TYPED, as on their document. `country`: two letters, when you know it
+   * (it chooses the provider). `returnUrl`: where to send the person afterwards (https:// only). Send `.url` when
+   * there is one; null means verified already, or being reviewed. Charged in the account's Technas credits at the
+   * verdict the provider charges.
+   *
+   * @param {string} declaredName
+   * @param {{ country?: string, returnUrl?: string }} [options]
+   * @returns {Promise<IdentityVerification>}
+   */
+  async start(declaredName, options) {
+    const { country, returnUrl } = identityOptions(options, "ctx.identity.start(declaredName, options)");
+    return IdentityVerification.parse(await this.#ask("start", identityStartBody(declaredName, returnUrl, country)));
+  }
+
+  /** Is this person's name verified, and since when. @returns {Promise<IdentityStatus>} */
+  async status() {
+    return IdentityStatus.parse(await this.#ask("status", null));
+  }
+}
+
+// Each call goes to Technas, the token of the turn in a header (never in the address).
+function identityOverHttp(url, token) {
+  return async (action, body) => {
+    let response;
+    try {
+      response = await fetch(`${url.replace(/\/+$/, "")}/${action}`, {
+        method: "POST", body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json", "User-Agent": IDENTITY_USER_AGENT },
+      });
+    } catch (error) {
+      throw new IdentityUnavailable(`Technas could not be reached (${error?.name ?? "Error"}): try again.`);
+    }
+    const said = await response.json().catch(() => null);
+    if (!response.ok) {
+      const code = isObject(said) ? String(said.code ?? said.error ?? "") : "";
+      const Kind = IDENTITY_ERRORS[code] ?? (response.status >= 500 ? IdentityUnavailable : IdentityError);
+      throw new Kind(isObject(said) && said.message ? String(said.message) : `Technas answered ${response.status}`, code || null);
+    }
+    return isObject(said) ? said : {};
+  };
+}
+
+async function identityNotAvailable() {
+  throw new IdentityNotAvailable("ctx.identity is not offered here: it exists during a turn of a hosted bot, on an account Technas opened to "
+    + "identity verification. In a test, use bot.testIdentity.");
+}
+
+/** @internal What the launcher put on the context (`ctx.identite`: an address and a token for THIS person and THIS turn). */
+export function identityFromContext(access) {
+  if (isObject(access) && typeof access.url === "string" && typeof access.jeton === "string") return new PersonIdentity(identityOverHttp(access.url, access.jeton));
+  return new PersonIdentity(identityNotAvailable);
+}
+
+/**
+ * The same `ctx.identity`, in memory, for your tests: same refusals, no network, no credits.
+ * `started`: the names declared, in order. Move the person along as the provider would: `verify("KPODAR Akossiwa")`,
+ * `review()`, `reject()`, `withdraw()`. `closed = true`: every call throws IdentityNotAvailable, as on an account
+ * Technas has not opened.
+ */
+export class MemoryIdentity extends PersonIdentity {
+  static LINK = "https://pay-api.example.com/identity/v/test-link";
+  #state = null;
+  #name = null;
+  #since = null;
+
+  constructor() {
+    super((action, body) => this.#answer(action, body));
+    /** The names declared with `start`, in order. @type {string[]} */
+    this.started = [];
+    /** True: behaves as an account Technas has not opened. */
+    this.closed = false;
+  }
+
+  #view() {
+    const view = { verified: this.#state === IdentityState.VERIFIED, state: this.#state };
+    if (this.#state !== null) view.verification_id = "00000000-0000-0000-0000-000000000001";
+    if (this.#state === IdentityState.VERIFIED) {
+      Object.assign(view, { name: this.#name, since: this.#since ? this.#since.toISOString() : null,
+        document: { type: "id_card", country: "TG" }, assurance: "substantial" });
+    }
+    return view;
+  }
+
+  async #answer(action, body) {
+    if (this.closed) await identityNotAvailable();
+    if (action === "start") {
+      this.started.push(String(body?.declared_name));
+      if (![IdentityState.VERIFIED, IdentityState.TO_REVIEW, IdentityState.IN_PROGRESS].includes(this.#state)) this.#state = IdentityState.OPEN;
+      const link = this.#state === IdentityState.OPEN || this.#state === IdentityState.IN_PROGRESS ? MemoryIdentity.LINK : null;
+      return { ...this.#view(), url: link };
+    }
+    return this.#view();
+  }
+
+  /** The person showed a document with this name. @param {string} name @param {Date} [since] */
+  verify(name, since = new Date()) {
+    [this.#state, this.#name, this.#since] = [IdentityState.VERIFIED, name, since];
+  }
+
+  /** The name is almost the one on the document: a person of the team decides. */
+  review() {
+    this.#state = IdentityState.TO_REVIEW;
+  }
+
+  /** Another name was on the document. */
+  reject() {
+    [this.#state, this.#name, this.#since] = [IdentityState.REJECTED, null, null];
+  }
+
+  /** Erased on request. */
+  withdraw() {
+    [this.#state, this.#name, this.#since] = [IdentityState.WITHDRAWN, null, null];
+  }
+
+  /** Back to nobody verified, nothing started, open. */
+  clear() {
+    this.started.length = 0;
+    [this.#state, this.#name, this.#since] = [null, null, null];
+    this.closed = false;
+  }
+}
+
 export class Context {
   #bubbles = null;
+  #identity;
   #secrets;
   #log;
   #now;
@@ -2494,6 +2811,8 @@ export class Context {
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
     /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
     this.limits = new Limits();
+    // Technas Identity for the person who wrote: what a test gives (bot.testIdentity), else what the launcher put on the context.
+    this.#identity = raw.identity instanceof PersonIdentity ? raw.identity : identityFromContext(raw.identite);
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
@@ -2740,6 +3059,17 @@ export class Context {
     return referralOf.get(this);
   }
 
+  /**
+   * Technas Identity for the person who wrote: `const v = await ctx.identity.start("Kossi Agbeko")` gives the link to
+   * send (`v.url`), `await ctx.identity.status()` says `verified`, the name read on the document and since when. No
+   * `person`: Technas knows who wrote, the code cannot verify somebody else. Opened account by account
+   * (`IdentityNotAvailable` elsewhere), paid in Technas credits at the verdict. In your tests: `bot.testIdentity`.
+   * @returns {PersonIdentity}
+   */
+  get identity() {
+    return this.#identity;
+  }
+
   set profile(value) {
     if (!isPlain(value)) throw new ProfileError(`ctx.profile is replaced by a plain object, e.g. ctx.profile = { niveau: "B1" }, received ${show(value)}.`);
     const reserved = Object.keys(value).find((key) => PROFILE_METHODS.includes(key));
@@ -2871,6 +3201,8 @@ const SENT = Object.freeze({
   [MediaKind.Video]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
 });
 const isSent = (action) => action.kind in SENT;
+// A file of a reply: a file sent by its address, or a report Technas draws.
+const isFile = (action) => isSent(action) || action.kind === "report";
 const article = (kind) => (/^[aeiou]/.test(kind) ? "an" : "a");
 
 // One file to send, checked: its https address, its caption, its name. Returns the action kept by a Reply or a Say.
@@ -2916,6 +3248,193 @@ function quotedOf(value) {
     throw new ReplyError(`The id given to .quote has ${value.length} characters, ${LIMITS.quoteLength} at most: give message.id, or the message itself.`);
   }
   return value;
+}
+
+// ── The level report: a PDF Technas draws for the bot (Reply.report) ─────────────────────────────────────────
+
+/**
+ * The styles Technas draws a report (and a share card) in, the free ones first: six plain ones, then the patterned
+ * ones. The last eight are the premium ones: which person may have them is your bot's choice.
+ */
+export const CARD_STYLES = Object.freeze(["blanc", "noir", "bleu-nuit", "sable", "gris-perle", "ligne",
+  "kente", "bogolan", "indigo", "wax", "savane", "nuit", "emeraude", "terracotta", "billet", "sport",
+  "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore"]);
+/** The languages of the words Technas adds to a report (« Identité vérifiée », the QR caption, the headings): `uiLanguage`. Null: French. */
+export const CARD_UI_LANGUAGES = Object.freeze(["fr", "en", "es", "de", "pt", "it"]);
+/** A report lists 1 to 200 questions; a skill has 40 characters at most, a file name 60. */
+export const MAX_REPORT_QUESTIONS = 200;
+export const MAX_REPORT_SKILL = 40;
+export const MAX_REPORT_FILE_NAME = 60;
+const CARD_MAX = Object.freeze({ name: 120, big: 24, language: 30, detail: 60, figures: 3, label: 20, value: 12, overline: 30, note: 60 });
+// Never in a report, whatever the case or the accents: a report is an estimate, not a certificate.
+const CARD_FORBIDDEN_WORDS = Object.freeze(["certifi", "diplome", "toeic"]);
+const REPORT_FILE_NAME_RE = /^[\p{L}\p{N}_ .()-]{1,56}\.pdf$/u;
+const REPORT_OPTIONS = Object.freeze(["name", "big", "language", "questions", "overline", "detail", "figures", "on", "totalSeconds",
+  "estimate", "note", "caption", "fileName", "uiLanguage", "verifiable"]);
+
+function forbiddenWord(text) {
+  const flat = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  return CARD_FORBIDDEN_WORDS.find((word) => flat.includes(word)) ?? null;
+}
+
+// Rounds half to even, as Technas reads the seconds: 41.5 gives 42, 42.5 gives 42.
+function roundHalfEven(value) {
+  const floor = Math.floor(value);
+  const rest = value - floor;
+  if (rest > 0.5) return floor + 1;
+  if (rest < 0.5) return floor;
+  return floor % 2 === 0 ? floor : floor + 1;
+}
+
+function reportText(what, value, most, empty) {
+  if (typeof value !== "string") throw new ReplyError(`${what} is a string, received ${show(value)}.`);
+  if (!value.trim()) throw new ReplyError(`${what} is empty: ${empty}`);
+  if (value.length > most) throw new ReplyError(`${what} has ${value.length} characters, ${most} at most: shorten it.`);
+  return value;
+}
+
+function uiLanguageOf(value, where) {
+  if (value === undefined || value === null) return null;
+  if (!CARD_UI_LANGUAGES.includes(value)) {
+    throw new ReplyError(`${where}: uiLanguage is one of ${CARD_UI_LANGUAGES.join(", ")} (or null: French), received ${show(value)}.`);
+  }
+  return value;
+}
+
+// The date written on a report: a Date (its calendar day, where the code runs) or "YYYY-MM-DD".
+function reportDate(value) {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n, size = 2) => String(n).padStart(size, "0");
+    return `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())
+    && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)) return value;
+  throw new ReplyError(`The date of a report is a Date or "YYYY-MM-DD", received ${show(value)}.`);
+}
+
+/**
+ * One line of a report: the number of the question, the SKILL it measured (« Écoute », « Grammaire »), right or wrong,
+ * and the time spent. Never the question, its options, the answer or the correction: a report must not let anyone
+ * copy the test.
+ *
+ *   new ReportQuestion(1, "Écoute", true, 14)
+ */
+export class ReportQuestion {
+  /**
+   * @param {number} number 1 to 999
+   * @param {string} skill 40 characters at most
+   * @param {boolean} correct
+   * @param {number | null} [seconds] between the question sent and the answer received, 0 to 86,400; null: not measured
+   */
+  constructor(number, skill, correct, seconds = null) {
+    if (!Number.isInteger(number) || number < 1 || number > 999) {
+      throw new ReplyError(`ReportQuestion.number is a whole number from 1 to 999, received ${show(number)}.`);
+    }
+    reportText("The skill of a report line", skill, MAX_REPORT_SKILL, 'write it, e.g. "Écoute".');
+    if (typeof correct !== "boolean") throw new ReplyError(`ReportQuestion.correct is true or false, received ${show(correct)}.`);
+    if (seconds !== null && seconds !== undefined && (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0 || seconds > 86400)) {
+      throw new ReplyError(`ReportQuestion.seconds is between 0 and 86400, or null, received ${show(seconds)}.`);
+    }
+    if (forbiddenWord(skill)) throw new ReplyError(`A report never says « certifié », « diplôme » or « TOEIC » (found ${show(skill)}).`);
+    this.number = number;
+    this.skill = skill;
+    this.correct = correct;
+    this.seconds = seconds ?? null;
+    Object.freeze(this);
+  }
+
+  /** The line as Technas receives it: [number, skill, correct, whole seconds or null]. */
+  toWire() {
+    return [this.number, this.skill, this.correct, this.seconds === null ? null : roundHalfEven(this.seconds)];
+  }
+}
+
+/**
+ * A PDF Technas draws for the bot and sends as a document: a level report. Built by `Reply.report(...)`.
+ *
+ * Page 1 is the result, in the style of the share card (`style`, one of `CARD_STYLES`) with the total time; the next
+ * pages list each question: its number, the skill measured, right or wrong, the time spent; the last one ends with
+ * the signature, the identity line (« Identité vérifiée par Technas Identity le … » only when Technas Identity
+ * verified this person, else « Identité non vérifiée ») and a QR code to the public page that confirms the report
+ * (`verifiable`). Never a question, an option, an answer or a correction. It says « niveau estimé » (`estimate`) or
+ * « résultat d'entraînement », never « certifié ». Drawn after the turn.
+ */
+export class Report {
+  /**
+   * @param {string} style one of CARD_STYLES
+   * @param {{ name: string, big: string, language: string, questions: ReportQuestion[], overline?: string, detail?: string,
+   *   figures?: Array<[string, string]>, on?: Date | string, totalSeconds?: number, estimate?: boolean, note?: string,
+   *   caption?: string, fileName?: string, uiLanguage?: string, verifiable?: boolean }} fields
+   */
+  constructor(style, fields) {
+    if (!CARD_STYLES.includes(style)) throw new ReplyError(`Unknown report style ${show(style)}: one of ${CARD_STYLES.join(", ")}.`);
+    if (!isPlain(fields)) {
+      throw new ReplyError(`A report takes its style, then { name, big, language, questions, ... }, e.g. Reply.report("kente", { name: "Akossiwa", big: "B1", `
+        + `language: "Anglais", questions: [new ReportQuestion(1, "Écoute", true, 14)] }), received ${show(fields)}.`);
+    }
+    const unknown = Object.keys(fields).find((key) => !REPORT_OPTIONS.includes(key));
+    if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a report: it takes ${REPORT_OPTIONS.join(", ")}.`);
+    const { name, big, language, questions, overline = null, detail = null, figures = [], on = null, totalSeconds = null, estimate = true,
+      note = null, caption = null, fileName = null, uiLanguage = null, verifiable = true } = fields;
+    reportText("The name on a report", name, CARD_MAX.name, "write the name the person confirmed.");
+    reportText("The big text of a report", big, CARD_MAX.big, 'write the level, e.g. "B2".');
+    reportText("The language of a report", language, CARD_MAX.language, 'write it, e.g. "Anglais".');
+    const lines = Array.isArray(questions) ? [...questions] : [];
+    if (lines.length < 1 || lines.length > MAX_REPORT_QUESTIONS || !lines.every((q) => q instanceof ReportQuestion)) {
+      throw new ReplyError(`A report lists 1 to ${MAX_REPORT_QUESTIONS} questions, each a new ReportQuestion(number, skill, correct, seconds).`);
+    }
+    const pairs = Array.isArray(figures) ? figures.map((pair) => (Array.isArray(pair) ? [...pair] : pair)) : null;
+    if (pairs === null || pairs.length > CARD_MAX.figures || pairs.some((pair) => !Array.isArray(pair) || pair.length !== 2)) {
+      throw new ReplyError(`A report has ${CARD_MAX.figures} figures at most, each a pair ["Écoute", "78 %"].`);
+    }
+    for (const [label, value] of pairs) {
+      reportText("The label of a figure", label, CARD_MAX.label, 'write it, e.g. "Écoute".');
+      reportText("The value of a figure", value, CARD_MAX.value, 'write it, e.g. "78 %".');
+    }
+    for (const [value, what, most] of [[overline, "overline", CARD_MAX.overline], [detail, "detail", CARD_MAX.detail],
+      [note, "note", CARD_MAX.note], [caption, "caption", LIMITS.captionLength]]) {
+      if (value !== null) reportText(`The ${what} of a report`, value, most, "leave it out.");
+    }
+    const day = reportDate(on);
+    if (totalSeconds !== null && (!Number.isInteger(totalSeconds) || totalSeconds < 0 || totalSeconds > 7 * 86400)) {
+      throw new ReplyError(`totalSeconds is a whole number of seconds (0 to a week), or null, received ${show(totalSeconds)}.`);
+    }
+    for (const [flag, value] of [["estimate", estimate], ["verifiable", verifiable]]) {
+      if (typeof value !== "boolean") throw new ReplyError(`${flag} is true or false, received ${show(value)}.`);
+    }
+    if (fileName !== null && (typeof fileName !== "string" || !REPORT_FILE_NAME_RE.test(fileName))) {
+      throw new ReplyError(`fileName ends with .pdf, ${MAX_REPORT_FILE_NAME} characters at most (letters, digits, spaces, . ( ) - _), e.g. "niveau-anglais.pdf".`);
+    }
+    const ui = uiLanguageOf(uiLanguage, "Reply.report(...)");
+    for (const text of [name, big, language, overline, detail, note, caption, ...pairs.flat()]) {
+      if (text && forbiddenWord(text)) {
+        throw new ReplyError(`A report never says « certifié », « diplôme » or « TOEIC » (found ${show(text)}): it is an estimate. Write « niveau estimé », or « résultat ».`);
+      }
+    }
+    Object.assign(this, { style, name, big, language, questions: Object.freeze(lines), overline, detail,
+      figures: Object.freeze(pairs.map((pair) => Object.freeze(pair))), on: day, totalSeconds, estimate, note, caption, fileName, uiLanguage: ui, verifiable });
+    Object.freeze(this);
+  }
+
+  /** The total time written on page 1, in seconds: `totalSeconds`, or the sum of the measured times. */
+  get total() {
+    if (this.totalSeconds !== null) return this.totalSeconds;
+    return roundHalfEven(this.questions.reduce((sum, q) => sum + (q.seconds ?? 0), 0));
+  }
+
+  /** The report as Technas receives it: `{ type: "rapport", ... }`. You never need to call it. */
+  toWire() {
+    const wire = { type: "rapport", style: this.style, nom: this.name, grand: this.big, langue: this.language,
+      questions: this.questions.map((q) => q.toWire()), temps_total_s: this.total, estime: this.estimate, verifiable: this.verifiable };
+    for (const [key, value] of [["surtitre", this.overline], ["detail", this.detail], ["note", this.note], ["legende", this.caption],
+      ["fichier", this.fileName], ["langue_interface", this.uiLanguage]]) {
+      if (value !== null) wire[key] = value;
+    }
+    if (this.figures.length) wire.chiffres = this.figures.map((pair) => [...pair]);
+    if (this.on !== null) wire.date = this.on;
+    return wire;
+  }
 }
 
 /** One file a reply sends: its kind (a `MediaKind` constant), its https address, its caption and its name (or null). */
@@ -3013,6 +3532,11 @@ export class Reply {
     return new Reply(BUILD, []).video(url, options);
   }
 
+  /** A level report, as a PDF Technas draws. See the instance method. */
+  static report(style, fields) {
+    return new Reply(BUILD, []).report(style, fields);
+  }
+
   /** A reply shown as the answer to one message in particular. Then chain: `Reply.quote(message).text("...")`. See the instance method. */
   static quote(messageOrId) {
     return new Reply(BUILD, []).quote(messageOrId);
@@ -3043,10 +3567,33 @@ export class Reply {
 
   #file(kind, url, options = {}) {
     const action = sentFile(kind, url, options);
-    if (this.#actions.filter(isSent).length >= LIMITS.attachments) {
-      throw new ReplyError(`A reply sends ${LIMITS.attachments} files at most (images, documents, sounds and videos together): send the others in the next reply, or give their address in a text.`);
+    return this.#addFile(action);
+  }
+
+  #addFile(action) {
+    if (this.#actions.filter(isFile).length >= LIMITS.attachments) {
+      throw new ReplyError(`A reply sends ${LIMITS.attachments} files at most (images, documents, sounds, videos and reports together): send the others in the next reply, or give their address in a text.`);
     }
     return this.#add(action);
+  }
+
+  /**
+   * Sends a level report as a PDF Technas draws (see `Report`): page 1 the result and the total time, then one line per
+   * question (number, skill, right or wrong, time), then the signature, the identity line and a QR code to the page
+   * that confirms it. Counts as a file (3 at most in a reply). Never put a question, an option, an answer or a correction in it.
+   *
+   *   Reply.report("kente", { name: "Akossiwa", big: "B1", language: "Anglais",
+   *     questions: [new ReportQuestion(1, "Écoute", true, 14)], figures: [["Score", "14/20"]], caption: "Ton document de niveau" })
+   *
+   * `verifiable` (true by default): a QR code to a public page that confirms the report, and the name read on the
+   * identity document with an « Identité vérifiée » line only when Technas Identity verified this person.
+   * `uiLanguage`: the language of the words Technas adds (`CARD_UI_LANGUAGES`; null: French).
+   *
+   * @param {string} style one of CARD_STYLES
+   * @param {ConstructorParameters<typeof Report>[1]} fields
+   */
+  report(style, fields) {
+    return this.#addFile({ kind: "report", report: style instanceof Report ? style : new Report(style, fields) });
   }
 
   /**
@@ -3180,14 +3727,14 @@ export class Reply {
     return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText });
   }
 
-  /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", or a `MediaKind` for a file. */
+  /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", "report" (`.report`: a Report), or a `MediaKind` for a file. */
   get actions() {
     return this.#actions;
   }
 
   /** The texts the person reads, in order (messages, link texts, captions, the handoff sentence, the question). */
   get texts() {
-    return this.#actions.flatMap((action) => (!isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
+    return this.#actions.flatMap((action) => (action.kind === "report" ? [] : !isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
   }
 
   /** The links of the reply. */
@@ -3198,6 +3745,11 @@ export class Reply {
   /** The files the reply sends, in order: `Attachment` objects (`.kind`, `.url`, `.caption`, `.name`). */
   get attachments() {
     return this.#actions.filter(isSent).map((action) => new Attachment(BUILD, action));
+  }
+
+  /** The PDF reports Technas draws and sends, in order (`Reply.report`). */
+  get reports() {
+    return this.#actions.filter((action) => action.kind === "report").map((action) => action.report);
   }
 
   /** The id of the message the reply quotes, or null. */
@@ -3254,6 +3806,7 @@ function actionWire(action) {
   if (action.kind === "link") return { type: "lien", texte: action.text, bouton: action.button, url: action.url };
   if (action.kind === "handoff") return { type: "humain", texte: action.text };
   if (isSent(action)) return fileWire(action);
+  if (action.kind === "report") return action.report.toWire();
   return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}) };
 }
 
@@ -4100,7 +4653,7 @@ const HOOKS = Object.freeze({
 
 // What a Reply may hold when it is not the answer to a written message.
 function afterCallWire(reply) {
-  const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link" && !isSent(action));
+  const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link" && !isFile(action));
   if (other) {
     throw new ReplyError(`After a call the bot sends texts, links and files only: ${other.kind === "choices" ? "no choices" : "no handoff"}. `
       + (other.kind === "handoff" ? "To hand over, end the call with new Say(\"...\").handoff()." : "Ask the question as a text."));
@@ -4327,6 +4880,7 @@ export class Team {
  */
 export class Bot {
   #onMessage = null;
+  #testIdentity = null;
   #onMedia = null;
   #onDue = null;
   #referral = null;
@@ -5179,7 +5733,7 @@ export class Bot {
 
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
@@ -5236,7 +5790,7 @@ export class Bot {
         : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
     }
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     if (near) {
@@ -5271,7 +5825,7 @@ export class Bot {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
@@ -5290,7 +5844,7 @@ export class Bot {
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
   async #answerReward(event, raw) {
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
@@ -5313,7 +5867,7 @@ export class Bot {
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
@@ -5334,7 +5888,7 @@ export class Bot {
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
@@ -5353,7 +5907,7 @@ export class Bot {
     if (!tool) {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
@@ -5387,7 +5941,7 @@ export class Bot {
     }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
@@ -5485,6 +6039,16 @@ export class Bot {
   }
 
   /**
+   * What `ctx.identity` answers in the turns you play here (in memory): nobody is verified until you say so.
+   * `bot.testIdentity.verify("KPODAR Akossiwa")`, `.review()`, `.reject()`, `.withdraw()`; `.started` lists the names
+   * declared; `.closed = true` behaves as an account not opened.
+   * @returns {MemoryIdentity}
+   */
+  get testIdentity() {
+    return (this.#testIdentity ??= new MemoryIdentity());
+  }
+
+  /**
    * Plays a message on this machine, as the channel would: no network, no key, nothing sent.
    * Gives the reply and the memory after it; pass that memory back as `state` to play the next turn.
    * `technas`: what `ctx.technas` is during the test, e.g. a fake client, so that nothing is called.
@@ -5536,7 +6100,7 @@ export class Bot {
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage") };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire);
   }
 
@@ -5584,7 +6148,7 @@ export class Bot {
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -5635,7 +6199,7 @@ export class Bot {
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -5692,7 +6256,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000 });
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
@@ -5729,7 +6293,7 @@ export class Bot {
    */
   async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile } = {}) {
     const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
-      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000 }, true);
+      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity }, true);
     return new ToolTurn(result, profiled.profile);
   }
 
@@ -5740,7 +6304,7 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000 });
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
   }
 
   /**

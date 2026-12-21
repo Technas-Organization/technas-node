@@ -16,7 +16,7 @@ const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ se
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
 test("the guard sees the six modules, the bot entry and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "images", "llm", "pay", "speech", "web", "whatsapp"]);
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "functions", "identity", "images", "llm", "pay", "speech", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
   assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "web"));
   assert.deepEqual(CONSTANTS, ["ImageProvider", "Limit", "LimitReached", "Model", "Period", "Voice"]);
@@ -61,8 +61,9 @@ test("AGENTS.md: seven recipes by need, each saying what works in test and what 
   assert.ok(recipes.includes("Automatiser un process d'entreprise"));
   assert.deepEqual(PRODUCTS.filter((p) => !recipes.includes(`technas.${p}.`) && p !== "whatsapp"), []);
   assert.ok(recipes.includes("technas.whatsapp.flows.validate"));
-  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("six produits"));
-  assert.ok(!text.includes("quatre produits") && !text.includes("cinq produits"));
+  assert.ok(read("llms.txt").includes("Recettes") && read("llms.txt").includes("huit produits"));
+  assert.ok(text.includes("huit produits"));
+  assert.ok(["quatre", "cinq", "six", "sept"].every((n) => !text.includes(`${n} produits`)));
 });
 
 
