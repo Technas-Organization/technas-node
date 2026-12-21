@@ -45,6 +45,7 @@ code, plusieurs découpes :
 | Les parcours WhatsApp seuls | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | Le code du bot hébergé seul | `import { createTechnasFunctions } from "technas/functions"` ; le bot lui-même s'écrit avec `import { Bot, Reply, t } from "technas/bot"` |
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
+| La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
@@ -67,7 +68,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.32.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.33.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1250,6 +1251,22 @@ la même façon les messages de chaque personne. Un pays se refuse aussi au prix
   qui se passe en production. `technas chat` montre le silence : après un renvoi, les messages ne
   sont pas joués jusqu'à `/handback`.
 
+### La fiche du bot : `technas/listing` (0.33.0)
+
+Ce qu'un magasin de bots montre du vôtre, déclaré en objets.
+`import { Listing, Texts, Price, PriceUnit, Category, Publisher } from "technas/listing"`, puis
+`bot.listing(new Listing({ slug: "mon-bot", name: "Mon bot", icon: "https://example.com/icone.png", tagline: new Texts({ fr, en, pt, es, de, it }), description: new Texts({ fr, en, pt, es, de, it }), category: Category.EDUCATION, prices: [new Price(500, "XOF", { per: PriceUnit.MONTH, countries: [Country.TG] })], countries: [Country.TG], publisher: new Publisher("Ma société", { website: "https://example.com" }) }))`.
+`slug` est le nom public du bot dans son adresse, unique chez Technas. `tagline` (10 à 80 signes) et
+`description` (40 à 1 500) prennent les six langues (`Texts.same("Pack")` écrit le même mot partout). `icon` et
+`screenshots` (8 au plus) sont des images en https. Aucun prix : le bot est gratuit. Une erreur lève
+`ListingError` dès la construction, avec `error.field` et quoi écrire. `technas deploy` l'envoie ; `technas list`
+montre le lien `wa.me` du bot et le QR code du lien (`qrText` dessine `listing.qr`). Sans redéployer :
+`t.functions.listing.get(name)`, `functions.listing.put(name, listing)`, `t.functions.listing.remove(name)` ; chaque
+fonction de `t.functions.list()` porte sa `listing` en court. Un déploiement ne remplace la fiche gardée par Technas
+que si celle du code a changé : une retouche faite dans la Console tient. Une fiche naît en brouillon
+(`ListingStatus.DRAFT`) et rien dans le SDK ne la publie : le statut ne se déclare jamais, et le magasin n'est pas
+encore ouvert au public. En français : `bot.fiche(new Fiche({…}))`, `Textes`, `Prix`, `Unite`, `Categorie`, `Editeur`.
+
 ### Une appli web : une requête arrive, du JSON repart
 
 L'autre sorte de fonction hébergée. Un bot répond à une conversation ; une appli web répond à une
@@ -1422,7 +1439,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas chat [dossier]` | Une conversation en direct avec le bot sur ce poste : écrire, choisir un bouton avec les flèches, lire la mémoire et le journal à côté de chaque réponse. `/media FICHIER [légende]` envoie un fichier de votre poste, `/reset` oublie la mémoire. Demande un terminal. Après un renvoi le bot se tait, comme en production, jusqu'à `/handback` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1. Sa ligne `team` dit qui est prévenu à chaque renvoi, ou, en jaune, que personne ne l'est |
 | `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key` |
-| `technas list` | Vos fonctions |
+| `technas list` | Vos fonctions ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho sur un terminal. **Jamais en argument** |

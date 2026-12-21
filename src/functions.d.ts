@@ -425,6 +425,39 @@ export interface FunctionVersion {
   active: boolean;
 }
 
+/** Where a listing stands. Born a `DRAFT`; `PREVIEW`: Technas lets its page be seen by its link, unlisted. Nothing in the SDK changes a status. */
+export declare const ListingStatus: { readonly DRAFT: "draft"; readonly PREVIEW: "preview" };
+export type ListingStatus = (typeof ListingStatus)[keyof typeof ListingStatus];
+
+/** The listing of a bot in short, as `t.functions.list()` gives it. */
+export interface ListingSummary {
+  slug: string | null;
+  name: string | null;
+  status: ListingStatus | null;
+  /** The wa.me link that opens the bot, or null when it has none yet. */
+  link: string | null;
+  /** The QR code of `link`: one string of `0` and `1` per row (`qrText` draws it). Empty without a link. */
+  qr: string[];
+  /** The address of its page, only when Technas shows it. Null for a draft. */
+  page: string | null;
+}
+
+/** The listing Technas keeps for a bot (`t.functions.listing.get`), and what Technas knows of it. */
+export interface ListingState {
+  listing: import("./listing.mjs").Listing | null;
+  status: ListingStatus | null;
+  /** "sdk" (a deploy, or `listing.put`) or "console": who wrote it last. */
+  source: string | null;
+  /** Epoch seconds. */
+  updatedAt: number | null;
+  link: string | null;
+  qr: string[];
+  page: string | null;
+}
+
+/** The QR code of a link (`listing.qr`) drawn for a terminal, two rows per line of text. */
+export declare function qrText(rows: string[], options?: { color?: boolean }): string;
+
 export interface HostedFunction {
   name: string;
   runtime: "python" | "node" | (string & {}) | null;
@@ -452,6 +485,8 @@ export interface HostedFunction {
   settings?: FunctionSetting[];
   /** A web app only: its public address (no key needed), and how many routes and origins it declares. */
   web?: { url: string | null; routes: number | null; origins: number | null };
+  /** The listing of the bot in short (`technas list`). Left out without a listing. */
+  listing?: ListingSummary;
 }
 
 /** One setting of a hosted bot, as Technas keeps it: what the bot declares, and the value now in force. */
@@ -772,6 +807,14 @@ export interface TechnasFunctions {
    * checks each value against the bot in service: an unknown setting or a value not allowed throws TechnasError
    * `invalid_function`, and nothing changes. Each method returns every setting of the bot.
    */
+  /** The listing of a bot (`technas/listing`): what a store shows of it. Written here without deploying. */
+  listing: {
+    get(name: string): Promise<ListingState>;
+    /** Replaces the one kept; its status does not change (a new listing is a draft). A slug another bot holds is refused. */
+    put(name: string, listing: import("./listing.mjs").Listing): Promise<ListingState>;
+    /** Its slug is free again. True when there was one. */
+    remove(name: string): Promise<boolean>;
+  };
   settings: {
     list(name: string): Promise<FunctionSetting[]>;
     /** Several at once; `null` gives a setting back its default. */

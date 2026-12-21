@@ -4977,6 +4977,7 @@ export class Bot {
   #onMedia = null;
   #onDue = null;
   #referral = null;
+  #listing = null;
   #onReferralReward = null;
   #onCallback = null;
   #onStatus = null;
@@ -5149,6 +5150,34 @@ export class Bot {
     if (this.#referral) throw new ReferralError(`The bot ${this.name} already has a referral programme: one per bot.`);
     this.#referral = programme;
     return programme;
+  }
+
+  /**
+   * Declare the listing of this bot (`technas/listing`): what a store shows of it. Returns it.
+   *
+   *   import { Category, Listing, Publisher, Texts } from "technas/listing";
+   *   bot.listing(new Listing({ slug: "my-bot", name: "My bot", icon: "https://example.com/icon.png",
+   *     tagline: new Texts({ fr, en, pt, es, de, it }), description: new Texts({ fr, en, pt, es, de, it }),
+   *     category: Category.EDUCATION, publisher: new Publisher("My company") }));
+   *
+   * `technas deploy` sends it; `technas list` shows the link and the QR code of the bot. A listing is born a draft:
+   * nothing here publishes it. Once per bot. `bot.fiche(new Fiche({...}))` in French.
+   *
+   * @param {object} declared a Listing of technas/listing
+   */
+  listing(declared) {
+    // The classes live in technas/listing, which travels next to this file only when the bot imports it.
+    if (!declared || declared[Symbol.for("technas.listing")] !== true || typeof declared.toWire !== "function") {
+      throw new BotError("invalid_bot", 'bot.listing(...) takes a Listing: import { Listing } from "technas/listing", then bot.listing(new Listing({ slug: "my-bot", ... })).');
+    }
+    if (this.#listing) throw new BotError("invalid_bot", `The bot ${this.name} already declares its listing: once per bot.`);
+    this.#listing = declared;
+    return declared;
+  }
+
+  /** `bot.listing`, in French. */
+  fiche(declared) {
+    return this.listing(declared);
   }
 
   /**
@@ -5774,6 +5803,8 @@ export class Bot {
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
+      // What a store shows of the bot, born a draft.
+      ...(this.#listing ? { fiche: this.#listing.toWire() } : {}),
       ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
       ...(this.#limitMessage ? { mot_de_limite: this.#limitMessage.toWire() } : {}),
       ...(this.#abuseMessage ? { mot_anti_abus: this.#abuseMessage.toWire() } : {}),

@@ -31,7 +31,7 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
-  callbackEvent, createTechnasFunctions, dueEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
+  callbackEvent, createTechnasFunctions, dueEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
@@ -596,7 +596,19 @@ function summary(fn, paint = tui.PLAIN) {
   if (fn.events.length) parts.push(`events: ${fn.events.join(", ")}`);
   if (fn.tools.length) parts.push(`tools: ${fn.tools.join(", ")}`);
   if (fn.web?.url) parts.push(fn.web.url);
-  return `${paint.bold(fn.name)}  ${parts.join("  ")}`;
+  return `${paint.bold(fn.name)}  ${parts.join("  ")}${listingLines(fn, paint)}`;
+}
+
+// Under a bot that has a listing: its public name and status, its wa.me link, its page when Technas shows it, and the
+// QR code of the link.
+function listingLines(fn, paint = tui.PLAIN) {
+  const listing = fn.listing;
+  if (!listing) return "";
+  const lines = [`  listing: ${listing.name ?? "-"} (${listing.slug ?? "-"}), ${listing.status ?? "draft"}`];
+  lines.push(listing.link ? `  link:    ${listing.link}` : "  link:    none yet (the bot is not opened on a WhatsApp number)");
+  if (listing.page) lines.push(`  page:    ${listing.page}`);
+  if (listing.link && listing.qr.length) lines.push(qrText(listing.qr, { color: paint.on }).split("\n").map((row) => `  ${row}`).join("\n"));
+  return `\n${lines.join("\n")}`;
 }
 
 // The three questions of `technas init`, asked on a terminal when the command is given nothing.

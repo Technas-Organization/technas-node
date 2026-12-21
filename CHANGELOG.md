@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.33.0
+
+- The listing of a bot (`technas/listing`): what a bot store shows of it. `bot.listing(new Listing({ slug, name, icon,
+  tagline: new Texts({...}), description: new Texts({...}), category, publisher: new Publisher(...), screenshots,
+  prices: [new Price(...)], countries }))`, checked when built (`ListingError`, with `field`), the six languages
+  required. `technas deploy` sends it (`fiche` in the manifest); `technas list` shows the `wa.me` link and the QR code
+  of each bot that has one (`qrText`). `t.functions.listing.get|put|remove` writes it without deploying. A listing is
+  born a draft; nothing in the SDK publishes it. The same wire and the same rules as the Python package (0.47.0),
+  held equal by `test/listing_cases.json`. Without `bot.listing`, nothing changes on the wire.
+
 ## 0.32.0
 
 - The test run joined to a report: `Reply.report(style, { ..., run: new TestRun({ mode, questions, totalSeconds,
