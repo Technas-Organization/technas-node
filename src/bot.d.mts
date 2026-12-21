@@ -968,7 +968,13 @@ export declare const Model: {
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable";
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | IdentityErrorCode;
+/**
+ * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
+ * (`not_available`, `identity_not_available`, `service_disabled`, `unavailable`, `insufficient_credits`…).
+ */
+export type IdentityErrorCode = "identity_error" | "invalid_request" | "not_available" | "identity_not_available" | "identity_disabled"
+  | "live_not_open" | "service_disabled" | "unauthorized" | "identity_unavailable" | "unavailable" | "insufficient_credits";
 
 /** The parent of every error of this module. `code` is stable: test it, not the message. */
 export declare class BotError extends Error {
@@ -1546,6 +1552,12 @@ export declare class Context {
   readonly limits: Limits;
   /** This person's referral link (`ctx.referral.link()`) and the milestone of this turn (`ctx.referral.reach(...)`). */
   get referral(): ReferralLink;
+  /**
+   * Technas Identity for the person who wrote: `await ctx.identity.start("Kossi Agbeko")` gives the link to send,
+   * `await ctx.identity.status()` says `verified`, the name read on the document and since when. Opened account by
+   * account (`IdentityNotAvailable` elsewhere), paid in Technas credits at the verdict. In your tests: `bot.testIdentity`.
+   */
+  get identity(): PersonIdentity;
   set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
@@ -1636,6 +1648,187 @@ export interface DocumentOptions extends CaptionOptions {
   name?: string;
 }
 
+// ── Technas Identity (ctx.identity; t.identity gives the same objects) ─────────────────────────────────────
+
+/** The longest name `start` takes: 200 characters. */
+export declare const MAX_DECLARED_NAME: number;
+
+/**
+ * Where a verification stands: `status.state === IdentityState.VERIFIED`. `TO_REVIEW`: a person of your team decides
+ * in the Console. `REJECTED`: another name was on the document. `WITHDRAWN`: erased on request.
+ */
+export declare const IdentityState: {
+  readonly OPEN: "ouverte";
+  readonly IN_PROGRESS: "en_cours";
+  readonly VERIFIED: "verifiee";
+  readonly TO_REVIEW: "a_revoir";
+  readonly REJECTED: "refusee";
+  readonly EXPIRED: "expiree";
+  readonly CANCELED: "annulee";
+  readonly WITHDRAWN: "retiree";
+};
+export type IdentityStateValue = (typeof IdentityState)[keyof typeof IdentityState];
+
+/** Something Technas refused or could not do about an identity. `code` is stable. */
+export declare class IdentityError extends BotError {
+  static readonly code: IdentityErrorCode;
+  constructor(message: string, code?: IdentityErrorCode | null);
+}
+/** `ctx.identity` is not offered here: outside a turn of a hosted bot, or not opened for this account. */
+export declare class IdentityNotAvailable extends IdentityError {}
+/** Technas could not answer for now: try again. Nothing was charged. */
+export declare class IdentityUnavailable extends IdentityError {}
+/** The account has too few Technas credits for a verification: nothing was opened. */
+export declare class NoCreditsForIdentity extends IdentityError {}
+
+/** The document Technas read. */
+export declare class IdentityDocument {
+  constructor(type?: string | null, country?: string | null);
+  /** `passport`, `id_card` or `driving_license`. */
+  readonly type: string | null;
+  /** The issuing country, two letters (`TG`). */
+  readonly country: string | null;
+}
+
+/** Is the name verified, and when it is: `name` (as written on the document), `since`, `document`. */
+export declare class IdentityStatus {
+  protected constructor();
+  readonly verified: boolean;
+  /** Null: nothing was ever asked for this person. */
+  readonly state: IdentityStateValue | null;
+  readonly verificationId: string | null;
+  /** The name READ on the document (not the one declared). Only when `verified`. */
+  readonly name: string | null;
+  readonly since: Date | null;
+  readonly document: IdentityDocument | null;
+  readonly assurance: string | null;
+  /** A verification is under way: do not start another one. */
+  readonly pending: boolean;
+  /** What Technas answers, as an object. */
+  static parse(raw: unknown): IdentityStatus;
+}
+
+/** What `start` gives: the status, plus the link to send when there is one. */
+export declare class IdentityVerification extends IdentityStatus {
+  /** The Technas link to send to the person; null when already verified or being reviewed. Not enumerable (kept out of logs). */
+  readonly url: string | null;
+  readonly expiresAt: Date | null;
+  static parse(raw: unknown): IdentityVerification;
+}
+
+export interface PersonIdentityStartOptions {
+  /** The issuing country, two letters, when you know it. */
+  country?: string;
+  /** Where to send the person afterwards, https:// only. */
+  returnUrl?: string;
+}
+
+/** `ctx.identity`: the identity of the person who wrote. In your tests: `bot.testIdentity`. */
+export declare class PersonIdentity {
+  protected constructor();
+  /** Opens the verification of this person (or gives the one under way, or the verified one). Send `.url` when there is one. */
+  start(declaredName: string, options?: PersonIdentityStartOptions): Promise<IdentityVerification>;
+  /** Is this person's name verified, and since when. */
+  status(): Promise<IdentityStatus>;
+}
+
+/** The same `ctx.identity`, in memory, for your tests: same refusals, no network, no credits. */
+export declare class MemoryIdentity extends PersonIdentity {
+  static readonly LINK: string;
+  constructor();
+  /** The names declared with `start`, in order. */
+  readonly started: string[];
+  /** True: every call throws `IdentityNotAvailable`, as on an account Technas has not opened. */
+  closed: boolean;
+  verify(name: string, since?: Date): void;
+  review(): void;
+  reject(): void;
+  withdraw(): void;
+  clear(): void;
+}
+
+// ── The level report (Reply.report) ─────────────────────────────────────────────────────────────────────────
+
+/** The styles Technas draws a report in; the last eight are premium. */
+export declare const CARD_STYLES: readonly string[];
+/** The languages of the words Technas adds (`uiLanguage`): fr, en, es, de, pt, it. Null: French. */
+export declare const CARD_UI_LANGUAGES: readonly ("fr" | "en" | "es" | "de" | "pt" | "it")[];
+export declare const MAX_REPORT_QUESTIONS: number;
+export declare const MAX_REPORT_SKILL: number;
+export declare const MAX_REPORT_FILE_NAME: number;
+
+/** One line of a report: number, skill measured, right or wrong, seconds. Never the question, options, answer or correction. */
+export declare class ReportQuestion {
+  /** `number` 1 to 999, `skill` 40 characters, `seconds` 0 to 86,400 or null (not measured). */
+  constructor(number: number, skill: string, correct: boolean, seconds?: number | null);
+  readonly number: number;
+  readonly skill: string;
+  readonly correct: boolean;
+  readonly seconds: number | null;
+  toWire(): [number, string, boolean, number | null];
+}
+
+export interface ReportFields {
+  /** The name the person confirmed, 120 characters. */
+  name: string;
+  /** The level, e.g. "B1", 24 characters. */
+  big: string;
+  /** e.g. "Anglais", 30 characters. */
+  language: string;
+  /** 1 to 200 lines. */
+  questions: ReportQuestion[];
+  overline?: string | null;
+  detail?: string | null;
+  /** 3 pairs at most, e.g. [["Score", "14/20"]]. */
+  figures?: Array<[string, string]>;
+  /** The date written on the report: a Date (its calendar day) or "YYYY-MM-DD". */
+  on?: Date | string | null;
+  /** Null: the sum of the measured times. */
+  totalSeconds?: number | null;
+  /** True (default): « niveau estimé »; false: « résultat d'entraînement ». */
+  estimate?: boolean;
+  note?: string | null;
+  caption?: string | null;
+  /** The name the person sees, ends with .pdf ("niveau-anglais.pdf"); null: chosen by Technas. */
+  fileName?: string | null;
+  /** One of CARD_UI_LANGUAGES; null: French. */
+  uiLanguage?: "fr" | "en" | "es" | "de" | "pt" | "it" | null;
+  /** True (default): a QR code to the public page that confirms the report. */
+  verifiable?: boolean;
+}
+
+/** A level report: a PDF Technas draws and sends as a document. Built by `Reply.report(...)`. */
+export declare class Report {
+  constructor(style: string, fields: ReportFields);
+  readonly style: string;
+  readonly name: string;
+  readonly big: string;
+  readonly language: string;
+  readonly questions: readonly ReportQuestion[];
+  readonly overline: string | null;
+  readonly detail: string | null;
+  readonly figures: readonly (readonly [string, string])[];
+  /** "YYYY-MM-DD", or null. */
+  readonly on: string | null;
+  readonly totalSeconds: number | null;
+  readonly estimate: boolean;
+  readonly note: string | null;
+  readonly caption: string | null;
+  readonly fileName: string | null;
+  readonly uiLanguage: string | null;
+  readonly verifiable: boolean;
+  /** The total time written on page 1, in seconds. */
+  readonly total: number;
+  toWire(): WireReport;
+}
+
+/** A report as Technas receives it. */
+export type WireReport = {
+  type: "rapport"; style: string; nom: string; grand: string; langue: string; questions: Array<[number, string, boolean, number | null]>;
+  temps_total_s: number; estime: boolean; verifiable: boolean; surtitre?: string; detail?: string; note?: string; legende?: string;
+  fichier?: string; langue_interface?: string; chiffres?: Array<[string, string]>; date?: string;
+};
+
 /** One file a reply sends: what `reply.attachments` lists. */
 export declare class Attachment {
   private constructor();
@@ -1654,14 +1847,16 @@ export type ReplyAction =
   | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string }
   | MediaAction
   | { readonly kind: "handoff"; readonly text: string }
-  | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[] };
+  | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[] }
+  | { readonly kind: "report"; readonly report: Report };
 
 export type WireAction =
   | { type: "texte"; texte: string }
   | { type: "lien"; texte: string; bouton: string; url: string }
   | WireMedia
   | { type: "humain"; texte: string }
-  | { type: "choix"; texte: string; options: Array<{ id: string; titre: string }> };
+  | { type: "choix"; texte: string; options: Array<{ id: string; titre: string }> }
+  | WireReport;
 
 /** Choices as `{ id: "Title" }`, or as `Choice` objects. */
 export type Choices = Choice | Readonly<Record<string, string>>;
@@ -1714,6 +1909,9 @@ export declare class Reply {
   static audio(url: string): Reply;
   /** A video, by its https address. */
   static video(url: string, options?: CaptionOptions): Reply;
+  /** A level report, as a PDF Technas draws. Counts as a file (3 at most per reply). See the instance method. */
+  static report(style: string, fields: ReportFields): Reply;
+  static report(report: Report): Reply;
   /**
    * A reply shown as the answer to one message in particular: its first message quotes that one.
    * Give the message itself, or an id (`message.id`, `message.replyTo.id`). Then chain: `Reply.quote(message).text("Reçu.")`.
@@ -1735,6 +1933,14 @@ export declare class Reply {
   audio(url: string): Reply;
   /** Adds a video, by its https address. */
   video(url: string, options?: CaptionOptions): Reply;
+  /**
+   * Adds a level report as a PDF Technas draws: page 1 the result and the total time, then one line per question
+   * (number, skill, right or wrong, time), then the signature, the identity line and a QR code to the page that
+   * confirms it (`verifiable`). The name read on the document and « Identité vérifiée » appear only when Technas
+   * Identity verified this person. Counts as a file (3 at most per reply). Never a question, option, answer or correction.
+   */
+  report(style: string, fields: ReportFields): Reply;
+  report(report: Report): Reply;
   /** The first message of the reply quotes this message. Once per reply. A message without an id quotes nothing. */
   quote(message: Message | Quoted | string): Reply;
   /**
@@ -1763,6 +1969,8 @@ export declare class Reply {
   readonly links: Link[];
   /** The files the reply sends, in order. */
   readonly attachments: Attachment[];
+  /** The PDF reports Technas draws and sends, in order (`Reply.report`). */
+  readonly reports: Report[];
   /** The id of the message the reply quotes, or null. */
   readonly quoted: string | null;
   /** The key given to `.track(key)`, or null: not tracked. */
@@ -2738,6 +2946,11 @@ export declare class Bot {
    *   (and without `calls: Calls.AI`)
    */
   manifest(): BotManifest;
+  /**
+   * What `ctx.identity` answers in the turns you play here (in memory): nobody is verified until you say so.
+   * `bot.testIdentity.verify("KPODAR Akossiwa")`, `.review()`, `.reject()`, `.withdraw()`; `.started`; `.closed = true`.
+   */
+  readonly testIdentity: MemoryIdentity;
   /** Plays a message on this machine, as the channel would: no network, no key, nothing sent. */
   testMessage(text?: string, options?: TestMessageOptions): Promise<MessageResult>;
   /**

@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, huit produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.30.0` ; `technas/images` et `ImageProvider` avec la 0.30.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.31.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech` ou `technas/images`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images` ou `technas/identity`.
 
 ## Quel produit pour quoi
 
@@ -38,6 +38,7 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Un petit backend JSON pour un site ou une appli (tarifs, rendez-vous, formulaire), hébergé par Technas | `new App(name, { origins })` de `technas/web`, puis `technas deploy` | [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
+| Vérifier qu'un nom correspond à une pièce d'identité | `technas.identity.start({ person, declaredName })`, `technas.identity.status({ person })`, `ctx.identity` dans un bot | [Identité](#identité--technasidentity) |
 
 ## Paiements : le montant et sa devise, écrits ensemble (0.10.0)
 
@@ -1306,6 +1307,21 @@ se dit à l'utilisateur sans réessayer.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
 - Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.
 
+## Identité : `technas.identity`
+
+Technas Identity vérifie qu'un nom correspond à une pièce d'identité : la personne ouvre un lien, montre sa pièce et son visage au prestataire ; l'app ne voit jamais la pièce, seulement le verdict et le nom lu dessus. Payé par le compte, en crédits Technas, au verdict facturé. Fermé par défaut : la Console l'ouvre par environnement, et Technas l'ouvre compte par compte pour un bot hébergé.
+
+| Besoin | Appel | Débité |
+|---|---|---|
+| Ouvrir une vérification | `await technas.identity.start({ person: "user-42", declaredName: "Awa Mensah", returnUrl?, country?: "TG" })` → `IdentityVerification` : `.url` (le lien à envoyer, non énumérable), `.expiresAt`, `.state` | au verdict |
+| Lire où elle en est | `await technas.identity.status({ person: "user-42" })` → `IdentityStatus` : `.verified`, `.state` (`IdentityState.VERIFIED`, `IdentityState.TO_REVIEW`… ; `.pending`), `.name` (lu sur la pièce, seulement vérifiée), `.since`, `.document` (`IdentityDocument` : `type`, `country`) | rien |
+| Dans un bot hébergé, pour la personne du tour | `await ctx.identity.start("Awa Mensah", { country: "TG" })`, `await ctx.identity.status()` : Technas sait qui écrit, le code ne peut pas demander la vérification d'un autre | au verdict |
+| Envoyer un document de niveau en PDF | `Reply.report("kente", { name, big: "B1", language: "Anglais", questions: [new ReportQuestion(1, "Écoute", true, 42)], totalSeconds?, figures?, uiLanguage?, fileName?, verifiable? })` | rien |
+
+- `person` est VOTRE identifiant stable de la personne (lettres, chiffres et `. : @ + - _`, 128 au plus ; jamais un numéro en clair si vous pouvez l'éviter). Une demande fausse lève `IdentityError` (`invalid_request`) avant le réseau ; ce que Technas refuse lève `TechnasError` (`service_disabled`, `insufficient_credits`…).
+- Erreurs de `ctx.identity` : `IdentityNotAvailable` (compte fermé, ou bot déployé avec un paquet plus ancien : le redéployer), `NoCreditsForIdentity`, `IdentityUnavailable` (réessayer), `IdentityError`. En test : `bot.testIdentity` (`MemoryIdentity` : `.verify(nom)`, `.review()`, `.reject()`, `.withdraw()`, `.started`, `.closed = true`).
+- Le document de niveau (`Reply.report`) : page 1 le résultat, puis une ligne par question (numéro, compétence, juste ou non, temps), puis signature, ligne d'identité et QR vers une page publique qui le confirme. Jamais l'énoncé, les options, la réponse ni la correction. « niveau estimé », jamais « certifié » (refusé). Le sceau « Identité vérifiée » et le nom lu sur la pièce ne paraissent que si Technas Identity a vérifié la personne : écrits par Technas, jamais par le code. Compte comme un fichier (3 par réponse). `style` : `CARD_STYLES` ; `uiLanguage` : `CARD_UI_LANGUAGES`.
+
 ## Une limite atteinte : `LimitReached`
 
 Chaque limite qui peut couper un bot ou un appel est dans la Console (Développeurs › Limites) : sa valeur,
@@ -1350,7 +1366,7 @@ Créez le paiement côté serveur, envoyez la personne sur `checkoutUrl`, et ne 
 
 ### 2. Connecter par numéro
 
-`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient.
+`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient. Savoir que le nom est bien celui de sa pièce d'identité est une autre question : `technas.identity.start({ person, declaredName })` rend le lien à lui envoyer, `technas.identity.status({ person })` le verdict (le service doit être ouvert dans la Console).
 
 ### 3 et 4. Accueil et vente sur WhatsApp
 

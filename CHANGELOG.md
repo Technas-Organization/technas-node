@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.31.0
+
+- `technas/identity` (`t.identity`): Technas Identity checks that a name matches an ID document.
+  `await t.identity.start({ person, declaredName, returnUrl, country })` gives an `IdentityVerification` (`.url` to send
+  to the person, not enumerable; `.expiresAt`); `await t.identity.status({ person })` an `IdentityStatus` (`.verified`,
+  `.state` as an `IdentityState`, `.name` read on the document, `.since`, `.document`). A request refused before the
+  network throws `IdentityError` (`invalid_request`); what Technas refuses throws `TechnasError`.
+- `ctx.identity` in a hosted bot: `await ctx.identity.start(declaredName, { country, returnUrl })` and
+  `await ctx.identity.status()` for the person of the turn (Technas knows who writes; the code cannot ask about someone
+  else). Errors: `IdentityNotAvailable`, `NoCreditsForIdentity`, `IdentityUnavailable`, `IdentityError`. In tests,
+  `bot.testIdentity` (`MemoryIdentity`: `.verify(name)`, `.review()`, `.reject()`, `.withdraw()`, `.started`, `.closed`).
+- `Reply.report(style, { ... })`: a level report as a PDF drawn by Technas. Page 1 the result, then one line per
+  question (`new ReportQuestion(number, skill, correct, seconds)`: never the question, options, answer or correction),
+  then the signature, the identity line and a QR code (`verifiable`). Counts as a file. `CARD_STYLES`,
+  `CARD_UI_LANGUAGES`, `reply.reports`.
+
 ## 0.30.0
 
 - `technas/images` (`t.images`): generate images, paid in the same AI credits as `t.llm`.

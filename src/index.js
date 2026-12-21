@@ -8,10 +8,11 @@
 //   await t.functions.deploy("./my_bot");                   // your own code behind the bot, hosted by Technas
 //   const { content } = await t.llm.chat({ model, messages: [{ role: "user", content: "Bonjour" }] });
 //   const { text } = await t.speech.transcribe({ audio, language: "fr" });
+//   const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });   // the name on an ID document
 //
 // The FULL package: it depends on the thin ones (@technas/pay, @technas/accounts) and adds only
 // this entry point. Want one product in your bundle? Import "technas/pay", "technas/accounts" or
-// "technas/whatsapp", "technas/functions", "technas/llm" or "technas/speech". The code of a hosted bot
+// "technas/whatsapp", "technas/functions", "technas/llm", "technas/speech", "technas/images" or "technas/identity". The code of a hosted bot
 // is written with "technas/bot" (Bot, Reply, t…): one file, which travels with the code you deploy.
 // A hosted web app (a request comes in, JSON goes out) is written with "technas/web" (App, Json, Request…).
 import { createTechnasAccounts } from "@technas/accounts";
@@ -21,10 +22,11 @@ import { resolveSecret } from "./secret.js";
 import { createTechnasLlm } from "./llm.js";
 import { createTechnasSpeech } from "./speech.js";
 import { createTechnasImages } from "./images.js";
+import { createTechnasIdentity } from "./identity.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.30.0";
+export const VERSION = "0.31.0";
 export { ImageProvider, Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 
@@ -39,6 +41,7 @@ export function createTechnas(options = {}) {
   let llm;
   let speech;
   let images;
+  let identity;
   // Each product is created the first time you touch it, with the same secret.
   const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
   return {
@@ -62,6 +65,9 @@ export function createTechnas(options = {}) {
     },
     get images() {
       return (images ??= createTechnasImages(shared()));
+    },
+    get identity() {
+      return (identity ??= createTechnasIdentity(shared()));
     },
   };
 }

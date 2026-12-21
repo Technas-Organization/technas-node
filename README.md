@@ -1,6 +1,6 @@
 # Technas for JavaScript and TypeScript
 
-Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI and voice behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI, voice and identity verification behind **one client and one secret**. [Lire en français](README.fr.md).
 What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
@@ -29,6 +29,7 @@ const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonj
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
 const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
 await image.save("velo.png");                                                                  // the URL expires
+const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });           // does a name match an ID document?
 ```
 
 ## Pick your package
@@ -45,10 +46,11 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
+| Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
 | Images only | `import { createTechnasImages } from "technas/images"`: `ImageProvider.FLUX` today (on Technas' own graphics card, open by default), paid in AI credits. Describe what you want to see: a negative instruction makes the thing appear, and FLUX renders text and hands poorly. One image at a time per environment, a daily cap (`Limit.IMAGES_PER_DAY`) |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm` and `technas/speech` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images` and `technas/identity` let a bundler keep only the product you import.
 
 ## Install
 
@@ -64,7 +66,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.30.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.31.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -87,6 +89,7 @@ in `TECHNAS_SECRET`.
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
 | `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
+| `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, the name read on the document, since when). In a hosted bot: `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
@@ -1544,6 +1547,64 @@ for await (const event of session) { /* each turn is charged when response.done 
 
 A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
 `t.speech.realtimeEndpoint()`: give it `baseUrl` and `apiKey`. Server side only.
+
+## Identity (`identity`)
+
+Technas Identity checks that a name matches an identity document. The person opens a Technas link and shows the
+document and a live selfie to the provider, in the browser; your app never sees the document, only the verdict and
+the name read on it. One verification per person and per app: once verified, `start` gives it again without a new
+link. The answer never carries an image, a document number or a birth date. Paid by the account in Technas credits,
+at the verdict the provider charges (an abandoned session costs nothing). The service is off by default: the Technas
+Console opens it per environment; for a hosted bot, Technas opens it account by account.
+
+```js
+import { IdentityState } from "technas/identity";
+
+const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah", country: "TG" });
+sendToThePerson(v.url);                     // IdentityVerification: .url (not enumerable), .expiresAt, .state
+
+const s = await t.identity.status({ person: "user-42" });
+if (s.verified) console.log(s.name, s.since, s.document.country);   // the name READ on the document
+if (s.state === IdentityState.TO_REVIEW) { /* a person of your team decides in the Console */ }
+```
+
+`person` is YOUR stable identifier of the person (letters, digits and `. : @ + - _`, 128 at most). `IdentityState`:
+`OPEN`, `IN_PROGRESS`, `VERIFIED`, `TO_REVIEW`, `REJECTED` (another name: start again with the right one), `EXPIRED`,
+`CANCELED`, `WITHDRAWN` (erased on request); `status.pending` says a verification is under way. A request refused
+before the network is an `IdentityError` (`invalid_request`); what Technas refuses is a `TechnasError`.
+
+In a hosted bot, `ctx.identity` speaks for the person who wrote: Technas knows them, the code cannot verify somebody
+else. Its errors are typed: `IdentityNotAvailable` (account not opened, or a bot deployed with an older package:
+deploy it again), `NoCreditsForIdentity`, `IdentityUnavailable` (try again), `IdentityError`.
+
+```js
+import { Bot, Reply, ReportQuestion } from "technas/bot";
+
+bot.onMessage(async (message, ctx) => {
+  const s = await ctx.identity.status();
+  if (s.verified) return Reply.text(`Bonjour ${s.name}`);
+  const v = await ctx.identity.start("Awa Mensah", { country: "TG" });
+  return v.url ? Reply.link("Vérifie ton identité ici :", { button: "Ouvrir", url: v.url }) : Reply.text("Vérification en cours.");
+});
+
+// In a test: nobody is verified until you say so.
+bot.testIdentity.verify("MENSAH Awa");      // also .review(), .reject(), .withdraw(), .started, .closed = true
+```
+
+**The level report.** `Reply.report(style, { ... })` sends a PDF Technas draws: page 1 the result and the total
+time, then one line per question (`new ReportQuestion(number, skill, correct, seconds)`: never the question, its
+options, the answer or the correction), then the signature, the identity line and a QR code to a public page that
+confirms the report (`verifiable`, true by default). The name read on the document and « Identité vérifiée » appear
+only when Technas Identity verified the person: Technas writes them, never the code. It says « niveau estimé »
+(`estimate`) or « résultat d'entraînement », never « certifié ». A report counts as a file (3 per reply).
+
+```js
+return Reply.report("kente", { name: "Akossiwa KPODAR", big: "B1", language: "Anglais",
+  questions: [new ReportQuestion(1, "Écoute", true, 14), new ReportQuestion(2, "Grammaire", false, 31)],
+  figures: [["Score", "14/20"]], uiLanguage: "fr", fileName: "niveau-anglais.pdf" });
+```
+
+`style` is one of `CARD_STYLES`; `uiLanguage` one of `CARD_UI_LANGUAGES` (fr, en, es, de, pt, it; null: French).
 
 ## A limit reached: `LimitReached`
 
