@@ -68,7 +68,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.34.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.35.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1543,6 +1543,7 @@ Le prix en crédits est attaché au nom, pas au modèle derrière : `t.llm.model
 jetons lus et pour 1 000 jetons écrits. Sans `model`, Technas prend `Model.FAST`.
 
 - `chat` : un appel, une réponse ; `t.llm.stream(demande)` la donne au fil de l'eau (voir plus bas). `responseFormat: "json_object"` demande du JSON.
+- `label: "correction d'une réponse"` dit à quoi sert l'appel : la Console le montre sur le mouvement de vos crédits IA au lieu de « IA par l'API ». Rien n'en part au modèle. Dans un bot, `ctx.technas` ajoute seul le bot, la personne (son nom, sinon son numéro, masqué par Technas) et le message.
 - La requête est vérifiée avant tout appel : 1 à 100 messages, rôles `system`, `user` ou `assistant`,
   `content` en chaîne, `maxTokens` de 1 à 4096, `temperature` de 0 à 2. Sinon `TechnasError`
   `invalid_request` de `status` 0, et rien ne part.

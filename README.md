@@ -67,7 +67,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.34.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.35.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1520,6 +1520,7 @@ The price in credits belongs to the name, not to the model behind it: `t.llm.mod
 1,000 tokens read and per 1,000 tokens written. Leave `model` out and Technas uses `Model.FAST`.
 
 - `chat` is one call, one answer; `t.llm.stream(request)` gives it piece by piece (see below). `responseFormat: "json_object"` asks for JSON.
+- `label: "answer correction"` says what the call is for: the Console shows it on the movement of your AI credits instead of "AI by the API". Never sent to the model. In a bot, `ctx.technas` adds the bot, the person (their name, else their number, masked by Technas) and the message by itself.
 - The request is checked before any call: 1 to 100 messages, roles `system`, `user` or `assistant`,
   `content` a string, `maxTokens` 1 to 4096, `temperature` 0 to 2. Otherwise `TechnasError`
   `invalid_request` with `status` 0, and nothing is sent.

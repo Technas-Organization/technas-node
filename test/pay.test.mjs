@@ -432,8 +432,8 @@ export const handle = bot.handle;
 // ---- The docs -------------------------------------------------------------------------------------
 
 test("0.13.0 everywhere the version is written", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version, GUIDE.version], ["0.34.0", "0.34.0", "0.34.0"]);
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.34.0"), name);
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version, GUIDE.version], ["0.35.0", "0.35.0", "0.35.0"]);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.35.0"), name);
 });
 
 const NAMES = ["Money", "Currency", "Customer", "Country", "PaymentMethod"];
