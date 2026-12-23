@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.40.0
+
+- Scheduled tasks: `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name:
+  "morning" }, async (run, ctx) => { … })` runs a function on a schedule, with nobody behind it. Schedules:
+  `Schedule.daily`, `Schedule.weekly(Weekday.Monday, { at })`, `Schedule.monthly(1, { at })`, `Schedule.hourly({ minute:
+  30 })`, `Schedule.cron("0 8 * * 1-5", { timezone })`; `schedule.nextRuns({ count })`. The function receives a
+  `ScheduledRun` (`.name`, `.scheduled`, `.late`, `.retry`, `.id`). Technas plays each run once, plays it again twice
+  after a failure, and writes it in `technas logs`. 5 tasks per bot, 15 minutes apart at least; a mistake throws a
+  `ScheduleError` when the schedule is built or declared.
+- `ctx.send(number, reply)` in a scheduled task: it leaves only for a person whose 24 hours of WhatsApp are open with
+  this account (50 people per run, one message each, never a hand-off). Gives back a `Send`.
+- `bot.schedules`, `await bot.testSchedule("morning", { at, retry, late })` (a `ScheduleResult`: `.run`, `.sends`,
+  `.logs`, `.wire`), `technas run . --schedule [NAME]`, `technas invoke <bot> --schedule NAME`, `scheduleEvent(name)`
+  in `technas/functions`. `technas check` and `technas deploy` read `planifiees` and `schedule.run` as Technas does.
+- The same wire as technas-python (`planifiees`, `schedule.run`, `envois`): on a par with its `@bot.on_schedule`.
+
 ## 0.39.0
 
 - `t.social` reads TikTok too: `t.social.account("user-42", SocialProvider.TIKTOK)` has the same four gestures

@@ -58,6 +58,10 @@
 // sends nothing). `read` may never come (read receipts off): never wait for it. `ctx.replyWindowUntil` says until
 // when a free message may still go. Try it: `await bot.testStatus(StatusKind.READ, { key: "q1" })`.
 //
+// It runs on a schedule, with nobody behind it: `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }),
+// { name: "morning" }, async (run, ctx) => { … })`; `ctx.send(number, Reply.text("…"))` writes from it to the people whose
+// 24 hours of WhatsApp are open. Try it: `await bot.testSchedule("morning")`.
+//
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
 // function has no SDK installed. It imports one module when it loads, `./db.mjs` (`ctx.db`, `bot.testDb`), which
 // travels next to it and imports nothing itself. Keep it so.
@@ -94,6 +98,8 @@ const DUE = "task.due";
 const CALLBACK = "task.callback";
 // WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
 const STATUS = "whatsapp.status";
+// A scheduled task is due: the handler of bot.onSchedule receives it.
+const SCHEDULE = "schedule.run";
 const ENVELOPE = "envelope.threshold";
 // A message or a call went past a limit: bot.onLimit receives it. A limit of calls is nearly reached: bot.onLimitNear.
 const LIMIT = "limit.reached";
@@ -204,6 +210,15 @@ export const LIMITS = Object.freeze({
   /** Times Technas plays a reminder or a return address again when your code fails (`due.retry`, `result.retry`), and after how many seconds. */
   retries: 2,
   retryDelays: Object.freeze([30, 120]),
+  /** Scheduled tasks one bot declares (`bot.onSchedule`), and characters of the name of one: a-z, 0-9 and _, a letter first. */
+  schedules: 5,
+  scheduleName: 32,
+  /** Minutes between two runs of one scheduled task, at least. */
+  scheduleGapMinutes: 15,
+  /** People `ctx.send` writes to in one run of a scheduled task. */
+  sendsPerRun: 50,
+  /** Minutes: a run missed by more than this (Technas was stopped) is not caught up, the next one plays. */
+  scheduleLateMinutes: 60,
   /** Seconds a return address of `ctx.callback({ expires })` waits: least and most (24 hours). Whole seconds. */
   callbackMin: 30,
   callbackMax: 24 * 3600,
@@ -2897,6 +2912,7 @@ export class Context {
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
+    sendOf.set(this, { asked: [], refused: SEND_ELSEWHERE });
     // What Technas keeps of this person for this bot; `before` (its JSON as it came) is null without a person.
     const person = profileGiven(profile);
     const kept = profileObject(person ?? {});
@@ -2994,6 +3010,53 @@ export class Context {
       throw new BotError("invalid_later", `ctx.cancel(...) names ${LIMITS.cancelKeys} keys at most in one answer; ctx.cancel() with no key `
         + "cancels everything that waits for this person.");
     }
+  }
+
+  /**
+   * Writes to `to` (the number, digits only, with the country code) from a scheduled task. Gives back the `Send`.
+   *
+   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => {
+   *     for (const student of await ctx.db.collection("students").find()) {
+   *       ctx.send(student.data.number, Reply.text("Le mot du jour : …"));
+   *     }
+   *   });
+   *
+   * WhatsApp forbids a free message outside the 24 hours after the person's last message: Technas sends it only to
+   * a person who wrote to this account less than 24 hours ago, from the number they wrote to. The others receive
+   * nothing (a message outside the 24 hours needs a template approved by Meta: hosted bots do not send them yet),
+   * and `technas logs` counts them, without their numbers. A hand-off is refused: there is nobody to hand over.
+   * 50 people per run, one message each; a mistake throws HERE.
+   *
+   * @param {string} to
+   * @param {Reply | string} reply
+   * @returns {Send}
+   */
+  send(to, reply) {
+    const kept = sendOf.get(this);
+    if (kept.refused) throw new BotError("invalid_send", kept.refused);
+    const number = typeof to === "string" ? to : Number.isSafeInteger(to) ? String(to) : "";
+    if (!/^[0-9]{6,15}$/.test(number)) {
+      throw new BotError("invalid_send", `ctx.send(to, reply): \`to\` is the number, digits only with the country code (6 to 15 digits), e.g. "22890000000", `
+        + `received ${show(to)}. message.sender gives it in this form.`);
+    }
+    if (typeof reply !== "string" && !(reply instanceof Reply)) {
+      throw new ReplyError(`ctx.send(to, reply): \`reply\` is a Reply (Reply.text("...")) or a string, received ${show(reply)}.`);
+    }
+    const made = new Send(number, reply);
+    made.toWire();
+    if (made.reply.handsOff) {
+      throw new ReplyError("ctx.send(...) cannot hand over (Reply.handoff): there is nobody to hand over in a scheduled task. Write a text.");
+    }
+    if (kept.asked.some((asked) => asked.to === number)) {
+      throw new BotError("invalid_send", `ctx.send("${number}", ...) is asked twice in one run: one message per person, put the texts in one Reply `
+        + "(Reply.text(\"...\").text(\"...\")).");
+    }
+    if (kept.asked.length >= LIMITS.sendsPerRun) {
+      throw new BotError("invalid_send", `ctx.send(...) writes to ${LIMITS.sendsPerRun} people at most in one run: send the rest in the next run `
+        + "(keep where you stopped in ctx.db), or declare a second schedule.");
+    }
+    kept.asked.push(made);
+    return made;
   }
 
   /**
@@ -5086,6 +5149,394 @@ export class Team {
   }
 }
 
+// ---- Scheduled tasks: bot.onSchedule --------------------------------------------------------------
+
+const SCHEDULE_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+// Why ctx.send is refused where it is called. null: it works.
+const SEND_ELSEWHERE = "ctx.send(to, reply) writes to people from a scheduled task (bot.onSchedule), where nobody wrote first. "
+  + "Elsewhere, return the Reply: it goes to the person who wrote.";
+// What each Context asked with ctx.send, and whether it may: set by the bot, never by your code.
+const sendOf = new WeakMap();
+const CRON_BOUNDS = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+const CRON_FIELDS = ["minute", "hour", "day of month", "month", "day of week"];
+// "February 29" comes once in four years.
+const CRON_YEARS = 8;
+const DIGITS_RE = /^[0-9]+$/;
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+/** A schedule that cannot run: the sentence says what to write instead. */
+export class ScheduleError extends BotError {
+  constructor(message) {
+    super("invalid_schedule", message);
+  }
+}
+
+/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })`. */
+export const Weekday = Object.freeze({ Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 });
+
+/**
+ * A time of the day, on the minute, without a date or a time zone: `TimeOfDay.at(8)` is 8:00, `TimeOfDay.at(8, 30)`
+ * is 8:30. What `Schedule.daily({ at })` takes; the time zone goes in `timezone`.
+ */
+export class TimeOfDay {
+  /** @param {number} hour 0 to 23 @param {number} [minute] 0 to 59 */
+  constructor(hour, minute = 0) {
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+      throw new ScheduleError(`A time of the day is an hour from 0 to 23 and a minute from 0 to 59: TimeOfDay.at(8) or TimeOfDay.at(8, 30), received ${show(hour)} and ${show(minute)}.`);
+    }
+    /** 0 to 23. */
+    this.hour = hour;
+    /** 0 to 59. */
+    this.minute = minute;
+    Object.freeze(this);
+  }
+
+  /** @param {number} hour 0 to 23 @param {number} [minute] 0 to 59 @returns {TimeOfDay} */
+  static at(hour, minute = 0) {
+    return new TimeOfDay(hour, minute);
+  }
+
+  /** `08:30`. */
+  toString() {
+    return `${String(this.hour).padStart(2, "0")}:${String(this.minute).padStart(2, "0")}`;
+  }
+}
+
+function cronField(text, rank) {
+  const [low, high] = CRON_BOUNDS[rank];
+  const values = new Set();
+  for (let part of text.split(",")) {
+    let step = 1;
+    const cut = part.indexOf("/");
+    if (cut >= 0) {
+      const raw = part.slice(cut + 1);
+      part = part.slice(0, cut);
+      if (!DIGITS_RE.test(raw) || Number(raw) < 1) throw new ScheduleError(`cron: the step after / in the ${CRON_FIELDS[rank]} is a whole number, 1 or more`);
+      step = Number(raw);
+    }
+    let start;
+    let end;
+    if (part === "*") [start, end] = [low, high];
+    else if (part.includes("-")) {
+      const dash = part.indexOf("-");
+      const [a, b] = [part.slice(0, dash), part.slice(dash + 1)];
+      if (!DIGITS_RE.test(a) || !DIGITS_RE.test(b)) throw new ScheduleError(`cron: "${part}" in the ${CRON_FIELDS[rank]} is not a range of numbers`);
+      [start, end] = [Number(a), Number(b)];
+    } else if (DIGITS_RE.test(part)) {
+      start = Number(part);
+      end = step > 1 ? high : start;
+    } else {
+      throw new ScheduleError(`cron: "${part}" in the ${CRON_FIELDS[rank]} is not a number, a range or *; names (MON, JAN) are not read: write numbers, or use Weekday`);
+    }
+    if (!(low <= start && start <= high && low <= end && end <= high && start <= end)) {
+      throw new ScheduleError(`cron: the ${CRON_FIELDS[rank]} goes from ${low} to ${high}`);
+    }
+    for (let value = start; value <= end; value += step) values.add(value);
+  }
+  if (rank === 4 && values.has(7)) {
+    values.delete(7);
+    values.add(0);
+  }
+  return values;
+}
+
+// A cron expression of five fields, read: what each field allows, and whether the two day fields are both given.
+function readCron(text) {
+  const parts = typeof text === "string" ? text.trim().split(/\s+/) : [];
+  if (typeof text !== "string" || text.length > 100 || parts.length !== 5) {
+    throw new ScheduleError("cron: five fields separated by spaces, \"minute hour day month weekday\" (\"0 8 * * *\": every day at 8:00)");
+  }
+  const [minutes, hours, days, months, weekdays] = parts.map((part, rank) => cronField(part, rank));
+  const sorted = (values) => [...values].sort((a, b) => a - b);
+  return { text: parts.join(" "), minutes: sorted(minutes), hours: sorted(hours), days, months, weekdays, daysSet: parts[2] !== "*", weekdaysSet: parts[4] !== "*" };
+}
+
+const wallFormats = new Map();
+
+// What the clocks of a zone show at an instant, as milliseconds read as if they were universal time.
+function wallClock(instant, zone) {
+  let format = wallFormats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    wallFormats.set(zone, format);
+  }
+  const found = {};
+  for (const { type, value } of format.formatToParts(new Date(instant))) found[type] = Number(value);
+  return Date.UTC(found.year, found.month - 1, found.day, found.hour, found.minute, found.second);
+}
+
+// The instant the clocks of a zone show `wall`: the first one when they show it twice (summer time ends), null when
+// they skip it (summer time starts).
+function instantOf(wall, zone) {
+  let found = null;
+  for (const probe of [wall - DAY_MS, wall + DAY_MS]) {
+    const instant = wall - (wallClock(probe, zone) - probe);
+    if (wallClock(instant, zone) === wall && (found === null || instant < found)) found = instant;
+  }
+  return found;
+}
+
+// The first run of a cron strictly after `moment` (milliseconds), in a zone; null when it never comes.
+function cronAfter(cron, moment, zone) {
+  const local = Math.floor(wallClock(moment, zone) / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+  const first = new Date(local);
+  let day = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate());
+  for (let i = 0; i < 366 * CRON_YEARS; i += 1, day += DAY_MS) {
+    const date = new Date(day);
+    if (!cron.months.has(date.getUTCMonth() + 1)) continue;
+    const [ofMonth, ofWeek] = [cron.days.has(date.getUTCDate()), cron.weekdays.has(date.getUTCDay())];
+    if (!(cron.daysSet && cron.weekdaysSet ? ofMonth || ofWeek : ofMonth && ofWeek)) continue;
+    for (const hour of cron.hours) {
+      for (const minute of cron.minutes) {
+        const wall = day + hour * 60 * MINUTE_MS + minute * MINUTE_MS;
+        if (wall < local) continue;
+        // A time the clock skips (summer time starts) does not exist: it is skipped.
+        const instant = instantOf(wall, zone);
+        if (instant !== null && instant > moment) return instant;
+      }
+    }
+  }
+  return null;
+}
+
+// An IANA time zone, by its exact name.
+function scheduleZone(name) {
+  const fail = () => new ScheduleError(`timezone: ${show(name)} is not an IANA time zone: use Timezone.AfricaLome, Timezone.EuropeParis…`);
+  if (typeof name !== "string" || !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(name)) throw fail();
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+  } catch {
+    throw fail();
+  }
+  if (!ZONE_NAMES.has(name) && ZONE_TWINS.has(name.toLowerCase())) throw fail();
+  return name;
+}
+
+// The options of a Schedule builder: an object with the keys it knows.
+function scheduleOptions(options, known, example) {
+  if (!isPlain(options)) throw new ScheduleError(`${example}: the options are an object, received ${show(options)}.`);
+  const unknown = Object.keys(options).find((key) => !known.includes(key));
+  if (unknown) throw new ScheduleError(`${example}: \`${unknown}\` is not one of ${known.join(", ")}.`);
+  return options;
+}
+
+function clockOf(at, where) {
+  if (at instanceof TimeOfDay) return at;
+  // A moment read in its zone (ctx.now()) gives its hour and its minute.
+  if (at instanceof LocalTime) return new TimeOfDay(at.hour, at.minute);
+  throw new ScheduleError(`${where}({ at }) is a time of the day on the minute, without a time zone: at: TimeOfDay.at(8) or TimeOfDay.at(8, 30); `
+    + `the time zone goes in timezone. Received ${show(at)}.`);
+}
+
+/**
+ * When a task runs: a cron expression read in a time zone. Build it with the methods below.
+ *
+ *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome })     // every day at 8:00, Lomé time
+ *   Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
+ *   Schedule.monthly(1, { at: TimeOfDay.at(7) })                               // the 1st of each month at 7:00
+ *   Schedule.hourly({ minute: 30 })                                            // every hour at :30
+ *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })            // weekdays at 8:00
+ *
+ * `timezone`: left out, the one of the bot (`new Bot(name, { timezone })`). Two runs of one task are 15 minutes
+ * apart at least.
+ */
+export class Schedule {
+  /**
+   * @param {string} expression five fields: minute, hour, day of the month, month, day of the week (0 or 7 = Sunday)
+   * @param {string | null} [timezone] a `Timezone` constant, or null for the one of the bot
+   */
+  constructor(expression, timezone = null) {
+    /** Five fields: minute, hour, day of the month, month, day of the week (0 or 7 = Sunday). */
+    this.expression = readCron(expression).text;
+    /** An IANA time zone, or null for the one of the bot. */
+    this.timezone = timezone === null || timezone === undefined ? null : scheduleZone(timezone);
+    Object.freeze(this);
+  }
+
+  /**
+   * Any cron expression of five fields, numbers only: `Schedule.cron("0 8 * * 1")`.
+   * @param {string} expression @param {{ timezone?: string }} [options] @returns {Schedule}
+   */
+  static cron(expression, options = {}) {
+    return new Schedule(expression, scheduleOptions(options, ["timezone"], "Schedule.cron(\"0 8 * * 1-5\", { timezone })").timezone);
+  }
+
+  /** Every day at `at`. @param {{ at: TimeOfDay, timezone?: string }} options @returns {Schedule} */
+  static daily(options) {
+    const { at, timezone } = scheduleOptions(options, ["at", "timezone"], "Schedule.daily({ at: TimeOfDay.at(8), timezone })");
+    const clock = clockOf(at, "Schedule.daily");
+    return new Schedule(`${clock.minute} ${clock.hour} * * *`, timezone);
+  }
+
+  /** Every week, on `day` (a `Weekday`), at `at`. @param {number} day @param {{ at: TimeOfDay, timezone?: string }} options @returns {Schedule} */
+  static weekly(day, options) {
+    if (!Number.isInteger(day) || day < 0 || day > 6) {
+      throw new ScheduleError(`Schedule.weekly(day, { at }): \`day\` is a Weekday, e.g. Weekday.Monday, received ${show(day)}.`);
+    }
+    const { at, timezone } = scheduleOptions(options, ["at", "timezone"], "Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9), timezone })");
+    const clock = clockOf(at, "Schedule.weekly");
+    return new Schedule(`${clock.minute} ${clock.hour} * * ${day}`, timezone);
+  }
+
+  /** Every month, on `day` (1 to 28: every month has it), at `at`. @param {number} day @param {{ at: TimeOfDay, timezone?: string }} options @returns {Schedule} */
+  static monthly(day, options) {
+    if (!Number.isInteger(day) || day < 1 || day > 28) {
+      throw new ScheduleError(`Schedule.monthly(day, { at }): \`day\` is 1 to 28, a day every month has, received ${show(day)}; for the 29th to the 31st, write Schedule.cron(…).`);
+    }
+    const { at, timezone } = scheduleOptions(options, ["at", "timezone"], "Schedule.monthly(1, { at: TimeOfDay.at(7), timezone })");
+    const clock = clockOf(at, "Schedule.monthly");
+    return new Schedule(`${clock.minute} ${clock.hour} ${day} * *`, timezone);
+  }
+
+  /** Every hour, at `minute` (0 by default). @param {{ minute?: number, timezone?: string }} [options] @returns {Schedule} */
+  static hourly(options = {}) {
+    const { minute = 0, timezone } = scheduleOptions(options, ["minute", "timezone"], "Schedule.hourly({ minute: 30, timezone })");
+    if (!Number.isInteger(minute) || minute < 0 || minute > 59) throw new ScheduleError(`Schedule.hourly({ minute }) is 0 to 59, received ${show(minute)}.`);
+    return new Schedule(`${minute} * * * *`, timezone);
+  }
+
+  /**
+   * The next `count` runs after `after` (now by default), each a `LocalTime` in the time zone of the schedule
+   * (`timezone`: the one to use when the schedule has none, as the bot gives it; else UTC).
+   *
+   * @param {{ after?: Date | LocalTime, count?: number, timezone?: string }} [options]
+   * @returns {LocalTime[]}
+   */
+  nextRuns(options = {}) {
+    const { after, count = 3, timezone } = scheduleOptions(options, ["after", "count", "timezone"], "schedule.nextRuns({ after, count, timezone })");
+    if (!Number.isInteger(count) || count < 1 || count > 1000) throw new ScheduleError(`schedule.nextRuns({ count }) is a whole number from 1 to 1000, received ${show(count)}.`);
+    const zone = scheduleZone(this.timezone ?? timezone ?? "UTC");
+    const start = after === undefined || after === null ? new Date() : after instanceof LocalTime ? after.date : after;
+    if (!(start instanceof Date) || !Number.isFinite(start.getTime())) {
+      throw new ScheduleError(`schedule.nextRuns({ after }) is a Date (or a LocalTime, as ctx.now() gives), received ${show(after)}.`);
+    }
+    const cron = readCron(this.expression);
+    const found = [];
+    let moment = start.getTime();
+    while (found.length < count) {
+      const next = cronAfter(cron, moment, zone);
+      if (next === null) break;
+      found.push(new LocalTime(new Date(next), zone));
+      moment = next;
+    }
+    return found;
+  }
+
+  /** The task in the format Technas reads: `{ nom, cron, fuseau }`. */
+  toWire(name, timezone = null) {
+    return { nom: name, cron: this.expression, fuseau: this.timezone ?? timezone ?? "UTC" };
+  }
+}
+
+/**
+ * @internal Throws a ScheduleError when this schedule cannot run: never, or more often than every 15 minutes.
+ * @param {Schedule} schedule @param {string} name @param {string | null} [timezone]
+ */
+export function checkSchedule(schedule, name, timezone = null) {
+  const zone = scheduleZone(schedule.timezone ?? timezone ?? "UTC");
+  const start = instantOf(Date.UTC(2027, 0, 1), zone) ?? Date.UTC(2027, 0, 1);
+  const runs = schedule.nextRuns({ after: new Date(start), count: 100, timezone: zone }).map((run) => run.date.getTime());
+  if (!runs.length) throw new ScheduleError(`The schedule "${name}" (${schedule.expression}) never comes: that date does not exist.`);
+  const gap = Math.min(...runs.slice(1).map((run, i) => run - runs[i]));
+  if (gap < LIMITS.scheduleGapMinutes * MINUTE_MS) {
+    throw new ScheduleError(`The schedule "${name}" (${schedule.expression}) runs more often than every ${LIMITS.scheduleGapMinutes} minutes: a task runs every `
+      + `${LIMITS.scheduleGapMinutes} minutes at most. Something to do right after a message? ctx.later(...).`);
+  }
+}
+
+/**
+ * One run of a scheduled task: what `bot.onSchedule` receives. Read only.
+ *
+ *   run.name           // the task: "morning"
+ *   run.scheduled      // the time it was due, a LocalTime in the time zone of the task (.hour, .isoDate, .date)
+ *   run.late           // how late it is played (a Duration)
+ *   run.retry          // 0; 1, then 2 when Technas plays it again after your code failed
+ *   run.id             // the same for the tries of one run: "morning-1797310800" (keep it to do things once)
+ *
+ * There is nobody behind a run: no `ctx.state`, no `ctx.profile`. `ctx.db` works, and `ctx.send(number, reply)`
+ * writes to people whose 24 hours of WhatsApp are open with this account.
+ */
+export class ScheduledRun {
+  /**
+   * @param {{ name?: string, scheduled?: LocalTime, id?: string, expression?: string, retry?: number, late?: Duration, timezone?: string }} [fields]
+   */
+  constructor({ name = "", scheduled = null, id = "", expression = "", retry = 0, late = null, timezone = "UTC" } = {}) {
+    /** The name of the task (the name of the function, or `name` of `bot.onSchedule`). */
+    this.name = String(name ?? "");
+    /** The IANA time zone of the task. */
+    this.timezone = String(timezone ?? "UTC");
+    /** The time this run was due, a LocalTime in the time zone of the task. */
+    this.scheduled = scheduled instanceof LocalTime ? scheduled : new LocalTime(new Date(0), this.timezone);
+    /** The same for the tries of one run: write the work so that doing it again does no harm. */
+    this.id = String(id ?? "");
+    /** The cron expression of the task. */
+    this.expression = String(expression ?? "");
+    /** 0 the first time; 1, then 2: Technas plays it again because your code failed the time before. After 3 failures the run is lost (`technas logs` says so). */
+    this.retry = Number.isInteger(retry) ? retry : 0;
+    /** How late it is played, after the moment it was due: a Duration. */
+    this.late = late instanceof Duration ? late : Duration.ZERO;
+    Object.freeze(this);
+  }
+
+  /** The run carried by a `schedule.run` event. */
+  static fromEvent(event, language = "fr") {
+    let timezone = "UTC";
+    try {
+      timezone = scheduleZone(event.timezone || "UTC");
+    } catch { /* a zone this machine does not know is read in universal time */ }
+    const due = typeof event.scheduled === "number" && Number.isFinite(event.scheduled) ? event.scheduled : 0;
+    const late = typeof event.late === "number" && Number.isFinite(event.late) && event.late > 0 ? Math.round(event.late) : 0;
+    return new ScheduledRun({ name: event.schedule || "", scheduled: new LocalTime(new Date(due * 1000), timezone, language ?? "fr"), id: event.run || "",
+      expression: event.cron || "", retry: event.retry, late: new Duration(late), timezone });
+  }
+}
+
+/**
+ * A message a scheduled task writes to someone: `ctx.send("22890000000", Reply.text("…"))` makes it.
+ *
+ * It leaves only if the 24 hours of WhatsApp of that person with this account are open (they wrote less than
+ * 24 hours ago): WhatsApp forbids a free message outside them. Otherwise nothing leaves, and `technas logs`
+ * counts it.
+ */
+export class Send {
+  /** @param {string} to the number, digits only, with the country code @param {Reply | string} reply */
+  constructor(to, reply) {
+    /** The number, digits only, with the country code: `"22890000000"`. */
+    this.to = String(to ?? "");
+    /** What is written: texts, links, files, choices. Never a hand-off (`Reply.handoff`). */
+    this.reply = Reply.from(reply, "new Send(to, reply): the reply");
+    Object.freeze(this);
+  }
+
+  /** The message in the format Technas reads: `{ a: "22890000000", actions: [...] }`. */
+  toWire() {
+    return { a: this.to, actions: this.reply.toWire().actions };
+  }
+}
+
+/** What `bot.testSchedule` gives back: one run of a scheduled task, played as Technas would play it. */
+export class ScheduleResult {
+  /**
+   * @param {ScheduledRun} run
+   * @param {Send[]} sends
+   * @param {string[]} logs
+   * @param {Record<string, unknown>} wire
+   */
+  constructor(run, sends = [], logs = [], wire = {}) {
+    /** The run the handler received. */
+    this.run = run;
+    /** The messages it asked to send (`ctx.send`), in order. Technas sends those whose 24 hours are open. */
+    this.sends = Object.freeze([...sends]);
+    /** What the handler logged with `ctx.log`, one line per call. */
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas: `{}`, or `{ envois: [...] }`. */
+    this.wire = wire;
+    Object.freeze(this);
+  }
+}
+
 /**
  * The code of a bot hosted by Technas. Declare what it does with `onMessage`, `onMedia`, `onChoice`
  * and `tool`, then end the file with `export const handle = bot.handle;`.
@@ -5113,6 +5564,7 @@ export class Bot {
   #bursts = null;
   #countries = null;
   #statusKinds = [];
+  #schedules = new Map();
   #onChoice = new Map();
   #tools = new Map();
   #hooks = new Map();
@@ -5326,6 +5778,52 @@ export class Bot {
     if (this.#onDue) throw new BotError("invalid_bot", "bot.onDue is already set: a bot has one reminder handler. Branch inside it on due.data, e.g. due.data.kind.");
     this.#onDue = handler;
     return this;
+  }
+
+  /**
+   * Runs this function on a schedule, with nobody behind it (a report, cleaning `ctx.db`, a message to the people
+   * who wrote today).
+   *
+   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => {
+   *     const old = await ctx.db.collection("sessions").delete(new Where({ day: new Lt(run.scheduled.isoDate) }));
+   *     ctx.log(`${old} sessions removed`);
+   *   });
+   *
+   * The function receives a `ScheduledRun` (`.name`, `.scheduled`, `.late`, `.retry`, `.id`) and the `Context`; it
+   * returns nothing. `ctx.db`, `ctx.settings`, `ctx.secret` work; there is no `ctx.state` (nobody).
+   * `ctx.send(number, reply)` writes to people whose 24 hours of WhatsApp are open. Technas plays each run once,
+   * plays it again twice after a failure (`run.retry`), does not catch up a run missed by more than an hour, and
+   * writes each one in `technas logs`. `name`: the name of the function when it has one
+   * (`bot.onSchedule(schedule, async function morning(run, ctx) { … })`), 1 to 32 of a-z 0-9 _. 5 tasks per bot,
+   * each 15 minutes apart at least.
+   *
+   * @param {Schedule} schedule
+   * @param {{ name?: string } | ((run: ScheduledRun, ctx: Context) => void | Promise<void>)} optionsOrHandler
+   * @param {(run: ScheduledRun, ctx: Context) => void | Promise<void>} [handler]
+   */
+  onSchedule(schedule, optionsOrHandler, handler) {
+    const example = "bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: \"morning\" }, (run, ctx) => { ... })";
+    if (!(schedule instanceof Schedule)) throw new BotError("invalid_bot", `bot.onSchedule takes a Schedule first, received ${show(schedule)}: ${example}.`);
+    const options = typeof optionsOrHandler === "function" ? {} : optionsOrHandler;
+    const run = typeof optionsOrHandler === "function" ? optionsOrHandler : handler;
+    if (!isObject(options) || Object.keys(options).some((key) => key !== "name")) {
+      throw new BotError("invalid_bot", `bot.onSchedule takes a Schedule, then { name } (or nothing), then the function: ${example}.`);
+    }
+    if (typeof run !== "function") throw new BotError("invalid_bot", `bot.onSchedule takes a function (run, ctx) => { ... } last, received ${show(run)}: ${example}.`);
+    const name = options.name ?? run.name;
+    if (typeof name !== "string" || !SCHEDULE_NAME_RE.test(name)) {
+      throw new BotError("invalid_bot", `The name of a scheduled task is 1 to ${LIMITS.scheduleName} of a-z, 0-9 and _, starting with a letter, received ${show(name)}: ${example}.`);
+    }
+    if (this.#schedules.has(name)) throw new BotError("invalid_bot", `Two scheduled tasks are named "${name}": give one { name: "..." }.`);
+    if (this.#schedules.size >= LIMITS.schedules) throw new BotError("invalid_bot", `A bot has ${LIMITS.schedules} scheduled tasks at most: run two things in one task.`);
+    checkSchedule(schedule, name, this.timezone);
+    this.#schedules.set(name, { schedule, handler: run });
+    return this;
+  }
+
+  /** The scheduled tasks of this bot, by name: `{ morning: Schedule }`. */
+  get schedules() {
+    return Object.freeze(Object.fromEntries([...this.#schedules].map(([name, entry]) => [name, entry.schedule])));
   }
 
   /**
@@ -5907,13 +6405,13 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
     }
-    if (byAi && !hears && !this.#tools.size && !this.#hooks.size) {
+    if (byAi && !hears && !this.#tools.size && !this.#hooks.size && !this.#schedules.size) {
       throw new BotError("invalid_bot", `The bot ${this.name} has instructions and nothing else: add bot.tool(...) (our AI calls it on the phone and in writing), `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")) or bot.onCallStart(...).");
     }
-    if (!hears && !this.#tools.size && !this.#hooks.size) {
+    if (!hears && !this.#tools.size && !this.#hooks.size && !this.#schedules.size) {
       throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.onMedia(...), bot.tool(...), `
-        + "bot.onCallSpeech(...) or bot.beforeReply(...).");
+        + "bot.onCallSpeech(...), bot.beforeReply(...) or bot.onSchedule(...).");
     }
     if (this.media && this.#onMessage === null && this.#onMedia === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
@@ -5930,8 +6428,8 @@ export class Bot {
     return {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
-        ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
-        ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
+        ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
+        ...(this.#onStatus ? [STATUS] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
@@ -5959,6 +6457,8 @@ export class Bot {
       ...(this.team ? { equipe: this.team.toWire() } : {}),
       // What the owner changes without deploying: Technas checks each value against this list, and sends them all with each event.
       ...(this.#settings.size ? { reglages: [...this.#settings.values()].map((setting) => setting.toWire()) } : {}),
+      // The scheduled tasks: Technas plays each one at its time, in its time zone.
+      ...(this.#schedules.size ? { planifiees: [...this.#schedules].map(([name, entry]) => entry.schedule.toWire(name, this.timezone)) } : {}),
     };
   }
 
@@ -6140,6 +6640,38 @@ export class Bot {
     return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
+  // A scheduled task is due: the ScheduledRun the handler receives, and the messages it asked to send. Nobody wrote:
+  // no memory, no profile, nothing to answer.
+  async #answerSchedule(event, raw) {
+    const language = event.language ?? this.language;
+    const run = ScheduledRun.fromEvent(event, language);
+    const entry = this.#schedules.get(run.name);
+    if (!entry) {
+      throw new BotError("no_handler", `The bot ${this.name} received the scheduled task ${show(run.name)} and declares ${[...this.#schedules.keys()].sort().join(", ") || "none"}: `
+        + "deploy again (technas deploy) after renaming a task.");
+    }
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+      { timezone: event.timezone ? run.timezone : this.timezone, language, now: event.now, state: {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+    sendOf.get(ctx).refused = null;
+    grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a scheduled task: nobody wrote.";
+    const returned = await entry.handler(run, ctx);
+    if (returned !== undefined && returned !== null) {
+      throw new ReplyError(`The onSchedule handler returned ${show(returned)}: nobody wrote, there is nobody to answer. Return nothing, and write to people `
+        + "with ctx.send(number, reply).");
+    }
+    if (Object.keys(stateOf(ctx.state)).length) {
+      throw new StateError("ctx.state is the memory of one conversation, and a scheduled task has none: keep what you need in ctx.db "
+        + "(await ctx.db.collection(\"...\").insert({ ... })).");
+    }
+    const sends = sendOf.get(ctx).asked;
+    const wire = sends.length ? { envois: sends.map((made) => made.toWire()) } : {};
+    const size = bytes(JSON.stringify(wire));
+    if (size > LIMITS.responseBytes) {
+      throw new ReplyError(`What this run asks to send weighs ${size} bytes as JSON, ${LIMITS.responseBytes} at most: write shorter messages, or to fewer people per run.`);
+    }
+    return { run, sends, wire };
+  }
+
   // WhatsApp says what became of a tracked message: the Status the handler receives; nothing leaves but the memory.
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
@@ -6285,6 +6817,8 @@ export class Bot {
       await this.#onEnvelope.handler(alert, raw);
       return { actions: [] };
     }
+    // A scheduled task has no conversation: its answer carries the messages to send, never a memory or a profile.
+    if (event.type === SCHEDULE) return (await this.#answerSchedule(event, raw)).wire;
     if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS
       || event.type === LIMIT || event.type === LIMIT_NEAR) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
@@ -6296,7 +6830,7 @@ export class Bot {
       if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -6485,6 +7019,60 @@ export class Bot {
       profile: testProfile(profile, "testCallback") };
     const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
+  }
+
+  /**
+   * Plays a run of a scheduled task, on this machine, now: no network, nothing sent. Gives back a `ScheduleResult`
+   * (`.run`, `.sends`, `.logs`, `.wire`).
+   *
+   *   const played = await bot.testSchedule("morning");                  // the next run of the task "morning"
+   *   assert.deepEqual(played.sends.map((send) => send.to), ["22890000000"]);
+   *   assert.ok(played.sends[0].reply.texts[0].startsWith("Le mot du jour"));
+   *
+   * `name`: the task (the only one when the bot has one). `at`: the time it was due, a Date or a LocalTime (default:
+   * its next run). `retry`: 0, or 1 and 2 as Technas plays it again after a failure. `late`: how late it is played, a
+   * `Duration` or seconds. `ctx.db` is `bot.testDb`, shared with the other turns you play here.
+   *
+   * @param {string | null} [name]
+   * @param {{ at?: Date | LocalTime, retry?: number, late?: Duration | number, secrets?: Record<string, string>, log?: Function, technas?: object,
+   *   settings?: Record<string, string | number | boolean> }} [options]
+   * @returns {Promise<ScheduleResult>}
+   */
+  async testSchedule(name = null, options = {}) {
+    if (isObject(name) && !Object.keys(options).length) [name, options] = [null, name];
+    if (!isObject(options)) throw new BotError("invalid_event", `testSchedule: the options are an object, e.g. { retry: 1 }, received ${show(options)}.`);
+    const unknown = Object.keys(options).find((key) => !["at", "retry", "late", "secrets", "log", "technas", "settings"].includes(key));
+    if (unknown) throw new BotError("invalid_event", `testSchedule takes { at, retry, late, secrets, log, technas, settings }: \`${unknown}\` is not one of them.`);
+    const { at = null, retry = 0, late = 0, secrets = {}, log = () => {}, technas, settings } = options;
+    const names = [...this.#schedules.keys()];
+    if (!names.length) throw new BotError("no_handler", `The bot ${this.name} has no bot.onSchedule: add bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, (run, ctx) => { ... }).`);
+    if (name === null || name === undefined) {
+      if (names.length > 1) throw new BotError("invalid_event", `testSchedule(name): the bot has ${names.length} tasks, ${names.sort().join(", ")}. Name one, e.g. bot.testSchedule("${names[0]}").`);
+      [name] = names;
+    }
+    if (!this.#schedules.has(name)) throw new BotError("invalid_event", `testSchedule(${show(name)}): the tasks are ${names.sort().join(", ")}.`);
+    retryOf(retry, "testSchedule");
+    const { schedule } = this.#schedules.get(name);
+    const wire = schedule.toWire(name, this.timezone);
+    const when = at === null || at === undefined ? schedule.nextRuns({ count: 1, timezone: this.timezone })[0].date : at instanceof LocalTime ? at.date : at;
+    if (!(when instanceof Date) || !Number.isFinite(when.getTime())) {
+      throw new BotError("invalid_event", `testSchedule: \`at\` is the time the run was due, a Date (or a LocalTime), e.g. new Date("2027-01-04T08:00:00Z"), received ${show(at)}.`);
+    }
+    const lateSeconds = late instanceof Duration ? late.seconds : late;
+    if (!Number.isInteger(lateSeconds) || lateSeconds < 0) {
+      throw new BotError("invalid_event", `testSchedule: \`late\` is a Duration (Duration.minutes(3)) or whole seconds, 0 or more, received ${show(late)}.`);
+    }
+    const due = when.getTime() / 1000;
+    const event = { type: SCHEDULE, schedule: name, scheduled: due, run: `${name}-${Math.floor(due)}`, cron: wire.cron, retry, late: lateSeconds,
+      timezone: wire.fuseau, language: this.language, now: due + lateSeconds };
+    const logs = [];
+    const kept = (...values) => {
+      logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
+      return log(...values);
+    };
+    const answer = await this.#answerSchedule(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testSchedule"),
+      deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("schedule") });
+    return new ScheduleResult(answer.run, answer.sends, logs, answer.wire);
   }
 
   /**

@@ -50,6 +50,9 @@ const EVENT_OPTIONS = (local) => [
   option("--key", "with --due, --callback or --status: the key it was asked with (due.key, result.key, status.key)", { value: "KEY" }),
   option("--status", "Meta says how a message sent with .track(key) went (bot.onStatus): sent, delivered, read or failed, e.g. --status read --key q1. "
     + "read may never come: never wait for it", { value: "sent|delivered|read|failed" }),
+  option("--schedule", local ? "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning; alone, the only task of the bot. Nobody is behind it: "
+    + "no --sender, no --state, no --profile" : "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning. The next run in production stays where it is",
+  { value: "NAME" }),
   option("--channel", "where the person writes: whatsapp (default), instagram or messenger (a bot that declares them: new Bot(name, { channels: [...] })); "
     + "what changes there is listed. With --due or --callback, also call (the person is still on the call that asked it: the voice says the answer; "
     + "technas run only)", { value: "whatsapp|instagram|messenger|call" }),
@@ -109,7 +112,7 @@ const COMMANDS = [
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
       "technas run my_bot --due '{\"commande\": \"42\"}' --channel call", "technas run my_bot --message \"menu\" --channel instagram",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
-      "technas run my_bot --status read --key q1",
+      "technas run my_bot --status read --key q1", "technas run my_bot --schedule morning",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
       "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
       "technas run my_bot --message \"42\" --raw", "technas run my_api --web", `technas run my_api --web --port ${WEB_PORT}`, "technas run my_api --get /api/tarifs",
@@ -185,7 +188,7 @@ const COMMANDS = [
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
       "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
-      "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas invoke my_bot --status read --key q1",
+      "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas invoke my_bot --status read --key q1", "technas invoke my_bot --schedule morning",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
       "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
@@ -234,6 +237,12 @@ const CLASSES = [
       method("onDue", "onDue((due, ctx) => Reply | Say | string | nothing)", "A reminder asked with `ctx.later` is due: `due.data`, `due.key`, `due.attempt`, `due.retry`, `due.canReply`. "
         + "It answers like onMessage, or returns nothing to send nothing; it may call ctx.later and ctx.cancel again. One per bot; needs onMessage. Asked during a call and the "
         + "person is still on the line (`due.onCall`): the voice says the texts returned, links, files and choices leave by message."),
+      method("onSchedule", "onSchedule(schedule, { name }, (run, ctx) => nothing)", "Run this function on a schedule, with nobody behind it: "
+        + "`bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: \"morning\" }, async (run, ctx) => { … })`. It receives a "
+        + "`ScheduledRun` and returns nothing; ctx.db, ctx.settings and the secrets work, ctx.state does not; `ctx.send(number, reply)` writes to people whose 24 hours "
+        + `of WhatsApp are open. \`name\`: 1 to ${LIMITS.scheduleName} of a-z 0-9 _, the name of the function when it has one. ${LIMITS.schedules} tasks per bot, `
+        + `each ${LIMITS.scheduleGapMinutes} minutes apart at least. May be async.`),
+      attribute("schedules", "The scheduled tasks of this bot, by name.", "Record<string, Schedule>"),
       method("onCallback", "onCallback((result, ctx) => Reply | Say | string | nothing)", "A return address asked with `ctx.callback` was called by your server, "
         + "or expired: `result.body`, `result.data`, `result.expired`, `result.canReply`. It answers like onDue; it may call ctx.later and ctx.callback again. "
         + "One per bot; needs onMessage. Asked during a call: said while the person is on the line (`result.onCall`), as for onDue."),
@@ -276,6 +285,9 @@ const CLASSES = [
       method("testCallback", "await testCallback(body, { data, key, retry, expired, attempt, canReply, blocked, origin, state, sender, … })", "Play a return address "
         + "called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: \"a1\" } })`, or `bot.testCallback(null, { expired: true })`. "
         + "Returns a `CallbackTurn`: `.reply` (or null), `.sent`, `.state`, `.later`, `.callbacks`, `.cancelled`."),
+      method("testSchedule", "await testSchedule(name, { at, retry, late, secrets, settings, … })", "Play a run of a scheduled task, here, now: "
+        + "`await bot.testSchedule(\"morning\")` (the only task when the name is left out). `at`: the time it was due, a Date (default: its next run); `retry`: 0 to 2; "
+        + "`late`: a Duration or seconds. Returns a `ScheduleResult`: `.run`, `.sends`, `.logs`, `.wire`. ctx.db is bot.testDb."),
       method("testCallEnd", "await testCallEnd({ reason, duration, turns, transcript, state, sender, … })", "Play the end of a call. Returns an `AfterCall`: `.reply` (or null), `.passed`, `.state`."),
       method("testBeforeReply", "await testBeforeReply(text, { state, sender, … })", "Play beforeReply. Returns a `Hooked`: `.reply` (or null), `.passed` (the AI answers), `.state`."),
       method("testToolCall", "await testToolCall(tool, args, { text, state, sender, … })", "Play onToolCall: `bot.testToolCall(\"rembourser\", { montant: 150 })`. "
@@ -408,6 +420,9 @@ const CLASSES = [
       method("callback", "callback({ expires, data, key, signed })", "A return address for a server of yours that calls back when it is done: `job.url`, a link to keep "
         + `like a secret. \`expires\`: ${LIMITS.callbackMin} seconds to 24 hours (3600 when left out); \`data\`: ${LIMITS.callbackDataBytes.toLocaleString("en")} bytes of JSON at most; `
         + `${LIMITS.callbackPerReply} per answer; returns a \`Callback\`. \`signed: true\` also gives \`job.secret\`. ctx.log writes the link …/***. Works in the turns of a call too.`),
+      method("send", "send(to, reply)", "In a scheduled task (bot.onSchedule) only: write to `to` (the number, digits only, with the country code). Technas sends "
+        + "it only to a person who wrote to this account less than 24 hours ago; the others receive nothing and technas logs counts them. "
+        + `${LIMITS.sendsPerRun} people per run, one message each, never a hand-off; returns a \`Send\`. Elsewhere it throws: return the Reply.`),
       method("cancel", "cancel(...keys)", "Cancel what waits for this person under these keys (reminders and return addresses); `ctx.cancel()` alone: everything. "
         + `${LIMITS.cancelKeys} keys per answer. Works where ctx.later works.`),
       attribute("timezone", "The time zone of the conversation: the one of the bot, else the one of the number, else `UTC`."),
@@ -553,6 +568,30 @@ const CLASSES = [
       attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked with ctx.later.", "Later[]"), attribute("callbacks", "The return addresses asked again.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
+  { name: "Schedule", summary: "When a scheduled task runs: a cron expression read in a time zone. A mistake throws a `ScheduleError` when it is built.",
+    constructor: "Schedule.daily({ at, timezone }) | .weekly(day, { at }) | .monthly(day, { at }) | .hourly() | .cron(text)",
+    members: [attribute("expression", "Five fields: minute, hour, day of the month, month, day of the week (numbers only, 0 or 7 = Sunday).", "string"),
+      attribute("timezone", "A Timezone constant, or null: the one of the bot.", "string | null"),
+      method("nextRuns", "nextRuns({ after, count, timezone })", "The next `count` runs (3 by default) after `after` (now by default), each a `LocalTime`."),
+      method("toWire", "toWire(name, timezone)")] },
+  { name: "TimeOfDay", summary: "A time of the day, on the minute, without a date or a time zone: what `Schedule.daily({ at })` takes.",
+    constructor: "TimeOfDay.at(8) | TimeOfDay.at(8, 30)", members: [attribute("hour", "0 to 23.", "number"), attribute("minute", "0 to 59.", "number")] },
+  { name: "Weekday", summary: "A day of the week, as cron counts it: what `Schedule.weekly` takes.", constructor: "(constants)",
+    members: [attribute("Sunday", "0"), attribute("Monday", "1"), attribute("Tuesday", "2"), attribute("Wednesday", "3"), attribute("Thursday", "4"),
+      attribute("Friday", "5"), attribute("Saturday", "6")] },
+  { name: "ScheduledRun", summary: "One run of a scheduled task: what bot.onSchedule receives. Nobody is behind it.", constructor: "(given to bot.onSchedule)",
+    members: [attribute("name", "The task.", "string"), attribute("scheduled", "The time it was due, in the time zone of the task.", "LocalTime"),
+      attribute("late", "How late it is played.", "Duration"),
+      attribute("retry", `0, then 1 to ${LIMITS.retries} when Technas plays it again after your code failed.`, "number"),
+      attribute("id", "The same for the tries of one run, e.g. \"morning-1797310800\": keep it to do things once.", "string"),
+      attribute("expression", "The cron expression of the task.", "string"), attribute("timezone", "The time zone of the task.", "string")] },
+  { name: "Send", summary: "A message a scheduled task writes to someone, asked with `ctx.send(to, reply)`. It leaves only if the 24 hours of WhatsApp of that person "
+    + "with this account are open.", constructor: "(returned by ctx.send)",
+    members: [attribute("to", "The number, digits only, with the country code.", "string"), attribute("reply", "What is written. Never a hand-off.", "Reply"),
+      method("toWire", "toWire()")] },
+  { name: "ScheduleResult", summary: "What `bot.testSchedule` returns: one run, played as Technas would play it.", constructor: "(returned by bot.testSchedule)",
+    members: [attribute("run", "The run the handler received.", "ScheduledRun"), attribute("sends", "What ctx.send asked, in order.", "Send[]"),
+      attribute("logs", "What the handler logged.", "string[]"), attribute("wire", "The exact answer: {} or { envois: […] }.", "object")] },
   { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
     constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
     members: [attribute("say", "", "Say"), attribute("state", "", "object"), PROFILE_AFTER,
@@ -643,6 +682,12 @@ const LIMIT_LIST = [
     text: `Reminders waiting at the same time: ${LIMITS.laterPerPerson} per person and ${LIMITS.laterPerAccount} per account; past them the new one is refused.` },
   { name: "later_per_account", value: LIMITS.laterPerAccount, unit: "waiting",
     text: "Reminders waiting at the same time for the whole account, by default: adjustable by Technas for your account." },
+  { name: "schedules", value: LIMITS.schedules, unit: "per bot", text: `bot.onSchedule: ${LIMITS.schedules} scheduled tasks per bot at most.` },
+  { name: "schedule_gap", value: LIMITS.scheduleGapMinutes, unit: "minutes", text: `Two runs of one scheduled task are ${LIMITS.scheduleGapMinutes} minutes apart at least.` },
+  { name: "schedule_sends", value: LIMITS.sendsPerRun, unit: "per run",
+    text: `ctx.send in a scheduled task: ${LIMITS.sendsPerRun} people per run, one message each, only those whose 24 hours of WhatsApp are open.` },
+  { name: "schedule_late", value: LIMITS.scheduleLateMinutes, unit: "minutes",
+    text: "A run missed by more than this (Technas stopped) is not caught up: the next one plays." },
   { name: "callback_expires", value: [LIMITS.callbackMin, LIMITS.callbackMax], unit: "seconds", text: `ctx.callback({ expires }): ${LIMITS.callbackMin} seconds to 24 hours, whole seconds.` },
   { name: "callback_data", value: LIMITS.callbackDataBytes, unit: "bytes",
     text: `ctx.callback({ data }): ${LIMITS.callbackDataBytes.toLocaleString("en")} bytes of JSON at most, given back in result.data.` },
@@ -1032,6 +1077,59 @@ export const handle = bot.handle;
         { when: "the person is past WhatsApp's 24 hours, or with your team", then: "onDue runs with due.canReply false: nothing is sent, ctx.state is kept" },
         { when: "a limit of reminders waiting is reached", then: "the new reminder is refused, the rest of the answer leaves" },
         { when: "ctx.later is called out of bounds, more than 3 times, or in a bot without onDue", then: "it throws at the call: if you do not catch it, the person receives the fallback" },
+      ],
+    },
+    // On a schedule (bot.onSchedule, ctx.send): drawn after "callback", with the same shape.
+    schedule: {
+      summary: "A task that runs on a schedule, with nobody behind it (a report, cleaning ctx.db, a message to the people who wrote today): "
+        + "bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: \"morning\" }, async (run, ctx) => { … }). Other schedules: "
+        + "Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) }), Schedule.monthly(1, { at: TimeOfDay.at(7) }), Schedule.hourly({ minute: 30 }), "
+        + "Schedule.cron(\"0 8 * * 1-5\", { timezone }) (five fields, numbers only, 0 or 7 = Sunday). No timezone: the one of the bot. Something to do after a message "
+        + "of one person? ctx.later.",
+      honest: [
+        "ctx.send(number, Reply…) writes to someone: WhatsApp forbids a free message outside the 24 hours after the person's last message, so Technas sends it ONLY to a "
+          + "person who wrote to this account less than 24 hours ago, from the number they wrote to; the others receive nothing (that needs a template approved by Meta, "
+          + "which hosted bots do not send yet) and technas logs counts them, without their numbers.",
+        "Technas plays each run ONCE whatever the number of its servers, plays it again 2 times after a failure (30 s then 2 min, run.retry), does not catch up a run "
+          + `missed by more than ${LIMITS.scheduleLateMinutes} minutes, and writes each run in technas logs (schedule.run: when it was due, how late, how many messages left).`,
+        "run.id is the same for the tries of one run: write the work so that doing it again does no harm.",
+        `Limits: ${LIMITS.schedules} tasks per bot, ${LIMITS.scheduleGapMinutes} minutes between two runs of a task at least (bot.onSchedule throws otherwise), `
+          + `${LIMITS.sendsPerRun} people per run (ctx.send throws past it; at Technas, Limit.SCHEDULED_SENDS_PER_RUN: nothing more leaves and the account is told).`,
+        "A run is a call of the bot, counted and charged like any other.",
+      ],
+      example: `import { Bot, Reply, Schedule, TimeOfDay, Timezone } from "technas/bot";
+
+  const bot = new Bot("mot_du_jour", { timezone: Timezone.AfricaLome });
+
+  bot.onMessage(async (message, ctx) => {
+    await ctx.db.collection("students").insert({ number: message.sender });
+    return Reply.text("C'est noté : le mot du jour arrive chaque matin où vous m'avez écrit la veille.");
+  });
+
+  bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, async (run, ctx) => {
+    for (const student of await ctx.db.collection("students").find()) {
+      ctx.send(student.data.number, Reply.text("Le mot du jour : persévérance."));
+    }
+    ctx.log(\`\${run.name} \${run.scheduled.isoDate}\`);
+  });
+
+  export const handle = bot.handle;
+  `,
+      handlers: [
+        { method: "onSchedule", receives: "ScheduledRun", returns: "nothing (nobody wrote: there is nobody to answer)", try: "technas run . --schedule morning" },
+      ],
+      rules: [
+        "The name of a task is the name of the function when it has one, else { name }: 1 to 32 of a-z 0-9 _, a letter first. Renaming a task then deploying replaces it.",
+        "ScheduledRun: .name, .scheduled (a LocalTime in the time zone of the task), .late (a Duration), .retry, .id.",
+        "ctx.db, ctx.settings and the secrets work; ctx.state, ctx.later and ctx.limits do not: nobody is behind a run. Keep what you need in ctx.db.",
+        "schedule.nextRuns({ count: 3 }) gives the next times; await bot.testSchedule(\"morning\") gives .run, .sends, .logs and .wire ({ at, retry, late }); "
+          + "technas invoke my_bot --schedule morning plays it in production now, and the next run stays where it is.",
+      ],
+      fallbacks: [
+        { when: "the handler crashes or is too slow", then: "nothing is sent; Technas plays the run again after 30 s, then 2 min (2 times at most), then it is lost" },
+        { when: "a person of ctx.send is past WhatsApp's 24 hours", then: "nothing leaves for that person, the others receive theirs, and technas logs counts it" },
+        { when: "Technas was stopped at the time of a run", then: "the run is played late (run.late) within the hour, and skipped past it: the next one plays" },
+        { when: "ctx.send is called past 50 people, twice for one person, with a hand-off, or outside a scheduled task", then: "it throws at the call" },
       ],
     },
     // A server that calls back (ctx.callback, bot.onCallback): drawn after "later", with the same shape.
@@ -1434,6 +1532,14 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           + "comes once, in the order Meta sends them, which is not always sent then delivered then read. read NEVER comes when the person turned read receipts off: "
           + "never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. reply_window_until (also in whatsapp.message, task.due and "
           + "task.callback): until when a free message may still go, in seconds since 1970, null once closed." },
+      { event: { type: "schedule.run", schedule: "morning", run: "morning-1797321600", scheduled: 1797321600, cron: "0 8 * * *", late: 2, retry: 0,
+        timezone: "Africa/Lome", language: "fr", now: 1797321602 },
+        answer: { envois: [{ a: "22890000001", actions: [{ type: "texte", texte: "Good morning Awa." }] }] },
+        rules: "Only for a function whose manifest lists planifiees (1 to 5 tasks { nom, cron, fuseau }, 15 minutes apart at least) and schedule.run. Nobody wrote: "
+          + "no text, no state, no profile. The answer is {} (nothing to send) or { envois: [{ a: \"<number>\", actions: […] }] }: 50 people at most, each once, "
+          + "the actions of whatsapp.message without humain. A send goes only to a person whose 24 hours of WhatsApp are open with this account; the others are "
+          + "counted in technas logs, never sent. run is the same for the tries of one run (retry 0, then 1 and 2 after a failure); a run more than 1 hour late "
+          + "is skipped, not caught up." },
       { event: { type: "web.request", id: "3f9a…", method: "GET", path: "/api/tarifs", query: { jour: "2026-12-20" },
         headers: { "accept-language": "fr", "content-type": "application/json", "user-agent": "…" }, body: null, visitor: "v_3f9a…", origin: "https://example.com",
         language: "fr", timezone: "Africa/Lome", now: 1797000000 },
@@ -1568,6 +1674,9 @@ export function guideText(paint = NO_STYLE) {
 
   out.push("", paint.bold("A server that calls back: ctx.callback and bot.onCallback"));
   section(out, g.media.callback, "What happens when a return address fails:", code);
+
+  out.push("", paint.bold("On a schedule: bot.onSchedule and ctx.send"));
+  section(out, g.media.schedule, "What happens when a run fails:", code);
 
   title("8. Hand-offs to your team");
   const h = g.handoffs;

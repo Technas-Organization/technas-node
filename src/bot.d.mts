@@ -15,6 +15,8 @@
 // Around the Technas AI: bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown, bot.instructions.
 // What became of a message: Reply.text("…").track("q1"), then bot.onStatus([StatusKind.READ], (status, ctx) => …).
 // `read` may never come (read receipts off): never wait for it. Until when a free message may go: ctx.replyWindowUntil.
+// On a schedule, with nobody behind it: bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, (run, ctx) => …),
+// and ctx.send(number, Reply.text("…")) to write from it. Try it: await bot.testSchedule("morning").
 
 import type { Database, MemoryDatabase } from "./db.mjs";
 
@@ -128,6 +130,16 @@ export declare const LIMITS: Readonly<{
   callbackPerPerson: number;
   /** Return addresses waiting at the same time for the whole account: 20 by default, adjustable by Technas for your account. */
   callbackPerAccount: number;
+  /** Scheduled tasks one bot declares (`bot.onSchedule`): 5. */
+  schedules: number;
+  /** Characters of the name of a scheduled task, among a-z 0-9 _, a letter first: 32. */
+  scheduleName: number;
+  /** Minutes between two runs of one scheduled task, at least: 15. */
+  scheduleGapMinutes: number;
+  /** People `ctx.send` writes to in one run of a scheduled task: 50. */
+  sendsPerRun: number;
+  /** Minutes: a run missed by more than this (Technas was stopped) is not caught up: 60. */
+  scheduleLateMinutes: number;
   /** Files (image, audio, video, document) sent in one reply: 3. */
   attachments: number;
   /** Characters of the caption of an image, a video or a document: 1,000. */
@@ -1613,6 +1625,14 @@ export declare class Context {
    */
   later(request: { after: number; data?: unknown; key?: string }): Later;
   /**
+   * Writes to `to` (the number, digits only, with the country code) from a scheduled task (`bot.onSchedule`):
+   * `ctx.send(student.number, Reply.text("Le mot du jour : …"))`. Technas sends it only to a person who wrote to this
+   * account less than 24 hours ago (WhatsApp forbids a free message outside them); the others receive nothing and
+   * `technas logs` counts them. 50 people per run, one message each, never a hand-off. A mistake throws HERE;
+   * elsewhere than in a scheduled task it throws too: return the Reply.
+   */
+  send(to: string, reply: Reply | string): Send;
+  /**
    * A return address for a server of yours that knows how to call back: `const job = ctx.callback({ expires: 3600, data })`.
    * Give `job.url` to that server, in a body; it sends `POST job.url` with a JSON body (16 KB at most), once, and
    * nothing else, and `bot.onCallback` receives it. Keep `job.url` like a secret: whoever knows it can hand in a result,
@@ -2389,6 +2409,149 @@ export declare const Notify: {
 /** A `Notify` constant. */
 export type NotifyMode = (typeof Notify)[keyof typeof Notify];
 
+/** A schedule that cannot run: the sentence says what to write instead. `code` is "invalid_schedule". */
+export declare class ScheduleError extends BotError {
+  constructor(message: string);
+}
+
+/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })`. */
+export declare const Weekday: {
+  readonly Sunday: 0;
+  readonly Monday: 1;
+  readonly Tuesday: 2;
+  readonly Wednesday: 3;
+  readonly Thursday: 4;
+  readonly Friday: 5;
+  readonly Saturday: 6;
+};
+/** A `Weekday` constant. */
+export type WeekdayNumber = (typeof Weekday)[keyof typeof Weekday];
+
+/**
+ * A time of the day, on the minute, without a date or a time zone: `TimeOfDay.at(8)` is 8:00, `TimeOfDay.at(8, 30)`
+ * is 8:30. What `Schedule.daily({ at })` takes; the time zone goes in `timezone`.
+ */
+export declare class TimeOfDay {
+  /** 0 to 23. */
+  readonly hour: number;
+  /** 0 to 59. */
+  readonly minute: number;
+  constructor(hour: number, minute?: number);
+  static at(hour: number, minute?: number): TimeOfDay;
+  /** `08:30`. */
+  toString(): string;
+}
+
+/**
+ * When a task runs: a cron expression read in a time zone. Build it with the static methods.
+ *
+ *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome })     // every day at 8:00, Lomé time
+ *   Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
+ *   Schedule.monthly(1, { at: TimeOfDay.at(7) })                               // the 1st of each month at 7:00
+ *   Schedule.hourly({ minute: 30 })                                            // every hour at :30
+ *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })            // weekdays at 8:00
+ *
+ * `timezone`: left out, the one of the bot. Two runs of one task are 15 minutes apart at least. A mistake throws a
+ * `ScheduleError` when the object is built.
+ */
+export declare class Schedule {
+  /** Five fields: minute, hour, day of the month, month, day of the week (0 or 7 = Sunday). */
+  readonly expression: string;
+  /** An IANA time zone, or null for the one of the bot. */
+  readonly timezone: string | null;
+  constructor(expression: string, timezone?: TimezoneName | null);
+  /** Any cron expression of five fields, numbers only: `Schedule.cron("0 8 * * 1")`. */
+  static cron(expression: string, options?: { timezone?: TimezoneName }): Schedule;
+  /** Every day at `at`. `at` also takes a `LocalTime` (its hour and its minute). */
+  static daily(options: { at: TimeOfDay | LocalTime; timezone?: TimezoneName }): Schedule;
+  /** Every week, on `day` (a `Weekday`), at `at`. */
+  static weekly(day: WeekdayNumber, options: { at: TimeOfDay | LocalTime; timezone?: TimezoneName }): Schedule;
+  /** Every month, on `day` (1 to 28: every month has it), at `at`. */
+  static monthly(day: number, options: { at: TimeOfDay | LocalTime; timezone?: TimezoneName }): Schedule;
+  /** Every hour, at `minute` (0 by default). */
+  static hourly(options?: { minute?: number; timezone?: TimezoneName }): Schedule;
+  /**
+   * The next `count` runs (3 by default) after `after` (now by default), each a `LocalTime` in the time zone of the
+   * schedule. `timezone`: the one to use when the schedule has none, as the bot gives it; else UTC.
+   */
+  nextRuns(options?: { after?: Date | LocalTime; count?: number; timezone?: TimezoneName }): LocalTime[];
+  /** The task in the format Technas reads: `{ nom, cron, fuseau }`. */
+  toWire(name: string, timezone?: string | null): { nom: string; cron: string; fuseau: string };
+}
+
+/** @internal Throws a `ScheduleError` when a schedule never comes, or runs more often than every 15 minutes. */
+export declare function checkSchedule(schedule: Schedule, name: string, timezone?: string | null): void;
+
+/**
+ * One run of a scheduled task: what `bot.onSchedule` receives. Read only. There is nobody behind a run: no
+ * `ctx.state`, no `ctx.profile`; `ctx.db` works, and `ctx.send(number, reply)` writes to people whose 24 hours of
+ * WhatsApp are open with this account.
+ */
+export declare class ScheduledRun {
+  /** The name of the task (the name of the function, or `name` of `bot.onSchedule`). */
+  readonly name: string;
+  /** The time this run was due, a `LocalTime` in the time zone of the task (`.hour`, `.isoDate`, `.date`). */
+  readonly scheduled: LocalTime;
+  /** The same for the tries of one run, e.g. "morning-1797310800": write the work so that doing it again does no harm. */
+  readonly id: string;
+  /** The cron expression of the task. */
+  readonly expression: string;
+  /** 0 the first time; 1, then 2: Technas plays it again because your code failed. After 3 failures the run is lost. */
+  readonly retry: number;
+  /** How late it is played, after the moment it was due. */
+  readonly late: Duration;
+  /** The IANA time zone of the task. */
+  readonly timezone: string;
+  constructor(fields?: { name?: string; scheduled?: LocalTime; id?: string; expression?: string; retry?: number; late?: Duration; timezone?: string });
+  /** The run carried by a `schedule.run` event. */
+  static fromEvent(event: Record<string, unknown>, language?: string | null): ScheduledRun;
+}
+
+/**
+ * A message a scheduled task writes to someone: `ctx.send("22890000000", Reply.text("…"))` makes it. It leaves only
+ * if the 24 hours of WhatsApp of that person with this account are open; otherwise nothing leaves, and `technas logs`
+ * counts it.
+ */
+export declare class Send {
+  /** The number, digits only, with the country code: "22890000000". */
+  readonly to: string;
+  /** What is written: texts, links, files, choices. Never a hand-off. */
+  readonly reply: Reply;
+  constructor(to: string, reply: Reply | string);
+  /** `{ a: "22890000000", actions: [...] }`. */
+  toWire(): { a: string; actions: Array<Record<string, unknown>> };
+}
+
+/** What `bot.testSchedule` gives back: one run of a scheduled task, played as Technas would play it. */
+export declare class ScheduleResult {
+  /** The run the handler received. */
+  readonly run: ScheduledRun;
+  /** The messages it asked to send (`ctx.send`), in order. Technas sends those whose 24 hours are open. */
+  readonly sends: readonly Send[];
+  /** What the handler logged, one line per `ctx.log`. */
+  readonly logs: readonly string[];
+  /** The exact answer sent to Technas: `{}`, or `{ envois: [...] }`. */
+  readonly wire: { envois?: Array<{ a: string; actions: Array<Record<string, unknown>> }> };
+  constructor(run: ScheduledRun, sends?: readonly Send[], logs?: readonly string[], wire?: Record<string, unknown>);
+}
+
+/** What `bot.onSchedule` takes: it returns nothing (nobody wrote, there is nobody to answer). */
+export type ScheduleHandler = (run: ScheduledRun, ctx: Context) => void | Promise<void>;
+
+export interface TestScheduleOptions {
+  /** The time the run was due (default: the next run of the task). */
+  at?: Date | LocalTime;
+  /** 0, or 1 and 2 as Technas plays it again after a failure. */
+  retry?: number;
+  /** How late it is played: a `Duration`, or whole seconds. */
+  late?: Duration | number;
+  secrets?: Record<string, string>;
+  log?: (...values: unknown[]) => void;
+  /** What `ctx.technas` is during the test, e.g. a fake client. */
+  technas?: object;
+  settings?: Record<string, string | number | boolean>;
+}
+
 /** The contacts of a team: one at least. */
 export type TeamFields =
   | { email: string; whatsapp?: string; notify?: NotifyMode; silence?: Duration }
@@ -2943,6 +3106,18 @@ export declare class Bot {
    */
   onCallback(handler: CallbackHandler): this;
   /**
+   * Runs this function on a schedule, with nobody behind it:
+   * `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => { … })`.
+   * It receives a `ScheduledRun` and returns nothing; `ctx.db`, `ctx.settings` and the secrets work, `ctx.state` does
+   * not (nobody); `ctx.send(number, reply)` writes to people whose 24 hours of WhatsApp are open. `name`: 1 to 32 of
+   * a-z 0-9 _, the name of the function when it has one. 5 tasks per bot, each 15 minutes apart at least. Technas plays
+   * each run once, again twice after a failure (`run.retry`), and does not catch up a run missed by more than an hour.
+   */
+  onSchedule(schedule: Schedule, handler: ScheduleHandler): this;
+  onSchedule(schedule: Schedule, options: { name?: string }, handler: ScheduleHandler): this;
+  /** The scheduled tasks of this bot, by name: `{ morning: Schedule }`. */
+  readonly schedules: Readonly<Record<string, Schedule>>;
+  /**
    * WhatsApp says what became of a message sent with `.track(key)`: `bot.onStatus(handler)` receives the four kinds,
    * `bot.onStatus([StatusKind.READ, StatusKind.FAILED], handler)` only those (fewer runs). The handler returns nothing:
    * nothing is sent; keep what you learn in `ctx.state`. `READ` may never come (read receipts off): never wait for it.
@@ -3078,6 +3253,12 @@ export declare class Bot {
   testCallback(body?: unknown, options?: TestCallbackOptions): Promise<CallbackTurn>;
   /** Plays a status of a tracked message: `bot.testStatus(StatusKind.READ, { key: "q1" })`. A kind `onStatus` does not name throws. `.state`, `.logs`, `.wire`. */
   testStatus(kind?: StatusKindName, options?: TestStatusOptions): Promise<StatusResult>;
+  /**
+   * Plays a run of a scheduled task: `await bot.testSchedule("morning")` (the only task when the name is left out),
+   * `{ at, retry, late }`. `.run`, `.sends` (what `ctx.send` asked), `.logs`, `.wire`. `ctx.db` is `bot.testDb`.
+   */
+  testSchedule(name?: string | null, options?: TestScheduleOptions): Promise<ScheduleResult>;
+  testSchedule(options: TestScheduleOptions): Promise<ScheduleResult>;
   /** Plays the end of a call. `.reply` is what is sent after it, or null. */
   testCallEnd(options?: TestCallEndOptions): Promise<AfterCall>;
   /** Plays `beforeReply`: a person writes `text` to the AI. `.passed` is true when the AI would answer. */

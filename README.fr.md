@@ -72,7 +72,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.39.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.40.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -784,6 +784,58 @@ L'essayer sans réseau : `(await bot.testMessage("…")).reply.tracked` est la c
 `await bot.testStatus(StatusKind.READ, { key: "q1" })` joue un statut (`at`, `sentAt`, `errorCode`,
 `state`…) et rend `.state`, `.logs` et `.wire`. Au terminal : `technas run . --status read --key q1`
 (aussi sur `technas invoke`).
+
+### Tous les jours à 8 h, chaque lundi : `bot.onSchedule`, `ctx.send`
+
+Le bot fait quelque chose à heure fixe, sans que personne n'écrive : un relevé, le ménage de `ctx.db`,
+un message aux inscrits. (Une suite au message d'UNE personne : `ctx.later`.)
+
+```js
+import { Bot, Reply, Schedule, TimeOfDay, Timezone, Weekday } from "technas/bot";
+
+const bot = new Bot("mot_du_jour", { timezone: Timezone.AfricaLome });
+
+bot.onMessage(async (message, ctx) => {
+  await ctx.db.collection("students").insert({ number: message.sender });
+  return Reply.text("C'est noté.");
+});
+
+bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, async (run, ctx) => {
+  for (const student of await ctx.db.collection("students").find()) {
+    ctx.send(student.data.number, Reply.text("Le mot du jour : persévérance."));
+  }
+});
+
+export const handle = bot.handle;
+```
+
+- **Plannings** : `Schedule.daily({ at: TimeOfDay.at(8) })`, `Schedule.weekly(Weekday.Monday, { at:
+  TimeOfDay.at(9) })`, `Schedule.monthly(1, { at: TimeOfDay.at(7) })` (1 à 28), `Schedule.hourly({
+  minute: 30 })`, `Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })` (cinq champs,
+  nombres seulement, 0 ou 7 = dimanche). Sans `timezone` : celui du bot. `schedule.nextRuns({ count:
+  3 })` donne les prochaines heures. Un planning mal écrit lève `ScheduleError` dès sa construction.
+- **Le nom d'une tâche** est `{ name }`, ou celui de la fonction quand elle en a un
+  (`bot.onSchedule(schedule, async function morning(run, ctx) { … })`) : 1 à 32 signes `a-z 0-9 _`.
+  `bot.schedules` les liste.
+- **`ScheduledRun`** : `.name`, `.scheduled` (un `LocalTime` dans le fuseau de la tâche : `.hour`,
+  `.isoDate`, `.date`), `.late` (une `Duration`), `.retry`, `.id` (le même pour les essais d'une
+  exécution). La fonction ne rend rien. `ctx.db`, `ctx.settings` et les secrets marchent ; `ctx.state`
+  non (personne derrière) : gardez ce qu'il faut dans `ctx.db`.
+- **Écrire depuis une tâche : seulement dans la fenêtre de 24 h.** `ctx.send(numero, reply)` (chiffres
+  avec l'indicatif, un message par personne et par exécution, jamais `Reply.handoff`) ne part QUE vers
+  une personne qui a écrit à ce compte il y a moins de 24 h, depuis le numéro où elle a écrit. Au-delà,
+  WhatsApp exige un modèle approuvé par Meta, que les bots hébergés n'envoient pas encore : rien ne
+  part, et `technas logs` les compte, sans leurs numéros.
+- Technas joue chaque exécution **une seule fois**, quel que soit le nombre de ses serveurs ; une
+  exécution en échec est rejouée 2 fois (30 s puis 2 min, `run.retry`), puis perdue ; une exécution
+  manquée de plus d'une heure n'est pas rattrapée. Chaque exécution s'écrit dans `technas logs`
+  (`schedule.run`) et compte comme un appel du bot, facturé comme les autres.
+- **Limites** : 5 tâches par bot, 15 minutes au moins entre deux exécutions d'une tâche (sinon
+  `bot.onSchedule` lève), 50 personnes par exécution (`ctx.send` lève au-delà).
+- **Essais** : `await bot.testSchedule("morning")` rend `.run`, `.sends`, `.logs` et `.wire` (`{ at,
+  retry, late }`) ; `technas run . --schedule morning` la joue ici (`--schedule` seul : la seule tâche
+  du bot) ; `technas invoke mon_bot --schedule morning` la joue en production tout de suite, sans
+  déplacer la prochaine.
 
 ### Des réglages changés sans redéployer : `Setting`, `ctx.settings`
 

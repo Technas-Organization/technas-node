@@ -71,7 +71,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.39.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.40.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -792,6 +792,58 @@ Try it with no network: `(await bot.testMessage("…")).reply.tracked` is the ke
 `await bot.testStatus(StatusKind.READ, { key: "q1" })` plays a status (`at`, `sentAt`, `errorCode`,
 `state`…) and gives `.state`, `.logs` and `.wire`. In the terminal: `technas run . --status read --key q1`
 (also on `technas invoke`).
+
+### Every day at 8, every Monday: `bot.onSchedule`, `ctx.send`
+
+The bot does something at a fixed time, with nobody writing first: a report, cleaning `ctx.db`, a
+message to the people who signed up. (Something to do after a message of ONE person: `ctx.later`.)
+
+```js
+import { Bot, Reply, Schedule, TimeOfDay, Timezone, Weekday } from "technas/bot";
+
+const bot = new Bot("mot_du_jour", { timezone: Timezone.AfricaLome });
+
+bot.onMessage(async (message, ctx) => {
+  await ctx.db.collection("students").insert({ number: message.sender });
+  return Reply.text("C'est noté.");
+});
+
+bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, async (run, ctx) => {
+  for (const student of await ctx.db.collection("students").find()) {
+    ctx.send(student.data.number, Reply.text("Le mot du jour : persévérance."));
+  }
+});
+
+export const handle = bot.handle;
+```
+
+- **Schedules**: `Schedule.daily({ at: TimeOfDay.at(8) })`, `Schedule.weekly(Weekday.Monday, { at:
+  TimeOfDay.at(9) })`, `Schedule.monthly(1, { at: TimeOfDay.at(7) })` (1 to 28), `Schedule.hourly({
+  minute: 30 })`, `Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })` (five fields,
+  numbers only, 0 or 7 = Sunday). Without `timezone`: the one of the bot. `schedule.nextRuns({ count:
+  3 })` gives the next times. A schedule written wrong throws a `ScheduleError` when it is built.
+- **The name of a task** is `{ name }`, or the name of the function when it has one
+  (`bot.onSchedule(schedule, async function morning(run, ctx) { … })`): 1 to 32 of `a-z 0-9 _`.
+  `bot.schedules` lists them.
+- **`ScheduledRun`**: `.name`, `.scheduled` (a `LocalTime` in the time zone of the task: `.hour`,
+  `.isoDate`, `.date`), `.late` (a `Duration`), `.retry`, `.id` (the same for the tries of one run).
+  The handler returns nothing. `ctx.db`, `ctx.settings` and the secrets work; `ctx.state` does not
+  (nobody is behind a run): keep what you need in `ctx.db`.
+- **Writing from a task: only inside the 24 hours.** `ctx.send(number, reply)` (digits with the country
+  code, one message per person and per run, never `Reply.handoff`) leaves ONLY for a person who wrote
+  to this account less than 24 hours ago, from the number they wrote to. Past that, WhatsApp asks for a
+  template approved by Meta, which hosted bots do not send yet: nothing leaves, and `technas logs`
+  counts them, without their numbers.
+- Technas plays each run **once**, whatever the number of its servers; a run that fails is played
+  again 2 times (30 s then 2 min, `run.retry`), then lost; a run missed by more than an hour is not
+  caught up. Each run is written in `technas logs` (`schedule.run`) and is a call of the bot, counted
+  and charged like any other.
+- **Limits**: 5 tasks per bot, 15 minutes at least between two runs of a task (`bot.onSchedule` throws
+  otherwise), 50 people per run (`ctx.send` throws past it).
+- **Try it**: `await bot.testSchedule("morning")` gives `.run`, `.sends`, `.logs` and `.wire` (`{ at,
+  retry, late }`); `technas run . --schedule morning` plays it here (`--schedule` alone: the only task
+  of the bot); `technas invoke my_bot --schedule morning` plays it in production now, and the next run
+  stays where it is.
 
 ### Settings changed without deploying: `Setting`, `ctx.settings`
 

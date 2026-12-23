@@ -336,7 +336,7 @@ test("messageEvent and toolEvent: the events of the wire, without writing them",
 });
 
 test("the events of a call and of the steps around the AI, without writing them; what is left out, Technas fills in", async () => {
-  assert.deepEqual(EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"]);
+  assert.deepEqual(EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"]);
   assert.deepEqual(callStartEvent(), { type: "call.start", from: "22890000000" });
   assert.deepEqual(callSpeechEvent("Bonjour"), { type: "call.speech", text: "Bonjour", from: "22890000000" });
   assert.deepEqual(callSpeechEvent("Bonjour", { turn: 3, elapsed: 42, from: "33612345678", state: { etape: 2 } }),

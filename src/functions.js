@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, localCallbacks } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, checkSchedule, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.39.0";
+export const VERSION = "0.40.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -46,7 +46,7 @@ export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message"];
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
@@ -61,6 +61,8 @@ export const LIMIT_EVENT = "limit.reached";
 export const LIMIT_NEAR_EVENT = "limit.near";
 /** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
 export const STATUS_EVENT = "whatsapp.status";
+/** A scheduled task is due (`bot.onSchedule`): what a bot with `planifiees` receives. */
+export const SCHEDULE_EVENT = "schedule.run";
 /** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
 export const STATUSES = Object.freeze(["sent", "delivered", "read", "failed"]);
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
@@ -272,6 +274,43 @@ export function localSettings(manifest, given = {}) {
 
 // ---- The folder you deploy: its manifest, its archive ---------------------------------------------
 
+const SCHEDULE_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+
+// `planifiees`: the scheduled tasks of bot.onSchedule, read as Technas reads them.
+function schedulesDefects(m) {
+  const events = Array.isArray(m.evenements) ? m.evenements : [];
+  const example = "bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: \"morning\" }, (run, ctx) => { ... })";
+  if (!("planifiees" in m)) {
+    return events.includes(SCHEDULE_EVENT) ? [`\`evenements\` lists "${SCHEDULE_EVENT}" without \`planifiees\`: declare a task with ${example}`] : [];
+  }
+  const given = m.planifiees;
+  if (!Array.isArray(given) || given.length < 1 || given.length > LIMITS.schedules) {
+    return [`\`planifiees\` is a list of 1 to ${LIMITS.schedules} tasks, each { "nom", "cron", "fuseau" }: ${example}`];
+  }
+  const defects = [];
+  const names = [];
+  for (const [i, task] of given.entries()) {
+    if (!isObject(task) || Object.keys(task).some((key) => !["nom", "cron", "fuseau"].includes(key))) {
+      defects.push(`\`planifiees[${i}]\` is { "nom", "cron", "fuseau" }`);
+      continue;
+    }
+    names.push(String(task.nom));
+    if (typeof task.nom !== "string" || !SCHEDULE_NAME_RE.test(task.nom)) {
+      defects.push(`\`planifiees[${i}].nom\` is 1 to 32 lowercase letters, digits or underscores, a letter first`);
+      continue;
+    }
+    try {
+      checkSchedule(new Schedule(task.cron, task.fuseau || m.fuseau || null), task.nom, m.fuseau ?? null);
+    } catch (error) {
+      if (!(error instanceof ScheduleError)) throw error;
+      defects.push(`\`planifiees[${i}]\`: ${error.message}`);
+    }
+  }
+  if (new Set(names).size !== names.length) defects.push("`planifiees`: two tasks have the same name");
+  if (!events.includes(SCHEDULE_EVENT)) defects.push(`\`planifiees\` without "${SCHEDULE_EVENT}" in \`evenements\`: add ${example}`);
+  return defects;
+}
+
 function manifestDefects(m) {
   if (!isObject(m)) return [`${MANIFEST} is a JSON object: { "runtime": "node", "entree": "bot.mjs" }`];
   const defects = [];
@@ -389,6 +428,7 @@ function manifestDefects(m) {
   if ("langue" in m && m.langue != null && !(typeof m.langue === "string" && /^[a-z]{2}(-[A-Z]{2})?$/.test(m.langue))) {
     defects.push("`langue` is two letters (\"fr\", \"en\", \"pt\"), or \"fr-FR\"");
   }
+  defects.push(...schedulesDefects(m));
   return defects;
 }
 
@@ -1151,6 +1191,22 @@ export function responseDefects(eventType, response, offered = null) {
     return [`\`etat\` is an object of ${MAX_STATE_BYTES} bytes at most as JSON (the memory of the conversation)`];
   }
   const one = (defect) => (defect ? [defect] : []);
+  // A scheduled task answers nobody: nothing, or the messages to send, one per person.
+  if (eventType === SCHEDULE_EVENT) {
+    const extra = Object.keys(response).find((key) => key !== "envois");
+    if (extra) return [`a scheduled task answers {} or { envois } and nothing else: \`${extra}\` is not sent (nobody wrote: no memory, no profile, nothing to answer)`];
+    if (!("envois" in response)) return [];
+    const sends = response.envois;
+    if (!Array.isArray(sends) || sends.length > LIMITS.sendsPerRun) return [`\`envois\` is a list of ${LIMITS.sendsPerRun} messages at most, each { a, actions }`];
+    for (const [i, send] of sends.entries()) {
+      if (!isObject(send) || typeof send.a !== "string" || !/^[0-9]{6,15}$/.test(send.a) || Object.keys(send).some((key) => key !== "a" && key !== "actions")) {
+        return [`\`envois[${i}]\` is { a, actions }: \`a\` is the number, digits only with the country code (6 to 15 digits)`];
+      }
+      const defect = actionDefect(send.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "choix"] });
+      if (defect) return [`\`envois[${i}]\`: ${defect}`];
+    }
+    return new Set(sends.map((send) => send.a)).size === sends.length ? [] : ["`envois`: one message per person in one run"];
+  }
   // A status answers nothing: the memory, or nothing at all.
   if (eventType === STATUS_EVENT) {
     const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
@@ -1246,7 +1302,9 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     throw new TechnasError("invalid_request", isWeb ? "this folder holds a bot, not a web app: play it with a message, e.g. messageEvent(\"42\") (technas run . --message \"42\")"
       : "this folder holds a web app, not a bot: play a request, e.g. webEvent(\"GET\", \"/api/tarifs\") (technas run . --get /api/tarifs, or technas run . --web)");
   }
-  const isMessage = !isWeb && event.type !== "connector.tool" && EVENTS.includes(event.type);
+  // A scheduled task has nobody behind it: no person, no memory, no profile.
+  const isSchedule = event.type === SCHEDULE_EVENT;
+  const isMessage = !isWeb && !isSchedule && event.type !== "connector.tool" && EVENTS.includes(event.type);
   const memory = path.join(String(directory), LOCAL_DIRECTORY, "state.json");
   let kept = {};
   try {
@@ -1281,7 +1339,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   if (!isWeb && profile !== undefined && profile !== null && (!isObject(profile) || Array.isArray(profile))) {
     throw new TechnasError("invalid_request", "profile is an object, e.g. { niveau: \"B1\" } ({} starts over)");
   }
-  const played = isWeb ? webPlayed(event, manifest) : !isMessage ? { ...event }
+  const played = isWeb ? webPlayed(event, manifest) : isSchedule ? schedulePlayed(event, manifest) : !isMessage ? { ...event }
     : MESSAGE_EVENTS.includes(event.type) ? { type: event.type, channel: event.type.split(".")[0], id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
       choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
       reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
@@ -1291,7 +1349,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   // As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
   if (!isWeb) played.settings = localSettings(manifest, settings);
   // As Technas sends it with every event that has a person: what the bot keeps of them (`ctx.profile`). A request has none.
-  if (!isWeb) played.profile = JSON.parse(JSON.stringify(profile ?? {}));
+  if (!isWeb && !isSchedule) played.profile = JSON.parse(JSON.stringify(profile ?? {}));
   if (played.type === STATUS_EVENT) {
     played.at = played.at || played.now;
     played.sent_at = played.sent_at || played.at;
@@ -1344,6 +1402,30 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     }
   }
   return answer;
+}
+
+// A run of a scheduled task as the hosted bot receives it: its time is now unless the event says otherwise, its
+// time zone and its cron are those of the task. Left without a name, the only task of the bot is played.
+function schedulePlayed(event, manifest) {
+  if (!(manifest.evenements ?? []).includes(SCHEDULE_EVENT)) {
+    throw new TechnasError("invalid_request", "this bot does not receive schedule.run: add bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: \"morning\" }, (run, ctx) => { … }) "
+      + "(node) or @bot.on_schedule(…) (python)");
+  }
+  const tasks = (Array.isArray(manifest.planifiees) ? manifest.planifiees : []).filter(isObject);
+  const names = tasks.map((task) => task.nom);
+  if ((event.schedule === null || event.schedule === undefined) && tasks.length > 1) {
+    throw new TechnasError("invalid_request", `this bot has ${tasks.length} scheduled tasks, ${names.join(", ")}: name one (technas run . --schedule ${names[0]})`);
+  }
+  const name = event.schedule ?? names[0];
+  const task = tasks.find((one) => one.nom === name);
+  if (!task) throw new TechnasError("invalid_request", `this bot has no scheduled task ${JSON.stringify(name)}: its tasks are ${names.join(", ") || "none"}`);
+  const now = Math.floor(Date.now() / 1000);
+  const played = { ...EVENT_DEFAULTS[SCHEDULE_EVENT], language: manifest.langue ?? null, timezone: manifest.fuseau ?? "UTC", now, ...event, schedule: name };
+  played.scheduled = played.scheduled || played.now;
+  played.cron = played.cron || (task.cron ?? "");
+  played.timezone = task.fuseau || played.timezone;
+  played.run = played.run || `${name}-${played.scheduled}`;
+  return played;
 }
 
 // A request as the hosted app receives it: what a try leaves out is filled in, as Technas does.
@@ -1483,6 +1565,8 @@ const EVENT_DEFAULTS = {
     received: null, can_reply: true, reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
   // As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
   "whatsapp.status": { channel: Channel.WhatsApp, id: "wamid.essai", key: null, status: "read", at: 0, sent_at: 0, error: null, name: "Test" },
+  // As Technas plays a task on time: the first try, not late (the time and the id of the run follow `now`).
+  "schedule.run": { schedule: null, run: null, scheduled: 0, cron: "", late: 0, retry: 0 },
 };
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
   ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
@@ -1609,6 +1693,32 @@ export function statusEvent(status = "read", options = {}) {
   }
   return tried(STATUS_EVENT, { status, id: messageId, key, ...(at == null ? {} : { at }),
     ...(error == null ? {} : { error: { code: error.code ?? null, title: error.title ?? null } }) }, options);
+}
+
+/**
+ * A `schedule.run` event to give to `invoke` or `run`: a scheduled task runs now (`bot.onSchedule`). `name`: the task
+ * (`run` plays the only task of the bot when it is left out; `invoke` needs it). `at`: the time it was due, in seconds
+ * since 1970 (now when left out); `retry`: 0, or 1 and 2 as Technas plays it again after a failure; `late`: seconds.
+ * With `invoke`, the next run in production stays where it is. Technas completes the time zone and the cron from
+ * the deployed bot; `run` reads them in the bot of the folder.
+ *
+ * @param {string | null} [name]
+ * @param {{ at?: number, retry?: number, late?: number }} [options]
+ */
+export function scheduleEvent(name = null, options = {}) {
+  if (name !== null && (typeof name !== "string" || !SCHEDULE_NAME_RE.test(name))) {
+    throw new TechnasError("invalid_request", `name is the name of a scheduled task (bot.onSchedule), e.g. scheduleEvent("morning"), received ${JSON.stringify(name)}`);
+  }
+  const { at, retry = 0, late = 0 } = options ?? {};
+  if (at !== undefined && at !== null && (!Number.isInteger(at) || at <= 0)) {
+    throw new TechnasError("invalid_request", `at is a time in seconds since 1970, received ${JSON.stringify(at)}`);
+  }
+  if (!Number.isInteger(retry) || retry < 0 || retry > LIMITS.retries) {
+    throw new TechnasError("invalid_request", `retry is 0, or 1 to ${LIMITS.retries} as Technas plays a run again after a failure, received ${JSON.stringify(retry)}`);
+  }
+  if (!Number.isInteger(late) || late < 0) throw new TechnasError("invalid_request", `late is whole seconds, 0 or more, received ${JSON.stringify(late)}`);
+  const moment = at ?? Math.floor(Date.now() / 1000);
+  return { type: SCHEDULE_EVENT, ...(name === null ? {} : { schedule: name, run: `${name}-${moment}` }), scheduled: moment, late, retry, now: moment + late };
 }
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */

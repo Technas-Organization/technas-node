@@ -359,6 +359,10 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "ai.unknown") return [...says(event.name || "Test", text, paint), ...says(AI, `does not know (${event.reason ?? "unknown"})`, paint)];
   if (event.type === "task.due") return [due(event, paint)];
   if (event.type === "task.callback") return [returned(event, paint)];
+  // A scheduled task of bot.onSchedule: its name, and the try when Technas plays it again.
+  if (event.type === "schedule.run") {
+    return [state(paint.bold("Scheduled task"), event.schedule ? String(event.schedule) : "the only task of the bot", event.retry ? `retry ${event.retry}` : "")];
+  }
   // Meta says what became of a message sent with .track(key): its kind, its key, why it failed.
   if (event.type === "whatsapp.status") {
     const error = isObject(event.error) ? [event.error.code, event.error.title].filter((part) => part != null && part !== "").join(" ") : "";
@@ -471,6 +475,19 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if (!actions.length) lines.push(under + paint.dim("nothing sent"));
     else if (event.can_reply === false || event.blocked) lines.push(under + paint.yellow("not sent: the bot cannot write to this person now (the memory is kept)"));
     return kept();
+  }
+  if (type === "schedule.run") {
+    // Nobody wrote: the messages the task asks to send, each to its number. They leave only where WhatsApp's 24 hours are open.
+    const sends = response.envois ?? [];
+    if (Object.keys(response).some((key) => key !== "envois") || !Array.isArray(sends)) return raw();
+    if (!sends.length) lines.push(under + paint.dim("nothing sent"));
+    for (const send of sends) {
+      if (!isObject(send) || !Array.isArray(send.actions)) return raw();
+      lines.push(paint.dim(`to +${send.a}`));
+      if (!messages(send.actions)) return raw();
+    }
+    if (sends.length) lines.push(under + paint.dim("in production, each leaves only if that person wrote to this account less than 24 hours ago"));
+    return lines;
   }
   if (type === "whatsapp.status") {
     // A status sends nothing: only the memory may change.

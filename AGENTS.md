@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.39.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.40.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -711,6 +711,27 @@ export const handle = bot.handle;
 - Le gestionnaire reçoit un `Status` (`.kind` : `StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED` ; `.key`, `.messageId`, `.at` et `.sentAt` en `Date`, `.errorCode` et `.errorTitle` sur `FAILED`, `.read`, `.failed`, la personne) et `ctx`. **Il ne répond rien** : il rend `undefined` ; seul `ctx.state` peut changer. Chaque statut vient une fois, dans l'ordre où Meta les envoie.
 - `ctx.replyWindowUntil` (message, rappel, retour, statut) : jusqu'à quand un message libre peut encore partir vers cette personne, une `Date`, ou `null` une fois fermée. Hors d'un bot : `await technas.whatsapp.replyWindow("+22890123456")` rend `{ open, until, lines: [{ phoneNumberId, until }] }` ; le numéro part dans le corps, jamais dans l'adresse, et un numéro qui n'a jamais écrit à cette app répond « fermée », comme un numéro inconnu.
 - Essai : `(await bot.testMessage("go")).reply.tracked`, puis `await bot.testStatus(StatusKind.READ, { key: "q1" })` rend `.state`, `.logs`, `.wire` ; un statut que `bot.onStatus` ne nomme pas est refusé, `errorCode` et `errorTitle` vont avec `StatusKind.FAILED` seulement. Au terminal : `technas run . --status read --key q1` (aussi `technas invoke`).
+
+### Tous les jours à 8 h, chaque lundi : `bot.onSchedule`
+
+**Le bot doit faire quelque chose à heure fixe, sans que personne n'écrive** (un relevé, le ménage de `ctx.db`, un message aux inscrits) **→ faites ceci**. Une suite à un message d'UNE personne : `ctx.later`.
+
+```js
+import { Bot, Reply, Schedule, TimeOfDay, Timezone, Weekday } from "technas/bot";
+
+bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => {
+  for (const student of await ctx.db.collection("students").find()) {
+    ctx.send(student.data.number, Reply.text("Le mot du jour : …"));
+  }
+});
+```
+
+- Plannings : `Schedule.daily({ at: TimeOfDay.at(8) })`, `Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })`, `Schedule.monthly(1, { at: TimeOfDay.at(7) })` (1 à 28), `Schedule.hourly({ minute: 30 })`, `Schedule.cron("0 8 * * 1-5", { timezone })` (cinq champs, nombres seulement, 0 ou 7 = dimanche). L'heure est un `TimeOfDay.at(heure, minute)`, jamais une chaîne ni un nombre. Sans `timezone` : celui du bot (`new Bot(name, { timezone })`). `schedule.nextRuns({ count: 3 })` donne les prochaines heures (des `LocalTime`). `{ name }` nomme la tâche (le nom de la fonction quand elle en a un, 1 à 32 signes `a-z 0-9 _`) ; `bot.schedules` les liste. Un planning mal écrit lève `ScheduleError` dès sa construction.
+- La fonction reçoit un `ScheduledRun` (`.name`, `.scheduled` : `LocalTime` dans le fuseau de la tâche, `.late` : `Duration`, `.retry`, `.id`, le même pour les essais d'une exécution) et ne rend rien. `ctx.db`, `ctx.settings`, `ctx.secret(...)` marchent ; `ctx.state`, `ctx.later` et `ctx.limits` non (personne derrière) : gardez ce qu'il faut dans `ctx.db`.
+- 🔴 **Écrire depuis une tâche : seulement dans la fenêtre de 24 h.** `ctx.send(numero, Reply…)` (chiffres avec l'indicatif, un message par personne et par exécution, jamais `Reply.handoff`) ne part QUE vers une personne qui a écrit à ce compte il y a moins de 24 h, depuis le numéro où elle a écrit. Au-delà, WhatsApp exige un **modèle approuvé par Meta**, que les bots hébergés n'envoient pas encore : rien ne part, et `technas logs` les compte (sans leurs numéros). À dire tel quel à l'utilisateur.
+- À dire tel quel : Technas joue chaque exécution **une seule fois**, quel que soit le nombre de ses serveurs ; une exécution en échec est **rejouée 2 fois** (30 s puis 2 min, `run.retry`), puis perdue ; une exécution manquée de plus d'une heure (Technas arrêté) n'est pas rattrapée. Chaque exécution s'écrit dans `technas logs` (`schedule.run` : l'heure prévue, le retard, les messages partis et ceux hors fenêtre). Une exécution est un appel du bot : comptée et facturée comme les autres.
+- Limites : 5 tâches par bot, 15 minutes au moins entre deux exécutions d'une tâche (sinon `bot.onSchedule` lève), 50 personnes par exécution (`ctx.send` lève au-delà ; côté Technas, `Limit.SCHEDULED_SENDS_PER_RUN` : rien de plus ne part et le compte est prévenu).
+- Essais : `await bot.testSchedule("morning")` (rend `.run`, `.sends`, `.logs`, `.wire` ; `{ at, retry, late }`) ; `npx technas run <dossier> --schedule morning` la joue ici (`--schedule` seul : la seule tâche du bot) ; en production, `technas invoke <bot> --schedule morning` joue la tâche tout de suite sans déplacer la prochaine.
 
 ### Garder la personne en ligne pendant un appel : `ctx.later` dans un tour d'appel
 

@@ -360,7 +360,7 @@ test("the types declare what the code exports", () => {
     "later(request: { after: number; data?: unknown; key?: string }): Later;", "cancel(...keys: string[]): void;", "readonly retry: number;", "onDue(handler: DueHandler): this;", "testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;",
     "readonly later: readonly Later[];"]) assert.ok(types.includes(word), word);
   const functions = read("src/functions.d.ts");
-  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"whatsapp.status\", \"web.request\"]"]) {
+  for (const word of ["export declare const DUE_EVENT: \"task.due\";", "export interface DueEvent", "export declare function dueEvent(", "\"task.due\", \"task.callback\", \"whatsapp.status\", \"schedule.run\", \"web.request\"]"]) {
     assert.ok(functions.includes(word), word);
   }
 });

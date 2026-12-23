@@ -19,13 +19,15 @@ export declare const RUNTIMES: readonly ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export declare const MESSAGE_EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message"];
 export declare const EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
 /** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. */
 export declare const CALLBACK_EVENT: "task.callback";
 /** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
 export declare const STATUS_EVENT: "whatsapp.status";
+/** A scheduled task is due (`bot.onSchedule`): what a bot with `planifiees` receives. */
+export declare const SCHEDULE_EVENT: "schedule.run";
 /** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
 export declare const STATUSES: readonly ["sent", "delivered", "read", "failed"];
 /** An event Technas sends to a function. A function receives only the events its manifest declares. */
@@ -354,8 +356,33 @@ export interface UnknownEvent extends EventCommon {
   reason?: "unknown" | "unavailable" | "no_credits" | "off";
 }
 
+/**
+ * A scheduled task runs (`bot.onSchedule`). Nobody wrote: no `from`, no `state`, no `profile`. Your code answers `{}`
+ * or `{ envois: [{ a: "<number>", actions: [...] }] }`: 50 people at most, each once, never a hand-off.
+ */
+export interface ScheduleEvent {
+  type: "schedule.run";
+  /** The name of the task. */
+  schedule?: string;
+  /** The same for the tries of one run: "morning-1797321600". */
+  run?: string;
+  /** The time it was due, epoch seconds. */
+  scheduled?: number;
+  /** The cron expression of the task. */
+  cron?: string;
+  /** Seconds it is played late. */
+  late?: number;
+  /** 0, then 1 and 2 when Technas plays it again after a failure. */
+  retry?: number;
+  language?: string | null;
+  /** The time zone of the task. */
+  timezone?: string;
+  /** Epoch seconds. */
+  now?: number;
+}
+
 export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
-  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent;
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent;
 
 type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
@@ -767,6 +794,12 @@ export declare function callbackEvent(body?: unknown, options?: TryOptions & { d
  */
 export declare function statusEvent(status?: "sent" | "delivered" | "read" | "failed", options?: TryOptions & { key?: string; messageId?: string; at?: number;
   error?: { code: number; title?: string } }): StatusEvent;
+/**
+ * A `schedule.run` event: a scheduled task runs now (`bot.onSchedule`). `name`: the task (`run` plays the only task of
+ * the bot when it is left out; `invoke` needs it). `at`: the time it was due, seconds since 1970 (now when left out);
+ * `retry`: 0 to 2; `late`: seconds. With `invoke`, the next run in production stays where it is.
+ */
+export declare function scheduleEvent(name?: string | null, options?: { at?: number; retry?: number; late?: number }): ScheduleEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
 export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */

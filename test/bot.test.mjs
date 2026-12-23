@@ -580,6 +580,7 @@ test("the limits are those of Technas", () => {
     laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 100, laterChainTime: 86400,
     laterIntervals: [[10, 5], [30, 30], [100, 60]], laterPerPerson: 3, laterPerAccount: 20, key: 64, cancelKeys: 20, retries: 2, retryDelays: [30, 120],
     callbackMin: 30, callbackMax: 86400, callbackDataBytes: 4096, callbackBodyBytes: 16384, callbackPerReply: 2, callbackPerPerson: 3, callbackPerAccount: 20,
+    schedules: 5, scheduleName: 32, scheduleGapMinutes: 15, sendsPerRun: 50, scheduleLateMinutes: 60,
     attachments: 3, captionLength: 1000, mediaUrlLength: 2000, mediaNameLength: 200, quoteLength: 200, mediaBytes: 16 * 1024 * 1024, mediaLinkMinutes: 15, mediaKeptHours: 24 });
 });
 
