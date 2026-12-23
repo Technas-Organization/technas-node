@@ -753,6 +753,7 @@ export const Country = (() => {
   for (const code of Object.keys(COUNTRY_DATA)) all[code] = new CountryCode(code, COUNTRY_BUILT_HERE);
   const fromPhone = (number) => {
     if (typeof number !== "string") throw new TypeError(`Country.fromPhone(number): the number as written, "+22890000000" (got ${JSON.stringify(number)}).`);
+    if (/\p{L}/u.test(number)) return null;   // "telegram-22890…": the id of a channel, not a number
     const digits = number.replace(/\D/g, "");
     let best = null;
     let size = 0;

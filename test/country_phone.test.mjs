@@ -7,7 +7,8 @@ import { Allowed, Autorises } from "../src/limits.js";
 test("Country.fromPhone reads the calling code, as the hub does", () => {
   const cases = [["+228 90 00 00 00", Country.TG], ["22890000000", Country.TG], ["+12025550123", Country.US],
     ["+14165550123", Country.CA], ["+18095550123", Country.DO], ["+77011234567", Country.KZ], ["+78121234567", Country.RU],
-    ["+5511987654321", Country.BR], ["+999", null], ["", null]];
+    ["+5511987654321", Country.BR], ["+999", null], ["", null],
+    ["telegram-22890123456", null], ["instagram-178412345", null], ["messenger-33612345678", null]];
   for (const [number, country] of cases) {
     assert.equal(Country.fromPhone(number), country, number);
     assert.equal(Pays.depuisLeNumero(number), country);
@@ -42,6 +43,12 @@ test("ctx.user carries the country of the person", async () => {
   assert.equal(seen[0].phone, "22890000000");
   assert.equal(seen[1].pays, Country.US);
   assert.equal(User.fromEvent({}), null);
+});
+
+test("a person of another channel has no invented country", () => {
+  const user = User.fromEvent({ from: "telegram-22890123456", country: null });
+  assert.deepEqual([user.phone, user.country], ["telegram-22890123456", null]);
+  assert.equal(User.fromEvent({ from: "telegram-22890123456", country: "FR" }).country, Country.FR);
 });
 
 test("the refusal message goes to the manifest", () => {
