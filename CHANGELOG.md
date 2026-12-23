@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.39.0
+
+- `t.social` reads TikTok too: `t.social.account("user-42", SocialProvider.TIKTOK)` has the same four gestures
+  (`connect`, `status`, `profile`, `disconnect`). Any TikTok account works. A post is a video: `post.coverUrl` is its
+  cover, `post.caption` its text; TikTok never gives the video file, and a cover expires within hours.
+- Until TikTok has approved the connection, only the accounts that Technas has declared can connect.
+
 ## 0.38.0
 
 - `ctx.db` (`technas/db`): the documents of a hosted bot, kept by Technas, with the objects and the wire of the Python

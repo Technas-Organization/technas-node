@@ -5,8 +5,13 @@ export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
 export declare const MAX_POSTS: 50;
 
-export declare const SocialProvider: { readonly INSTAGRAM: "instagram" };
-export type SocialProviderValue = (typeof SocialProvider)["INSTAGRAM"];
+export declare const SocialProvider: {
+  /** A professional account (business or creator). */
+  readonly INSTAGRAM: "instagram";
+  /** Any account. Covers and captions, never the video file. */
+  readonly TIKTOK: "tiktok";
+};
+export type SocialProviderValue = "instagram" | "tiktok";
 export declare const MediaType: { readonly IMAGE: "image"; readonly VIDEO: "video"; readonly ALBUM: "album" };
 export type MediaTypeValue = "image" | "video" | "album";
 export type SocialOutcomeValue = "linked" | "refused" | "missing_permission" | "error";
@@ -23,7 +28,7 @@ export declare const SocialOutcome: {
 
 /** No usable access under this name: `connect` (again). */
 export declare class NotLinked extends TechnasError {
-  /** There was an access, removed on Instagram or out of date. */
+  /** There was an access, removed on the network or out of date. */
   readonly expired: boolean;
 }
 
@@ -57,7 +62,7 @@ export interface SocialPost {
   readonly url: string;
   readonly publishedAt: Date | null;
   readonly media: readonly SocialMedia[];
-  /** The first image of the post. It expires within days: copy it, do not store the address. */
+  /** The first image of the post. It expires (hours on TikTok, days on Instagram): copy it, do not store the address. */
   readonly coverUrl: string | null;
 }
 export interface SocialProfile {

@@ -52,7 +52,7 @@ code, plusieurs découpes :
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
-| Les comptes sociaux seuls | `import { createTechnasSocial, SocialOutcome } from "technas/social"` : le compte Instagram d'une personne, lu avec son accord. |
+| Les comptes sociaux seuls | `import { createTechnasSocial, SocialOutcome } from "technas/social"` : le compte Instagram ou TikTok d'une personne, lu avec son accord. |
 | Les images seules | `import { createTechnasImages } from "technas/images"` : `ImageProvider.FLUX` aujourd'hui (sur la carte graphique de Technas, ouvert par défaut), payé en crédits IA. Décrivez ce que vous voulez voir : une consigne négative fait apparaître ce qu'elle nomme, et FLUX rend mal le texte et les mains. Une image à la fois par environnement, un plafond par jour (`Limit.IMAGES_PER_DAY`) |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
@@ -72,7 +72,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.38.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.39.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -96,7 +96,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 | `t.identity` | `start` (un lien où la personne montre sa pièce d'identité), `status` (`IdentityStatus` : vérifiée, le nom lu sur la pièce, depuis quand). Dans un bot hébergé : `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
-| `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
+| `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram ou TikTok), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-node/blob/main/README.fr.md). La référence complète de l'API est dans

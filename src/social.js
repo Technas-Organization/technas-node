@@ -1,4 +1,4 @@
-// `technas/social` : read a person's own Instagram profile and posts, once they agreed. Read only.
+// `technas/social` : read a person's own Instagram or TikTok profile and posts, once they agreed. Read only.
 //
 //   import { createTechnas } from "technas";
 //   import { SocialOutcome } from "technas/social";
@@ -11,6 +11,9 @@
 //     for (const post of profile.posts) console.log(post.caption, post.coverUrl);   // copy the image: its address expires
 //   }
 //   await awa.disconnect();                                             // forget the access
+//   const awaTikTok = createTechnas().social.account("user-42", SocialProvider.TIKTOK);   // the same four gestures
+//
+// On TikTok, a post is a video and `post.coverUrl` its cover: TikTok never gives the video file.
 //
 // The access token never leaves Technas. `returnUrl` is declared first in the Technas Console (app, API access, return
 // URLs), and the `social` service is switched on there. Server side only.
@@ -19,12 +22,12 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
 export { LimitReached, TechnasError };
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.38.0";
+export const VERSION = "0.39.0";
 export const MAX_POSTS = 50;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-export const SocialProvider = Object.freeze({ INSTAGRAM: "instagram" });
+export const SocialProvider = Object.freeze({ INSTAGRAM: "instagram", TIKTOK: "tiktok" });
 export const MediaType = Object.freeze({ IMAGE: "image", VIDEO: "video", ALBUM: "album" });
 const OUTCOMES = { LINKED: "linked", REFUSED: "refused", MISSING_PERMISSION: "missing_permission", ERROR: "error" };
 /** How the person came back. It says what to SHOW: what is linked is read with `status()`, never trusted from the address. */
@@ -37,7 +40,7 @@ export const SocialOutcome = Object.freeze({
   },
 });
 
-/** No usable access under this name: `connect` (again). `expired`: there was one, removed on Instagram or out of date. */
+/** No usable access under this name: `connect` (again). `expired`: there was one, removed on the network or out of date. */
 export class NotLinked extends TechnasError {
   get expired() {
     return this.code === "relink_required";
@@ -100,7 +103,7 @@ export class SocialPost {
     Object.freeze(this);
   }
 
-  /** The first image of the post. It expires within days: copy it, do not store the address. */
+  /** The first image of the post. It expires (hours on TikTok, days on Instagram): copy it, do not store the address. */
   get coverUrl() {
     return this.media.map((m) => m.stillUrl).find(Boolean) ?? null;
   }

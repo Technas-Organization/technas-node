@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createTechnas } from "../src/index.js";
-import { MediaType, NotLinked, SocialOutcome, TechnasError } from "../src/social.js";
+import { MediaType, NotLinked, SocialOutcome, SocialProvider, TechnasError } from "../src/social.js";
 
 const PROFILE = { provider: "instagram", username: "awa", name: "Awa", bio: "Braids", website: "", posts_count: 2,
   picture_url: "https://cdn.example/p.jpg", url: "https://www.instagram.com/awa/", posts: [
@@ -68,4 +68,17 @@ test("a mistake is said before the network", async () => {
 test("the return page reads how the person came back", () => {
   assert.equal(SocialOutcome.of(new URLSearchParams("social=linked")), SocialOutcome.LINKED);
   assert.deepEqual([SocialOutcome.of({ social: "of" }), SocialOutcome.of({}), SocialOutcome.of(null)], [null, null, null]);
+});
+
+test("TikTok has the same gestures", async () => {
+  const seen = [];
+  const { social } = createTechnas({ secret: "tps_test_pk_key.ws_signs", baseUrl: "https://api.example.com", fetch: async (url) => {
+    seen.push(String(url));
+    return Response.json({ provider: "tiktok", username: "awa", posts: [{ id: "7", type: "video", caption: "Before / after",
+      url: "https://www.tiktok.com/@awa/video/7", published_at: "2026-12-20T10:00:00+0000",
+      media: [{ type: "image", url: "https://p16.tiktokcdn.com/7.jpg" }] }] });
+  } });
+  const { provider, posts } = await social.account("user-42", SocialProvider.TIKTOK).profile({ limit: 3 });
+  assert.ok(seen[0].includes("/v1/social/links/tiktok/user-42/profile"));
+  assert.deepEqual([provider, posts[0].type, posts[0].coverUrl], ["tiktok", MediaType.VIDEO, "https://p16.tiktokcdn.com/7.jpg"]);
 });
