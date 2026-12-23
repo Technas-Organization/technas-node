@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.35.0";
+export const VERSION = "0.36.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -43,7 +43,9 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 /** Where `run` keeps the memory of local conversations, and where installed dependencies are cached. Never in the archive. */
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
-export const EVENTS = ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+/** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
+export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message"];
+export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
@@ -168,6 +170,8 @@ function nameOf(name) {
 }
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+// True when the bot answers a written message, on any channel.
+const hears = (events) => MESSAGE_EVENTS.some((event) => events.includes(event));
 const stringList = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
 const invalid = (defects) => new TechnasError("invalid_function", `Function refused before any call: ${defects[0]}`, 0, [], defects);
 
@@ -290,13 +294,13 @@ function manifestDefects(m) {
     const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
-  if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !m.evenements.includes("whatsapp.message")) {
+  if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !hears(m.evenements)) {
     defects.push("`evenements`: \"task.due\" needs \"whatsapp.message\": a reminder follows a conversation, asked with ctx.later(...) in bot.onMessage");
   }
-  if (Array.isArray(m.evenements) && m.evenements.includes(CALLBACK_EVENT) && !m.evenements.includes("whatsapp.message")) {
+  if (Array.isArray(m.evenements) && m.evenements.includes(CALLBACK_EVENT) && !hears(m.evenements)) {
     defects.push("`evenements`: \"task.callback\" needs \"whatsapp.message\": a return address follows a conversation, asked with ctx.callback(...) in bot.onMessage");
   }
-  if (Array.isArray(m.evenements) && m.evenements.includes(LIMIT_EVENT) && !m.evenements.some((e) => e === "whatsapp.message" || /^call\./.test(String(e)))) {
+  if (Array.isArray(m.evenements) && m.evenements.includes(LIMIT_EVENT) && !m.evenements.some((e) => MESSAGE_EVENTS.includes(e) || /^call\./.test(String(e)))) {
     defects.push("`evenements`: \"limit.reached\" needs \"whatsapp.message\" or a call event: a limit counts the messages and the calls of a conversation");
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(LIMIT_NEAR_EVENT) && !(isObject(m.limites_d_appel) && Array.isArray(m.limites_d_appel.alertes) && m.limites_d_appel.alertes.length)) {
@@ -1150,7 +1154,7 @@ export function responseDefects(eventType, response, offered = null) {
     const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
     return extra ? [`a status answers {} or { etat } (and profil when the profile changed) and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
   }
-  if (eventType === "whatsapp.message") {
+  if (MESSAGE_EVENTS.includes(eventType)) {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
       ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
@@ -1258,8 +1262,14 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     throw new TechnasError("invalid_request", "this bot does not receive whatsapp.status: add bot.onStatus((status, ctx) => …) (node) or @bot.on_status "
       + "(python), then .track(key) on the replies to follow");
   }
+  // As Technas does: a message of Instagram or Messenger reaches only a bot that declares the channel.
+  if (MESSAGE_EVENTS.indexOf(event.type) > 0 && !(manifest.evenements ?? []).includes(event.type)) {
+    const [where, name] = event.type === "instagram.message" ? ["Instagram", "INSTAGRAM"] : ["Messenger", "MESSENGER"];
+    throw new TechnasError("invalid_request", `this bot does not receive ${event.type}: add Channel.${where} to new Bot(name, { channels: [...] }) (node) `
+      + `or Channel.${name} to Bot(…, channels=[…]) (python)`);
+  }
   const sent = isObject(event.media) ? event.media : null;
-  if (sent !== null && event.type === "whatsapp.message" && manifest.medias !== true) {
+  if (sent !== null && MESSAGE_EVENTS.includes(event.type) && manifest.medias !== true) {
     throw new TechnasError("invalid_request", "this bot does not receive files: add bot.onMedia((message, ctx) => …), or build it with "
       + "new Bot(name, { media: true }) to read message.media in bot.onMessage");
   }
@@ -1270,7 +1280,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     throw new TechnasError("invalid_request", "profile is an object, e.g. { niveau: \"B1\" } ({} starts over)");
   }
   const played = isWeb ? webPlayed(event, manifest) : !isMessage ? { ...event }
-    : event.type === "whatsapp.message" ? { type: event.type, channel: Channel.WhatsApp, id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
+    : MESSAGE_EVENTS.includes(event.type) ? { type: event.type, channel: event.type.split(".")[0], id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
       choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
       reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
       location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
@@ -1285,7 +1295,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     played.sent_at = played.sent_at || played.at;
     if (played.status === "failed" && played.error == null) played.error = { code: 131047, title: "Re-engagement message" };
   }
-  if (["whatsapp.message", DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT].includes(played.type) && !("reply_window_until" in played)) {
+  if ([...MESSAGE_EVENTS, DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT].includes(played.type) && !("reply_window_until" in played)) {
     // As Technas tells it: until when a free reply can still go (24 hours less 15 minutes), null once closed.
     const remains = played.type === DUE_EVENT || played.type === CALLBACK_EVENT ? played.reply_window_s ?? 85500 : 85500;
     played.reply_window_until = Number.isInteger(remains) && remains > 0 ? played.now + remains : null;
@@ -1296,7 +1306,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   }
   // As Technas prepares them for a bot with bot.onCallback: two return addresses, here on example.com.
   if (!isWeb && (manifest.evenements ?? []).includes(CALLBACK_EVENT)
-    && ["whatsapp.message", "call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT].includes(played.type)
+    && [...MESSAGE_EVENTS, "call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT].includes(played.type)
     && !("callbacks" in played)) {
     played.callbacks = localCallbacks();
   }
@@ -1385,8 +1395,14 @@ export function webEvent(method, path, { query, body, headers, origin } = {}) {
  * `media`: the file the person sends (see `mediaFromFile` for `run`, `mediaFromUrl` for `invoke`);
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
  * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick (`text` is then the title).
+ * `channel`: `Channel.Instagram` or `Channel.Messenger` for a bot that declares it (`new Bot(name, { channels: [...] })`).
  */
-export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped } = {}) {
+export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped, channel = "whatsapp" } = {}) {
+  if (!MESSAGE_EVENTS.includes(`${channel}.message`)) {
+    throw new TechnasError("invalid_request", `channel is one of ${MESSAGE_EVENTS.map((event) => event.split(".")[0]).join(", ")}`);
+  }
+  // As Technas names a person who has no phone number there.
+  if (channel !== "whatsapp" && from === "22890000000") from = `${channel}-17840000000000`;
   if (media != null && !(media instanceof Media) && !isObject(media)) {
     throw new TechnasError("invalid_request", "media is a file: build it with await mediaFromFile(\"./photo.jpg\") for `run`, or mediaFromUrl(\"https://…\") for `invoke`");
   }
@@ -1397,7 +1413,7 @@ export function messageEvent(text, { from = "22890000000", name = "Test", choice
   if (location != null && !(isObject(location) && degrees(location.latitude, 90) && degrees(location.longitude, 180))) {
     throw new TechnasError("invalid_request", "location is a place: { latitude: 6.13, longitude: 1.22 } (latitude from -90 to 90, longitude from -180 to 180)");
   }
-  return { type: "whatsapp.message", text, from, name, ...(choice == null ? {} : { choice }),
+  return { type: `${channel}.message`, text, from, name, ...(choice == null ? {} : { choice }),
     ...(choice == null || !choiceTyped ? {} : { choice_typed: choiceTyped }), ...(state == null ? {} : { state }),
     ...(id == null ? {} : { id }), ...(media == null ? {} : { media: media instanceof Media ? media.toWire() : media }),
     ...(replyTo == null ? {} : { reply_to: { id: replyTo } }),
@@ -1498,7 +1514,8 @@ export function callKeysEvent(keys, options = {}) {
  * A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due (`bot.onDue`).
  * `attempt`: its place in the chain, 1 to 100; `key`: the key it was asked with (`due.key`). Technas plays it as a try (`task: "essai"`, `can_reply: true`):
  * nothing is sent and a reminder it asks again is not kept. To play `canReply` false, use `bot.testDue(…, { canReply: false })`.
- * `channel: "call"`: the person is still on the call that asked it (`runLocal` only: a try at Technas is always written).
+ * `channel: "call"`: the person is still on the call that asked it (`runLocal` only: a try at Technas is always written);
+ * `"instagram"` or `"messenger"`: the reminder of a conversation held there.
  */
 export function dueEvent(data = null, options = {}) {
   let size;
@@ -1525,12 +1542,12 @@ function attemptAndKey(options) {
   return { attempt, key };
 }
 
-// Where a reminder or a return address is played: written ("whatsapp"), or said during the call ("call").
+// Where a reminder or a return address is played: written ("whatsapp", "instagram", "messenger"), or said during the call ("call").
 function onChannel(channel = "whatsapp") {
-  if (channel !== "whatsapp" && channel !== "call") {
-    throw new TechnasError("invalid_request", `channel is "whatsapp" or "call", received ${JSON.stringify(channel)}`);
+  if (!["whatsapp", "instagram", "messenger", "call"].includes(channel)) {
+    throw new TechnasError("invalid_request", `channel is "whatsapp", "instagram", "messenger" or "call", received ${JSON.stringify(channel)}`);
   }
-  return channel === "call" ? { channel: "call", call: "essai" } : {};
+  return channel === "call" ? { channel: "call", call: "essai" } : channel !== "whatsapp" ? { channel } : {};
 }
 
 /**

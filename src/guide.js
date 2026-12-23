@@ -50,8 +50,9 @@ const EVENT_OPTIONS = (local) => [
   option("--key", "with --due, --callback or --status: the key it was asked with (due.key, result.key, status.key)", { value: "KEY" }),
   option("--status", "Meta says how a message sent with .track(key) went (bot.onStatus): sent, delivered, read or failed, e.g. --status read --key q1. "
     + "read may never come: never wait for it", { value: "sent|delivered|read|failed" }),
-  option("--channel", "with --due or --callback: whatsapp (written, default) or call (the person is still on the call that asked it: the voice says the answer). "
-    + "call: technas run only", { value: "whatsapp|call" }),
+  option("--channel", "where the person writes: whatsapp (default), instagram or messenger (a bot that declares them: new Bot(name, { channels: [...] })); "
+    + "what changes there is listed. With --due or --callback, also call (the person is still on the call that asked it: the voice says the answer; "
+    + "technas run only)", { value: "whatsapp|instagram|messenger|call" }),
 ];
 
 // A request of a web app, played once: the same options for `run` (here) and `invoke` (the version in service).
@@ -106,7 +107,7 @@ const COMMANDS = [
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
-      "technas run my_bot --due '{\"commande\": \"42\"}' --channel call",
+      "technas run my_bot --due '{\"commande\": \"42\"}' --channel call", "technas run my_bot --message \"menu\" --channel instagram",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
       "technas run my_bot --status read --key q1",
       "technas run my_bot --tool-call rembourser --arg montant=150", "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
@@ -221,6 +222,8 @@ const CLASSES = [
       attribute("receivesMedia", "True when files reach this bot: it has onMedia, or it was built with { media: true }. No other bot receives a file, and Technas keeps none for it."),
       attribute("team", "Who is told when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email, whatsapp }) }). "
         + "Null: the owner of the account is told by e-mail (`technas check` says so, and `technas handoffs` lists who waits)."),
+      attribute("channels", "Where people write to this bot: [Channel.WhatsApp] unless it was built with "
+        + "new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }). Nothing else changes in the code."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("settings", "The `Setting`s the bot declares: values the owner changes WITHOUT deploying (`technas settings set`), read with `ctx.settings`."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
@@ -256,7 +259,7 @@ const CLASSES = [
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
       method("testMessage", "await testMessage(text, { choice, state, profile, sender, name, secrets, now, log, technas, id, replyTo, … })",
         "Play one message as the channel would, here. `after`: the result this message answers; a text that names one of its buttons arrives as the pick (`message.choiceTyped`), as on WhatsApp. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
-        + "what `.quote(message)` quotes. Returns a `MessageResult`: `.reply`, `.state`, `.profile`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
+        + "what `.quote(message)` quotes; `channel`: Channel.Instagram or Channel.Messenger, when the bot declares it. Returns a `MessageResult`: `.reply`, `.state`, `.profile`, `.fallbacks`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
         + "default) and its result has `.profile`, the profile after the handler: give it to the next test."),
       method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
         "Play a message that carries a file of this machine: `bot.testMedia(\"./photo.jpg\", { caption: \"Ma facture\" })`. Nothing is downloaded: `media.download()` reads the file itself. "
@@ -327,10 +330,12 @@ const CLASSES = [
   { name: "Language", summary: "The languages, as constants: Language.Fr is \"fr\", Language.FrFR is \"fr-FR\" (the country, when dates and numbers differ).",
     constructor: "Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.EnUS…",
     members: [attribute("Fr", "\"fr\"."), attribute("FrFR", "\"fr-FR\".")] },
-  { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. Other channels will be added here; "
-      + "the same bot.onMessage answers them all. Channel.Call is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
-      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Call",
-    members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Call", "\"call\": the voice says the answer.")] },
+  { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. A bot answers on WhatsApp; "
+      + "new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }) adds the direct messages of an Instagram account and of a Facebook page: "
+      + "the same bot.onMessage, bot.onMedia and bot.onChoice answer them all. Channel.Call is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
+      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Call",
+    members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Instagram", "\"instagram\": the direct messages of an Instagram professional account."),
+      attribute("Messenger", "\"messenger\": the messages of a Facebook page."), attribute("Call", "\"call\": the voice says the answer.")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
       + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
       + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
@@ -486,7 +491,10 @@ const CLASSES = [
   { name: "MessageResult", summary: "What `bot.testMessage` returns: one exchange, as the person would live it.", constructor: "(returned by bot.testMessage)",
     members: [attribute("reply", "", "Reply"), attribute("state", "", "object"), PROFILE_AFTER, attribute("later", "The reminders asked with ctx.later, in order.", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
-      attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
+      attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean"),
+      attribute("channel", "The channel the message was played on: Channel.WhatsApp unless testMessage(…, { channel }) says otherwise.", "string"),
+      attribute("fallbacks", "What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a caption that becomes a message… "
+        + "Empty when it leaves as written, and always on WhatsApp.", "string[]")] },
   { name: "Later", summary: "A reminder asked with `ctx.later({ after, data })`: Technas calls bot.onDue back after `after` seconds, with `data`.", constructor: "(returned by ctx.later)",
     members: [attribute("after", `Seconds, ${LIMITS.laterMin} to ${LIMITS.laterMax}.`, "number"), attribute("data", "What comes back in due.data.", "JSON"),
       attribute("key", "Its key, or null.", "string | null"), method("toWire", "toWire()")] },
@@ -900,7 +908,15 @@ export const handle = bot.handle;
       "A received file weighs 16 MB at most. A heavier one does not come: message.media is null and message.mediaRefused is MediaRefused.TooLarge.",
       "A bot sends a file by its https address: Technas sends what the address gives. A file made by the code itself (bytes) cannot be sent in this version: put it online first.",
       "A sticker is received, never sent. An audio has no caption.",
-      "message.channel is Channel.WhatsApp today. Other channels will arrive with the same objects; buttons and links keep the limits of WhatsApp (3 choices, a button of 20 characters).",
+      "A bot answers on WhatsApp. Instagram and Messenger: new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }), and nothing else changes: "
+        + "the same bot.onMessage, bot.onMedia and bot.onChoice, the same Reply. Technas opens these two channels account by account: until then, technas deploy refuses "
+        + "instagram.message in evenements. message.channel says where the person wrote; message.sender is then an id (instagram-…, messenger-…), never a phone number, "
+        + "and message.country is null.",
+      "What the channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its own, *bold* plain text, a long text several "
+        + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.Instagram })).fallbacks and "
+        + "technas run . --message menu --channel instagram list what changes for one reply.",
+      "Not on Instagram nor Messenger: voice calls, bot.onStatus, referral links, the limits by country, technas handback and technas profile for one person "
+        + "(the person picks \"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last message of the person, as on WhatsApp.",
     ],
     example: `import { Bot, Reply } from "technas/bot";
 
@@ -1320,7 +1336,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     manifest_rules: "reglages: optional, what the owner changes without deploying: up to 20 { nom (a lowercase letter, then up to 39 lowercase letters, digits or underscores), "
       + "type (texte, nombre or booleen), defaut (of that type), choix (optional, 1 to 20 values of that type, defaut among them), description (optional, 200 characters) }; "
       + "EVERY event then carries settings: { <nom>: the value set, else defaut }. "
-      + "equipe: optional, who is told at each hand-off: { email?, whatsapp?, avis? }, one contact at least: one address of 254 characters at most, a number of 8 to 15 digits without +, avis \"le_premier\" (left out for \"les_deux\"), silence_min 0 to 1440 (the minutes of silence after a hand-off, left out for the default); { email } alone stays valid (without it the owner of the account is told by e-mail). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (all three need whatsapp.message); statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
+      + "equipe: optional, who is told at each hand-off: { email?, whatsapp?, avis? }, one contact at least: one address of 254 characters at most, a number of 8 to 15 digits without +, avis \"le_premier\" (left out for \"les_deux\"), silence_min 0 to 1440 (the minutes of silence after a hand-off, left out for the default); { email } alone stays valid (without it the owner of the account is told by e-mail). medias: true when the bot reads the files people send (optional; without it no file is kept nor sent to the code). evenements also takes call.start, call.speech, call.keys, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown, task.due, task.callback and whatsapp.status (task.due and task.callback need a .message event, whatsapp.status needs whatsapp.message); instagram.message and messenger.message, for a bot built with channels: [...]; statuts: optional, with whatsapp.status, a list among sent, delivered, read, failed, each once (none: the four); call.start, call.keys or call.end "
       + "needs call.speech, unless appels is { mode: \"ia\" }; with a call.* or ai.* event, delai_s is 6 at most; consignes: optional, 1 to 2,000 characters.",
     profile: "EVERY event with a person carries profile: what this bot keeps of THIS person, {} when nothing, null without a person (web). The answer may carry "
       + "profil: an object replaces it (only the keys this run changed are applied), null or {} erases it, absent leaves it. 4096 bytes of JSON at most, no end date. "
@@ -1338,6 +1354,11 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         + "profil: the same for what the bot keeps of the person, sent only when it changed. "
         + "In the event: channel is always there; media is null without a file (and for a bot without medias: true), and media_refused says why (\"too_large\", \"unavailable\"; null otherwise) "
         + "when a file could not come; text is then the caption; reply_to and location are null when absent. Every type that ends with .message has this shape." },
+      ...["instagram", "messenger"].map((where) => ({
+        event: { type: `${where}.message`, channel: where, text: "42", from: `${where}-1784…`, name: "Awa", country: null, timezone: "UTC" },
+        answer: { actions: [{ type: "texte", texte: "…" }] },
+        rules: "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same event and the same answer as whatsapp.message; "
+          + "from is an id, never a phone number. suivre does nothing here." })),
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },

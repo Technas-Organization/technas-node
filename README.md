@@ -45,6 +45,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
+| What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
@@ -67,7 +68,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.35.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.36.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1037,8 +1038,47 @@ export const handle = bot.handle;
 | `Reply.quote(message)` or `reply.quote(message)` | The first message of the reply is shown as the answer to that message. Takes the message, or an id (`message.id`, `message.replyTo.id`). Once per reply |
 | `message.replyTo` | `{ id }` when the person answers one message in particular, else `null` |
 | `message.location` | `{ latitude, longitude }` when the person shares a place, else `null` |
-| `message.channel` | Where the message comes from: `Channel.WhatsApp` today. Other channels will arrive with the same objects |
+| `message.channel` | Where the person wrote: `Channel.WhatsApp` unless the bot declares others. See "Instagram and Messenger" below |
 | `await bot.testMedia("./photo.jpg", { caption: "Ma facture" })` | Plays a message that carries a file of your machine in your tests; `testMessage("Oui", { replyTo: "wamid.1" })`, `testMessage("", { location: { latitude: 6.13, longitude: 1.22 } })`, `testMessage("", { mediaRefused: MediaRefused.TooLarge })` |
+
+#### Instagram and Messenger
+
+```js
+const bot = new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] });
+```
+
+That line is the whole change: the direct messages of the Instagram account and of the Facebook page reach the
+same `bot.onMessage`, `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Without `channels`:
+WhatsApp only, as before. Technas opens these channels account by account; until then `technas deploy` refuses the
+manifest and says so.
+
+What a channel does not have is replaced, never dropped. `result.fallbacks` lists it before anyone sees it:
+
+```js
+const result = await bot.testMessage("menu", { channel: Channel.Instagram });
+console.log(result.fallbacks);   // ["Instagram has no list: the 5 choices are quick replies, also written in the text…"]
+```
+
+or `technas run . --message menu --channel instagram`. The same sentences for an answer you already hold:
+`import { fallbacks } from "technas/channels"`, then `fallbacks(result.wire, Channel.Instagram)`.
+
+| In your `Reply` | WhatsApp | Instagram | Messenger |
+|---|---|---|---|
+| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each |
+| `*bold*`, `_italic_` | shown | marks removed | marks removed |
+| 1 to 3 choices | buttons | buttons | buttons |
+| 4 to 10 choices | a list | quick replies, also written in the text | quick replies |
+| a link | a button | a button | a button |
+| a caption | under the file | a message right after | a message right after |
+| a document | any | PDF; else its address in a text | any |
+| `.quote(message)` | yes | yes | sent without the quote |
+
+There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
+`null`. Not available there: voice calls, `bot.onStatus` (refused when the bot has no `Channel.WhatsApp`), referral
+links, limits by country, and `technas handback` or `technas profile` for one person. As on WhatsApp, nothing
+leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
+Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
+`whatsapp.message`: the bot treats every type that ends in `.message` as a message.
 
 Two cases you will meet, with what already exists (`npx technas init --more` writes both, with their tests):
 

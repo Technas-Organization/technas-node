@@ -148,12 +148,23 @@ export declare const LIMITS: Readonly<{
 export declare const MEDIA_USER_AGENT: "technas-bot";
 
 /**
- * Where a message comes from. `message.channel === Channel.WhatsApp`. Other written channels will be added here.
+ * Where a message comes from. `message.channel === Channel.WhatsApp`.
+ *
+ * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] })`
+ * adds the direct messages of an Instagram account and of a Facebook page: they reach the same `bot.onMessage`,
+ * `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Technas opens these two channels account by
+ * account. `message.sender` is then an id (`"instagram-1784…"`), never a phone number, and `message.country` is null.
+ * No calls, no `bot.onStatus`, no referral link there.
+ *
  * `Channel.Call` is the channel of a reminder (`due.channel`) or a return address (`result.channel`) played while the
  * person is still on the call that asked it: the voice says the answer. Never the channel of a message.
  */
 export declare const Channel: {
   readonly WhatsApp: "whatsapp";
+  /** The direct messages of an Instagram professional account. */
+  readonly Instagram: "instagram";
+  /** The messages of a Facebook page. */
+  readonly Messenger: "messenger";
   readonly Call: "call";
 };
 /**
@@ -2321,7 +2332,15 @@ export interface BotOptions {
   settings?: Setting[];
   /** How the texts of every reply reach the person (`Bubbles.Joined`: inside the next bubble). Null: separate. */
   bubbles?: BubblesMode | null;
+  /**
+   * Where people write to this bot: `[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]`. Without it, WhatsApp only.
+   * Nothing else changes in the code; `result.fallbacks` says what a channel renders differently.
+   */
+  channels?: WrittenChannel[];
 }
+
+/** A channel people write on. */
+export type WrittenChannel = "whatsapp" | "instagram" | "messenger";
 
 /**
  * The people behind the bot: who is told when it hands a conversation over.
@@ -2503,7 +2522,15 @@ export declare class MessageResult {
   readonly cancelled: readonly string[];
   /** True when the handler cancelled everything with `ctx.cancel()`. */
   readonly cancelledAll: boolean;
-  constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean });
+  /** The channel the message was played on: `Channel.WhatsApp` unless `testMessage(…, { channel })` says otherwise. */
+  readonly channel: ChannelName;
+  /**
+   * What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a
+   * caption that becomes a message… Empty when it leaves as written, and always on WhatsApp.
+   */
+  readonly fallbacks: readonly string[];
+  constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean },
+    profile?: State, wire?: Record<string, unknown> | null, channel?: ChannelName, fallbacks?: readonly string[]);
 }
 
 /** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
@@ -2607,7 +2634,10 @@ export interface TestMessageOptions {
   mediaRefused?: MediaRefusedReason;
   /** The file the person sends, as a Media. For a file of this machine, `bot.testMedia(path)` is shorter. */
   media?: Media;
-  /** Where the message comes from. Default `Channel.WhatsApp`. */
+  /**
+   * Where the message comes from. Default `Channel.WhatsApp`. `Channel.Instagram` or `Channel.Messenger`, when the bot
+   * declares it: `result.fallbacks` then says what the person sees differently there.
+   */
   channel?: ChannelName;
 }
 
@@ -2735,7 +2765,7 @@ export interface TestDueOptions extends TestHookOptions {
   /** The id of the reminder. Default "essai". */
   task?: string;
   /** `Channel.Call`: the person is still on the call that asked it (`due.onCall`). Default `Channel.WhatsApp`. */
-  channel?: "whatsapp" | "call";
+  channel?: WrittenChannel | "call";
   /** The id of that call (`due.callId`), with `channel: Channel.Call`. Default "essai". */
   call?: string;
 }
@@ -2760,7 +2790,7 @@ export interface TestCallbackOptions extends TestHookOptions {
   /** The id of the return address. Default "essai". */
   task?: string;
   /** `Channel.Call`: the person is still on the call that asked it (`result.onCall`). Default `Channel.WhatsApp`. */
-  channel?: "whatsapp" | "call";
+  channel?: WrittenChannel | "call";
   /** The id of that call (`result.callId`), with `channel: Channel.Call`. Default "essai". */
   call?: string;
 }
@@ -2857,6 +2887,8 @@ export declare class Bot {
   readonly calls: CallsMode | null;
   /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
   readonly settings: readonly Setting[];
+  /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WhatsApp]` unless you say otherwise. */
+  readonly channels: readonly WrittenChannel[];
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
   readonly receivesMedia: boolean;
   /** The names of the tools declared, in order. */

@@ -35,6 +35,7 @@ import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIM
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
+import { fallbacks as channelFallbacks } from "./channels.js";
 import { installSpec, notice, upgrade } from "./update.js";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
@@ -401,8 +402,11 @@ async function eventOf(flags, json, command) {
   }
   if (flags.expired && kind !== "callback") throw new Usage("--expired goes with --callback: technas run . --callback --expired --data '{\"job\": \"a1\"}'");
   if (flags.channel !== undefined) {
-    if (kind !== "due" && kind !== "callback") throw new Usage("--channel goes with --due or --callback: --due '{\"job\": \"a1\"}' --channel call");
-    if (flags.channel !== "whatsapp" && flags.channel !== "call") throw new Usage("--channel is whatsapp (written, the default) or call (the person is still on the call that asked it)");
+    if (kind !== "message" && kind !== "due" && kind !== "callback") throw new Usage("--channel goes with --message, --due or --callback: --message \"menu\" --channel instagram");
+    if (!["whatsapp", "instagram", "messenger", "call"].includes(flags.channel)) {
+      throw new Usage("--channel is whatsapp (written, the default), instagram, messenger or call (the person is still on the call that asked it)");
+    }
+    if (flags.channel === "call" && kind === "message") throw new Usage("--channel call goes with --due or --callback. A caller speaks with --call-speech \"…\"");
     if (flags.channel === "call" && command === "invoke") {
       throw new Usage("--channel call is played on this machine only: technas run . --due '{\"job\": \"a1\"}' --channel call (a try at Technas is written, never on a call)");
     }
@@ -427,7 +431,7 @@ async function eventOf(flags, json, command) {
   if (kind === "message") {
     return messageEvent(flags.message ?? "", { ...from, ...(flags.senderName === undefined ? {} : { name: flags.senderName }), choice: flags.choice, state,
       media: flags.media === undefined ? undefined : await mediaOf(flags.media, command), replyTo: flags.replyTo,
-      location: flags.location === undefined ? undefined : locationOf(flags.location) });
+      location: flags.location === undefined ? undefined : locationOf(flags.location), channel: flags.channel ?? "whatsapp" });
   }
   if (kind === "callStart") return callStartEvent(who);
   if (kind === "callSpeech") return callSpeechEvent(flags.callSpeech, who);
@@ -709,6 +713,9 @@ function showRun(result, where, out, { event = null, raw = false, more = [], han
   }
   const { paint } = out;
   const lines = [...tui.asked(event, paint), ...tui.answered(result.response, paint, event, handoff)];
+  // What Technas replaces to send this answer on the channel of the person: nothing on WhatsApp.
+  const channel = typeof event?.type === "string" && event.type.endsWith(".message") ? event.type.slice(0, -".message".length) : event?.channel;
+  lines.push(...channelFallbacks(result.response, channel).map((sentence) => paint.dim(`on ${channel}: ${sentence}`)));
   if (result.ok) {
     // A reminder asked with ctx.later: played here with --due; during a try at Technas, it is not kept.
     const following = event?.type === DUE_EVENT || event?.type === CALLBACK_EVENT ? (Number(event.attempt) || 1) + 1 : 1;
@@ -1366,11 +1373,14 @@ function logBlock(l, paint) {
     ...l.lines.split(/\r?\n/).filter(Boolean).map((line) => paint.dim(`  ${line}`))].join("\n");
 }
 
+// "+22890000001", or "instagram-1784…" as it is: a person who has no phone number there.
+const whoOf = (number) => (/^[0-9]+$/.test(String(number)) ? `+${number}` : String(number));
+
 // One person handed to the team: the number, when, by whom, what the person wrote, then where the conversation is;
 // what the person wrote since, indented.
 function handoffBlock(handoff, paint) {
   const where = handoff.waiting ? paint.yellow(tui.state(tui.WITH_TEAM, `bot silent for ${tui.span(handoff.silentFor)} more`)) : paint.dim("bot answers");
-  return [[paint.bold(`+${handoff.number}`), paint.dim(when(handoff.at.getTime() / 1000)), BY[handoff.by] ?? (handoff.by || "-"), tui.oneLine(handoff.said), where].join("  "),
+  return [[paint.bold(whoOf(handoff.number)), paint.dim(when(handoff.at.getTime() / 1000)), BY[handoff.by] ?? (handoff.by || "-"), tui.oneLine(handoff.said), where].join("  "),
     ...handoff.since.map((message) => `    ${paint.dim(when(message.at.getTime() / 1000))}  ${tui.oneLine(message.said)}`)];
 }
 
@@ -1541,7 +1551,7 @@ const COMMANDS = {
     const { paint } = out;
     const lines = found.handoffs.flatMap((handoff) => handoffBlock(handoff, paint));
     if (!lines.length) lines.push("No one is with your team.");
-    const first = found.handoffs.find((handoff) => handoff.waiting);
+    const first = found.handoffs.find((handoff) => handoff.waiting && /^[0-9]+$/.test(String(handoff.number)));
     if (!found.team) lines.push(paint.yellow(NO_TEAM_ADDRESS));
     if (first) lines.push(paint.dim(`Hand a conversation back: technas handback +${first.number}`));
     out.say(lines.join("\n"), found.toWire());

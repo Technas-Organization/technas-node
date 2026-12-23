@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.36.0
+
+- Instagram and Messenger, with the same code. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram,
+  Channel.Messenger] })`: the direct messages of an Instagram account and of a Facebook page reach the same
+  `bot.onMessage`, `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Without `channels`: WhatsApp
+  only, as before. Technas opens the two channels account by account. `bot.channels` says what the bot declares.
+- What a channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its
+  own, `*bold*` plain text, a long text several messages (1,000 bytes on Instagram, 2,000 characters on Messenger),
+  a document Instagram does not take its address. `result.fallbacks` lists what changes for one reply
+  (`await bot.testMessage("menu", { channel: Channel.Instagram })`), and so does
+  `technas run . --message menu --channel instagram`; `fallbacks(wire, channel)` of `technas/channels` for an answer
+  you already hold.
+- `message.sender` is an id there (`instagram-…`), never a phone number; `message.country` is `null`. No calls,
+  no `bot.onStatus` (refused when the bot has no `Channel.WhatsApp`), no referral link, no `technas handback` nor
+  `technas profile` for one person.
+- `messageEvent("menu", { channel: "instagram" })`, `dueEvent(data, { channel: "messenger" })`, `MESSAGE_EVENTS`.
+  On a par with technas-python 0.56.0 (`bot.channels` in the capability contract).
+
 ## 0.35.0
 
 - What each paid call was for, on the movements of the AI credits in the Console (instead of "AI by the API"):

@@ -163,7 +163,7 @@ test("the events of a try: dueEvent and callbackEvent on the call; a wrong chann
   assert.deepEqual([dueEvent(null, { channel: "call" }).channel, dueEvent(null, { channel: "call" }).call], ["call", "essai"]);
   assert.ok(!("channel" in dueEvent(null)));
   assert.equal(callbackEvent(null, { channel: "call" }).channel, "call");
-  assert.throws(() => dueEvent(null, { channel: "sms" }), /"whatsapp" or "call"/);
+  assert.throws(() => dueEvent(null, { channel: "sms" }), /"messenger" or "call"/);
   assert.deepEqual(responseDefects("task.due", { dire: "", actions: [] }), ["`dire` is what the voice says during the call, 1 to 600 characters"]);
   assert.deepEqual(responseDefects("task.due", { dire: "x", fin: "plus tard" }), ["`fin` is \"raccrocher\" or \"humain\""]);
 });
@@ -177,7 +177,7 @@ test("the terminal: the reminder asked on the call is played with --channel call
   assert.equal(r.code, 0, r.err);
   assert.ok(r.out.includes("on the call") && r.out.includes("(voice) › Votre commande 42 est expédiée."), r.out);
   r = await technas(["run", root, "--message", "x", "--channel", "call"]);
-  assert.ok(r.code === 2 && r.err.includes("--channel goes with --due or --callback"), r.err);
+  assert.ok(r.code === 2 && r.err.includes("--channel call goes with --due or --callback"), r.err);
   r = await technas(["invoke", "commandes", "--due", "{}", "--channel", "call"]);
   assert.ok(r.code === 2 && r.err.includes("--channel call is played on this machine only"), r.err);
   assert.deepEqual(askedLater({ plus_tard: [{ dans_s: 5, data: { a: 1 } }] }, undefined, "technas run .", 1, true),

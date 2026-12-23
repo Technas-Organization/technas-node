@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { EVENTS, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check, messageEvent, pack, readManifest, responseDefects,
+import { EVENTS, MESSAGE_EVENTS, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callSpeechEvent, callStartEvent, check, messageEvent, pack, readManifest, responseDefects,
   run, toolCallEvent, toolEvent, unknownEvent } from "../src/functions.js";
 import { GUIDE, commandHelp, guideText } from "../src/guide.js";
 import { installedGlobally, latestVersion, parseVersion } from "../src/update.js";
@@ -675,7 +675,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request"), "every event of a bot; a web app is another function");
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && !MESSAGE_EVENTS.slice(1).includes(event)), "every event of a bot; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);

@@ -73,7 +73,7 @@ const LANGUAGE_RE = /^[a-z]{2}(-[A-Z]{2})?$/;
 const KEYS_RE = /^[0-9*#]*$/;
 const SDK_SECRET = "TECHNAS_SECRET";
 const MESSAGE = "whatsapp.message";
-// Every channel sends its messages under its own name: "whatsapp.message" today, others tomorrow.
+// Every channel sends its messages under its own name: "whatsapp.message", "instagram.message", "messenger.message".
 const MESSAGE_SUFFIX = ".message";
 const isMessageType = (type) => typeof type === "string" && type.length > MESSAGE_SUFFIX.length && type.endsWith(MESSAGE_SUFFIX);
 const TOOL = "connector.tool";
@@ -1166,11 +1166,46 @@ function languageOf(value) {
 // ---- Constants instead of strings: where a message comes from, what kind of file it carries -------
 
 /**
- * Where a message comes from: `message.channel === Channel.WhatsApp`. Other written channels will be added here.
+ * Where a message comes from: `message.channel === Channel.WhatsApp`.
+ *
+ * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] })`
+ * adds the direct messages of an Instagram account and of a Facebook page: they reach the same `bot.onMessage`,
+ * `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Technas opens these two channels account by
+ * account. `message.sender` is then an id (`"instagram-1784…"`), never a phone number, and `message.country` is null.
+ * No calls, no `bot.onStatus`, no referral link there.
+ *
  * `Channel.Call` is never the channel of a message: it is the one of a reminder (`due.channel`) or a return address
  * (`result.channel`) played while the person is still on the call that asked it; the voice says the answer.
  */
-export const Channel = Object.freeze({ WhatsApp: "whatsapp", Call: "call" });
+export const Channel = Object.freeze({
+  WhatsApp: "whatsapp",
+  /** The direct messages of an Instagram professional account. */
+  Instagram: "instagram",
+  /** The messages of a Facebook page. */
+  Messenger: "messenger",
+  Call: "call",
+});
+
+// The channels a person writes on, in the order a manifest lists them.
+const WRITTEN = Object.freeze([Channel.WhatsApp, Channel.Instagram, Channel.Messenger]);
+const channelName = (value) => Object.keys(Channel).find((name) => Channel[name] === value);
+
+// `new Bot(name, { channels: [...] })`, checked: written channels, at least one, each once.
+function channelsOf(given) {
+  const example = "channels: [Channel.WhatsApp, Channel.Instagram]";
+  if (!Array.isArray(given)) throw new BotError("invalid_bot", `\`channels\` is a list: write ${example}.`);
+  for (const channel of given) {
+    if (!WRITTEN.includes(channel)) {
+      throw new BotError("invalid_bot", `\`channels\`: ${show(channel)} is not a channel people write on. Choose among `
+        + WRITTEN.map((written) => `Channel.${channelName(written)}`).join(", ")
+        + (channel === Channel.Call ? " (calls are answered with bot.onCallSpeech or calls: Calls.AI)." : "."));
+    }
+  }
+  if (!given.length || new Set(given).size !== given.length) {
+    throw new BotError("invalid_bot", `\`channels\` has at least one channel, each once: write ${example}.`);
+  }
+  return Object.freeze(WRITTEN.filter((channel) => given.includes(channel)));
+}
 
 /**
  * How the texts of a reply reach the person. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })`
@@ -4584,11 +4619,16 @@ export class MessageResult {
    * @param {Callback[]} [callbacks]
    * @param {{ keys: string[], all: boolean }} [cancel]
    */
-  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null) {
+  #fallbacks;
+
+  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null, channel = Channel.WhatsApp, fallbacks = []) {
     /** What the bot answered. */
     this.reply = reply;
     /** The exact answer sent to Technas. */
     this.wire = wire ?? reply.toWire();
+    /** The channel the message was played on: `Channel.WhatsApp` unless `testMessage(…, { channel })` says otherwise. */
+    this.channel = String(channel ?? Channel.WhatsApp);
+    this.#fallbacks = Object.freeze([...fallbacks]);
     /** How many WhatsApp bubbles this answer makes, as Technas sends them (each one is billed by Meta). */
     this.bubblesSent = bubblesSent(this.wire);
     /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
@@ -4604,6 +4644,19 @@ export class MessageResult {
     /** The return addresses the handler asked with `ctx.callback`: play one with `bot.testCallback(body, { data: callback.data })`. */
     this.callbacks = Object.freeze([...callbacks]);
     Object.freeze(this);
+  }
+
+  /**
+   * What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a
+   * caption that becomes a message… Empty when it leaves as written, and always on WhatsApp.
+   *
+   *   const turn = await bot.testMessage("menu", { channel: Channel.Instagram });
+   *   assert.deepEqual(turn.fallbacks, []);
+   *
+   * @returns {readonly string[]}
+   */
+  get fallbacks() {
+    return this.#fallbacks;
   }
 }
 
@@ -4805,10 +4858,10 @@ function afterCallWire(reply) {
   return reply.toWire();
 }
 
-// The channel a reminder is played on, in a test: Channel.WhatsApp or Channel.Call.
+// The channel a reminder is played on, in a test: a written channel or Channel.Call.
 function testChannel(channel, method) {
-  if (channel !== Channel.WhatsApp && channel !== Channel.Call) {
-    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WhatsApp (written, the default) or Channel.Call (the person is still on `
+  if (!WRITTEN.includes(channel) && channel !== Channel.Call) {
+    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WhatsApp (written, the default), Channel.Instagram, Channel.Messenger or Channel.Call (the person is still on `
       + `the call that asked it), received ${show(channel)}.`);
   }
 }
@@ -5052,21 +5105,23 @@ export class Bot {
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
-   *   media?: boolean, team?: Team, calls?: string, settings?: Setting[] }} [options]
+   *   media?: boolean, team?: Team, calls?: string, settings?: Setting[], channels?: string[] }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
    *   team: a `Team`, who is told by e-mail and/or WhatsApp when the bot hands a conversation over (without it, the owner of the account is told by e-mail);
    *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
    *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`);
-   *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`
+   *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`;
+   *   channels: where people write to this bot, e.g. `[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]`. Without
+   *   it, WhatsApp only. Nothing else changes in the code (see `Channel`); `result.fallbacks` says what a channel renders differently
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles", "channels"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
     const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
@@ -5105,6 +5160,8 @@ export class Bot {
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
+    /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WhatsApp]` unless you say otherwise. */
+    this.channels = channelsOf(options.channels === undefined ? [Channel.WhatsApp] : options.channels);
     /** How the texts of every reply reach the person, unless the run or the reply says otherwise (`Bubbles`). Null: separate. */
     this.bubbles = options.bubbles === undefined || options.bubbles === null ? null : bubblesOf(options.bubbles, "new Bot(name, { bubbles })", BotError);
     /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
@@ -5789,6 +5846,10 @@ export class Bot {
    */
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
+    if (!hears && !(this.channels.length === 1 && this.channels[0] === Channel.WhatsApp)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has channels: [...] and nothing that answers a written message: add `
+        + "bot.onMessage((message, ctx) => Reply.text(\"...\")).");
+    }
     if ((this.#referral || this.#onReferralReward) && (!this.#referral || !this.#onReferralReward || !hears)) {
       throw new BotError("invalid_bot", `The bot ${this.name} needs the three of a referral programme: bot.referral(new Referral(...)), `
         + "bot.onReferralReward (it gives the reward) and bot.onMessage (the conversation where the milestone is reached).");
@@ -5818,6 +5879,10 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and nothing that answers a written message: a status follows a message the bot `
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
+    if (this.#onStatus && !this.channels.includes(Channel.WhatsApp)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WhatsApp: Instagram and Messenger send no status. `
+        + "Add Channel.WhatsApp to channels, or remove bot.onStatus.");
+    }
     if (byAi && !this.#tools.size && this.#instructions === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
@@ -5844,7 +5909,7 @@ export class Bot {
     }
     return {
       nom: this.name,
-      evenements: [...(hears ? [MESSAGE] : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
+      evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#onStatus ? [STATUS] : []),
         ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
@@ -6233,6 +6298,8 @@ export class Bot {
    * `after`: the result this message answers. When it ended with buttons and `text` names one of them (« changer
    * langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` is set and
    * `message.choiceTyped` keeps what was written.
+   * `channel`: `Channel.Instagram` or `Channel.Messenger`, when the bot declares it; `result.fallbacks` then says what
+   * the person sees differently there.
    *
    *   const menu = await bot.testMessage("menu");
    *   const next = await bot.testMessage("changer langue", { state: menu.state, after: menu });
@@ -6254,8 +6321,16 @@ export class Bot {
       const found = matchTyped(String(text), after.options.map((c) => ({ id: c.id, title: c.title })));
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
-    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
+    const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
       id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile } = options;
+    let { sender = "22890000000" } = options;
+    if (channel === Channel.Instagram || channel === Channel.Messenger) {
+      if (!this.channels.includes(channel)) {
+        throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${channelName(channel)}: declare it, `
+          + `new Bot("${this.name}", { channels: [Channel.WhatsApp, Channel.${channelName(channel)}] }).`);
+      }
+      if (sender === "22890000000") sender = `${channel}-17840000000000`;     // as Technas names a person who has no phone number here
+    }
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
     if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {
       throw new BotError("invalid_event", `testMessage: \`replyTo\` is the id of the message the person answers, e.g. { replyTo: "wamid.1" }, received ${show(replyTo)}.`);
@@ -6277,7 +6352,10 @@ export class Bot {
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage") };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
-    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire);
+    // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
+    const { fallbacks } = await import("./channels.js");
+    return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
+      channel, fallbacks(answer.wire, channel));
   }
 
   /**

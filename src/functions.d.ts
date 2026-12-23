@@ -16,7 +16,9 @@ export declare const INSTALL_TIMEOUT_MS: number;
 /** `.technas`: where `run` keeps the memory of local conversations and where installed dependencies are cached. Never in the archive. */
 export declare const LOCAL_DIRECTORY: string;
 export declare const RUNTIMES: readonly ["python", "node"];
-export declare const EVENTS: readonly ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+/** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
+export declare const MESSAGE_EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message"];
+export declare const EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
@@ -140,7 +142,8 @@ export interface MediaWire {
 
 /** A person wrote to the bot. Your code answers with `MessageReply`. */
 export interface MessageEvent {
-  type: "whatsapp.message";
+  /** `instagram.message` and `messenger.message`: only for a bot that declares the channel. `from` is then an id (`instagram-…`), never a phone number. */
+  type: (typeof MESSAGE_EVENTS)[number];
   /** Where the message comes from. */
   channel?: "whatsapp" | (string & {});
   /** The id of the message, or null. */
@@ -670,10 +673,12 @@ export declare function responseDefects(eventType: FunctionEventType | (string &
 /**
  * A `whatsapp.message` event to give to `invoke` or `run`. `media`: what `mediaFromFile` or `mediaFromUrl` gives;
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares;
- * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick.
+ * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick;
+ * `channel`: `"instagram"` or `"messenger"` for a bot that declares it (default `"whatsapp"`).
  */
 export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown>;
-  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number }; choiceTyped?: string }): MessageEvent;
+  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number }; choiceTyped?: string;
+  channel?: "whatsapp" | "instagram" | "messenger" }): MessageEvent;
 /** A file of this machine as the `media` of a message, for `run`: its kind and type are read from the end of its name. */
 /**
  * A `web.request` event to give to `invoke` or `run`: a visitor asks this path of a web app. The query may
@@ -750,12 +755,12 @@ export declare function callSpeechEvent(text: string, options?: TryOptions & { t
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
-export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "call" }): DueEvent;
+export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "call" }): DueEvent;
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
  * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 100.
  */
-export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "call" }): CallbackEvent;
+export declare function callbackEvent(body?: unknown, options?: TryOptions & { data?: unknown; expired?: boolean; attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "call" }): CallbackEvent;
 /**
  * A `whatsapp.status` event: Meta says how a message sent with `.track(key)` went (`bot.onStatus`). `status`: "read" by
  * default. `at`: seconds since 1970 (now when left out). `error`: with "failed" only. `read` may never come: never wait for it.
