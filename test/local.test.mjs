@@ -367,14 +367,14 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
-    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade"]);
+    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade", "mcp"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
     assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
     for (const example of command.examples) assert.ok(example.includes(`technas ${command.name}`), example);
     for (const option of command.options) assert.ok(Array.isArray(option.flags) && option.help && typeof option.takes_value === "boolean" && typeof option.repeatable === "boolean");
     for (const argument of command.arguments) assert.deepEqual(Object.keys(argument), ["name", "help", "required"]);
-    assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
+    assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade", "mcp"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
   const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
@@ -390,7 +390,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallTurn", "CallKeys", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallTurn", "CallKeys", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn",
     "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
@@ -460,7 +460,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.wire.manifest.consignes, "…");
   assert.ok(guide.wire.events[0].rules.includes("an object replaces the memory, null erases it, absent leaves it"));
   assert.deepEqual(Object.keys(guide.mcp), ["command", "config", "note"]);
-  assert.ok(guide.mcp.note.includes("python command only"));
+  assert.ok(guide.mcp.note.includes("No MCP tool sets a secret") && !guide.mcp.note.includes("python"));
   const where = Object.values(guide.server).join(" ");
   for (const word of [".technas/deps", "sdk: true", "same quotas, same credits", "30 seconds at most (6 with tools)", "--no-key", "npm install --omit=dev"]) assert.ok(where.includes(word), word);
 });
@@ -488,7 +488,7 @@ test("guide: the text names every class, command, limit and error, and reads wit
   assert.deepEqual(["AWS", "Lambda", "Amazon", "\u2014"].filter((w) => r.out.includes(w)), []);
 });
 
-test("each command has its own --help, with examples; `technas mcp` says where it lives", async () => {
+test("each command has its own --help, with examples", async () => {
   for (const { name, examples } of GUIDE.commands) {
     const r = await technas([...name.split(" "), "--help"]);
     assert.deepEqual([r.code, r.err, r.out], [0, "", commandHelp(name)], name);
@@ -497,8 +497,6 @@ test("each command has its own --help, with examples; `technas mcp` says where i
   assert.ok((await technas(["run", "--help"])).out.includes("--secret") && (await technas(["deploy", "-h"])).out.includes("--no-key"));
   let r = await technas(["--help"]);
   assert.ok(r.out.includes("New here? Run: technas guide") && r.out.indexOf("technas guide") < r.out.indexOf("commands") + 400);
-  r = await technas(["mcp"]);
-  assert.ok(r.code === 1 && r.err.includes("python command") && r.err.includes("pip install") && r.err.includes("technas guide --json"));
   r = await technas(["frobnicate"]);
   assert.deepEqual([r.code, r.err.trimEnd().split("\n").at(-1)], [2, "fix: See: technas --help, or technas guide."]);
 });

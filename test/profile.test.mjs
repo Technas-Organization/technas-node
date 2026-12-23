@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { Bot, Context, LIMITS, ProfileError, Reply, Say, StatusKind } from "../src/bot.mjs";
+import { Bot, Context, LIMITS, ProfileError, Reply, Say, StatusKind, PerUser, Period } from "../src/bot.mjs";
 import { TechnasError, createTechnasFunctions, messageEvent, responseDefects, run, toolEvent } from "../src/functions.js";
 import { GUIDE } from "../src/guide.js";
 import { SECRET, technas } from "./helpers.mjs";
@@ -156,7 +156,10 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     .beforeReply((message, ctx) => { ctx.profile.avant = true; })
     .onToolCall((call, ctx) => { ctx.profile.outil = true; })
     .afterReply((reply, ctx) => { ctx.profile.apres = true; })
-    .onUnknown((message, ctx) => { ctx.profile.inconnu = true; });
+    .onUnknown((message, ctx) => { ctx.profile.inconnu = true; })
+    .limits(new PerUser({ messages: 3, per: Period.DAY }), new PerUser({ calls: 3, per: Period.DAY }), { callAlerts: [80] })
+    .onLimit((hit, ctx) => { ctx.profile.limite = true; })
+    .onLimitNear((near, ctx) => { ctx.profile.alerte = true; });
   const profile = { niveau: "B1" };
   const media = join(tmp, "photo.jpg");
   writeFileSync(media, Buffer.from([0xff, 0xd8, 0xff]));
@@ -175,6 +178,9 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testToolCall: [await bot.testToolCall("rembourser", {}, { profile }), { outil: true }],
     testAfterReply: [await bot.testAfterReply("Demain.", { profile }), { apres: true }],
     testUnknown: [await bot.testUnknown("Mars ?", { profile }), { inconnu: true }],
+    testLimit: [await bot.testLimit("encore", { profile }), { limite: true }],
+    testCallLimit: [await bot.testCallLimit({ profile }), { limite: true }],
+    testLimitNear: [await bot.testLimitNear(80, { profile }), { alerte: true }],
   };
   // Every test… of the bot is here (a method: `bot.testIdentity` is the identity its turns read, not a turn).
   // But `bot.testSchedule`: nobody is behind a scheduled task, so there is no profile to give or to read.
@@ -362,6 +368,6 @@ test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.45.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.46.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

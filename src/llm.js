@@ -208,6 +208,18 @@ export function createTechnasLlm(options = {}) {
       };
     },
 
+    /**
+     * The models your key may use, with the price of each in AI credits per 1,000 tokens, one object per model:
+     * `[{ id, creditsPer1kInput, creditsPer1kOutput, default }]`. `default`: the model Technas uses when you leave
+     * `model` out. Credits are not money.
+     */
+    async catalog() {
+      const d = await call("GET", "/v1/llm/models");
+      return (Array.isArray(d?.models) ? d.models : []).filter((m) => m !== null && typeof m === "object" && "id" in m)
+        .map((m) => Object.freeze({ id: String(m.id), creditsPer1kInput: count(m.credits_per_1k_input),
+          creditsPer1kOutput: count(m.credits_per_1k_output), default: m.id === d.default }));
+    },
+
     /** Your app's AI credits for this mode. `balance` can be negative. */
     async balance() {
       const d = await call("GET", "/v1/llm/balance");

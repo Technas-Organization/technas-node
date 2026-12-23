@@ -18,7 +18,7 @@
 // On a schedule, with nobody behind it: bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, (run, ctx) => …),
 // and ctx.send(number, Reply.text("…")) to write from it. Try it: await bot.testSchedule("morning").
 
-import type { Database, MemoryDatabase } from "./db.mjs";
+import type { Database, Document, MemoryDatabase } from "./db.mjs";
 import type { Files, MemoryFiles, StoredFile } from "./files.mjs";
 import type { CallSettings, MenuTree, Opening } from "./menus.mjs";
 
@@ -1055,10 +1055,82 @@ export declare const Model: {
   readonly EXPERT: "technas-expert";
 };
 
+/** The voices of Technas, for `new Persona(id, name, { voice: Voice.CEDAR })`. The same names as `Voice` of the `technas` package. */
+export declare const Voice: {
+  readonly ALBA: "alba";
+  readonly ELIOTT: "eliott";
+  readonly FLORE: "flore";
+  readonly NINA: "nina";
+  readonly OSCAR: "oscar";
+  readonly SOPHIE: "sophie";
+  /** The voice of the calls. */
+  readonly MARIN: "marin";
+  readonly CEDAR: "cedar";
+  /** The voice Technas answers a call with: the same as `MARIN`. */
+  readonly CALL: "marin";
+};
+
+// ---- Personas ------------------------------------------------------------------------------------
+
+/** At most this many collections preloaded when a call is answered. */
+export declare const MAX_PRELOADS: 3;
+/** At most this many personas per bot. */
+export declare const MAX_PERSONAS: 8;
+/** The `tone` of a persona, in characters. */
+export declare const MAX_PERSONA_TONE: 600;
+/** The `manner` of a persona, in characters. */
+export declare const MAX_PERSONA_MANNER: 300;
+/** The `pace` of a persona: from slow to fast. */
+export declare const PERSONA_PACE: readonly [0.5, 1.5];
+
+/** How warm a `Persona` sounds on a call. */
+export declare const Warmth: { readonly CALM: "calm"; readonly WARM: "warm"; readonly LIVELY: "lively" };
+
+export interface PersonaOptions {
+  /** Added to the instructions of the AI, in writing and on a call. 600 characters at most. */
+  tone?: string;
+  /** The voice of the call: a `Voice`, `Voice.CALL` by default. `FLORE`, `NINA` and `OSCAR` keep the voice of the calls. */
+  voice?: (typeof Voice)[keyof typeof Voice];
+  /** 0.5 (slow) to 1.5 (fast), 0.9 by default. */
+  pace?: number;
+  /** Its way of speaking on a call: a `Warmth`, `Warmth.CALM` by default. */
+  warmth?: (typeof Warmth)[keyof typeof Warmth];
+  /** Its way of speaking in your own words, in place of `warmth`. 300 characters at most. */
+  manner?: string;
+}
+
+/** A personality of the bot that the person picks: a tone, a voice, a way of speaking. See `bot.personas`. */
+export declare class Persona {
+  /** `id`: 1 to 32 lowercase letters, digits or underscores. `name`: what the person reads on a button, 20 characters at most. */
+  constructor(id: string, name: string, options?: PersonaOptions);
+  readonly id: string;
+  readonly name: string;
+  readonly tone: string;
+  readonly voice: (typeof Voice)[keyof typeof Voice];
+  readonly pace: number;
+  readonly warmth: (typeof Warmth)[keyof typeof Warmth];
+  readonly manner: string;
+  /** The button of this persona in a written question: `new Choice("persona_<id>", name)`. */
+  choice(): Choice;
+  toWire(): { id: string; nom: string; ton: string; voix: string; debit: number; chaleur: string; maniere?: string };
+}
+
+/**
+ * A collection of `ctx.db` that Technas reads as soon as it answers a call, for the caller. `by`: the field of your
+ * documents that holds the phone of the person. Read with `ctx.preloaded(collection)`.
+ */
+export declare class Preload {
+  constructor(collection: string, options: { by: string });
+  readonly collection: string;
+  readonly by: string;
+  toWire(): { collection: string; champ: string };
+}
+
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_proof" | IdentityErrorCode;
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_proof"
+  | "invalid_profile" | "invalid_setting" | "invalid_later" | "invalid_callback" | "invalid_send" | "invalid_schedule" | IdentityErrorCode;
 /**
  * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
  * (`not_available`, `identity_not_available`, `service_disabled`, `unavailable`, `insufficient_credits`…).
@@ -1595,6 +1667,15 @@ export declare class LimitNear {
   readonly callMinutes: number | null;
   readonly sender: string;
 }
+/** One period of a person's limit, as Technas counted it with the message being answered: `ctx.limits.usage(Period.DAY)`. */
+export declare class Usage {
+  /** This message included. */
+  readonly used: number;
+  readonly limit: number;
+  readonly remaining: number;
+  readonly resetsAt: Date;
+  constructor(o: { used: number; limit: number; remaining: number; resetsAt: Date });
+}
 /** One thing `ctx.limits.grant(person, grant)` gives: exactly one key. */
 export type LimitGrant = { messages: number } | { unlimited: boolean } | { revoke: true } | { calls: number } | { callMinutes: number }
   | { unlimitedCalls: boolean } | { revokeCalls: true };
@@ -1603,6 +1684,11 @@ export type LimitGrant = { messages: number } | { unlimited: boolean } | { revok
  * `ctx.limits.grant(hit.sender, { calls: 2 })`, `{ callMinutes: 30 }`, `{ unlimitedCalls: true }`, `{ messages: 100 }`.
  */
 export declare class Limits {
+  /**
+   * What the person who writes used of the limit of messages of `per` (default `Period.DAY`), this message included;
+   * null when no limit of that period applies, or outside `bot.onMessage`.
+   */
+  usage(per?: LimitPeriod): Usage | null;
   grant(person: string | { readonly sender: string } | User, grant: LimitGrant): void;
   /** Back to the limits of messages for this person. */
   revoke(person: string | { readonly sender: string } | User): void;
@@ -1683,6 +1769,14 @@ export declare class Context {
    * `ctx.db.cache`, `ctx.db.sql` and `ctx.db.graph`, opened account by account. In your tests: `bot.testDb`.
    */
   get db(): Database;
+  /** The id of the persona of this person: their pick, else the default; null when the bot declares none. */
+  get persona(): string | null;
+  /** Keeps a new pick in their profile; null forgets it. */
+  set persona(value: string | Persona | null | undefined);
+  /** Keeps the persona picked from `bot.personaQuestion(…)`: true when the choice was a persona, false otherwise. */
+  choosePersona(choice: string | null | undefined): boolean;
+  /** The documents of the caller read when the call was answered (`bot.preload`), or null: then read `ctx.db` as before. */
+  preloaded(collection: string): Document[] | null;
   /**
    * The files the bot makes, kept by Technas: `await ctx.media.put(audio, { contentType: FileType.MP3, ttlDays: 3 })`
    * gives the link `Reply.audio(link)` sends (see `technas/files`). Charged in AI credits. In your tests: `bot.testFiles`.
@@ -3086,6 +3180,30 @@ export declare class ChannelConnectedResult {
   readonly wire: Record<string, unknown>;
 }
 
+/** What `bot.testLimit` and `bot.testCallLimit` give back: a message or a call past a limit, played as Technas would play it. */
+export declare class LimitTurn {
+  /** What the person gets, or null (the handler returned nothing). */
+  readonly reply: Reply | null;
+  /** True when something is sent. */
+  readonly sent: boolean;
+  readonly state: State;
+  /** What the handler logged, one line per `ctx.log`. */
+  readonly logs: readonly string[];
+  /** The exact answer sent to Technas. */
+  readonly wire: Record<string, unknown>;
+  /** What `ctx.limits.grant` asked, as Technas receives it. */
+  readonly granted: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly profile: State;
+}
+/** What `bot.testLimitNear` gives back: one alert before a limit of calls. Nothing is sent to anyone. */
+export declare class LimitNearTurn {
+  readonly state: State;
+  readonly logs: readonly string[];
+  readonly wire: Record<string, unknown>;
+  readonly granted: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly profile: State;
+}
+
 /** What `bot.testStatus` gives back: one status of a tracked message, played as Technas would play it. */
 export declare class StatusResult {
   /** What the handler received. */
@@ -3305,6 +3423,34 @@ export interface TestCallbackOptions extends TestHookOptions {
   call?: string;
 }
 
+export interface TestLimitOptions extends TestHookOptions {
+  /** The id of the choice the person picked. Default null. */
+  choice?: string | null;
+  /** The limit past which the message is. Default `Period.DAY`. */
+  per?: LimitPeriod;
+  /** The messages counted in the period. Default: the limit. */
+  count?: number | null;
+  /** The first refusal of the period. Default true. */
+  first?: boolean;
+}
+export interface TestLimitNearOptions extends TestCallOptions {
+  /** The limit of calls (`calls: true`) or of minutes (`callMinutes: true`). Default: the first one declared. */
+  calls?: boolean;
+  callMinutes?: boolean;
+  /** Default `Period.DAY`. */
+  per?: LimitPeriod;
+  /** Default `LimitScope.USER`; `LimitScope.BOT` for a `PerBot`. */
+  scope?: LimitScopeCode;
+}
+export interface TestCallLimitOptions extends TestLimitNearOptions {
+  /** What was counted in the period. Default: the limit. */
+  count?: number | null;
+  /** The first refusal of the period. Default true. */
+  first?: boolean;
+  /** False plays it as WhatsApp's 24 hours over: the handler runs, `.sent` is false. Default true. */
+  window?: boolean;
+}
+
 export interface TestStatusOptions extends TestHookOptions {
   /** What `.track(key)` gave (`status.key`). Default null. */
   key?: string | null;
@@ -3513,6 +3659,25 @@ export declare class Bot {
   keypad(keypad: Keypad): this;
   /** `bot.keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1 }))`. */
   clavier(clavier: Keypad): this;
+  /**
+   * The personalities a person can pick (1 to 8 `Persona`). `default`: the one used before any pick (the first when left
+   * out). `live`: a pick made during a call changes the way of speaking at once. Once per bot.
+   */
+  personas(...given: [Persona, ...Persona[]]): this;
+  personas(...given: [Persona, ...Persona[], { default?: string | Persona; live?: boolean }]): this;
+  /** The `Persona` of the person of `ctx`: their pick, else the default; null without personas. */
+  personaOf(ctx: Context): Persona | null;
+  /** A written question with one button per persona (a list beyond 3). Keep the pick with `ctx.choosePersona(message.choice)`. */
+  personaQuestion(text: string): Reply;
+  /**
+   * The same choice on a call: a `Menu` with one key per persona, read with `return bot.personaMenu("…").say()`.
+   * `options`: those of a `Menu`, whose ready sentences are French by default (`{ language: Language.En }`).
+   */
+  personaMenu(intro?: string, options?: MenuOptions): Menu;
+  /** The persona of the key typed on a call after `bot.personaMenu` (1, 2, 3…), or null. */
+  personaForKey(keys: string): Persona | null;
+  /** What Technas reads from `ctx.db` as soon as it answers a call (1 to 3 `Preload`). Once per bot. */
+  preload(...preloads: [Preload, ...Preload[]]): this;
   onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;
   /** The kinds `bot.onStatus([...], …)` named; empty when it receives all four. */
   readonly statusKinds: readonly StatusKindName[];
@@ -3624,6 +3789,13 @@ export declare class Bot {
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */
   testCallback(body?: unknown, options?: TestCallbackOptions): Promise<CallbackTurn>;
+  /** Plays a message past a limit of messages: `bot.testLimit("encore", { per: Period.DAY, first: false })`. `.reply`, `.sent`, `.granted`. */
+  testLimit(text?: string, options?: TestLimitOptions): Promise<LimitTurn>;
+  /** Plays a call refused by a limit of calls: `bot.testCallLimit({ callMinutes: true, per: Period.MONTH })`. */
+  testCallLimit(options?: TestCallLimitOptions): Promise<LimitTurn>;
+  /** Plays an alert before a limit of calls: `bot.testLimitNear(80, { per: Period.MONTH })`, one of `callAlerts` (the first by default). */
+  testLimitNear(percent?: number | null, options?: TestLimitNearOptions): Promise<LimitNearTurn>;
+  testLimitNear(options: TestLimitNearOptions): Promise<LimitNearTurn>;
   /** Plays a status of a tracked message: `bot.testStatus(StatusKind.READ, { key: "q1" })`. A kind `onStatus` does not name throws. `.state`, `.logs`, `.wire`. */
   testStatus(kind?: StatusKindName, options?: TestStatusOptions): Promise<StatusResult>;
   /**

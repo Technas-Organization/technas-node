@@ -213,6 +213,7 @@ const COMMANDS = [
   command("upgrade", "install the latest version of the technas package with npm (in this project, or with -g where the command is installed globally)", {
     options: [option("--check", "only say whether a newer version exists")],
     examples: ["technas upgrade", "technas upgrade --check"], secret: false }),
+  command("mcp", "serve these commands to an agent: an MCP server on standard input and output (no tool sets a secret)", { examples: ["technas mcp"], secret: false }),
 ];
 
 const member = (name, kind, signature, summary = "") => ({ name, kind, signature, summary });
@@ -267,6 +268,20 @@ const CLASSES = [
         + "One per bot; needs onMessage. Asked during a call: said while the person is on the line (`result.onCall`), as for onDue."),
       method("keypad", "keypad(new Keypad({ maxKeys, sound }))", "How a keypad entry ends during a call, and the sound of a key: `bot.keypad(new Keypad({ maxKeys: 1 }))` for a menu or a quiz "
         + "(one key is the answer, at once). Without it: #, 3 seconds without a key or 32 keys. Once per bot. In French, `clavier`."),
+      method("personas", "personas(new Persona(id, name, { … }), …, { default, live })", "The personalities a person can pick, 1 to 8, and the one used before any pick. "
+        + "Technas adds the tone of the person's persona to the instructions and uses its voice, pace and warmth for the call, chosen when the call is answered. "
+        + "live: true changes the way of speaking at once when the pick is made during a call. Once per bot."),
+      method("personaQuestion", "personaQuestion(text)", "A written question with one button per persona, a list beyond 3: `return bot.personaQuestion(\"Who should talk with you?\")`. "
+        + "Keep the pick with `ctx.choosePersona(message.choice)`."),
+      method("personaMenu", "personaMenu(intro, { language })", "The same choice on a call: a `Menu` with one key per persona, `return bot.personaMenu(\"Who should talk with you?\", "
+        + "{ language: Language.En }).say()`. The options are those of a Menu; its ready sentences are French by default."),
+      method("personaForKey", "personaForKey(entry.keys)", "The persona of the key typed on a call after personaMenu (1, 2, 3…), or null."),
+      method("personaOf", "personaOf(ctx)", "The `Persona` of the person: their pick, else the default; null without personas."),
+      method("preload", "preload(new Preload(\"memory\", { by: \"student\" }), …)", "Technas reads the caller's documents while the call opens (1 to 3 collections of ctx.db; `by` is the "
+        + "field that holds their phone); `ctx.preloaded(\"memory\")` gives them in a call handler. Once per bot."),
+      method("testLimit", "await testLimit(text, { choice, per, count, first, settings, … })", "Plays a message past the limit of messages, here: `.reply`, `.sent`, `.state`, `.granted`, `.wire`."),
+      method("testCallLimit", "await testCallLimit({ calls, callMinutes, per, scope, first, … })", "Plays a call refused by a limit of calls, here. The same result as testLimit."),
+      method("testLimitNear", "await testLimitNear(percent, { calls, callMinutes, per, scope, … })", "Plays an alert of `callAlerts`, here: `.state`, `.logs`, `.granted`."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
         + "The object may be one of your own classes: it is written with its own fields."),
@@ -389,6 +404,19 @@ const CLASSES = [
     constructor: "new Keypad({ maxKeys, sound })",
     members: [attribute("maxKeys", `The entry reaches bot.onCallKeys as soon as this many keys are typed, 1 to ${LIMITS.callKeys}. 1 for a menu or a quiz.`, "number"),
       attribute("sound", "A `KeySound`, or null: the click of Technas."), method("toWire", "toWire()")] },
+  { name: "Persona", summary: "A personality of the bot that the person picks: a tone, a voice, a way of speaking. See `bot.personas`.",
+    constructor: "new Persona(id, name, { tone, voice, pace, warmth, manner })",
+    members: [attribute("id", "1 to 32 lowercase letters, digits or underscores."), attribute("name", "What the person reads on a button, 20 characters at most."),
+      attribute("tone", "Added to the instructions of the AI, in writing and on a call, 600 characters at most."),
+      attribute("voice", "The voice of the call: `Voice.CALL` (the default), `Voice.CEDAR`… (FLORE, NINA and OSCAR exist for synthesis only)."),
+      attribute("pace", "0.5 (slow) to 1.5 (fast), 0.9 by default.", "number"), attribute("warmth", "A `Warmth`, `Warmth.CALM` by default."),
+      attribute("manner", "Its way of speaking on a call in your own words, in place of warmth, 300 characters at most."),
+      method("choice", "choice()", "Its button in a written question: a `Choice`."), method("toWire", "toWire()")] },
+  { name: "Warmth", summary: "How warm a `Persona` sounds on a call, as a constant.", constructor: "Warmth.CALM, Warmth.WARM, Warmth.LIVELY",
+    members: [attribute("CALM", "\"calm\": the default."), attribute("WARM", "\"warm\"."), attribute("LIVELY", "\"lively\".")] },
+  { name: "Preload", summary: "A collection of ctx.db that Technas reads as soon as it answers a call, for the caller. See `bot.preload`.",
+    constructor: "new Preload(collection, { by })",
+    members: [attribute("collection", "The name of the collection."), attribute("by", "The field of your documents that holds the phone of the person."), method("toWire", "toWire()")] },
   { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
     constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
@@ -434,6 +462,13 @@ const CLASSES = [
         + `${n(LIMITS.profile)} bytes of JSON at most (ProfileError beyond); kept only when it changed. ctx.state is forgotten after a day, the profile stays until `
         + "the code clears it or the owner deletes it (technas profile delete). Not for sensitive data (health, password, card). get and clear are methods, left out "
         + "of JSON: a key of that name throws ProfileError. Empty and never kept without a person (a web request).", "object"),
+      attribute("persona", "The id of the persona of this person (`bot.personas`): their pick, else the default. `ctx.persona = \"max\"` keeps a pick in the profile, "
+        + "`ctx.persona = null` forgets it.", "string | null"),
+      method("choosePersona", "choosePersona(message.choice)", "Keeps the persona picked from `bot.personaQuestion`: true when the choice was a persona, false otherwise."),
+      method("preloaded", "preloaded(collection)", "The caller's documents Technas read when it answered the call (`bot.preload`): a list of `Document`, or null when they are not there: "
+        + "then read ctx.db."),
+      attribute("limits", "`ctx.limits.usage(Period.DAY)`: what the person used of a limit of messages, this message included (`.used`, `.limit`, `.remaining`, `.resetsAt`), or null. "
+        + "`ctx.limits.grant(person, { messages: 100 })` lifts a limit for one person.", "Limits"),
       attribute("db", "The documents of the bot, kept by Technas, for a list that grows (sessions, answers, orders): "
         + "`await ctx.db.collection(\"sessions\").insert({ student: message.sender, score: 15 }, { ttlDays: 7 })`, "
         + "`.find(new Where({ student: message.sender }), { sort: new Desc(\"created_at\"), limit: 20 })`, `.first`, `.get`, `.count`, "
@@ -1638,13 +1673,12 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
   mcp: {
     command: "technas mcp",
     config: { mcpServers: { technas: { command: "technas", args: ["mcp"], env: { TECHNAS_SECRET: "tps_test_…" } } } },
-    note: "The MCP server is in the python command only for now (pip install technas, then technas mcp): this configuration is for that command. "
-      + "From the node command, `technas guide --json` gives an agent the same reference as data. No MCP tool sets a secret: its value never passes "
-      + "through an agent. The agent gives the person the command to run: technas secrets set <name> <KEY>.",
+    note: "No MCP tool sets a secret: its value never passes through an agent. The agent gives the person the command to run: "
+      + "technas secrets set <name> <KEY>.",
   },
   update: {
     notice: "After a command, at most once a day, the command reads the tags of the public repository and says on stderr when a newer version exists. "
-      + "Nothing about you is sent. Never with --json, never when stderr is not a terminal, never for guide. Off: TECHNAS_NO_UPDATE_CHECK=1, or CI.",
+      + "Nothing about you is sent. Never with --json, never when stderr is not a terminal, never for guide and mcp. Off: TECHNAS_NO_UPDATE_CHECK=1, or CI.",
     command: "technas upgrade",
   },
 });
@@ -1783,7 +1817,7 @@ export function guideText(paint = NO_STYLE) {
     ...g.outcomes.map((o) => wrap(`${o.outcome}: ${o.meaning}${o.fix ? ` Do: ${o.fix}.` : ""}`, "  ").replace(/^ {2}/, "- ")));
 
   title("12. From an agent (MCP), and staying up to date");
-  out.push(wrap(g.mcp.note, ""), code(`    ${JSON.stringify(g.mcp.config)}`), wrap(g.update.notice, ""), code(`    ${g.update.command}`));
+  out.push(wrap("technas mcp is an MCP server on standard input and output. Configuration:", ""), code(`    ${JSON.stringify(g.mcp.config)}`), wrap(g.mcp.note, ""), wrap(g.update.notice, ""), code(`    ${g.update.command}`));
 
   title("13. The wire format");
   out.push(wrap(g.wire.note, ""), `technas.json: ${JSON.stringify(g.wire["technas.json"])}`, `The manifest sent (written by the Bot): ${JSON.stringify(g.wire.manifest)}`,

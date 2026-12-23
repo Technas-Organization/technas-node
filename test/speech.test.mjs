@@ -260,7 +260,8 @@ test("Voice: the names of Technas, sent as names; a wrong voice is refused befor
   const { Voice } = await import("../src/speech.js");
   const { Voice: SameVoice } = await import("../src/index.js");
   assert.equal(Voice, SameVoice);
-  assert.deepEqual(Object.values(Voice), ["alba", "eliott", "flore", "nina", "oscar", "sophie"]);
+  assert.deepEqual(Object.values(Voice), ["alba", "eliott", "flore", "nina", "oscar", "sophie", "marin", "cedar", "marin"]);
+  assert.equal(Voice.CALL, Voice.MARIN, "the voice of the calls");
   const s = server(() => new Response(new Uint8Array([1]), { status: 200, headers: { "x-credits-charged": "1" } }));
   await speech(s.fetch).synthesize({ text: "Bonjour", voice: Voice.NINA });
   await speech(s.fetch).synthesize({ text: "Bonjour" });

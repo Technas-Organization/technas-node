@@ -21,6 +21,11 @@ export declare const Voice: {
   readonly NINA: "nina";
   readonly OSCAR: "oscar";
   readonly SOPHIE: "sophie";
+  /** The voice of the calls. */
+  readonly MARIN: "marin";
+  readonly CEDAR: "cedar";
+  /** The voice Technas answers a call with: the same as `MARIN`. */
+  readonly CALL: "marin";
 };
 /** A `Voice` constant, or an id from `speech.voices()`. */
 export type VoiceName = (typeof Voice)[keyof typeof Voice] | (string & {});

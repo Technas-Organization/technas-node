@@ -69,7 +69,7 @@
 // which then travels too, and `ctx.technas` is its client (payments, AI, WhatsApp…), already connected;
 // and a file of THIS machine (a local try, `Media.fromFile`) is read with the file module of Node.
 
-import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";
+import { Database, Document, MemoryDatabase, databaseFromContext } from "./db.mjs";
 import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
@@ -1079,7 +1079,30 @@ export class LimitNear {
   }
 }
 
+/**
+ * One period of a person's limit of messages, as Technas counted it with the message being answered:
+ * `ctx.limits.usage(Period.DAY)`. `used` (this message included), `limit`, `remaining`, `resetsAt` (a `Date`).
+ */
+export class Usage {
+  constructor({ used, limit, remaining, resetsAt }) {
+    this.used = used;
+    this.limit = limit;
+    this.remaining = remaining;
+    this.resetsAt = resetsAt;
+    Object.freeze(this);
+  }
+  /** @internal What the event says of one period, or null when no limit of that period applies. */
+  static fromWire(raw) {
+    if (!isObject(raw)) return null;
+    const whole = [raw.used, raw.limit, raw.remaining, raw.resets_at];
+    if (whole.some((n) => typeof n !== "number" || !Number.isFinite(n))) return null;
+    const [used, limit, remaining] = whole.map(Math.trunc);
+    return new Usage({ used, limit, remaining, resetsAt: new Date(raw.resets_at * 1000) });
+  }
+}
+
 const grantsOf = new WeakMap();
+const usageOf = new WeakMap();
 const PERSON_RE = /^\+?[0-9]{6,20}$/;
 // What `ctx.limits.grant` takes, and the key of `accorder` each one becomes: a whole number, or true / false.
 const GRANTS = Object.freeze({
@@ -1102,7 +1125,27 @@ const GRANTS = Object.freeze({
  * is kept 400 days. The limit of the whole bot (`PerBot`) and the anti-abuse cap of Technas stay above.
  */
 export class Limits {
-  constructor() { grantsOf.set(this, { asked: [], refused: null }); }
+  constructor(usage = null) {
+    grantsOf.set(this, { asked: [], refused: null });
+    const given = isObject(usage) ? usage : {};
+    usageOf.set(this, { [Period.DAY]: Usage.fromWire(given.day), [Period.MONTH]: Usage.fromWire(given.month) });
+  }
+
+  /**
+   * What the person who writes used of the limit of messages of `per` (`Period.DAY` or `Period.MONTH`), this message
+   * included: a `Usage` (`.used`, `.limit`, `.remaining`, `.resetsAt`), or null when no limit of that period applies,
+   * or outside `bot.onMessage`. E.g. warn at the last one:
+   *
+   *     const left = ctx.limits.usage(Period.DAY);
+   *     if (left && left.remaining === 0) reply = reply.text("C'était votre dernier message du jour.");
+   *
+   * @param {string} [per]
+   * @returns {Usage | null}
+   */
+  usage(per = Period.DAY) {
+    if (per !== Period.DAY && per !== Period.MONTH) throw new BotError("invalid_bot", `ctx.limits.usage(per) is Period.DAY or Period.MONTH (got ${show(per)}).`);
+    return usageOf.get(this)[per];
+  }
 
   grant(person, given) {
     const kept = grantsOf.get(this);
@@ -1147,6 +1190,21 @@ export const Model = Object.freeze({
   BALANCED: "technas-balanced",
   /** Hard reasoning and long, careful work. The most credits. */
   EXPERT: "technas-expert",
+});
+
+/** The voices of Technas, for `new Persona(id, name, { voice: Voice.CEDAR })`. The same names as `Voice` of the `technas` package. */
+export const Voice = Object.freeze({
+  ALBA: "alba",
+  ELIOTT: "eliott",
+  FLORE: "flore",
+  NINA: "nina",
+  OSCAR: "oscar",
+  SOPHIE: "sophie",
+  /** The voice of the calls. */
+  MARIN: "marin",
+  CEDAR: "cedar",
+  /** The voice Technas answers a call with: the same as `MARIN`. */
+  CALL: "marin",
 });
 
 // Every name of the list, and the same in lowercase: a name that differs only by its capitals is refused.
@@ -3108,6 +3166,8 @@ export class Context {
   #window;
   #settings;
   #proofs;
+  #persona;
+  #preloaded;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
@@ -3120,7 +3180,7 @@ export class Context {
    *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
   constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
-    profile = null, user = null, referral = null, proofs = null } = {}) {
+    profile = null, user = null, referral = null, proofs = null, usage = null, persona = null, preloaded = null } = {}) {
     /** The person who wrote: `ctx.user.phone`, `ctx.user.country` (`Country.TG`); null when nobody wrote (a web request). */
     this.user = user instanceof User ? user : null;
     /** The name of the bot. */
@@ -3143,8 +3203,11 @@ export class Context {
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
     this.#proofs = isObject(proofs) ? new Proofs(proofs) : null;
+    // What Technas says of this person: their persona, and what it read when it answered the call.
+    this.#persona = typeof persona === "string" ? persona : null;
+    this.#preloaded = isObject(preloaded) ? preloaded : {};
     /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
-    this.limits = new Limits();
+    this.limits = new Limits(usage);
     // Technas Identity for the person who wrote: what a test gives (bot.testIdentity), else what the launcher put on the context.
     this.#identity = raw.identity instanceof PersonIdentity ? raw.identity : identityFromContext(raw.identite);
     // The database of the bot: what a test gives (bot.testDb), else what the launcher put on the context.
@@ -3509,6 +3572,52 @@ export class Context {
     const { profile } = profileOf.get(this);
     profile.clear();
     for (const [key, one] of Object.entries(value)) Object.defineProperty(profile, key, { value: one, enumerable: true, writable: true, configurable: true });
+  }
+
+  /**
+   * The id of the persona of this person (`bot.personas`): their pick, else the default; null when the bot declares
+   * none. `ctx.persona = "max"` (or a `Persona`) keeps a new pick in their profile (key `_persona`); `ctx.persona = null`
+   * forgets it. `bot.personaOf(ctx)` gives the `Persona`.
+   * @returns {string | null}
+   */
+  get persona() {
+    const { profile } = this;
+    const picked = Object.hasOwn(profile, PROFILE_PERSONA_KEY) ? profile[PROFILE_PERSONA_KEY] : null;
+    return typeof picked === "string" ? picked : this.#persona;
+  }
+
+  set persona(value) {
+    const id = value instanceof Persona ? value.id : value;
+    if (id === null || id === undefined) {
+      delete this.profile[PROFILE_PERSONA_KEY];
+      this.#persona = null;
+      return;
+    }
+    if (typeof id !== "string" || !PERSONA_ID_RE.test(id)) throw new ProfileError(`ctx.persona is the id of a Persona, a Persona or null, received ${show(value)}.`);
+    this.profile[PROFILE_PERSONA_KEY] = id;
+  }
+
+  /**
+   * Keep the persona a person picked from `bot.personaQuestion(…)`: `ctx.choosePersona(message.choice)` is true (and
+   * the pick is kept) when the choice was a persona, false otherwise.
+   * @param {string | null | undefined} choice
+   */
+  choosePersona(choice) {
+    if (typeof choice !== "string" || !choice.startsWith(PERSONA_CHOICE_PREFIX)) return false;
+    this.persona = choice.slice(PERSONA_CHOICE_PREFIX.length);
+    return true;
+  }
+
+  /**
+   * The documents of the caller that Technas read when it answered the call (`bot.preload`): a list of `Document`
+   * (maybe empty: this person has none), or null when they are not there (not a call, not read yet, too big, the
+   * database did not answer). On null, read `ctx.db` as before.
+   * @param {string} collection
+   * @returns {Document[] | null}
+   */
+  preloaded(collection) {
+    const found = Object.hasOwn(this.#preloaded, collection) ? this.#preloaded[collection] : null;
+    return Array.isArray(found) ? found.filter((one) => isObject(one) && "id" in one).map((one) => Document._fromWire(one)) : null;
   }
 
   /** The names and values `technas secrets set` stored. Read only. Prefer `secret(name)`. */
@@ -5581,6 +5690,44 @@ export class StatusResult {
   }
 }
 
+/** What `bot.testLimit` and `bot.testCallLimit` give back: a message or a call past a limit, played as Technas would play it. */
+export class LimitTurn {
+  constructor(reply, sent, state, logs, wire, granted, profile = {}) {
+    /** What the person gets, or null (the handler returned nothing). */
+    this.reply = reply;
+    /** True when something is sent. */
+    this.sent = sent;
+    /** The memory of the conversation after it: give it to the next test as `{ state }`. */
+    this.state = state;
+    /** What the handler logged with `ctx.log`, one line per call. */
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas. */
+    this.wire = wire;
+    /** What `ctx.limits.grant`, `revoke` and `revokeCalls` asked, as Technas receives it. */
+    this.granted = granted;
+    /** What the bot keeps of this person after it (`ctx.profile`): give it to the next test as `{ profile }`. */
+    this.profile = profile;
+    Object.freeze(this);
+  }
+}
+
+/** What `bot.testLimitNear` gives back: one alert before a limit of calls, played as Technas would play it. Nothing is sent to anyone. */
+export class LimitNearTurn {
+  constructor(state, logs, wire, granted, profile = {}) {
+    /** The memory of the conversation after it. */
+    this.state = state;
+    /** What the handler logged with `ctx.log`, one line per call. */
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas. */
+    this.wire = wire;
+    /** What `ctx.limits.grant` asked, as Technas receives it. */
+    this.granted = granted;
+    /** What the bot keeps of this person after it (`ctx.profile`). */
+    this.profile = profile;
+    Object.freeze(this);
+  }
+}
+
 /** What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` give back: what the voice says, and the memory after it. */
 export class Spoken {
   /**
@@ -6290,6 +6437,125 @@ export class ScheduleResult {
   }
 }
 
+// ---- Personas: the person picks who talks ----------------------------------------------------------
+
+/** At most this many collections preloaded when a call is answered. */
+export const MAX_PRELOADS = 3;
+/** At most this many personas per bot. */
+export const MAX_PERSONAS = 8;
+/** The `tone` of a persona, in characters. */
+export const MAX_PERSONA_TONE = 600;
+/** The `manner` of a persona, in characters. */
+export const MAX_PERSONA_MANNER = 300;
+/** The `pace` of a persona: from slow to fast. */
+export const PERSONA_PACE = Object.freeze([0.5, 1.5]);
+const PERSONA_ID_RE = /^[a-z0-9_]{1,32}$/;
+const PRELOAD_RE = /^[a-z][a-z0-9_]{0,39}$/;
+const PRELOAD_FIELD_RE = /^[a-z_][a-z0-9_]{0,39}$/;
+// The key of the profile where the pick of a person is kept, and the prefix of the choice a persona question sends back.
+const PROFILE_PERSONA_KEY = "_persona";
+const PERSONA_CHOICE_PREFIX = "persona_";
+const oneLine = (text) => text.trim().split(/\s+/).join(" ");
+
+/** How warm a `Persona` sounds on a call: said to the voice as a way of speaking. */
+export const Warmth = Object.freeze({ CALM: "calm", WARM: "warm", LIVELY: "lively" });
+
+/**
+ * A personality of the bot that the person picks: a tone, a voice, a way of speaking.
+ *
+ *   bot.personas(
+ *     new Persona("camille", "Camille", { tone: "Warm and patient, short sentences.", voice: Voice.CEDAR, pace: 0.8, warmth: Warmth.WARM }),
+ *     new Persona("max", "Max", { tone: "Direct, a bit of humour.", pace: 1.1, warmth: Warmth.LIVELY }),
+ *     { default: "camille" });
+ *
+ * `tone` is added to the instructions of the AI, in writing and on a call (600 characters at most). `voice` (a `Voice`,
+ * `Voice.CALL` by default) and `pace` (0.5 to 1.5, 0.9 by default) are the voice of the call; `warmth` (a `Warmth`) its
+ * way of speaking, or `manner`, your own words for it ("Icy and polite. A pause before each punchline.", 300
+ * characters). The voice is chosen when the call is answered: a pick made during a call counts from the next one.
+ * `Voice.FLORE`, `NINA` and `OSCAR` exist for synthesis only: on a call they keep the voice of the calls. `name` is
+ * what the person reads (20 characters, a button).
+ */
+export class Persona {
+  /**
+   * @param {string} id 1 to 32 lowercase letters, digits or underscores
+   * @param {string} name what the person reads on a button
+   * @param {{ tone?: string, voice?: string, pace?: number, warmth?: string, manner?: string }} [options]
+   */
+  constructor(id, name, options = {}) {
+    const wrong = (said) => new BotError("invalid_bot", said);
+    const long = (text, most) => typeof text !== "string" || [...text].length > most;
+    if (typeof id !== "string" || !PERSONA_ID_RE.test(id)) {
+      throw wrong(`The id of a Persona is 1 to 32 lowercase letters, digits or underscores, e.g. new Persona("camille", "Camille"), received ${show(id)}.`);
+    }
+    if (typeof name !== "string" || !name.trim() || long(name.trim(), LIMITS.buttonLength)) {
+      throw wrong(`The name of a Persona is what the person reads on a button, 1 to ${LIMITS.buttonLength} characters, received ${show(name)}.`);
+    }
+    if (!isPlain(options)) throw wrong(`new Persona(id, name, { tone, voice, pace, warmth, manner }): the options are an object, received ${show(options)}.`);
+    const unknown = Object.keys(options).find((key) => !["tone", "voice", "pace", "warmth", "manner"].includes(key));
+    if (unknown) throw wrong(`new Persona(id, name, { tone, voice, pace, warmth, manner }): \`${unknown}\` is not one of them.`);
+    const { tone = "", voice = Voice.CALL, pace = 0.9, warmth = Warmth.CALM, manner = "" } = options;
+    if (long(tone, MAX_PERSONA_TONE)) throw wrong(`new Persona({ tone }) is a text of ${MAX_PERSONA_TONE} characters at most.`);
+    if (!Object.values(Voice).includes(voice)) throw wrong(`new Persona({ voice }) is a Voice: Voice.CEDAR, Voice.MARIN…, received ${show(voice)}.`);
+    const [slow, fast] = PERSONA_PACE;
+    if (typeof pace !== "number" || !(pace >= slow && pace <= fast)) {
+      throw wrong(`new Persona({ pace }) is a number from ${slow} (slow) to ${fast} (fast), received ${show(pace)}.`);
+    }
+    if (!Object.values(Warmth).includes(warmth)) throw wrong(`new Persona({ warmth }) is Warmth.CALM, Warmth.WARM or Warmth.LIVELY, received ${show(warmth)}.`);
+    if (long(manner, MAX_PERSONA_MANNER)) {
+      throw wrong(`new Persona({ manner }) is how it speaks on a call, in your words, ${MAX_PERSONA_MANNER} characters at most: `
+        + "e.g. \"Icy and polite. A pause before each punchline.\"");
+    }
+    this.id = id;
+    this.name = oneLine(name);
+    this.tone = oneLine(tone);
+    this.voice = voice;
+    this.pace = pace;
+    this.warmth = warmth;
+    /** How the voice speaks on a call, in your words, in place of the ready sentence of `warmth`. */
+    this.manner = oneLine(manner);
+    Object.freeze(this);
+  }
+
+  /** The button of this persona in a written question: `new Choice("persona_<id>", name)`. */
+  choice() {
+    return new Choice(PERSONA_CHOICE_PREFIX + this.id, this.name);
+  }
+
+  /** The persona as Technas receives it. You never need to call it. */
+  toWire() {
+    return { id: this.id, nom: this.name, ton: this.tone, voix: this.voice, debit: this.pace, chaleur: this.warmth, ...(this.manner ? { maniere: this.manner } : {}) };
+  }
+}
+
+/**
+ * A collection of `ctx.db` that Technas reads as soon as it answers a call, for the caller:
+ * `bot.preload(new Preload("memory", { by: "student" }))`.
+ *
+ * `by` is the field of your documents that holds the phone of the person (what you wrote from `ctx.user.phone`).
+ * Technas reads the documents of the caller (5 at most, 8 KB) while the call opens and gives them to `bot.onCallSpeech`
+ * and `bot.onCallKeys`: `ctx.preloaded("memory")` is the list of `Document`, or null when it is not there (not read yet,
+ * too big, the database did not answer): then read as before. Your code saves a request during the call.
+ */
+export class Preload {
+  /** @param {string} collection @param {{ by: string }} options */
+  constructor(collection, { by } = {}) {
+    if (typeof collection !== "string" || !PRELOAD_RE.test(collection)) {
+      throw new BotError("invalid_bot", `new Preload(collection) is the name of a collection of ctx.db, received ${show(collection)}.`);
+    }
+    if (typeof by !== "string" || !PRELOAD_FIELD_RE.test(by)) {
+      throw new BotError("invalid_bot", `new Preload("${collection}", { by }) is the field that holds the phone of the person, e.g. { by: "student" }, received ${show(by)}.`);
+    }
+    this.collection = collection;
+    this.by = by;
+    Object.freeze(this);
+  }
+
+  /** As Technas receives it. You never need to call it. */
+  toWire() {
+    return { collection: this.collection, champ: this.by };
+  }
+}
+
 /**
  * The code of a bot hosted by Technas. Declare what it does with `onMessage`, `onMedia`, `onChoice`
  * and `tool`, then end the file with `export const handle = bot.handle;`.
@@ -6315,11 +6581,16 @@ export class Bot {
   #limited = false;
   #messageLimits = [];
   #callLimits = null;
+  #callRules = [];
   #callAlerts = [];
   #onLimit = null;
   #onLimitNear = null;
   #bursts = null;
   #keypad = null;
+  #personas = [];
+  #personaDefault = null;
+  #personasLive = false;
+  #preloads = [];
   #countries = null;
   #statusKinds = [];
   #schedules = new Map();
@@ -6769,6 +7040,7 @@ export class Bot {
     this.#limited = true;
     this.#limitMessage = message ?? null;
     this.#messageLimits = messages;
+    this.#callRules = calls;
     this.#callAlerts = callAlerts ? [...callAlerts].sort((a, b) => a - b) : [];
     if (calls.length || duration !== null || callAlerts || callMessage) {
       this.#callLimits = {
@@ -6911,6 +7183,103 @@ export class Bot {
 
   /** `bot.keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1 }))`. */
   clavier(clavier) { return this.keypad(clavier); }
+
+  /**
+   * The personalities a person can pick (1 to 8 `Persona`), and the one used before any pick:
+   *
+   *   bot.personas(new Persona("camille", "Camille", { tone: "Warm." }), new Persona("max", "Max"), { default: "camille" });
+   *
+   * Technas applies the persona of each person on its own: its tone with the instructions of the AI, its voice, pace and
+   * warmth on a call. Your code reads `ctx.persona`; `bot.personaQuestion("…")` offers the list,
+   * `ctx.choosePersona(message.choice)` keeps the pick.
+   *
+   * `default`: the id of one of them, or the `Persona` (the first when left out). `live: true`: a pick made during a call
+   * changes the way of speaking at once (`manner` or `warmth`, and in `say.live` the tone at the next `.live(…)`). The
+   * voice and the pace stay those of the start of the call. Off by default. Once per bot.
+   *
+   * @param {...(Persona | { default?: string | Persona, live?: boolean })} given
+   */
+  personas(...given) {
+    const wrong = (said) => new BotError("invalid_bot", said);
+    const last = given.at(-1);
+    const options = isPlain(last) && !(last instanceof Persona) ? given.pop() : {};
+    if (this.#personas.length) throw wrong("bot.personas(...) is called once.");
+    if (!given.length || given.length > MAX_PERSONAS || given.some((one) => !(one instanceof Persona))) {
+      throw wrong(`bot.personas(new Persona("camille", "Camille"), …) takes 1 to ${MAX_PERSONAS} Persona.`);
+    }
+    const unknown = Object.keys(options).find((key) => !["default", "live"].includes(key));
+    if (unknown) throw wrong(`bot.personas(…, { default, live }): \`${unknown}\` is not one of them.`);
+    const ids = given.map((one) => one.id);
+    if (new Set(ids).size !== ids.length) throw wrong("Two personas have the same id: each Persona has its own.");
+    const { live = false } = options;
+    const first = options.default instanceof Persona ? options.default.id : options.default ?? ids[0];
+    if (!ids.includes(first)) throw wrong(`bot.personas(…, { default }) is the id of one of them (${ids.join(", ")}), received ${show(first)}.`);
+    if (typeof live !== "boolean") throw wrong(`bot.personas(…, { live }) is true or false, received ${show(live)}.`);
+    this.#personas = given;
+    this.#personaDefault = first;
+    this.#personasLive = live;
+    return this;
+  }
+
+  /**
+   * The `Persona` of the person of `ctx`: their pick, else the default; null without personas.
+   * @param {Context} ctx
+   * @returns {Persona | null}
+   */
+  personaOf(ctx) {
+    const find = (id) => this.#personas.find((one) => one.id === id);
+    return find(ctx.persona) ?? find(this.#personaDefault) ?? null;
+  }
+
+  /**
+   * A written question with one button per persona (a list beyond 3):
+   * `return bot.personaQuestion("Who should talk with you?")`. Keep the pick with `ctx.choosePersona(message.choice)`.
+   * @param {string} text
+   * @returns {Reply}
+   */
+  personaQuestion(text) {
+    if (!this.#personas.length) throw new BotError("invalid_bot", "bot.personaQuestion(...) needs bot.personas(...) first.");
+    return Reply.choices(text, ...this.#personas.map((one) => one.choice()));
+  }
+
+  /**
+   * The same choice on a call: a `Menu` with one key per persona (1, 2, 3…), read with
+   * `return bot.personaMenu("Who should talk with you?", { language: Language.En }).say()`. In `bot.onCallKeys`,
+   * `bot.personaForKey(entry.keys)` gives the persona of a key. The voice changes from the next call.
+   * @param {string} [intro] the sentence said before the choices
+   * @param {ConstructorParameters<typeof Menu>[2]} [options] those of a `Menu`; its ready sentences are French by default
+   * @returns {Menu}
+   */
+  personaMenu(intro = "", options = {}) {
+    if (!this.#personas.length) throw new BotError("invalid_bot", "bot.personaMenu(...) needs bot.personas(...) first.");
+    return new Menu(intro, this.#personas.map((one, i) => new MenuChoice(String(i + 1), one.name)), options);
+  }
+
+  /**
+   * The persona of the key typed on a call after `bot.personaMenu` (1, 2, 3…), or null:
+   * `const persona = bot.personaForKey(entry.keys); if (persona) ctx.persona = persona;`
+   * @param {string} keys
+   * @returns {Persona | null}
+   */
+  personaForKey(keys) {
+    const key = String(keys ?? "").trim();
+    return /^\d+$/.test(key) ? this.#personas[Number(key) - 1] ?? null : null;
+  }
+
+  /**
+   * What Technas reads from `ctx.db` as soon as it answers a call (1 to 3 `Preload`):
+   * `bot.preload(new Preload("memory", { by: "student" }))`, then `ctx.preloaded("memory")` in a call handler. Once per bot.
+   * @param {...Preload} preloads
+   */
+  preload(...preloads) {
+    if (this.#preloads.length) throw new BotError("invalid_bot", "bot.preload(...) is called once.");
+    if (!preloads.length || preloads.length > MAX_PRELOADS || preloads.some((one) => !(one instanceof Preload))) {
+      throw new BotError("invalid_bot", `bot.preload(new Preload("memory", { by: "student" }), …) takes 1 to ${MAX_PRELOADS} Preload.`);
+    }
+    if (new Set(preloads.map((one) => one.collection)).size !== preloads.length) throw new BotError("invalid_bot", "bot.preload(...): each collection once.");
+    this.#preloads = preloads;
+    return this;
+  }
 
   /**
    * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`, or
@@ -7316,6 +7685,8 @@ export class Bot {
       ...(this.#countries ? { pays: this.#countries } : {}),
       ...(this.#bursts ? { regroupement: this.#bursts } : {}),
       ...(this.#keypad ? { clavier: this.#keypad.toWire() } : {}),
+      ...(this.#personas.length ? { personas: { liste: this.#personas.map((one) => one.toWire()), defaut: this.#personaDefault, ...(this.#personasLive ? { en_appel: true } : {}) } } : {}),
+      ...(this.#preloads.length ? { precharge: this.#preloads.map((one) => one.toWire()) } : {}),
       // Only the kinds named: left out, the four come.
       ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
@@ -7366,7 +7737,7 @@ export class Bot {
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
@@ -7426,7 +7797,7 @@ export class Bot {
     }
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     if (near) {
       const alert = new LimitNear(event);
@@ -7436,7 +7807,7 @@ export class Bot {
           + "learn in ctx.state.");
       }
       // Nothing to send: `passer` is how an answer says so to an event that is not a conversation turn.
-      return { near: alert, wire: { passer: true }, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+      return { near: alert, wire: { passer: true }, state: stateOf(ctx.state), granted: ctx.limits.granted, profiled: profileAfter(ctx) };
     }
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
@@ -7452,7 +7823,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { hit, reply, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { hit, reply, granted: ctx.limits.granted, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
@@ -7461,7 +7832,7 @@ export class Bot {
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
@@ -7503,7 +7874,7 @@ export class Bot {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
@@ -7556,7 +7927,7 @@ export class Bot {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
     const status = Status.fromEvent(event, language);
@@ -7574,7 +7945,7 @@ export class Bot {
       throw new BotError("no_handler", `The bot ${this.name} received ${CHANNEL_CONNECTED} and has no onChannelConnected handler: add bot.onChannelConnected((connected, ctx) => { ... }).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onChannelConnected: nobody wrote.";
     const connected = ChannelConnected.fromEvent(event);
@@ -7592,7 +7963,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
@@ -7627,7 +7998,7 @@ export class Bot {
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
@@ -7890,6 +8261,130 @@ export class Bot {
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
+  }
+
+  // One event of a limit, played here: the common fields of the wire, then the handler, and the exact answer.
+  async #playLimit(method, options, build) {
+    const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, settings, profile, window = true } = options;
+    if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
+    if (typeof window !== "boolean") throw new BotError("invalid_event", `${method}: \`window\` is true or false (WhatsApp's 24 hours), received ${show(window)}.`);
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    const values = this.#testSettings(settings, method);
+    const { per, ...event } = build(values);
+    const logs = [];
+    const kept = (...said) => {
+      logs.push(said.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
+      return log(...said);
+    };
+    const answer = await this.#answerLimit({ ...event, resets_at: moment + (per === Period.DAY ? 1 : 31) * 86400, from: sender, name, country, language: this.language,
+      timezone: this.timezone, now: moment, reply_window_until: window ? moment + WINDOW_SECONDS : null, state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
+    { version: 0, secrets, log: kept, technas, settings: values, deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const wire = { ...answer.wire, ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
+    return { ...answer, logs, wire, profile: answer.profiled.profile };
+  }
+
+  /**
+   * Plays a message past the limit of `per` (declared with `bot.limits`), on this machine: what `bot.onLimit` receives.
+   * No network, nothing sent.
+   *
+   *   const turn = await bot.testLimit("encore une question");
+   *   turn.reply.options[0].id;                                                     // "pack"
+   *   const paid = await bot.testLimit("", { choice: "pack", first: false, state: turn.state });
+   *
+   * The value of the limit follows `settings` (`messages_per_day`…), as on Technas.
+   *
+   * @param {string} [text] what the person writes
+   * @param {{ choice?: string | null, per?: string, count?: number | null, first?: boolean, state?: Record<string, unknown>, sender?: string,
+   *   name?: string, country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object,
+   *   settings?: Record<string, unknown>, profile?: Record<string, unknown> }} [options]
+   *   count: the messages counted in the period (the limit by default); first: the first refusal of the period
+   * @returns {Promise<LimitTurn>}
+   */
+  async testLimit(text = "", options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testLimit: the options are an object, e.g. { per: Period.MONTH }, received ${show(options)}.`);
+    const { choice = null, per = Period.DAY, count = null, first = true } = options;
+    const limit = this.#messageLimits.find((one) => one.per === per);
+    if (!limit) {
+      throw new BotError("invalid_event", `testLimit({ per: ${show(per)} }): the bot declares no limit of messages for that period (bot.limits(new PerUser({ messages: 50, per: Period.DAY }))).`);
+    }
+    const { window: _, ...rest } = options;
+    const turn = await this.#playLimit("testLimit", rest, (settings) => {
+      const value = limit.setting === null ? limit.messages : settings[limit.setting] ?? limit.messages;
+      return { type: LIMIT, channel: Channel.WhatsApp, per, id: "essai", text: String(text), choice, limit: { messages: value, period: per, scope: LimitScope.USER },
+        count: count ?? value, first };
+    });
+    return new LimitTurn(turn.reply, turn.reply !== null, turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
+  }
+
+  // The limit of calls a test plays: the one named, or the first one declared.
+  #callLimitOf(method, { calls = false, callMinutes = false, per = Period.DAY, scope = LimitScope.USER }) {
+    if (calls && callMinutes) throw new BotError("invalid_event", `${method}({ calls: true }) or ${method}({ callMinutes: true }): one measure.`);
+    if (!Object.values(LimitScope).includes(scope)) throw new BotError("invalid_event", `${method}({ scope }) is LimitScope.USER or LimitScope.BOT (got ${show(scope)}).`);
+    if (per !== Period.DAY && per !== Period.MONTH) throw new BotError("invalid_event", `${method}({ per }) is Period.DAY or Period.MONTH (got ${show(per)}).`);
+    const found = this.#callRules.find((one) => one.per === per && one.scope === scope && (!calls || one.calls !== null) && (!callMinutes || one.callMinutes !== null));
+    if (!found) {
+      throw new BotError("invalid_event", `${method}: the bot declares no such limit of calls for ${per === Period.DAY ? "Period.DAY" : "Period.MONTH"} and `
+        + `${scope === LimitScope.USER ? "LimitScope.USER" : "LimitScope.BOT"} (it declares ${JSON.stringify(this.#callRules.map((one) => one.toWire()))}): `
+        + "bot.limits(new PerUser({ calls: 3, per: Period.DAY })).");
+    }
+    return found;
+  }
+
+  /**
+   * Plays a call REFUSED by a limit of calls (declared with `bot.limits`), on this machine: what `bot.onLimit` receives.
+   *
+   *   const turn = await bot.testCallLimit();                      // the 4th call of the day: not taken
+   *   turn.sent; turn.reply.texts;
+   *   const closed = await bot.testCallLimit({ window: false });   // 24 hours over: nothing is written, closed.sent is false
+   *
+   * `calls: true` or `callMinutes: true`, `per` and `scope` (`LimitScope.BOT` for a `PerBot`) choose the limit; without
+   * them, the first one declared for the day and per person. No call is placed and no voice speaks: only YOUR `onLimit`
+   * runs. `window: false`: WhatsApp's 24 hours are over, so what it returns is not sent (a call does not open them).
+   *
+   * @param {{ calls?: boolean, callMinutes?: boolean, per?: string, scope?: string, count?: number | null, first?: boolean, window?: boolean,
+   *   call?: string, state?: Record<string, unknown>, sender?: string, secrets?: Record<string, string>, now?: Date, log?: Function,
+   *   technas?: object, settings?: Record<string, unknown>, profile?: Record<string, unknown> }} [options]
+   *   count: what was counted (the limit by default); first: the first refusal of the period
+   * @returns {Promise<LimitTurn>}
+   */
+  async testCallLimit(options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallLimit: the options are an object, e.g. { per: Period.MONTH }, received ${show(options)}.`);
+    const limit = this.#callLimitOf("testCallLimit", options);
+    const { count = null, first = true, call = "essai", window = true } = options;
+    const turn = await this.#playLimit("testCallLimit", options, () => ({ type: LIMIT, channel: Channel.Call, call, per: limit.per,
+      limit: { calls: limit.calls, call_minutes: limit.callMinutes, period: limit.per, scope: limit.scope }, count: count ?? limit.calls ?? limit.callMinutes, first }));
+    return new LimitTurn(turn.reply, window && turn.reply !== null, turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
+  }
+
+  /**
+   * Plays an alert before a limit of calls (`callAlerts`), on this machine: what `bot.onLimitNear` receives.
+   *
+   *   bot.limits(new PerUser({ callMinutes: 60, per: Period.MONTH }), { callAlerts: [80] });
+   *   const turn = await bot.testLimitNear({ per: Period.MONTH });       // 80 % of the 60 minutes: 48 used, 12 left
+   *   const late = await bot.testLimitNear(95, { per: Period.MONTH });   // one of the alerts declared
+   *
+   * `percent`: the first alert declared when it is left out. The limit is chosen as in `testCallLimit`; `used` is the
+   * first count that crosses the alert, as on Technas.
+   *
+   * @param {number | object | null} [percent]
+   * @param {{ calls?: boolean, callMinutes?: boolean, per?: string, scope?: string, call?: string, state?: Record<string, unknown>, sender?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, settings?: Record<string, unknown>,
+   *   profile?: Record<string, unknown> }} [options]
+   * @returns {Promise<LimitNearTurn>}
+   */
+  async testLimitNear(percent = null, options = {}) {
+    if (isObject(percent)) [percent, options] = [null, percent];
+    if (!isObject(options)) throw new BotError("invalid_event", `testLimitNear: the options are an object, e.g. { per: Period.MONTH }, received ${show(options)}.`);
+    if (!this.#callAlerts.length) throw new BotError("invalid_event", "testLimitNear: the bot declares no alert (bot.limits(..., { callAlerts: [80] })).");
+    const crossed = percent ?? this.#callAlerts[0];
+    if (!this.#callAlerts.includes(crossed)) throw new BotError("invalid_event", `testLimitNear(${show(percent)}): the bot declares the alerts ${JSON.stringify(this.#callAlerts)}.`);
+    const limit = this.#callLimitOf("testLimitNear", options);
+    const value = limit.calls ?? limit.callMinutes;
+    const used = Math.min(value, Math.ceil(value * crossed / 100));              // the first count at or past the alert
+    const { window: _, ...rest } = options;
+    const turn = await this.#playLimit("testLimitNear", rest, () => ({ type: LIMIT_NEAR, channel: Channel.Call, call: options.call ?? "essai", per: limit.per, percent: crossed,
+      limit: { calls: limit.calls, call_minutes: limit.callMinutes, period: limit.per, scope: limit.scope }, used, remaining: value - used }));
+    return new LimitNearTurn(turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
   }
 
   /**

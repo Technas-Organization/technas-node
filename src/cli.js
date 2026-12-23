@@ -157,6 +157,7 @@ const GROUPS = [
     ["handoffs", "who the bot handed over to your team, and whether it is silent for them"],
     ["handback <number> | --all", "give a conversation back to the bot: it answers this person again"],
     ["upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"],
+    ["mcp", "serve these commands to a coding agent, as an MCP server"],
   ]],
 ];
 const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
@@ -195,7 +196,7 @@ function help(paint = tui.PLAIN) {
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
   "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
@@ -252,8 +253,17 @@ const CALL_REASONS = ["hangup", "silence", "bot", "handoff", "limit", "error"];
 const KEYS_ENDS = ["terminator", "timeout", "max"];
 const KEYS_MOST = 32;
 const UNKNOWN_REASONS = ["unknown", "unavailable", "no_credits", "off"];
-// An argument of --tool-call, as the AI would send it: a number, true, false or null is read as such, the rest is text.
+// A number, true, false or null is read as such, the rest is text.
 const typed = (value) => (/^(-?(0|[1-9]\d*)(\.\d+)?|true|false|null)$/.test(value) ? JSON.parse(value) : value);
+
+// An argument of --tool-call: any JSON value ("42" in quotes is a text, 42 a number); what is not JSON is a text.
+function jsonOr(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
 
 // A value typed for a setting, read as the type the bot declares: "20" stays a text for a text setting.
 const settingValue = (declared, text) => (declared?.type === "texte" || declared?.type === "string" ? text : typed(text));
@@ -445,7 +455,7 @@ async function eventOf(flags, json, command) {
   if (kind === "beforeReply") return beforeReplyEvent(flags.beforeReply, who);
   if (kind === "toolCall") {
     const args = pairs(flags.args, "--arg");
-    return toolCallEvent(flags.toolCall, Object.fromEntries(Object.entries(args).map(([key, value]) => [key, typed(value)])), { ...who, text: flags.message });
+    return toolCallEvent(flags.toolCall, Object.fromEntries(Object.entries(args).map(([key, value]) => [key, jsonOr(value)])), { ...who, text: flags.message });
   }
   if (kind === "afterReply") return afterReplyEvent(flags.afterReply, { ...who, question: flags.message });
   if (kind === "unknown") return unknownEvent(flags.unknown, { ...who, reason: flags.reason });
@@ -1699,10 +1709,6 @@ async function command(argv, io) {
       io.stdout.write(commandHelp(command, ui.paint) ?? help(ui.paint));
       return 0;
     }
-    if (command === "mcp") {
-      return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command: pip install \"technas>=0.6.0\", "
-        + "then `technas mcp`. Here, `technas guide --json` gives an agent the same knowledge as data.");
-    }
     if (command === undefined || command === "secrets" || command === "settings" || command === "channels" || command === "profile") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
     if (!(command in ARITY)) throw new Usage("unknown command. Try: technas --help");
     const [least, most] = ARITY[command];
@@ -1715,6 +1721,10 @@ async function command(argv, io) {
     if (args.length > most) {
       // Not echoed: it may be the value of a secret typed as an argument by mistake.
       throw new Usage("too many arguments (the value of a secret is never an argument: it is read on standard input)");
+    }
+    if (command === "mcp") {
+      const { serve: serveAgent } = await import("./mcp.js");          // loaded here: only an agent needs it
+      return await serveAgent(io);
     }
     if (LOCAL.has(command)) return await LOCAL_COMMANDS[command](flags, args, out, io);
     const functions = io.functions ?? createTechnasFunctions({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });

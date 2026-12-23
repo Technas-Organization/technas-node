@@ -34,7 +34,7 @@ export const Limit = Object.freeze({
 });
 
 // The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
-export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
+export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Usage } from "./bot.mjs";
 
 // The error codes that mean "a limit was reached" when the server names no limit.
 const CODES = new Set(["rate_limited", "sandbox_rate_limited", "too_many_requests", "limit_reached"]);

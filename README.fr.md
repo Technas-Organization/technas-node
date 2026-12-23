@@ -75,7 +75,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.45.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.46.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -560,6 +560,31 @@ bot.onCallKeys((turn, ctx) => {
 - Quand `onCallKeys` tombe ou répond trop tard, la voix dit le `fallback`, comme pour `onCallSpeech`.
 - `technas run . --call-keys 1234 [--keys-end timeout]`, la même chose avec `technas invoke`, `/keys 1234` dans `technas chat`,
   et `bot.testCallKeys("1234", { end: KeysEnd.Terminator })` dans vos essais. L'essai montre `Caller › [keys] 1234 #`.
+
+**Personas : la personne choisit qui lui parle** (0.46.0).
+
+```js
+import { Bot, Persona, Preload, Reply, Voice, Warmth } from "technas/bot";
+
+bot.personas(
+  new Persona("camille", "Camille", { tone: "Chaleureuse et patiente.", voice: Voice.CEDAR, pace: 0.8, warmth: Warmth.WARM }),
+  new Persona("max", "Max", { tone: "Direct." }),
+  { default: "camille" });
+
+bot.onMessage((message, ctx) => (ctx.choosePersona(message.choice)
+  ? Reply.text(`C'est noté : ${bot.personaOf(ctx).name}.`)
+  : bot.personaQuestion("Qui doit te parler ?")));               // un bouton par persona, une liste au-delà de 3
+```
+
+- Technas applique seul la persona de chaque personne : son ton s'ajoute aux consignes de l'IA (à l'écrit, en appel, dans
+  `say.live`), sa voix, son débit et sa chaleur font la voix de l'appel. Aucun appel d'IA en plus. 1 à 8 personas.
+- Le choix est gardé dans le profil. `ctx.persona` est l'id, `ctx.persona = "max"` le change, `ctx.persona = null` l'oublie. En
+  appel, `return bot.personaMenu("Qui doit te parler ?").say()` lit une touche par persona, et `bot.personaForKey(entry.keys)`
+  rend la persona de la touche.
+- La voix se choisit au décroché : un choix fait en appel vaut dès le suivant. Avec `{ live: true }`, la manière de parler change
+  tout de suite (la voix et le débit restent). `manner: "Glacial et courtois."` l'écrit avec vos mots.
+- `bot.preload(new Preload("memoire", { by: "eleve" }))` : Technas lit les documents de l'appelant dans cette collection pendant le
+  décroché (`by` : le champ qui porte son numéro). `ctx.preloaded("memoire")` rend la liste en appel, ou null : lisez alors `ctx.db`.
 
 #### Deux façons de répondre au téléphone : votre code, ou notre IA avec vos outils
 
@@ -1517,7 +1542,7 @@ est la durée du silence, en secondes ; `team` est vrai quand quelqu'un est pré
 L'enveloppe du compte : 20 messages par mois sont inclus ; au-delà, chaque message est payé avec tes crédits au
 prix du pays de la personne (le tarif de Meta × 2). `await t.functions.envelope()` la lit,
 `t.functions.setDailyCap(n)` règle le plafond du jour (20 par défaut), `t.functions.messagePrice({ country: "TG" })`
-et `t.functions.messagePrices()` donnent les prix. Les alertes et la recharge automatique sont des objets de
+et `t.functions.messagePrices()` donnent les prix. Les packs n'existent plus : `buyPack` le dit (`gone`) et n'appelle rien. Les alertes et la recharge automatique sont des objets de
 `technas/functions` :
 
 ```js
@@ -1566,6 +1591,10 @@ chose par accord : `ctx.limits.grant(hit.sender, { calls: 2 })`, `{ callMinutes:
 la même façon les messages de chaque personne. Un pays se refuse aussi au prix de la minute d'appel :
 `bot.pays(new Autorises(Pays.TG), new PrixMaxParMinute({ euros: 0.08 }))`, avec `PrixMaxParMinute` de
 `technas/functions`.
+
+`ctx.limits.usage(Period.DAY)` lit ce que la personne a consommé d'une limite de messages, ce message compris : un `Usage` (`.used`,
+`.limit`, `.remaining`, `.resetsAt`), ou null. Dans vos essais, `await bot.testLimit("bonjour")` joue un message au-delà de la limite
+(`.reply`, `.sent`, `.granted`), `await bot.testCallLimit({ calls: 3 })` un appel refusé, `await bot.testLimitNear(80)` une alerte.
 
 
 À savoir avant de construire dessus :
@@ -1812,8 +1841,18 @@ Les erreurs sont des `TechnasError` (`import { TechnasError } from "technas/func
 avant tout appel quand le dossier lui-même est faux), `runtime_missing` (npm ou Python manque sur ce
 poste), `not_found`, `unavailable` (votre compte n'est pas encore dans le pilote), `invalid_request`, `rate_limited`.
 
-Pour un agent de code, le serveur MCP (`technas mcp`) n'existe pour l'instant que dans la commande
-python : `pip install technas`, puis `technas mcp`. Depuis Node, `technas guide --json` donne la même référence en données.
+Pour un agent de code, `technas mcp` sert les mêmes commandes en serveur MCP (entrée et sortie standard).
+À ajouter à sa configuration :
+
+```json
+{ "mcpServers": { "technas": { "command": "technas", "args": ["mcp"], "env": { "TECHNAS_SECRET": "tps_test_…" } } } }
+```
+
+Ses douze outils : `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
+`technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+`technas_remove`, `technas_secrets_list`.
+Aucun outil ne règle un secret : sa valeur ne passe jamais par un agent, qui donne à la personne la commande
+`technas secrets set <nom> <CLE>` à lancer elle-même.
 
 ### Le format du fil
 
@@ -1876,7 +1915,7 @@ changer sans toucher à votre code.
 | `Model.EXPERT` | `technas-expert` | raisonnement difficile, travail long et soigné |
 
 Le prix en crédits est attaché au nom, pas au modèle derrière : `t.llm.models()` le donne, pour 1 000
-jetons lus et pour 1 000 jetons écrits. Sans `model`, Technas prend `Model.FAST`.
+jetons lus et pour 1 000 jetons écrits (`await t.llm.catalog()` : la liste seule). Sans `model`, Technas prend `Model.FAST`.
 
 - `chat` : un appel, une réponse ; `t.llm.stream(demande)` la donne au fil de l'eau (voir plus bas). `responseFormat: "json_object"` demande du JSON.
 - `label: "correction d'une réponse"` dit à quoi sert l'appel : la Console le montre sur le mouvement de vos crédits IA au lieu de « IA par l'API ». Rien n'en part au modèle. Dans un bot, `ctx.technas` ajoute seul le bot, la personne (son nom, sinon son numéro, masqué par Technas) et le message.
@@ -1906,7 +1945,17 @@ for await (const morceau of t.llm.stream({ model: Model.FAST, messages })) {
 }
 ```
 
-Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`.
+Un texte qui mêle des langues, une seule voix, chaque morceau avec son accent, et un enregistrement entre eux :
+
+```js
+import { RecordedPart, SpokenPart } from "technas/speech";
+
+const note = await t.speech.synthesize({ text: [new SpokenPart("Tu as dit :", "fr"), new SpokenPart("I go to the market.", "en")] });
+const intro = await t.speech.synthesize({ text: [new SpokenPart("Voici ton bilan, préparé par", "fr"), await RecordedPart.fromFile("nom.wav")] });
+```
+
+Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`, et
+`Voice.MARIN` (`Voice.CALL`, la voix des appels), `Voice.CEDAR`.
 Elles valent aussi pour la `voice` d'une session de voix à voix.
 
 Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels quels. Il ouvre un

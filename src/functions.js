@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.45.0";
+export const VERSION = "0.46.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -876,7 +876,7 @@ function sdkFiles(fs, path, fileURLToPath) {
   found.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: own.name, version: own.version, license: own.license,
     type: own.type, main: own.main, exports: own.exports, dependencies: own.dependencies }, null, 2)}\n`));
   for (const name of fs.readdirSync(path.join(home, "src"))) {
-    if (/\.m?js$/.test(name) && !["cli.js", "guide.js", "tui.js", "menus_record.js"].includes(name)) found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
+    if (/\.m?js$/.test(name) && !["cli.js", "guide.js", "mcp.js", "menus_record.js", "tui.js"].includes(name)) found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
   }
   const skipped = (name) => /\.(md|map)$|\.d\.m?ts$/.test(name) || name === "llms.txt";
   const add = (name, from) => {
@@ -2451,12 +2451,6 @@ export function createTechnasFunctions(options = {}) {
     },
 
     /**
-     * Who was handed to your team, one entry per person, most recent first: `Handoff` objects (`.number`, `.at`,
-     * `.by`, `.said`, `.silentFor`, `.waiting`, `.since`). With them: `pauseS`, how long the bot stays silent after
-     * a hand-off, in seconds, and `team`, true when an e-mail address is declared on the account (false: nobody
-     * is told). `toWire()` is the answer as Technas sent it.
-     */
-    /**
      * The messages your hosted bots may still answer and your credits: 20 included a month, then each message is paid
      * at the price of the country of the person (Meta's rate × 2). `toWire()` is the answer as Technas sent it.
      */
@@ -2526,6 +2520,21 @@ export function createTechnasFunctions(options = {}) {
         countries: Object.freeze((d.countries ?? []).map(priceOf)), ownNumber: ownNumberOf(d.own_number) });
     },
 
+    /**
+     * Gone: packs of messages by zone no longer exist. Each message past the 20 included a month is paid from your
+     * credits at the price of its country (`messagePrice`). Always throws TechnasError `gone`; nothing is called nor paid.
+     */
+    async buyPack(_zone, _reference) {
+      throw new TechnasError("gone", "Packs are gone: each message past the 20 included a month is paid from your credits at "
+        + "the price of its country (t.functions.messagePrice({ country: \"TG\" })).");
+    },
+
+    /**
+     * Who was handed to your team, one entry per person, most recent first: `Handoff` objects (`.number`, `.at`,
+     * `.by`, `.said`, `.silentFor`, `.waiting`, `.since`). With them: `pauseS`, how long the bot stays silent after
+     * a hand-off, in seconds, and `team`, true when an e-mail address is declared on the account (false: nobody
+     * is told). `toWire()` is the answer as Technas sent it.
+     */
     async handoffs() {
       const d = await call("GET", "/v1/handoffs");
       const wire = isObject(d) ? d : {};

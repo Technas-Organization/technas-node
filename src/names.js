@@ -18,13 +18,13 @@ export const Model = Object.freeze({
   EXPERT: "technas-expert",
 });
 
-/** The voices of `technas/speech` (`synthesize` and voice to voice). `ALBA` is the default. */
 /** The image providers of `technas/images`. Only FLUX today (on Technas' own graphics card, open by default);
  * others will be added here, off by default until your environment opens them in the Technas Console. */
 export const ImageProvider = Object.freeze({
   FLUX: "flux",
 });
 
+/** The voices of `technas/speech` (`synthesize` and voice to voice). `ALBA` is the default. */
 export const Voice = Object.freeze({
   ALBA: "alba",
   ELIOTT: "eliott",
@@ -32,4 +32,9 @@ export const Voice = Object.freeze({
   NINA: "nina",
   OSCAR: "oscar",
   SOPHIE: "sophie",
+  /** The voice of the calls. */
+  MARIN: "marin",
+  CEDAR: "cedar",
+  /** The voice Technas answers a call with: the same as `MARIN`. */
+  CALL: "marin",
 });

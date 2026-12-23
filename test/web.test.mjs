@@ -371,7 +371,7 @@ test("a bot project is packed exactly as before: no web module, the same package
   assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: VERSION, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs" } });
   assert.deepEqual((await readManifest(root)).evenements, ["whatsapp.message"]);
   // The bot module still loads without the SDK: it imports the two modules that travel with it, nothing else.
-  assert.deepEqual(read("src/bot.mjs").match(/^import .*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";',
+  assert.deepEqual(read("src/bot.mjs").match(/^import .*$/gm), ['import { Database, Document, MemoryDatabase, databaseFromContext } from "./db.mjs";',
     'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";']);
   assert.equal(read("src/db.mjs").match(/^import .*$/gm), null);
   assert.equal(read("src/files.mjs").match(/^import .*$/gm), null);
@@ -973,7 +973,7 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
 
 test("0.13.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.45.0", "0.45.0", "0.45.0"]);
+  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.46.0", "0.46.0", "0.46.0"]);
   assert.deepEqual(pkg.exports["./web"], { types: "./src/web.d.mts", default: "./src/web.mjs" });
   assert.deepEqual(pkg.exports["./bot"], { types: "./src/bot.d.mts", default: "./src/bot.mjs" });
   const listed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });

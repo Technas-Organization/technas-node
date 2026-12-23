@@ -21,7 +21,7 @@ export declare const Limit: {
   readonly COLLECT_CAP_INDIVIDUAL: "collect_cap_individual";
 };
 export type LimitCode = (typeof Limit)[keyof typeof Limit];
-export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period } from "./bot.mjs";
+export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Usage } from "./bot.mjs";
 export type { LimitScopeCode, PeriodCode } from "./bot.mjs";
 import type { LimitMessage } from "./bot.mjs";
 export { LimitReached } from "./whatsapp.js";

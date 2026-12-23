@@ -43,7 +43,7 @@ function orderBot() {
 test("the module imports the two modules that travel with it and nothing else: they are copied as they are into the archive", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   // Two imports: `ctx.db` (./db.mjs) and `ctx.media` (./files.mjs), which import nothing when they load.
-  assert.deepEqual(source.match(/^[ \t]*import\s.*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";',
+  assert.deepEqual(source.match(/^[ \t]*import\s.*$/gm), ['import { Database, Document, MemoryDatabase, databaseFromContext } from "./db.mjs";',
     'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";']);
   assert.ok(!/\brequire\(/.test(source));
   for (const name of ["db", "files"]) assert.equal(readFileSync(new URL(`../src/${name}.mjs`, import.meta.url), "utf8").match(/^\s*import\s[^(]/gm), null, name);
@@ -989,6 +989,7 @@ test("Language and Model: every constant is accepted; Model has the names of the
   assert.equal(new Bot("ok_bot").language, Language.Fr);
   const names = await import("../src/names.js");
   assert.deepEqual({ ...BotModel }, { ...names.Model }, "one list of models, written twice because technas/bot travels alone");
+  assert.deepEqual((await import("../src/bot.mjs")).Voice, names.Voice, "one list of voices, written twice for the same reason");
 });
 
 test("a string is still accepted, as in 0.6.0; an unknown one is refused with the closest constant", () => {
@@ -1021,7 +1022,7 @@ test("the types list the same constants as the code, as literals: a typo does no
 
 test("technas/bot still travels without the SDK: two imports, the modules next to it, with its zones written in it", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
-  assert.deepEqual(source.match(/^[ \t]*import\s[^(].*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";',
+  assert.deepEqual(source.match(/^[ \t]*import\s[^(].*$/gm), ['import { Database, Document, MemoryDatabase, databaseFromContext } from "./db.mjs";',
     'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";'], "two static imports: ./db.mjs and ./files.mjs");
   assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"', '"./typed_choice.js"', '"./channels.js"'],
     "a file of this machine and the SDK, only when asked for");

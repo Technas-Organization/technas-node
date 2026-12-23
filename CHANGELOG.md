@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.46.0
+
+- `technas mcp`: the command for a coding agent, as an MCP server on standard input and output, no dependency added. Its
+  configuration is `{ "command": "technas", "args": ["mcp"] }`. Twelve tools (`technas_guide`, `technas_init`, `technas_check`,
+  `technas_run`, `technas_deploy`, `technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+  `technas_remove`, `technas_secrets_list`). No tool sets a secret: the agent gives the person the command to run.
+- Personas: the person picks who talks. `bot.personas(new Persona("camille", "Camille", { tone: "Warm.", voice: Voice.CEDAR,
+  pace: 0.8, warmth: Warmth.WARM }), new Persona("max", "Max"), { default: "camille" })`. Technas applies the persona of each
+  person by itself. `bot.personaQuestion("…")` offers one button per persona, `ctx.choosePersona(message.choice)` keeps the pick
+  in the profile, `ctx.persona` is the id, `bot.personaOf(ctx)` the `Persona`, `bot.personaMenu("…").say()` offers them
+  on a call, one key each, and `bot.personaForKey(entry.keys)` reads the key. `manner` writes the way of speaking in your own words; `{ live: true }`: a pick made during a call counts at once.
+- `bot.preload(new Preload("memory", { by: "student" }))`: Technas reads the documents of the caller while the call opens.
+  `ctx.preloaded("memory")` is the list of `Document` in a call handler, or null: then read `ctx.db` as before.
+- `ctx.limits.usage(Period.DAY)`: what the person used of a limit of messages, this message included. A `Usage` (`.used`,
+  `.limit`, `.remaining`, `.resetsAt`), or null.
+- `bot.testLimit("…")`, `bot.testCallLimit({ calls: 3 })` and `bot.testLimitNear(80)`: play a message or a call past a limit,
+  or an alert, on your machine.
+- `await t.llm.catalog()`: the models with their price in AI credits, as a list.
+- `t.speech.synthesize({ text: [new SpokenPart("Tu as dit :", "fr"), new SpokenPart("I go to the market.", "en")] })`: one audio
+  made of pieces in several languages, 40 at most. `await RecordedPart.fromFile("name.wav")` puts a recording between them
+  (WAV, mono, 16 bits, 24 kHz, 6 seconds at most). A plain text takes `language`.
+- `Voice.MARIN`, `Voice.CEDAR` and `Voice.CALL`, the voice of the calls. `Voice` is also exported by `technas/bot`.
+- `t.functions.buyPack(…)` says that packs no longer exist (`gone`) and calls nothing: messages past the included ones are paid
+  in credits, `setAutoTopUp` tops them up.
+- `technas run . --tool-call NAME --arg KEY=VALUE` reads any JSON value: `--arg 'ref="42"'` is a text, `--arg montant=42` a number.
+- Types: `envelope`, `countries`, `setCountries`, `setDailyCap`, `setAlerts`, `setAutoTopUp`, `messagePrice` and `messagePrices` of
+  `technas/functions`, and the missing codes of `BotErrorCode`, were absent from the declarations.
+
 ## 0.45.0
 
 - `technas/menus`: a menu with sub-menus, declared once, for writing and for calls. `bot.menu(new MenuTree("…",

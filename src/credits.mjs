@@ -435,7 +435,8 @@ export class CreditsView {
   // ── the store (the profile): the shape technas-python reads and writes ──
   // s: the balance; j: the ledger [when, credits, what, reference]; d: the references already credited; a: the payment
   // links not paid yet, reference → [credits, when, amount, currency]; f: the free uses taken; x: the last purchase;
-  // m: the counters of the month, added up by Technas for the Console.
+  // m: the counters of the month, added up by Technas for the Console. Technas reads this shape too, to add up two turns of
+  // the same person played at the same time: a key, a code (purchase, expired, refund) or a move never changes on one side only.
   #read() {
     const c = copyOf(this.#ctx.profile.get(PROFILE_KEY));
     c.s = wholeOf(c.s);

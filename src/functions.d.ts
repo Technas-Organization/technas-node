@@ -1,4 +1,5 @@
 import type { LimitReached, TechnasError } from "./whatsapp.js";
+import type { Allowed, AutoTopUp, Blocked, CountryCode, CountryMessage, LimitMessage, MaxPricePerMessage, Threshold } from "./limits.js";
 
 export { LimitReached, TechnasError };
 export declare const DEFAULT_BASE_URL: string;
@@ -842,11 +843,72 @@ export declare function afterReplyEvent(reply: string, options?: TryOptions & { 
 /** An `ai.unknown` event: the Technas AI does not answer this. `reason` defaults to "unknown". */
 export declare function unknownEvent(text: string, options?: TryOptions & { reason?: UnknownEvent["reason"] }): UnknownEvent;
 
+/** The options of `setCountries`: the text a refused person gets. In French: `messageDeRefus`. */
+export interface SetCountriesOptions { refusalMessage?: CountryMessage; messageDeRefus?: CountryMessage; message?: LimitMessage }
+
 export interface TechnasFunctionsOptions {
   /** Defaults to the TECHNAS_SECRET (then TECHNAS_PAY_SECRET) environment variable. */
   secret?: string;
   baseUrl?: string;
   fetch?: typeof fetch;
+}
+
+/** The category of a WhatsApp message, as Meta prices it. A bot answering a person sends "service". */
+export type MessageCategory = "service" | "marketing" | "utility" | "authentication";
+
+/** The messages your hosted bots may still answer, and your credits: `t.functions.envelope()`. */
+export interface Envelope {
+  readonly day: { readonly used: number; readonly cap: number; readonly remaining: number };
+  /** True when the cap of the day is yours (`setDailyCap`), not the default of Technas (`dailyDefault`). */
+  readonly dailySetByYou: boolean;
+  readonly dailyDefault: number;
+  /** The messages included each month, and what is left of them. */
+  readonly included: number;
+  readonly includedRemaining: number;
+  readonly monthUsed: number;
+  /** The messages of the month paid from your credits, and what they cost. */
+  readonly monthPaid: number;
+  readonly monthSpentEur: number;
+  /** What your bots may still answer: the included ones, then what your credits pay at the reference price. */
+  readonly remaining: number | null;
+  readonly credits: number | null;
+  readonly referencePriceEur: number | null;
+  readonly alerts: readonly Threshold[];
+  readonly autoTopUp: AutoTopUp | null;
+  readonly recentAlerts: ReadonlyArray<{ readonly at: number; readonly source: string; readonly threshold: Threshold | null;
+    readonly remaining: number; readonly total: number; readonly topUp: string | null }>;
+  readonly ownNumber: OwnNumberPrice;
+  /** The answer as Technas sent it. */
+  toWire(): Record<string, unknown>;
+}
+/** What a phone number of your own costs. */
+export interface OwnNumberPrice { readonly monthlyEur: number | null; readonly per1000MessagesEur: number | null }
+/** The countries a bot serves, as they are in force. `message`: what a refused person gets; null: the apology of Technas. */
+export interface CountryRules {
+  readonly allowed: readonly CountryCode[];
+  readonly blocked: readonly CountryCode[];
+  readonly maxPriceEur: number | null;
+  readonly message: CountryMessage | null;
+  /** True when set with `setCountries` or in the Console; false: what the code of the bot says. */
+  readonly setByYou: boolean;
+}
+/** The price of one message to a country, in euros, by category. */
+export interface CountryPrice {
+  readonly country: string | null;
+  readonly name: string;
+  readonly callingCode: string | null;
+  readonly market: string;
+  readonly byCategory: Readonly<Partial<Record<MessageCategory, number>>>;
+}
+/** `t.functions.messagePrice({ country: "TG" })`: `priceEur` is the price in the `category` asked. */
+export interface MessagePrice extends CountryPrice { readonly category: MessageCategory; readonly priceEur: number | null }
+/** The price of one message for every country (Meta's rate × 2). */
+export interface RateCard {
+  readonly rateCard: string | null;
+  readonly nextRateCard: string | null;
+  readonly multiplier: number | null;
+  readonly countries: readonly CountryPrice[];
+  readonly ownNumber: OwnNumberPrice;
 }
 
 /**
@@ -916,6 +978,32 @@ export interface TechnasFunctions {
   logs(name: string, options?: { limit?: number }): Promise<FunctionLog[]>;
   /** Never throws because the code failed: read `ok` and `outcome`. */
   invoke(name: string, event: FunctionEvent | Record<string, unknown>): Promise<Invocation>;
+  /** The messages your hosted bots may still answer, and your credits. */
+  envelope(): Promise<Envelope>;
+  /** The countries the bot `name` serves, as they are in force. */
+  countries(name: string): Promise<CountryRules>;
+  /**
+   * The countries the bot `name` serves, without deploying: `setCountries("shop", new Allowed(Country.TG), new
+   * MaxPricePerMessage({ eur: 0.01 }))`, the options last. No rule: back to what the code of the bot says.
+   */
+  setCountries(name: string, ...rules: Array<Allowed | Blocked | MaxPricePerMessage | SetCountriesOptions>): Promise<CountryRules>;
+  /** The most messages your bots answer in one day (1 to 1,000,000); null: back to the default. */
+  setDailyCap(messages: number | null): Promise<Envelope>;
+  /** The thresholds where the Console, the e-mail and the WhatsApp of your team tell you, five at most; none: no alert. */
+  setAlerts(...thresholds: Threshold[]): Promise<Envelope>;
+  /** The automatic top-up of your credits, or null to stop it. */
+  setAutoTopUp(topUp: AutoTopUp | null): Promise<Envelope>;
+  /** What ONE message costs, by the country of the person or their number. `category`: "service" by default. */
+  messagePrice(request: { country: string; number?: undefined; category?: MessageCategory }
+    | { number: string; country?: undefined; category?: MessageCategory }): Promise<MessagePrice>;
+  /** The price of one message for every country. */
+  messagePrices(): Promise<RateCard>;
+  /**
+   * Always throws TechnasError `gone`, without a call: packs no longer exist, each message past the included ones is
+   * paid from your credits at the price of its country (`messagePrice`).
+   * @deprecated
+   */
+  buyPack(zone?: string, reference?: string): Promise<never>;
   /** Who was handed to your team, one entry per person, most recent first. */
   handoffs(): Promise<HandoffList>;
   /**

@@ -16,6 +16,25 @@ export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
 export declare const MAX_AUDIO_BYTES: number;
 export declare const MAX_TEXT: number;
+/** The most pieces one audio is made of. */
+export declare const MAX_PARTS: number;
+
+/** A piece of text and the language it is said in ("fr", "en"…), in a list given to `synthesize`. */
+export declare class SpokenPart {
+  constructor(text: string, language: string);
+  readonly text: string;
+  readonly language: string;
+}
+/**
+ * A fixed recording put in the audio as it is, between `SpokenPart` pieces: a proper name the voice cannot say. WAV
+ * bytes, mono, 16-bit, 24 kHz, 6 seconds at most. Not charged.
+ */
+export declare class RecordedPart {
+  constructor(wav: Uint8Array | ArrayBuffer);
+  /** Not enumerable: logging the object does not print the sound. */
+  readonly wav: Uint8Array;
+  static fromFile(path: string): Promise<RecordedPart>;
+}
 
 export type SpeechFormat = "mp3" | "wav" | "opus" | "pcm";
 
@@ -39,13 +58,16 @@ export interface Transcription {
 }
 
 export interface SynthesizeRequest {
-  /** 1 to 4,000 characters. */
-  text: string;
+  /**
+   * 1 to 4,000 characters; or a list of 1 to 40 `SpokenPart` and `RecordedPart` (one `SpokenPart` at least, 4,000
+   * characters in all), said by the same voice and given back as one audio (not in "opus").
+   */
+  text: string | ReadonlyArray<SpokenPart | RecordedPart>;
   /** A `Voice` constant (`Voice.NINA`…). Left out: Technas uses its default (`Voice.ALBA`). */
   voice?: VoiceName;
   /** Defaults to `"mp3"`. */
   format?: SpeechFormat;
-  /** The language of the text, two letters, e.g. `"fr"`. Left out: read from the text. */
+  /** The language of a text that is a string, two or three letters: "fr". In a list, each `SpokenPart` has its own. */
   language?: string;
   /** The tone, 500 characters at most, e.g. "Ton calme et souriant.". */
   instructions?: string;

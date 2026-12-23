@@ -23,10 +23,14 @@ export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.5.0";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_TEXT = 4000;
+/** The most pieces one audio is made of. */
+export const MAX_PARTS = 40;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const FORMATS = new Set(["mp3", "wav", "opus", "pcm"]);
 const TRANSCRIBE_KEYS = new Set(["audio", "filename", "contentType", "language", "prompt"]);
-const SYNTHESIZE_KEYS = new Set(["text", "voice", "format", "language", "instructions"]);
+const SYNTHESIZE_KEYS = new Set(["text", "voice", "format", "instructions", "language"]);
+const LANGUAGE_RE = /^[a-z]{2,3}$/;
+const RECORDING = { channels: 1, bits: 16, rate: 24000, seconds: 6 };
 
 function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
@@ -42,6 +46,79 @@ function refuse(field, message) {
 function onlyKeys(request, keys, shape) {
   if (request === null || typeof request !== "object" || Array.isArray(request)) throw refuse("request", `is an object: ${shape}`);
   for (const key of Object.keys(request)) if (!keys.has(key)) throw refuse(key, "unknown field");
+}
+
+// A length in characters, as Technas counts them (an emoji is one).
+const lengthOf = (text) => [...text].length;
+
+/**
+ * A piece of text and the language it is said in ("fr", "en"…). Give `speech.synthesize` a list of them: the same voice
+ * says each piece with the accent of its language, and the pieces come back as ONE audio.
+ *
+ *   text: [new SpokenPart("Tu as dit :", "fr"), new SpokenPart("I go to the market yesterday.", "en")]
+ */
+export class SpokenPart {
+  /** @param {string} text @param {string} language two or three lowercase letters */
+  constructor(text, language) {
+    if (typeof text !== "string" || !text.trim() || lengthOf(text) > MAX_TEXT) throw refuse("text", `of a SpokenPart is a string of 1 to ${MAX_TEXT} characters`);
+    if (typeof language !== "string" || !LANGUAGE_RE.test(language)) throw refuse("language", "of a SpokenPart is a two- or three-letter lowercase code, e.g. fr");
+    this.text = text;
+    this.language = language;
+    Object.freeze(this);
+  }
+}
+
+// What the header of a WAV file says: channels, bits, rate, and how many frames follow. Null when it is not a PCM WAV.
+function wavHeader(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  let format = null;
+  for (let at = 12; at + 8 <= bytes.byteLength;) {
+    const [name, size, start] = [tag(at), view.getUint32(at + 4, true), at + 8];
+    if (name === "fmt ") {
+      if (size < 16 || start + size > bytes.byteLength) return null;
+      const coding = view.getUint16(start, true);
+      // 1: PCM; 0xFFFE: the long form, whose sub-format says PCM.
+      if (coding !== 1 && !(coding === 0xFFFE && size >= 26 && view.getUint16(start + 24, true) === 1)) return null;
+      format = { channels: view.getUint16(start + 2, true), rate: view.getUint32(start + 4, true), bits: view.getUint16(start + 14, true) };
+    } else if (name === "data") {
+      return format && { ...format, frames: Math.floor(size / Math.max(1, format.channels * Math.ceil(format.bits / 8))) };
+    }
+    at = start + size + (size % 2);
+  }
+  return null;
+}
+
+/**
+ * A fixed recording put in the audio as it is, between `SpokenPart` pieces: a proper name the voice cannot say.
+ * `wav`: the bytes of a WAV file, mono, 16-bit, 24 kHz, 6 seconds at most. Technas brings it to the loudness of the
+ * voice around it, with a short pause on each side, and does not charge for it. `await RecordedPart.fromFile(path)`.
+ */
+export class RecordedPart {
+  /** @param {Uint8Array | ArrayBuffer} wav */
+  constructor(wav) {
+    const bytes = wav instanceof Uint8Array ? wav : wav instanceof ArrayBuffer ? new Uint8Array(wav) : null;
+    const header = bytes && wavHeader(bytes);
+    if (!header) throw refuse("wav", "of a RecordedPart is the bytes of a WAV file");
+    if (header.channels !== RECORDING.channels || header.bits !== RECORDING.bits || header.rate !== RECORDING.rate) throw refuse("wav", "of a RecordedPart is mono, 16-bit, 24 kHz");
+    if (header.frames < 1 || header.frames > RECORDING.rate * RECORDING.seconds) throw refuse("wav", `of a RecordedPart lasts ${RECORDING.seconds} seconds at most`);
+    // Out of the enumeration: logging the object does not print the sound.
+    Object.defineProperty(this, "wav", { value: new Uint8Array(bytes), enumerable: false });
+    Object.freeze(this);
+  }
+
+  /** The recording of a file of this machine. @param {string} path @returns {Promise<RecordedPart>} */
+  static async fromFile(path) {
+    const { readFile } = await import("node:fs/promises");
+    return new this(new Uint8Array(await readFile(path)));
+  }
+}
+
+function base64(bytes) {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
 }
 
 const optionalText = (value, field, max) => {
@@ -71,14 +148,25 @@ function checkedAudio(request, maxBytes) {
 }
 
 function checkedText(request) {
-  onlyKeys(request, SYNTHESIZE_KEYS, "{ text, voice?, format?, language?, instructions? }");
-  const { text, voice, format = "mp3", language, instructions } = request;
-  if (typeof text !== "string" || text.length < 1 || text.length > MAX_TEXT) throw refuse("text", `is a string of 1 to ${MAX_TEXT} characters`);
+  onlyKeys(request, SYNTHESIZE_KEYS, "{ text, voice?, format?, instructions?, language? }");
+  const { text, voice, format = "mp3", instructions, language } = request;
+  if (Array.isArray(text)) {
+    if (text.length < 1 || text.length > MAX_PARTS || !text.every((part) => part instanceof SpokenPart || part instanceof RecordedPart)) {
+      throw refuse("text", `is a string, or a list of 1 to ${MAX_PARTS} SpokenPart or RecordedPart`);
+    }
+    const spoken = text.filter((part) => part instanceof SpokenPart);
+    if (!spoken.length) throw refuse("text", "holds at least one SpokenPart");
+    if (spoken.reduce((sum, part) => sum + lengthOf(part.text), 0) > MAX_TEXT) throw refuse("text", `holds ${MAX_TEXT} characters at most, all parts together`);
+    if (language !== undefined) throw refuse("language", "goes in each SpokenPart when the text is a list of parts");
+    if (format === "opus") throw refuse("format", "is mp3, wav or pcm for a list of parts");
+  } else if (typeof text !== "string" || text.length < 1 || lengthOf(text) > MAX_TEXT) {
+    throw refuse("text", `is a string of 1 to ${MAX_TEXT} characters`);
+  }
+  if (language !== undefined && (typeof language !== "string" || !LANGUAGE_RE.test(language))) throw refuse("language", "is a two- or three-letter lowercase code, e.g. fr");
   if (!FORMATS.has(format)) throw refuse("format", "is mp3, wav, opus or pcm");
   if (voice !== undefined && (typeof voice !== "string" || voice === "")) throw refuse("voice", "is a Voice (Voice.ALBA, Voice.NINA, …) or an id from speech.voices()");
-  if (language !== undefined && !(typeof language === "string" && /^[a-z]{2}$/.test(language))) throw refuse("language", "is a two-letter code, e.g. fr");
   optionalText(instructions, "instructions", 500);
-  return { text, voice, format, language, instructions };
+  return { text, voice, format, instructions, language };
 }
 
 const count = (n) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
@@ -180,9 +268,12 @@ export function createTechnasSpeech(options = {}) {
       return { text: typeof d?.text === "string" ? d.text : "", language: typeof d?.language === "string" ? d.language : null,
         durationSeconds: count(d?.duration_seconds), creditsCharged: count(d?.credits_charged) };
     },
-    async synthesize({ text, voice, format, language, instructions }) {
+    async synthesize({ text, voice, format, instructions, language }) {
+      const said = Array.isArray(text)
+        ? { parts: text.map((part) => (part instanceof RecordedPart ? { audio: base64(part.wav) } : { text: part.text, language: part.language })) }
+        : { text };
       const response = await call("POST", "/v1/speech/synthesis", {
-        body: JSON.stringify({ text, format, ...(voice === undefined ? {} : { voice }), ...(language === undefined ? {} : { language }), ...(instructions === undefined ? {} : { instructions }) }),
+        body: JSON.stringify({ ...said, format, ...(language === undefined ? {} : { language }), ...(voice === undefined ? {} : { voice }), ...(instructions === undefined ? {} : { instructions }) }),
         headers: { "Content-Type": "application/json" },
       });
       const charged = Number(response.headers.get("x-credits-charged"));
@@ -226,7 +317,14 @@ export function createTechnasSpeech(options = {}) {
       return technas.transcribe(checkedAudio(request, options.maxAudioBytes ?? MAX_AUDIO_BYTES));
     },
 
-    /** The audio of a text (4,000 characters at most). Charged per 1,000 characters. */
+    /**
+     * The audio of a text (4,000 characters at most). Charged per 1,000 characters. `language` ("fr", "en"…): the text is
+     * said with the accent of that language, and a CEFR level such as « B1 » is read as a letter and a number.
+     *
+     * A text that mixes languages is a list of `SpokenPart`: the same voice says each piece in its own language, and the
+     * pieces come back as one audio (mp3, wav or pcm; 40 pieces at most, 4,000 characters in all), charged once. A
+     * `RecordedPart` among them is a fixed recording put in as it is, not charged.
+     */
     async synthesize(request) {
       return technas.synthesize(checkedText(request));
     },

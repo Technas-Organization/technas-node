@@ -68,6 +68,11 @@ export interface LlmModel {
   creditsPer1kOutput: number;
 }
 
+/** A model of `llm.catalog()`: its price, and whether Technas uses it when you leave `model` out. */
+export interface LlmModelPrice extends LlmModel {
+  readonly default: boolean;
+}
+
 export interface LlmBalance {
   /** In AI credits. Can be negative. */
   balance: number;
@@ -102,6 +107,8 @@ export interface TechnasLlm {
   readonly testMode: boolean;
   /** The models your key may use and their price in AI credits per 1,000 tokens read and written. */
   models(): Promise<{ models: LlmModel[]; default: string | null }>;
+  /** The same models as a list, each with `default`: true for the one Technas uses when you leave `model` out. */
+  catalog(): Promise<LlmModelPrice[]>;
   balance(): Promise<LlmBalance>;
   /**
    * One answer. Throws TechnasError `invalid_request` (status 0) before any call when the
