@@ -115,10 +115,10 @@ test("a bot that cannot be read says why, and what to write", async () => {
 test("pack: a bot written with technas/bot carries the module, one file and a minimal package.json", async () => {
   const root = folder({ "bot.mjs": BOT, "lib/util.mjs": "export const X = 1;\n" });
   const files = unzip(await pack(root));
-  assert.deepEqual(Object.keys(files), ["bot.mjs", "lib/util.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/package.json", "technas.json"]);
+  assert.deepEqual(Object.keys(files), ["bot.mjs", "lib/util.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/package.json", "technas.json"]);
   assert.ok(files["node_modules/technas/bot.mjs"].equals(readFileSync(join(REPO, "src/bot.mjs"))), "the very file of the SDK");
   const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
-  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: pkg.version, type: "module", exports: { "./bot": "./bot.mjs" } });
+  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: pkg.version, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs" } });
   assert.ok((await pack(root)).equals(await pack(root)), "the same folder always gives the same archive");
 });
 
@@ -147,7 +147,7 @@ test("the embedded module is written LAST: a technas of the folder does not hide
   const root = folder({ "bot.mjs": BOT, "node_modules/technas/package.json": '{"name":"technas","version":"0.0.1"}', "node_modules/technas/src/index.js": "old",
     "node_modules/technas/bot.mjs": "throw new Error('an old module');", "node_modules/autre/index.js": "export default 1;\n" });
   const files = unzip(await pack(root));
-  assert.deepEqual(Object.keys(files), ["bot.mjs", "node_modules/autre/index.js", "node_modules/technas/bot.mjs", "node_modules/technas/package.json", "technas.json"]);
+  assert.deepEqual(Object.keys(files), ["bot.mjs", "node_modules/autre/index.js", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/package.json", "technas.json"]);
   assert.ok(files["node_modules/technas/bot.mjs"].equals(readFileSync(join(REPO, "src/bot.mjs"))));
 });
 
@@ -335,11 +335,11 @@ test("check: everything deploy checks, nothing sent, exit 0 or 1", async () => {
   assert.deepEqual([r.code, r.err, r.seen.length], [0, "", 0]);
   for (const word of ["suivi_commande is ready to deploy. Nothing was sent.", "  runtime   node (bot.mjs)", "  events    whatsapp.message, connector.tool",
     "  tools     etat_commande(numero, colis)", "  timeout   2 s", "  network   no host named", "  clock     Africa/Lome, language fr", "  fallback  Un instant.",
-    "  sdk       technas/bot only", "  archive   4 files, ", " of 10.0 MB", `Next: technas deploy ${root}`]) assert.ok(r.out.includes(word), word);
+    "  sdk       technas/bot only", "  archive   5 files, ", " of 10.0 MB", `Next: technas deploy ${root}`]) assert.ok(r.out.includes(word), word);
   r = await technas(["check", root, "--json"]);
   const data = JSON.parse(r.out);
   assert.deepEqual([data.ok, data.bot, data.sdk, data.manifest.nom, data.files.length, data.bytes > 1000, data.archive, data.warnings],
-    [true, true, false, "suivi_commande", 4, true, { bytes: data.bytes, files: 4 }, []]);
+    [true, true, false, "suivi_commande", 5, true, { bytes: data.bytes, files: 5 }, []]);
 
   const broken = folder({ "bot.mjs": BOT.replace("export const handle = bot.handle;", "") });
   r = await technas(["check", broken]);
@@ -405,7 +405,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.deepEqual(Object.keys(cls), ["name", "summary", "constructor", "members"]);
     for (const m of cls.members) assert.ok(["attribute", "method"].includes(m.kind) && m.name && m.signature && typeof m.summary === "string", `${cls.name}.${m.name}`);
   }
-  assert.deepEqual(guide.exceptions.map((e) => e.name), ["BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "SettingError", "MissingSecret", "MediaError"]);
+  assert.deepEqual(guide.exceptions.map((e) => e.name), ["BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "DatabaseError", "SettingError", "MissingSecret", "MediaError"]);
   assert.deepEqual(Object.keys(guide.tool_parameters), ["types", "rule"]);
   assert.deepEqual(guide.flow.map((way) => [Object.keys(way), way.action]), [[["want", "node", "action", "note"], { type: "ia", fonction: "suivi_commande" }],
     [["want", "node", "action", "note"], { type: "ia", fonctions: ["suivi_commande"] }]]);
@@ -756,7 +756,7 @@ test("dependencies of package.json are installed in the archive for Linux x64, o
     let r = await technas(["check", root, "--json"]);
     assert.deepEqual([r.code, r.err], [0, ""]);
     assert.deepEqual(JSON.parse(r.out).files, ["bot.mjs", "node_modules/left-pad/index.js", "node_modules/left-pad/package.json", "node_modules/technas/bot.mjs",
-      "node_modules/technas/package.json", "package-lock.json", "package.json", "technas.json"]);
+      "node_modules/technas/db.mjs", "node_modules/technas/package.json", "package-lock.json", "package.json", "technas.json"]);
     const [call] = npm.calls();
     assert.deepEqual(call.args, ["install", "--omit=dev", "--ignore-scripts", "--os=linux", "--cpu=x64", "--no-audit", "--no-fund"]);
     assert.deepEqual(call.files, ["package-lock.json", "package.json"]);

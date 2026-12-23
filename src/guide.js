@@ -389,6 +389,14 @@ const CLASSES = [
         + `${n(LIMITS.profile)} bytes of JSON at most (ProfileError beyond); kept only when it changed. ctx.state is forgotten after a day, the profile stays until `
         + "the code clears it or the owner deletes it (technas profile delete). Not for sensitive data (health, password, card). get and clear are methods, left out "
         + "of JSON: a key of that name throws ProfileError. Empty and never kept without a person (a web request).", "object"),
+      attribute("db", "The documents of the bot, kept by Technas, for a list that grows (sessions, answers, orders): "
+        + "`await ctx.db.collection(\"sessions\").insert({ student: message.sender, score: 15 }, { ttlDays: 7 })`, "
+        + "`.find(new Where({ student: message.sender }), { sort: new Desc(\"created_at\"), limit: 20 })`, `.first`, `.get`, `.count`, "
+        + "`.update(new Where({ id: doc.id }), new Set({ reviewed: true }))`, `.delete`, `.drop`; `await ctx.db.forgetPerson()` deletes what this person left. "
+        + "Objects from `technas/db` (Where, Or, Gt, Gte, Lt, Lte, Ne, In, NotIn, Exists, Asc, Desc, Set, Unset, Inc, Push), never operator strings; every call is awaited. "
+        + "32 KB a document, 20 collections, 10,000 documents per collection, 100 results. Also `ctx.db.cache` (get, set, incr, lock, unlock, delete, ttl), "
+        + "`ctx.db.sql` (query, execute, transaction, tables) and `ctx.db.graph` (mergeNode, mergeEdge, neighbors, shortestPath), opened account by account. "
+        + "In a test: `bot.testDb`, in memory with the same rules.", "Database"),
       method("secret", "secret(name)", "The value of one secret. Not set: `MissingSecret`, with the command that sets it."),
       attribute("technas", "The Technas SDK, already connected: `ctx.technas.pay`, `ctx.technas.llm`, `ctx.technas.whatsapp`…"),
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
@@ -740,6 +748,9 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "StateError", summary: "`ctx.state` cannot be kept: not plain data, or more than 4,096 bytes." },
     { name: "ProfileError", summary: "`ctx.profile` cannot be kept: not JSON, more than 4,096 bytes (the message gives the size and the limit), or a key named get or clear. "
       + "`code`: \"invalid_profile\"." },
+    { name: "DatabaseError", summary: "`ctx.db` refused or could not do something (from `technas/db`). `QueryError`: a query, a document or a change written wrong, "
+      + "refused before any call. `DocumentTooLarge`: more than 32 KB. `LimitReached`, `QuotaExceeded`: a limit of the bot or of the account. "
+      + "`DatabaseUnavailable`: try again. `DatabaseNotAvailable`: the run has no database (deploy the bot again, or it is not opened to the account)." },
     { name: "SettingError", summary: "A setting declared wrong (thrown when the file loads), or a test given a setting the bot does not declare or a value it does not allow." },
     { name: "MissingSecret", summary: "The code read a secret that is not set. `command` is what to run to set it." },
     { name: "MediaError", summary: "A file a person sent cannot be read. `code`: \"media_expired\" (its link lived its 15 minutes: download it as soon as the message arrives) "

@@ -59,10 +59,13 @@
 // when a free message may still go. Try it: `await bot.testStatus(StatusKind.READ, { key: "q1" })`.
 //
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
-// function has no SDK installed. It is one file and imports nothing when it loads. Keep it so.
+// function has no SDK installed. It imports one module when it loads, `./db.mjs` (`ctx.db`, `bot.testDb`), which
+// travels next to it and imports nothing itself. Keep it so.
 // Two things are loaded later, only when asked for: `new Bot(name, { sdk: true })` loads the whole SDK,
 // which then travels too, and `ctx.technas` is its client (payments, AI, WhatsApp…), already connected;
 // and a file of THIS machine (a local try, `Media.fromFile`) is read with the file module of Node.
+
+import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const PARAM_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -2840,6 +2843,7 @@ export class MemoryIdentity extends PersonIdentity {
 export class Context {
   #bubbles = null;
   #identity;
+  #db;
   #secrets;
   #log;
   #now;
@@ -2887,6 +2891,8 @@ export class Context {
     this.limits = new Limits();
     // Technas Identity for the person who wrote: what a test gives (bot.testIdentity), else what the launcher put on the context.
     this.#identity = raw.identity instanceof PersonIdentity ? raw.identity : identityFromContext(raw.identite);
+    // The database of the bot: what a test gives (bot.testDb), else what the launcher put on the context.
+    this.#db = raw.db instanceof Database ? raw.db : databaseFromContext(raw.documents);
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
@@ -3143,6 +3149,19 @@ export class Context {
    */
   get identity() {
     return this.#identity;
+  }
+
+  /**
+   * The documents of the bot, kept by Technas: `await ctx.db.collection("sessions").insert({…}, { ttlDays: 7 })`,
+   * `.find(new Where({ student: message.sender }), { sort: new Desc("created_at") })`, `.count(…)`, `.update(…)`,
+   * `.delete(…)` (see `technas/db`). For lists that grow (a history of sessions, answers, orders): `ctx.profile`
+   * holds a few short values per person. `ctx.db.cache` (key → value that expires), `ctx.db.sql` (tables) and
+   * `ctx.db.graph` (nodes and links) are opened account by account. The bot never sees the database, and no other
+   * bot reads these documents. Each call is awaited. In your tests: `bot.testDb`.
+   * @returns {Database}
+   */
+  get db() {
+    return this.#db;
   }
 
   set profile(value) {
@@ -5074,6 +5093,7 @@ export class Team {
 export class Bot {
   #onMessage = null;
   #testIdentity = null;
+  #testDb = null;
   #onMedia = null;
   #onDue = null;
   #referral = null;
@@ -5969,7 +5989,7 @@ export class Bot {
 
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
@@ -6026,7 +6046,7 @@ export class Bot {
         : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
     }
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     if (near) {
@@ -6061,7 +6081,7 @@ export class Bot {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
@@ -6080,7 +6100,7 @@ export class Bot {
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
   async #answerReward(event, raw) {
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
@@ -6103,7 +6123,7 @@ export class Bot {
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
@@ -6124,7 +6144,7 @@ export class Bot {
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
@@ -6143,7 +6163,7 @@ export class Bot {
     if (!tool) {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
@@ -6177,7 +6197,7 @@ export class Bot {
     }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
@@ -6248,7 +6268,7 @@ export class Bot {
     if (!isObject(event)) throw new BotError("invalid_event", `handle(event, ctx) takes an event object, received ${show(event)}.`);
     // What the paid calls of ctx.technas were for, on the movements of the AI credits in the Console: this bot, the
     // person (their name, else their number, which Technas masks before writing it down) and the exchange.
-    // A copy that keeps what the launcher hid (`identite` is not enumerable).
+    // A copy that keeps what the launcher hid (`identite` and `documents` are not enumerable).
     raw = Object.defineProperties({}, { ...(isObject(raw) ? Object.getOwnPropertyDescriptors(raw) : {}),
       callLabel: { value: callLabelOf(this.name, event), enumerable: true, configurable: true, writable: true } });
     if (event.type === TOOL) {
@@ -6287,6 +6307,16 @@ export class Bot {
    */
   get testIdentity() {
     return (this.#testIdentity ??= new MemoryIdentity());
+  }
+
+  /**
+   * The database the turns you play here share (`ctx.db`), in memory, with the rules and the limits of Technas:
+   * read what a turn wrote with `await bot.testDb.collection("sessions").find()`, empty it with `bot.testDb.clear()`,
+   * move its clock with `bot.testDb.now` (seconds since 1970). `forgetPerson()` forgets the `sender` of the turn.
+   * @returns {MemoryDatabase}
+   */
+  get testDb() {
+    return (this.#testDb ??= new MemoryDatabase());
   }
 
   /**
@@ -6351,7 +6381,7 @@ export class Bot {
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage") };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
+    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
@@ -6402,7 +6432,7 @@ export class Bot {
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -6453,7 +6483,7 @@ export class Bot {
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -6510,7 +6540,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
@@ -6547,7 +6577,7 @@ export class Bot {
    */
   async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile } = {}) {
     const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
-      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity }, true);
+      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) }, true);
     return new ToolTurn(result, profiled.profile);
   }
 
@@ -6558,7 +6588,7 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity });
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
   }
 
   /**

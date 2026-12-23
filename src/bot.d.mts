@@ -16,6 +16,8 @@
 // What became of a message: Reply.text("…").track("q1"), then bot.onStatus([StatusKind.READ], (status, ctx) => …).
 // `read` may never come (read receipts off): never wait for it. Until when a free message may go: ctx.replyWindowUntil.
 
+import type { Database, MemoryDatabase } from "./db.mjs";
+
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
   /** Actions in one reply: 5. */
@@ -1569,6 +1571,12 @@ export declare class Context {
    * account (`IdentityNotAvailable` elsewhere), paid in Technas credits at the verdict. In your tests: `bot.testIdentity`.
    */
   get identity(): PersonIdentity;
+  /**
+   * The documents of the bot, kept by Technas: `await ctx.db.collection("sessions").insert({…}, { ttlDays: 7 })`,
+   * `.find(new Where({ student: message.sender }), { sort: new Desc("created_at") })` (see `technas/db`). Also
+   * `ctx.db.cache`, `ctx.db.sql` and `ctx.db.graph`, opened account by account. In your tests: `bot.testDb`.
+   */
+  get db(): Database;
   set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
@@ -3044,6 +3052,11 @@ export declare class Bot {
    * `bot.testIdentity.verify("KPODAR Akossiwa")`, `.review()`, `.reject()`, `.withdraw()`; `.started`; `.closed = true`.
    */
   readonly testIdentity: MemoryIdentity;
+  /**
+   * The database the turns you play here share (`ctx.db`), in memory, with the rules and the limits of Technas:
+   * `await bot.testDb.collection("sessions").find()`, `bot.testDb.clear()`, `bot.testDb.now` moves its clock.
+   */
+  readonly testDb: MemoryDatabase;
   /** Plays a message on this machine, as the channel would: no network, no key, nothing sent. */
   testMessage(text?: string, options?: TestMessageOptions): Promise<MessageResult>;
   /**

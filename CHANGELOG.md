@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.38.0
+
+- `ctx.db` (`technas/db`): the documents of a hosted bot, kept by Technas, with the objects and the wire of the Python
+  package. `await ctx.db.collection("sessions").insert({ … }, { ttlDays: 7 })`, `find`, `first`, `get`, `count`,
+  `update`, `delete`, `drop`, `ctx.db.collections()`, `ctx.db.forgetPerson()`; `new Where({ … })`, `Or`, `Gt`, `Gte`,
+  `Lt`, `Lte`, `Ne`, `In`, `NotIn`, `Exists`, `Asc`, `Desc`, `Set`, `Unset`, `Inc`, `Push`, never operator strings.
+  Also `ctx.db.cache` (key → value that expires, counters, locks), `ctx.db.sql` (`query`, `execute`,
+  `transaction((tx) => …)`, `tables`) and `ctx.db.graph` (`mergeNode`, `mergeEdge`, `neighbors`, `shortestPath`…).
+  A mistake is refused before any call (`QueryError`); `DocumentTooLarge`, `LimitReached`, `QuotaExceeded`,
+  `DatabaseUnavailable`, `DatabaseNotAvailable` say what Technas answered.
+- `bot.testDb`: a `MemoryDatabase` shared by every `bot.test…`, with the same rules and limits
+  (`bot.testDb.clear()`, `bot.testDb.now`). Its SQL runs on the SQLite of Node (22.13 and later); on an older Node
+  `bot.testDb.sql` throws `DatabaseNotAvailable` and says which Node it needs.
+- `technas/bot` now imports one module, `technas/db`, which travels next to it in the archive of a deployed bot and
+  imports nothing itself. Deploy a bot again to give it `ctx.db`.
+
 ## 0.37.0
 
 - `t.social`: a person's own Instagram account, read with their agreement. `t.social.account("user-42")` has

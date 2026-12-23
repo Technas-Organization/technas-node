@@ -40,9 +40,12 @@ function orderBot() {
 
 // ---- Le module voyage seul ------------------------------------------------------------------------
 
-test("the module is one file that imports nothing: it is copied as is into the archive", () => {
+test("the module imports the database module that travels with it and nothing else: both are copied as they are into the archive", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
-  assert.ok(!/^\s*import\s/m.test(source) && !/\brequire\(/.test(source));
+  // One import: `ctx.db` and `bot.testDb` (./db.mjs), which itself imports nothing when it loads.
+  assert.deepEqual(source.match(/^[ \t]*import\s.*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";']);
+  assert.ok(!/\brequire\(/.test(source));
+  assert.equal(readFileSync(new URL("../src/db.mjs", import.meta.url), "utf8").match(/^\s*import\s[^(]/gm), null);
   // Trois portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, { sdk: true } qui charge le SDK posé à côté,
   // et la règle du choix tapé, lue par testMessage(…, { after }) seulement (un essai sur le poste, jamais dans l'archive).
   assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")', 'import("./typed_choice.js")', 'import("./channels.js")']);
@@ -1013,9 +1016,9 @@ test("the types list the same constants as the code, as literals: a typo does no
   assert.ok(!/timezone\?: string;\n  \/\*\* "fr"/.test(types), "the options of a bot no longer take any string");
 });
 
-test("technas/bot still travels alone: one file, no import, with its zones written in it", () => {
+test("technas/bot still travels without the SDK: one import, the database module next to it, with its zones written in it", () => {
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
-  assert.deepEqual(source.match(/^\s*import\s[^(]/gm), null, "no static import");
+  assert.deepEqual(source.match(/^[ \t]*import\s[^(].*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";'], "one static import: ./db.mjs");
   assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"', '"./typed_choice.js"', '"./channels.js"'],
     "a file of this machine and the SDK, only when asked for");
   assert.ok(source.includes("Lome") && source.includes("Buenos_Aires") && !source.includes("supportedValuesOf"), "nothing is read when it runs");

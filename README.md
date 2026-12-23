@@ -47,6 +47,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
+| The documents of a hosted bot | `import { Where, Desc, Gte, Set, Push } from "technas/db"`: what `ctx.db` reads and writes (documents, cache, SQL, graph), kept by Technas. See [The documents of a bot](#the-documents-of-a-bot-ctxdb) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
@@ -70,7 +71,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.37.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.38.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -880,6 +881,93 @@ Try it with no network: `const turn = await bot.testMessage("B1", { profile: { l
 then `turn.profile` (every `bot.test…` takes `profile` and its result has `.profile`). In the terminal:
 `technas run . --message "B1" --profile '{"language": "en"}'`; the profile is kept in
 `.technas/profile.json` for the next run (`--profile '{}'` starts over).
+
+### The documents of a bot: `ctx.db`
+
+`ctx.profile` holds a few short values per person. For a list that grows (every test of a student, every answer,
+every order), the bot keeps documents in its own database, kept by Technas:
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { Desc, Gte, Push, Set, Where } from "technas/db";
+
+bot.onMessage(async (message, ctx) => {
+  const sessions = ctx.db.collection("sessions");
+  await sessions.insert({ student: message.sender, kind: "test", score: 15 }, { ttlDays: 7 });   // gone after 7 days
+  const mine = await sessions.find(new Where({ student: message.sender }), { sort: new Desc("created_at"), limit: 20 });
+  const good = await sessions.count(new Where({ student: message.sender, score: new Gte(10) }));
+  await sessions.update(new Where({ id: mine[0].id }), new Set({ reviewed: true }), new Push({ notes: "revu" }));
+  return Reply.text(`${mine.length} sessions, ${good} passed.`);
+});
+```
+
+- **Objects, not operators**: `new Where({ field: value })`, `Gt`, `Gte`, `Lt`, `Lte`, `Ne`, `In`, `NotIn`, `Exists`,
+  `new Or(…)`; `level__name: "B1"` names a field inside a field; `new Where({ id: doc.id })` one document;
+  `sort: new Asc(…)` or `new Desc(…)` (`"created_at"`: the order they were kept); `limit` (100 at most), `skip`;
+  `Set`, `Unset`, `Inc`, `Push`. `insert`, `find`, `first`, `get`, `count`, `update`, `delete` (`new Where()`: all
+  of them), `drop`; `ctx.db.collections()`. In a file that also uses the `Set` of JavaScript:
+  `import { Set as SetFields } from "technas/db"`.
+- **Awaited**: each call is one quick round trip to Technas.
+- **A document** is an object, or an instance of a class of yours (`doc.to(Session)` gives it back), 32 KB of JSON
+  at most; `id` is the one key you cannot use. A `Document` is read with `doc.id`, `doc.get("score")`, `doc.data`,
+  `doc.createdAt`, `doc.expiresAt`. `ttlDays` gives it a lifetime; without it, it stays until deleted.
+- **Limits**: 20 collections per bot, 10,000 documents per collection, and the quota of the account (bytes kept and
+  operations of the day). A mistake is refused with `QueryError` before any call; `DocumentTooLarge`, `LimitReached`,
+  `QuotaExceeded`, `DatabaseUnavailable` say what happened, `DatabaseNotAvailable` that the run has no database.
+- **Walled**: the bot never sees the address nor the password of the database, and no other bot can read its
+  documents. Every document written during the turn of a person is tied to them: `await ctx.db.forgetPerson()`
+  deletes everything they left in the bot, in one call. Removing the bot removes its documents.
+
+Try it with no network: every `bot.test…` shares `bot.testDb`, a database in memory with the same rules
+(`await bot.testDb.collection("sessions").count()`, `bot.testDb.clear()`, `bot.testDb.now` moves its clock). The
+module travels with the bot in the archive, like `technas/bot`. A bot deployed before 0.38.0 must be deployed again
+to use `ctx.db`.
+
+### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql`
+
+```js
+if (await ctx.db.cache.incr(`minute:${message.sender}`, 1, { ttl: 60 }) > 5) {     // 5 messages a minute
+  return Reply.text("One moment, please.");
+}
+
+const { sql } = ctx.db;
+await sql.execute("create table if not exists orders (client text, total int)");
+await sql.execute("insert into orders (client, total) values (:client, :total)", { client: message.sender, total: 12 });
+const top = await sql.query("select client, sum(total) as t from orders group by client order by t desc", null, { limit: 10 });
+await sql.transaction((tx) => {                                   // all or nothing
+  tx.execute("update stock set n = n - 1 where item = :item and n > 0", { item: "tee" });
+  tx.execute("insert into orders (client, total) values (:c, :t)", { c: message.sender, t: 15 });
+});
+```
+
+- `ctx.db.cache` (`Cache`): `get(key, fallback)`, `set(key, value, { ttl, onlyIfAbsent })`, `delete`,
+  `incr(key, by, { ttl })`, `lock`, `unlock`, `ttl`. `ttl` is in seconds. Everything expires (one day by default,
+  30 at most); 64 KB a value, 10,000 live keys per bot.
+- `ctx.db.sql` (`Sql`): PostgreSQL, a schema and a role of its own per bot; nothing else can read it. `query` gives
+  `Rows` (an array of objects, with `.columns`, `.truncated`, `.first()`, `.scalar()`), `execute` the rows changed,
+  `transaction((tx) => …)` queues statements in a `Transaction` and sends them together (it gives the `Rows` of
+  each), `tables()` the tables. Values in parameters (`:name`), one statement per call (SELECT, WITH, INSERT,
+  UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW), 2 s and 1,000 rows at most, 50 tables; space and queries
+  per day are counted on the account and shown in the Console. Opened account by account.
+- Tests: `bot.testDb.cache` and `bot.testDb.sql`. The SQL of the tests runs on the SQLite of Node, in memory: it
+  needs Node 22.13 or later (`await MemoryDatabase.sqlAvailable()`; before, `bot.testDb.sql` throws
+  `DatabaseNotAvailable` and says so), and PostgreSQL-only syntax is tried on Technas. Once deployed, `ctx.db.sql`
+  works on every Node.
+
+### A graph: `ctx.db.graph`
+
+A graph per bot, in the same PostgreSQL as `ctx.db.sql` and under the bot's own role, opened with it.
+
+```js
+const g = ctx.db.graph;
+await g.mergeNode("Student", message.sender, { level: "B1" });
+await g.mergeEdge(["Student", message.sender], "REVISED", ["Word", "breakfast"], null, { inc: { times: 1 } });
+const friends = await g.neighbors(["Student", message.sender], "KNOWS", { depth: 2 });   // Node: .key, .props, .depth
+const route = await g.shortestPath(["Place", "Lomé"], ["Place", "Kara"], "ROAD");        // Path of Node, .edges
+```
+
+No query language: depth 6, 1,000 nodes returned, 100,000 nodes and 500,000 links per bot. Also `node`, `nodes`,
+`deleteNode`, `deleteEdge`, `count`. In tests, `bot.testDb.graph` runs in memory with the same bounds.
 
 ### Keep the caller on the line
 

@@ -48,6 +48,7 @@ code, plusieurs découpes :
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
+| Les documents d'un bot hébergé | `import { Where, Desc, Gte, Set, Push } from "technas/db"` : ce que `ctx.db` lit et écrit (documents, cache, SQL, graphe), tenu par Technas. Voir [Les documents d'un bot](#les-documents-dun-bot--ctxdb) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
@@ -71,7 +72,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.37.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.38.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -874,6 +875,94 @@ Essai sans réseau : `const turn = await bot.testMessage("B1", { profile: { lang
 `turn.profile` (chaque `bot.test…` prend `profile` et son résultat porte `.profile`). En commande :
 `technas run . --message "B1" --profile '{"langue": "en"}'` ; le profil est gardé dans
 `.technas/profile.json` pour le run suivant (`--profile '{}'` repart de zéro).
+
+### Les documents d'un bot : `ctx.db`
+
+`ctx.profile` garde quelques valeurs courtes par personne. Pour une liste qui grandit (chaque test d'un élève,
+chaque réponse, chaque commande), le bot garde des documents dans sa propre base, tenue par Technas :
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { Desc, Gte, Push, Set, Where } from "technas/db";
+
+bot.onMessage(async (message, ctx) => {
+  const seances = ctx.db.collection("seances");
+  await seances.insert({ eleve: message.sender, type: "test", note: 15 }, { ttlDays: 7 });   // partie après 7 jours
+  const lesMiennes = await seances.find(new Where({ eleve: message.sender }), { sort: new Desc("created_at"), limit: 20 });
+  const reussies = await seances.count(new Where({ eleve: message.sender, note: new Gte(10) }));
+  await seances.update(new Where({ id: lesMiennes[0].id }), new Set({ revue: true }), new Push({ notes: "revu" }));
+  return Reply.text(`${lesMiennes.length} séances, ${reussies} réussies.`);
+});
+```
+
+- **Des objets, pas des opérateurs** : `new Where({ champ: valeur })`, `Gt`, `Gte`, `Lt`, `Lte`, `Ne`, `In`, `NotIn`,
+  `Exists`, `new Or(…)` ; `niveau__nom: "B1"` désigne un champ dans un champ ; `new Where({ id: doc.id })` un
+  document ; `sort: new Asc(…)` ou `new Desc(…)` (`"created_at"` : l'ordre où ils ont été gardés) ; `limit` (100 au
+  plus), `skip` ; `Set`, `Unset`, `Inc`, `Push`. `insert`, `find`, `first`, `get`, `count`, `update`, `delete`
+  (`new Where()` : tous), `drop` ; `ctx.db.collections()`. Dans un fichier qui se sert aussi du `Set` de
+  JavaScript : `import { Set as SetFields } from "technas/db"`.
+- **Avec `await`** : chaque appel est un aller-retour rapide vers Technas.
+- **Un document** est un objet, ou une instance d'une classe à vous (`doc.to(Seance)` la rend), 32 Ko de JSON au
+  plus ; `id` est la seule clé interdite. Un `Document` se lit avec `doc.id`, `doc.get("note")`, `doc.data`,
+  `doc.createdAt`, `doc.expiresAt`. `ttlDays` lui donne une durée de vie ; sans, il reste jusqu'à son effacement.
+- **Bornes** : 20 collections par bot, 10 000 documents par collection, et le quota du compte (octets gardés et
+  opérations du jour). Une faute est refusée par `QueryError` avant tout appel ; `DocumentTooLarge`, `LimitReached`,
+  `QuotaExceeded`, `DatabaseUnavailable` disent ce qui s'est passé, `DatabaseNotAvailable` que le tour n'a pas de base.
+- **Cloisonnée** : le bot ne voit jamais l'adresse ni le mot de passe de la base, et aucun autre bot ne lit ses
+  documents. Chaque document écrit pendant le tour d'une personne lui est rattaché : `await ctx.db.forgetPerson()`
+  efface tout ce qu'elle a laissé dans le bot, en un appel. Retirer le bot retire ses documents.
+
+Essai sans réseau : tous les `bot.test…` partagent `bot.testDb`, une base en mémoire aux mêmes règles
+(`await bot.testDb.collection("seances").count()`, `bot.testDb.clear()`, `bot.testDb.now` avance son horloge). Le
+module voyage avec le bot dans l'archive, comme `technas/bot`. Un bot déployé avant 0.38.0 se redéploie pour se
+servir de `ctx.db`.
+
+### Un cache et une base SQL : `ctx.db.cache`, `ctx.db.sql`
+
+```js
+if (await ctx.db.cache.incr(`minute:${message.sender}`, 1, { ttl: 60 }) > 5) {     // 5 messages par minute
+  return Reply.text("Un instant, s'il te plaît.");
+}
+
+const { sql } = ctx.db;
+await sql.execute("create table if not exists commandes (client text, total int)");
+await sql.execute("insert into commandes (client, total) values (:client, :total)", { client: message.sender, total: 12 });
+const top = await sql.query("select client, sum(total) as t from commandes group by client order by t desc", null, { limit: 10 });
+await sql.transaction((tx) => {                                   // tout ou rien
+  tx.execute("update stock set n = n - 1 where article = :article and n > 0", { article: "tee" });
+  tx.execute("insert into commandes (client, total) values (:c, :t)", { c: message.sender, t: 15 });
+});
+```
+
+- `ctx.db.cache` (`Cache`) : `get(cle, defaut)`, `set(cle, valeur, { ttl, onlyIfAbsent })`, `delete`,
+  `incr(cle, de, { ttl })`, `lock`, `unlock`, `ttl`. `ttl` est en secondes. Tout expire (un jour par défaut, 30 au
+  plus) ; 64 Ko par valeur, 10 000 clés vivantes par bot.
+- `ctx.db.sql` (`Sql`) : PostgreSQL, un schéma et un rôle par bot, que personne d'autre ne lit. `query` rend des
+  `Rows` (un tableau d'objets, avec `.columns`, `.truncated`, `.first()`, `.scalar()`), `execute` le nombre de
+  lignes changées, `transaction((tx) => …)` met des instructions en file dans une `Transaction` et les envoie
+  ensemble (elle rend les `Rows` de chacune), `tables()` les tables. Valeurs en paramètres (`:nom`), une
+  instruction par appel (SELECT, WITH, INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW), 2 s et
+  1 000 lignes au plus, 50 tables ; place et requêtes du jour comptées sur le compte, visibles dans la Console.
+  Ouvert compte par compte.
+- Essais : `bot.testDb.cache` et `bot.testDb.sql`. Le SQL des essais tourne sur le SQLite de Node, en mémoire :
+  il demande Node 22.13 ou plus (`await MemoryDatabase.sqlAvailable()` ; avant, `bot.testDb.sql` lève
+  `DatabaseNotAvailable` et le dit), et la syntaxe propre à PostgreSQL s'essaie chez Technas. Une fois déployé,
+  `ctx.db.sql` marche sur tout Node.
+
+### Un graphe : `ctx.db.graph`
+
+Un graphe par bot, dans la même base PostgreSQL que `ctx.db.sql` et sous le rôle du bot, ouvert avec elle.
+
+```js
+const g = ctx.db.graph;
+await g.mergeNode("Eleve", message.sender, { niveau: "B1" });
+await g.mergeEdge(["Eleve", message.sender], "A_REVISE", ["Mot", "breakfast"], null, { inc: { fois: 1 } });
+const amis = await g.neighbors(["Eleve", message.sender], "CONNAIT", { depth: 2 });     // Node : .key, .props, .depth
+const route = await g.shortestPath(["Lieu", "Lomé"], ["Lieu", "Kara"], "ROUTE");        // Path de Node, .edges
+```
+
+Pas de langage de requête : profondeur 6, 1 000 nœuds rendus, 100 000 nœuds et 500 000 liens par bot. Aussi `node`,
+`nodes`, `deleteNode`, `deleteEdge`, `count`. En essai, `bot.testDb.graph` tourne en mémoire avec les mêmes bornes.
 
 ### Garder la personne en ligne
 

@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.37.0";
+export const VERSION = "0.38.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -486,7 +486,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/db": input.db }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -588,7 +588,7 @@ async function play(root, manifest, mode, more = {}) {
   const result = path.join(box, "result.json");
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
-      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, ...more });
+      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -903,9 +903,11 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
       const listing = fs.readdirSync(root, { withFileTypes: true })
         .some((entry) => entry.isFile() && SOURCES.node[0].test(entry.name) && LISTING_MARK.test(fs.readFileSync(path.join(root, entry.name), "utf8")));
       files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
-        exports: { "./bot": "./bot.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}) } }, null, 2)}\n`));
+        exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}) } }, null, 2)}\n`));
       if (listing) files.set("node_modules/technas/listing.mjs", fs.readFileSync(new URL("./listing.mjs", import.meta.url)));
       files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
+      // `ctx.db` travels with the bot module, which imports it: it imports nothing itself.
+      files.set("node_modules/technas/db.mjs", fs.readFileSync(new URL("./db.mjs", import.meta.url)));
       if (web) files.set("node_modules/technas/web.mjs", fs.readFileSync(new URL("./web.mjs", import.meta.url)));
     }
   } else if (uses === "python") {
