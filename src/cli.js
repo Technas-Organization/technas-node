@@ -129,6 +129,7 @@ const GROUPS = [
     ["chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE), press keys of a call (/keys 1234),\nsee its memory and its journal; a reminder plays after its delay, /due plays it now;\n"
       + "/callback BODY_JSON plays the call of your server to ctx.callback, /callback its expiry"],
     ["check [directory]", "everything deploy checks, without sending"],
+    ["menus record [directory] --dry-run", "the menus of calls to record, then --voice marin --base-url https://…: record them (AI credits)"],
     ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run, --due, --callback, --status and --schedule NAME included; --media takes an https address)\n"
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
@@ -194,22 +195,22 @@ function help(paint = tui.PLAIN) {
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
   "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
-const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
+const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
-  "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
+  "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web",
-  "--expired": "expired" };
+  "--expired": "expired", "--dry-run": "dryRun" };
 // Options whose value may be left out: --callback alone is an empty body (null), --schedule alone the only task of the bot.
 const OPTIONAL = { "--callback": "null", "--schedule": "" };
 
@@ -230,7 +231,7 @@ function parse(argv) {
     } else rest.push(arg);
   }
   let command = rest.shift();
-  if (["secrets", "settings", "channels", "profile"].includes(command)) command = rest.length ? `${command} ${rest.shift()}` : command;
+  if (["secrets", "settings", "channels", "profile", "menus"].includes(command)) command = rest.length ? `${command} ${rest.shift()}` : command;
   return { flags, command, args: rest };
 }
 
@@ -1295,6 +1296,35 @@ const LOCAL_COMMANDS = {
         `Run it yourself to see everything: npm install ${result.global ? "-g " : ""}${installSpec(result.latest)}`);
     }
     out.say(`technas ${result.latest} is installed (you had ${VERSION}), ${result.global ? "for the whole machine (npm -g)" : "in this project"}.`, result);
+    return 0;
+  },
+  async "menus record"(flags, [directory = "."], out, io) {
+    const path = await import("node:path");
+    const { missing, record } = await import("./menus_record.js");
+    const { menuSentences } = await import("./functions.js");
+    const sentences = await menuSentences(directory);
+    if (!sentences?.length) {
+      throw new TechnasError("invalid_request", "this bot has no menu on calls: declare it with bot.menu(TREE, { calls: true })", 0);
+    }
+    const { voice = "marin", out: folder = "menus_audio", baseUrl = "" } = flags;
+    const maxCredits = flags.maxCredits === undefined ? 200 : Number(flags.maxCredits);
+    if (!Number.isInteger(maxCredits) || maxCredits < 1) throw new Usage("--max-credits is a whole number of AI credits");
+    const where = { registry: path.join(directory, "menus.json"), out: folder, voice };
+    const left = missing(sentences, where);
+    const characters = left.reduce((sum, [, words]) => sum + words.length, 0);
+    if (flags.dryRun || !left.length) {
+      out.say([`${sentences.length} menu(s), ${left.length} to record (${characters} characters)`, ...left.map(([language, words]) => `  ${language}  ${words}`)].join("\n"),
+        { menus: sentences.length, missing: left.map(([language, text]) => ({ language, text })), characters });
+      return 0;
+    }
+    if (!baseUrl.startsWith("https://")) {
+      throw new Usage("--base-url is missing: the public https address of the folder where you put the files, e.g. --base-url https://media.example.com/menus");
+    }
+    const speech = io.speech ?? (await import("./speech.js")).createTechnasSpeech({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });
+    const done = await record(sentences, speech, { ...where, baseUrl: baseUrl.replace(/\/+$/, ""), maxCredits,
+      tell: (line) => { if (!out.asJson) io.stdout.write(`${line}\n`); } });
+    out.say(`${done.recorded.length} menu(s) recorded in ${folder} for ${done.credits} AI credits. Now put these files at ${baseUrl}, then \`technas deploy ${directory}\`.`,
+      { ...done, registry: where.registry });
     return 0;
   },
   async check(flags, [directory = "."], out) {

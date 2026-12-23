@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.44.0";
+export const VERSION = "0.45.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -548,7 +548,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/menus": input.menus, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -557,6 +557,7 @@ try {
   const bot = built && typeof built.manifest === "function" ? built : null;
   out.sdk = Boolean(bot?.sdk);
   if (input.mode === "manifest") out.manifest = bot ? bot.manifest() : null;
+  else if (input.mode === "menus") out.sentences = bot?._tree?.sentences() ?? null;
   else {
     if (!out.handle) throw new Error("the entry file does not export handle(event, ctx)");
     const ctx = { function: input.function, version: 0, secrets: { ...input.secrets }, deadline: Date.now() + input.timeout * 1000,
@@ -591,6 +592,9 @@ try:
     out["sdk"] = bool(getattr(bot, "sdk", False))
     if payload["mode"] == "manifest":
         out["manifest"] = bot.manifest() if bot else None
+    elif payload["mode"] == "menus":
+        tree = getattr(bot, "_tree", None)
+        out["sentences"] = None if tree is None else [list(one) for one in tree.sentences()]
     else:
         if not out["handle"]:
             raise RuntimeError("the entry file does not define handle(event, ctx)")
@@ -650,7 +654,7 @@ async function play(root, manifest, mode, more = {}) {
   const result = path.join(box, "result.json");
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
-      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href,
+      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, menus: new URL("./menus.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href,
       files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
@@ -678,6 +682,8 @@ const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/(bot|web)["']/], py
 const LISTING_MARK = /["']technas\/listing["']/;
 /** The credits of a bot are written with `technas/credits`, which travels the same way, whatever file of the folder imports it. */
 const CREDITS_MARK = /["']technas\/credits["']/;
+/** The menus of a bot are written with `technas/menus`, which travels the same way. */
+const MENUS_MARK = /["']technas\/menus["']/;
 const WEB_MARKS = { node: /["']technas\/web["']/, python: /\btechnas\.web\b|from\s+technas\s+import\s+[^\n]*\bweb\b/ };
 
 /** True when the code at the root of the folder is written with the App object of `technas/web`. */
@@ -870,7 +876,7 @@ function sdkFiles(fs, path, fileURLToPath) {
   found.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: own.name, version: own.version, license: own.license,
     type: own.type, main: own.main, exports: own.exports, dependencies: own.dependencies }, null, 2)}\n`));
   for (const name of fs.readdirSync(path.join(home, "src"))) {
-    if (/\.m?js$/.test(name) && !["cli.js", "guide.js", "tui.js"].includes(name)) found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
+    if (/\.m?js$/.test(name) && !["cli.js", "guide.js", "tui.js", "menus_record.js"].includes(name)) found.set(`node_modules/technas/src/${name}`, path.join(home, "src", name));
   }
   const skipped = (name) => /\.(md|map)$|\.d\.m?ts$/.test(name) || name === "llms.txt";
   const add = (name, from) => {
@@ -965,13 +971,13 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
     } else {
       // A web app carries `technas/web` too, next to the bot module it imports.
       const web = usesWeb(fs, path, root, "node");
-      const listing = fs.readdirSync(root, { withFileTypes: true })
-        .some((entry) => entry.isFile() && SOURCES.node[0].test(entry.name) && LISTING_MARK.test(fs.readFileSync(path.join(root, entry.name), "utf8")));
-      const credits = [...files].some(([name, source]) => !name.startsWith("node_modules/") && SOURCES.node[0].test(name)
-        && CREDITS_MARK.test(typeof source === "string" ? fs.readFileSync(source, "utf8") : source.toString("utf8")));
+      const imports = (mark) => [...files].some(([name, from]) => !name.startsWith("node_modules/") && SOURCES.node[0].test(name)
+        && mark.test(Buffer.isBuffer(from) ? from.toString("utf8") : fs.readFileSync(from, "utf8")));
+      const [listing, credits, menus] = [LISTING_MARK, CREDITS_MARK, MENUS_MARK].map(imports);
       files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
         exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}),
-          ...(credits ? { "./credits": "./credits.mjs" } : {}) } }, null, 2)}\n`));
+          ...(credits ? { "./credits": "./credits.mjs" } : {}), ...(menus ? { "./menus": "./menus.mjs" } : {}) } }, null, 2)}\n`));
+      if (menus) files.set("node_modules/technas/menus.mjs", fs.readFileSync(new URL("./menus.mjs", import.meta.url)));
       if (credits) files.set("node_modules/technas/credits.mjs", fs.readFileSync(new URL("./credits.mjs", import.meta.url)));
       if (listing) files.set("node_modules/technas/listing.mjs", fs.readFileSync(new URL("./listing.mjs", import.meta.url)));
       files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
@@ -987,6 +993,13 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
     files.set("technas/__init__.py", Buffer.alloc(0));
     const module = await pythonBotModule();
     files.set("technas/bot.py", fs.readFileSync(module));
+    if ([...files].some(([name, from]) => /^[^/]+\.py$/.test(name) && !Buffer.isBuffer(from) && /\btechnas\.menus\b/.test(fs.readFileSync(from, "utf8")))) {
+      const twin = path.join(path.dirname(module), "menus.py");
+      if (!fs.existsSync(twin)) {
+        throw invalid(["this python bot imports `technas.menus`, which the python package of this machine does not have yet: run `pip install \"technas>=0.64.0\"`, or deploy with the python command"]);
+      }
+      files.set("technas/menus.py", fs.readFileSync(twin));
+    }
     if (usesWeb(fs, path, root, "python")) {
       const twin = path.join(path.dirname(module), "web.py");
       if (!fs.existsSync(twin)) {
@@ -1060,6 +1073,17 @@ async function wantsSdk(directory) {
  * @param {{ cache?: boolean, onStep?: (step: string, state: "start" | "done" | "fail", details: Record<string, unknown>) => void }} [options]
  *   onStep: told as each step starts and ends: "read" (the bot), "install" (the packages), "pack" (the archive)
  */
+/** [language, words] of each menu of `bot.menu(tree, { calls })`, or null when the bot has no such menu. */
+export async function menuSentences(directory = ".") {
+  const path = await import("node:path");
+  const manifest = await readManifest(directory);
+  const { out, output, timedOut } = await play(path.resolve(String(directory)), manifest, "menus");
+  if (!out || out.error) {
+    throw invalid([`${manifest.entree} could not be loaded: ${timedOut ? "it takes too long" : out?.error ? `${out.error.name}: ${out.error.message}` : output.trim().split("\n").at(-1) || "the process stopped"}`]);
+  }
+  return out.sentences ?? null;
+}
+
 export async function check(directory = ".", options = {}) {
   const { onStep } = options;
   const { manifest, bot, sdk } = await staged(onStep, "read", {}, () => load(directory), (found) => ({ manifest: found.manifest }));

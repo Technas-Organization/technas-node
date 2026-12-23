@@ -362,7 +362,56 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Menu",
+     "bot.mjs:MenuChoice",
+     "bot.mjs:MenuPhrases",
+     "bot.mjs:Menu#say",
+     "bot.mjs:Menu#choice"
+    ]
+   }
+  },
+  {
+   "id": "bot.menu_tree",
+   "what": "A menu with sub-menus declared once, for writing and for calls: options, sub-menus, the way back, a choice when nobody answers, every rule a setting.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.menu",
+     "technas.menus:MenuTree",
+     "technas.menus:Option",
+     "technas.menus:Pick",
+     "technas.menus:CallSettings"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#menu",
+     "menus.mjs:MenuTree",
+     "menus.mjs:Option",
+     "menus.mjs:Pick",
+     "menus.mjs:CallSettings"
+    ]
+   }
+  },
+  {
+   "id": "bot.menu_recordings",
+   "what": "The menus of calls recorded once in a voice, each file listened to again, then played instead of read.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.menus:Recordings.load",
+     "cli:menus"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "menus.mjs:Recordings.load",
+     "cli:menus"
+    ]
    }
   },
   {

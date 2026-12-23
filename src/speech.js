@@ -26,7 +26,7 @@ export const MAX_TEXT = 4000;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const FORMATS = new Set(["mp3", "wav", "opus", "pcm"]);
 const TRANSCRIBE_KEYS = new Set(["audio", "filename", "contentType", "language", "prompt"]);
-const SYNTHESIZE_KEYS = new Set(["text", "voice", "format", "instructions"]);
+const SYNTHESIZE_KEYS = new Set(["text", "voice", "format", "language", "instructions"]);
 
 function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
@@ -71,13 +71,14 @@ function checkedAudio(request, maxBytes) {
 }
 
 function checkedText(request) {
-  onlyKeys(request, SYNTHESIZE_KEYS, "{ text, voice?, format?, instructions? }");
-  const { text, voice, format = "mp3", instructions } = request;
+  onlyKeys(request, SYNTHESIZE_KEYS, "{ text, voice?, format?, language?, instructions? }");
+  const { text, voice, format = "mp3", language, instructions } = request;
   if (typeof text !== "string" || text.length < 1 || text.length > MAX_TEXT) throw refuse("text", `is a string of 1 to ${MAX_TEXT} characters`);
   if (!FORMATS.has(format)) throw refuse("format", "is mp3, wav, opus or pcm");
   if (voice !== undefined && (typeof voice !== "string" || voice === "")) throw refuse("voice", "is a Voice (Voice.ALBA, Voice.NINA, …) or an id from speech.voices()");
+  if (language !== undefined && !(typeof language === "string" && /^[a-z]{2}$/.test(language))) throw refuse("language", "is a two-letter code, e.g. fr");
   optionalText(instructions, "instructions", 500);
-  return { text, voice, format, instructions };
+  return { text, voice, format, language, instructions };
 }
 
 const count = (n) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
@@ -179,9 +180,9 @@ export function createTechnasSpeech(options = {}) {
       return { text: typeof d?.text === "string" ? d.text : "", language: typeof d?.language === "string" ? d.language : null,
         durationSeconds: count(d?.duration_seconds), creditsCharged: count(d?.credits_charged) };
     },
-    async synthesize({ text, voice, format, instructions }) {
+    async synthesize({ text, voice, format, language, instructions }) {
       const response = await call("POST", "/v1/speech/synthesis", {
-        body: JSON.stringify({ text, format, ...(voice === undefined ? {} : { voice }), ...(instructions === undefined ? {} : { instructions }) }),
+        body: JSON.stringify({ text, format, ...(voice === undefined ? {} : { voice }), ...(language === undefined ? {} : { language }), ...(instructions === undefined ? {} : { instructions }) }),
         headers: { "Content-Type": "application/json" },
       });
       const charged = Number(response.headers.get("x-credits-charged"));

@@ -22,7 +22,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 
 export { LimitReached, TechnasError };
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.44.0";
+export const VERSION = "0.45.0";
 export const MAX_POSTS = 50;
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

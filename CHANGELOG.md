@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.45.0
+
+- `technas/menus`: a menu with sub-menus, declared once, for writing and for calls. `bot.menu(new MenuTree("…",
+  [new Option("Nos horaires", hours), new Option("Mes commandes", new MenuTree("…", […]))]), { calls: true })`: buttons
+  or a list on every channel, keys on a call, the way back, the choice announced, a goodbye when nobody answers.
+  `afterSilence: 4` makes an option the choice when nobody answers.
+- `CallSettings`: every rule of the call can be changed or turned off. Saying the choice (`spoken`) is off by default.
+- `technas menus record`: says each menu once in a voice, listens to the file again, and writes `menus.json`, read by
+  `Recordings.load(…)`.
+- `Menu`, `MenuChoice` and `MenuPhrases` in `technas/bot`: the menu of a call as an object, with `silence`, `default`,
+  `goodbye` and `maxReadings`. `CallKeys` has `spoken` and `silent`.
+- `t.speech.synthesize({ language })`.
+
 ## 0.44.0
 
 - `Reply.card(model, { family, name, big, language, … })`: a share card, an image Technas draws once your code answered (a

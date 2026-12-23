@@ -45,6 +45,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | WhatsApp flows only | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
+| A menu with sub-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"`: declared once, for writing (buttons, lists) and for calls (keys) |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
 | Credits a bot sells to its users | `import { Credits, Free, Pack } from "technas/credits"`: a balance per person, prices per activity, free uses, packs paid by mobile money or card. See [Selling credits](#selling-credits-ctxcredits) |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
@@ -73,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.44.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.45.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -505,6 +506,34 @@ To know before you build on it:
   If the account cannot pay for the voice, the request is ignored and `onCallSpeech` is called as before.
 - `onCallStart`, `onCallKeys` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
   (with `calls: Calls.AI`, `onCallKeys` goes alone). One bot per account answers the calls. Its `timeout` is 6 seconds at most.
+
+#### A menu with sub-menus
+
+You write the tree and what each choice does; the same tree answers messages (buttons, or a list beyond 3 choices, on
+every channel) and calls:
+
+```js
+import { Bot } from "technas/bot";
+import { MenuTree, Option } from "technas/menus";
+
+const bot = new Bot("boutique");
+bot.menu(new MenuTree("Que voulez-vous faire ?", [
+  new Option("Nos horaires", (pick) => "Nous ouvrons de 8 h à 18 h."),
+  new Option("Mes commandes", new MenuTree("Laquelle ?", [
+    new Option("La dernière", (pick) => "Elle part demain.", { afterSilence: 5 }),
+    new Option("La précédente", (pick) => "Elle est livrée.")])),
+]), { calls: true });
+export const handle = bot.handle;
+```
+
+On a call: each choice announced as soon as the key is pressed, `*` to hear the menu again, `0` to go back, a key stops
+the voice, a goodbye when nobody answers. `afterSilence: 5`: that option is chosen by itself after 5 seconds. Your
+function returns a string (then the way back to the menu), nothing (the same menu), a `MenuTree`, a `Reply` or a `Say`.
+Every rule is a setting: `calls: new CallSettings({ spoken: true, silence: 15, readings: 3, repeat: "*", back: "0" })`;
+`null` turns a rule off, and saying the choice (`spoken`) is off until you ask. Texts per language, options per person
+(`new MenuTree("…", (ctx) => [...])`), your own handlers beside it. `technas menus record . --voice marin --base-url
+https://media.example.com/menus` records the menus once, listens to each file again, and writes `menus.json` for
+`Recordings.load(…)`: no AI is spent to read them. For a call alone, without a tree: `Menu` and `MenuChoice`, in `technas/bot`.
 
 #### Keys pressed during a call
 

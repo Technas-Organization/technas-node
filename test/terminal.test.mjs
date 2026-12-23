@@ -330,7 +330,7 @@ test("the help: a short header, the commands in four groups, examples; `technas`
   assert.deepEqual(lines.filter((line) => /^[A-Z][a-z]+( {2}|$)/.test(line)).map((line) => line.split("  ")[0]), ["Write", "Try", "Ship", "Watch", "Examples", "Options"]);
   const group = (name) => lines.slice(lines.findIndex((line) => line.startsWith(`${name}  `)) + 1).slice(0, lines.slice(lines.findIndex((line) => line.startsWith(`${name}  `)) + 1).indexOf(""))
     .filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim().split(/ [[<-]| {2}/)[0]);
-  assert.deepEqual([group("Write"), group("Try"), group("Ship"), group("Watch")], [["guide", "init"], ["run", "chat", "check", "invoke"],
+  assert.deepEqual([group("Write"), group("Try"), group("Ship"), group("Watch")], [["guide", "init"], ["run", "chat", "check", "menus record", "invoke"],
     ["deploy", "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "profile get", "profile delete", "profile export", "profile erase", "channels connect", "channels list", "rollback", "remove"], ["list", "versions", "logs", "handoffs", "handback", "upgrade"]]);
   // Chaque commande du guide est dans l'aide, et rien d'autre.
   assert.deepEqual([group("Write"), group("Try"), group("Ship"), group("Watch")].flat().sort(), GUIDE.commands.map((c) => c.name).sort());
@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.44.0");
+  assert.equal(version, "0.45.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {

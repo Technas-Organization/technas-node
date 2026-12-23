@@ -366,7 +366,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
-  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
+  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
     "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);

@@ -20,6 +20,7 @@
 
 import type { Database, MemoryDatabase } from "./db.mjs";
 import type { Files, MemoryFiles, StoredFile } from "./files.mjs";
+import type { CallSettings, MenuTree, Opening } from "./menus.mjs";
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
@@ -79,6 +80,16 @@ export declare const LIMITS: Readonly<{
   playSeconds: number;
   playBytes: number;
   playUrlLength: number;
+  /** Choices of one `Menu` of a call; characters of a label, of a word said for it, of a sentence around the menu; words per choice. */
+  menuChoices: number;
+  menuLabel: number;
+  menuWord: number;
+  menuWords: number;
+  menuPhrase: number;
+  /** Seconds without an answer before a menu goes on by itself (least and most), and its readings at most. */
+  menuSilenceMin: number;
+  menuSilenceMax: number;
+  menuReadings: number;
   /** Characters of the reason given to the AI when a tool call is denied: 300. */
   denyLength: number;
   /** Characters of the instructions added to those of the Technas AI: 2,000. */
@@ -1359,7 +1370,11 @@ export declare class CallKeys {
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null });
+    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean });
+  /** True when the caller SAID a choice of the `Menu` being read, instead of pressing its key. */
+  readonly spoken: boolean;
+  /** True when nobody answered: the `Menu` made its `default` choice after `silence` seconds. */
+  readonly silent: boolean;
 }
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
@@ -2287,6 +2302,92 @@ export interface SayWire {
  * 2 links at most), `.hangup()` or `.handoff()` to end it. Each call returns a NEW Say and checks the
  * limits at once (throws `ReplyError`). The voice is a model that says what you return: it may rephrase a word.
  */
+export interface MenuPhrasesGiven {
+  /** How one choice is read: "Pour {label}, faites le {key}." */
+  option?: string | null;
+  /** Said at once when a choice is made: "Choix {key} : {label}." */
+  announce?: string | null;
+  /** Said when your code is still working after the announcement. */
+  wait?: string | null;
+  /** Said before the menu is read again, on a key or a word that is no choice. */
+  unknown?: string | null;
+  /** How the key that reads the menu again is read: "Pour réécouter, faites le {key}." */
+  repeat?: string | null;
+  /** Said before the call ends, when nobody answers or after too many readings. */
+  goodbye?: string | null;
+  /** What the menu before is called, on a call and on a button (`MenuTree`). */
+  back?: string | null;
+  backTitle?: string | null;
+}
+
+/** The sentences the voice says around a `Menu`. One left out keeps the ready one (French, English, German, Spanish). */
+export declare class MenuPhrases {
+  constructor(given?: MenuPhrasesGiven);
+  readonly option: string | null;
+  readonly announce: string | null;
+  readonly wait: string | null;
+  readonly unknown: string | null;
+  readonly repeat: string | null;
+  readonly goodbye: string | null;
+  readonly back: string | null;
+  readonly backTitle: string | null;
+}
+
+/** One choice of a `Menu`: a key (0-9 or *), what it is called, and the words the caller may say for it. */
+export declare class MenuChoice {
+  constructor(key: string | number, label: string, options?: { words?: readonly string[] });
+  readonly key: string;
+  readonly label: string;
+  readonly words: readonly string[];
+  heard(): string[];
+}
+
+export interface MenuOptions {
+  /** The key that reads the menu again. */
+  repeat?: string | null;
+  language?: string;
+  phrases?: MenuPhrases | null;
+  /** false: keys only. Default: true, the caller may SAY the choice. */
+  voice?: boolean;
+  /** The menu recorded once, played as it is instead of read by the voice. */
+  audio?: string | null;
+  /** true: a short word that is no choice is heard a second time, in the language of the menu. */
+  secondListen?: boolean;
+  /** Seconds without an answer, from the end of the last reading (3 to 120): then `default`, or `goodbye` and the end of the call. */
+  silence?: number | null;
+  /** The key of the choice made when nobody answers: `entry.silent` is then true. */
+  default?: string | null;
+  goodbye?: string | null;
+  /** The menu is read this many times at most (1 to 10), then `goodbye`. */
+  maxReadings?: number | null;
+}
+
+/** The menu of a call: choices picked with one key, or said. With sub-menus and for writing too: `MenuTree` in `technas/menus`. */
+export declare class Menu {
+  constructor(intro: string, choices: readonly MenuChoice[], options?: MenuOptions);
+  readonly intro: string;
+  readonly choices: readonly MenuChoice[];
+  readonly repeat: string | null;
+  readonly language: string;
+  readonly phrases: MenuPhrases;
+  readonly voice: boolean;
+  readonly audio: string | null;
+  readonly secondListen: boolean;
+  readonly silence: number | null;
+  readonly default: string | null;
+  readonly goodbye: string | null;
+  readonly maxReadings: number | null;
+  /** The menu as the voice reads it. */
+  readonly sentence: string;
+  /** What the voice says at once when this choice is made. */
+  announcement(choice: MenuChoice): string;
+  /** The Say that reads this menu, after an optional sentence. Return it from a call handler. */
+  say(before?: string): Say;
+  /** The choice made in `bot.onCallKeys`, pressed or said, or null when the entry is not one key of this menu. */
+  choice(entry: CallKeys | string): MenuChoice | null;
+  toWire(): Record<string, unknown>;
+}
+
 export declare class Say {
   /** @param text what the voice says, 1 to 600 characters (3 to 400 for the greeting of `onCallStart`) */
   constructor(text: string);
@@ -2342,6 +2443,9 @@ export declare class Say {
   readonly hangsUp: boolean;
   /** True when the call ends and your team is told. */
   readonly handsOff: boolean;
+
+  /** The `Menu` this sentence reads (`MENU.say()`), or null. */
+  readonly menu: Menu | null;
 
   /** Sends a written message to the caller during the call, 3,500 characters at most. */
   text(text: string): Say;
@@ -2783,15 +2887,15 @@ export declare class Team {
 }
 
 /** What a message or choice handler may return. A string is the same as `Reply.text(string)`. */
-export type MessageHandler = (message: Message, ctx: Context) => Reply | string | Promise<Reply | string>;
+export type MessageHandler = (message: Message, ctx: Context) => MaybePromise<Reply | string | MenuTree | Opening>;
 
 type MaybePromise<T> = T | Promise<T>;
 
 /** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */
-export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string>;
-export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string>;
+export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
+export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
 /** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
-export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string>;
+export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 /** A referral declared or used the wrong way: the message says how to write it. */
 export declare class ReferralError extends Error {}
@@ -3217,6 +3321,10 @@ export interface TestStatusOptions extends TestHookOptions {
 }
 
 export interface TestCallKeysOptions extends TestCallSpeechOptions {
+  /** The caller SAID a choice of the menu. */
+  spoken?: boolean;
+  /** Nobody answered: the menu made its default choice. */
+  silent?: boolean;
   /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
   end?: KeysEndName;
 }
@@ -3439,6 +3547,11 @@ export declare class Bot {
    * `onCallSpeech`. Without it, the keys are not asked for.
    */
   onCallKeys(handler: CallKeysHandler): this;
+  /**
+   * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
+   * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.
+   */
+  menu(tree: MenuTree, options?: { written?: boolean; calls?: boolean | CallSettings; words?: readonly string[] }): this;
   /**
    * The call is over: `call.reason` says why ("silence" after a long silence). Return a Reply (or a string)
    * to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.

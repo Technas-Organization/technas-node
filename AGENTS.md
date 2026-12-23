@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.44.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.45.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -556,6 +556,36 @@ ok · local · 6 ms
   le reçoit avec la raison `"silence"`.
 - `onCallStart`, `onCallKeys` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
+
+#### Un menu avec des sous-menus (0.45.0)
+
+Vous écrivez l'arbre et ce que fait chaque choix, le SDK fait le reste, à l'écrit comme en appel. **À choisir avant `Menu`
+et avant tout menu écrit à la main.** Le bot entier :
+
+```js
+import { Bot } from "technas/bot";
+import { MenuTree, Option } from "technas/menus";
+
+const bot = new Bot("boutique");
+bot.menu(new MenuTree("Que voulez-vous faire ?", [
+  new Option("Nos horaires", (pick) => "Nous ouvrons de 8 h à 18 h."),
+  new Option("Mes commandes", new MenuTree("Laquelle ?", [
+    new Option("La dernière", (pick) => "Elle part demain.", { afterSilence: 5 }),
+    new Option("La précédente", (pick) => "Elle est livrée.")])),
+]), { calls: true });
+export const handle = bot.handle;
+```
+
+- À l'écrit : des boutons, ou une liste au-delà de 3 choix, sur chaque canal, avec « Menu précédent » dans un sous-menu. En appel : « Pour Nos horaires, faites le 1. », le choix annoncé dès la touche, `*` pour réécouter, `0` pour revenir, une touche coupe la voix, un au revoir puis la fin de l'appel après 20 s sans réponse ou 3 lectures.
+- **Votre fonction** `(pick, ctx) => …`, synchrone ou non, rend : une chaîne (dite ou écrite, suivie du retour au menu) ; rien (le même menu) ; un `MenuTree` de l'arbre (`return TREE`, `return TREE.after("Test fini : 8 sur 10.")`) ; ou un `Reply` à l'écrit, un `Say` en appel (`pick.onCall`) : le menu s'efface alors, par exemple pour `new Say("C'est parti.").live("…")` ou `.hangup()`. `pick.option.value` est ce que vous avez mis dans `new Option(titre, fonction, { value })` : une seule fonction sert plusieurs choix. Aussi `pick.path`, `pick.language`, `pick.sender`, `pick.spoken`, `pick.silent`, `pick.message`, `pick.entry`.
+- **Un choix par défaut sur silence** : `{ afterSilence: 4 }` : ce choix part tout seul après 4 s sans réponse (3 à 120), en appel seulement, compté depuis la fin de la lecture. Un par menu.
+- **`Option`** : titre de 20 signes au plus (c'est un bouton) ; `said: "le test de niveau"` pour la voix ; `words: ["test"]` à dire ; `key: "5"` ; `id: "horaires"` pour que les vieux boutons marchent après un changement de titre.
+- **Tout se règle** : `bot.menu(TREE, { calls: new CallSettings({ spoken: true, secondListen: false, silence: 15, readings: 3, repeat: "*", back: "0", sounds: true, voiceLine: true, phrases: new MenuPhrases({ option: "Pour {label}, tape {key}." }) }) })`. `spoken` (dire son choix) est éteint par défaut ; `null` éteint `silence`, `readings`, `repeat` ou `back`. `written: false` : appels seulement. Sans `calls` : écrit seulement.
+- **Langues** : chaque texte est une chaîne, ou un texte par langue (`{ fr: "Nos horaires", en: "Opening hours" }`) ; la langue est celle du profil (`ctx.profile.langue`), sinon celle du bot. **Choix propres à une personne** : `new MenuTree("Quel thème ?", (ctx) => [...])` ; la fonction est rappelée pour comprendre la réponse, elle ne fait que lire.
+- **Avec vos fonctions** : sans `onMessage`, tout message ouvre le menu ; avec, seul le mot `menu` l'ouvre (`words: ["menu", "aide"]`). `onCallStart`, `onCallSpeech` et `onCallKeys` ne sont plus obligatoires ; les vôtres gardent la main quand aucun menu n'est lu.
+- **Menus enregistrés** (aucune IA pour les lire) : `technas menus record . --dry-run` montre ce qui manque, `technas menus record . --voice marin --base-url https://media.example.com/menus` enregistre, réécoute chaque fichier et écrit `menus.json`. Mettez les fichiers à cette adresse, puis `recordings: Recordings.load(new URL("./menus.json", import.meta.url))`. Un texte changé est lu par la voix jusqu'au prochain enregistrement.
+- **Limites** : 9 choix par menu, 6 niveaux, 600 signes lus (400 pour le premier menu) ; dépassées, le fichier refuse de se charger et dit quoi raccourcir. Essai local : `bot.testMessage("bonjour")`, `bot.testCallStart()`, puis `bot.testCallKeys("2", { end: KeysEnd.Max, state: turn.state })`.
+- **Un menu d'appel seul** (`technas/bot`) : `const MENU = new Menu("Bienvenue.", [new MenuChoice("1", "le test")], { repeat: "9", silence: 20, maxReadings: 3 })`, `return MENU.say()`, puis `MENU.choice(entry)` dans `onCallKeys`. `{ silence: 4, default: "1" }` fait le choix 1 et `entry.silent` est vrai.
 
 #### Le clavier pendant un appel
 

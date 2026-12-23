@@ -178,6 +178,16 @@ export const LIMITS = Object.freeze({
   playBytes: 10 * 1024 * 1024,
   /** Characters of the address of a played file (a signed link is about 600). */
   playUrlLength: 2048,
+  /** Choices of one `Menu` of a call; characters of what a choice is called, of a word said for it, of a sentence around the menu; words per choice. */
+  menuChoices: 12,
+  menuLabel: 120,
+  menuWord: 60,
+  menuWords: 7,
+  menuPhrase: 200,
+  /** Seconds without an answer before a menu goes on by itself (least and most), and its readings at most. */
+  menuSilenceMin: 3,
+  menuSilenceMax: 120,
+  menuReadings: 10,
   /** Characters of the reason given to the AI when a tool call is denied. */
   denyLength: 300,
   /** Characters of the instructions added to those of the Technas AI. */
@@ -1687,9 +1697,9 @@ export class CallTurn {
 export class CallKeys {
   /**
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null, usage?: CallUsage | null }} [fields]
+   *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -1711,6 +1721,10 @@ export class CallKeys {
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /** True when the caller SAID a choice of the `Menu` being read, instead of pressing its key. */
+    this.spoken = spoken === true;
+    /** True when nobody answered: the `Menu` made its `default` choice after `silence` seconds. */
+    this.silent = silent === true;
     Object.freeze(this);
   }
 
@@ -4657,13 +4671,17 @@ export class Say {
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [], plays = [], live = null, silent = false, wait = null, noVoiceLine = false, noSounds = false } = token === BUILD ? more : {};
+    const { ending = null, actions = [], plays = [], live = null, menu = null, silent = false, wait = null, noVoiceLine = false, noSounds = false } = token === BUILD ? more : {};
     if (silent && (plays.length || ending)) {
       throw new ReplyError("Say.silence() says nothing: no file and no .hangup() nor .handoff() with it. To say something, return new Say(\"...\") instead; "
         + "to play a file, Say.play(url).");
     }
     if (live !== null && (silent || noVoiceLine)) {
       throw new ReplyError(".live(...) and .endLive() go with a sentence the voice says, in a call with the voice line: not with Say.silence() nor .withoutVoiceLine().");
+    }
+    if (menu !== null && (ending || live !== null || silent)) {
+      throw new ReplyError("A menu waits for a choice of the caller: MENU.say() does not go with .hangup(), .handoff(), .live(...), .endLive() or Say.silence(). "
+        + "Read the menu in one turn, end the call or open the live talk in the turn of the choice.");
     }
     if (plays.length > LIMITS.plays) {
       throw new ReplyError(`A Say plays ${LIMITS.plays} files at most; this is the ${plays.length}th. Join them into one file, or play the next ones in the next turn.`);
@@ -4677,6 +4695,8 @@ export class Say {
     this.#plays = Object.freeze(plays);
     /** null (nothing changes), `{ instructions, tools }` after `.live(...)`, or false after `.endLive()`. */
     this.direct = live;
+    /** The `Menu` this sentence reads (`MENU.say()`), or null. */
+    this.menu = menu;
     /** True for `Say.silence()`: the voice says nothing this turn, the caller goes on. */
     this.silent = silent;
     /** `Say.silence({ wait })`: the seconds the call waits for a written answer, or null. */
@@ -4690,7 +4710,7 @@ export class Say {
 
   // A copy that changes only what it is given: every other choice of this Say stays.
   #with(changes) {
-    return new Say(this.sentence, BUILD, { ending: this.ending, actions: this.#actions, plays: this.#plays, live: this.direct, silent: this.silent, wait: this.wait,
+    return new Say(this.sentence, BUILD, { ending: this.ending, actions: this.#actions, plays: this.#plays, live: this.direct, menu: this.menu, silent: this.silent, wait: this.wait,
       noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, ...changes });
   }
 
@@ -4968,12 +4988,223 @@ export class Say {
       ...(this.noVoiceLine ? { sans_ligne: true } : {}),
       ...(this.noSounds ? { sans_sons: true } : {}),
       ...(this.wait === null ? {} : { attente_s: this.wait }),
+      ...(this.menu ? { menu: this.menu.toWire() } : {}),
       ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
       ...(this.#plays.length ? { jouer: this.#plays.map(({ url, after }) => (after ? { url, apres: after } : { url })) } : {}),
       ...(this.direct === false ? { direct: false }
         : this.direct ? { direct: { consignes: this.direct.instructions, ...(this.direct.tools ? { outils: [...this.direct.tools] } : {}) } } : {}),
+    };
+  }
+}
+
+// ---- The menu of a call ---------------------------------------------------------------------------
+
+const MENU_KEYS = Object.freeze([..."0123456789*"]);
+// How the star is said in a sentence.
+const STAR = Object.freeze({ fr: "étoile", en: "star", de: "Sterntaste", es: "asterisco" });
+const MENU_PHRASES = Object.freeze(["option", "announce", "wait", "unknown", "repeat", "goodbye", "back", "backTitle"]);
+const squeezed = (text) => text.split(/\s+/).filter(Boolean).join(" ");
+
+/**
+ * The sentences the voice says around a `Menu`. `{label}` and `{key}` are replaced. A sentence left out keeps the ready
+ * one of the language (French, English, German, Spanish).
+ *
+ *     new MenuPhrases({ option: "Pour {label}, tape {key}.", unknown: "Je n'ai pas compris ton choix." })
+ */
+export class MenuPhrases {
+  /** @param {{ option?: string, announce?: string, wait?: string, unknown?: string, repeat?: string, goodbye?: string, back?: string, backTitle?: string }} [given] */
+  constructor(given = {}) {
+    if (!isPlain(given)) throw new ReplyError(`new MenuPhrases({ option: "Pour {label}, tape {key}." }) takes an object, received ${show(given)}.`);
+    const unknown = Object.keys(given).find((name) => !MENU_PHRASES.includes(name));
+    if (unknown) throw new ReplyError(`MenuPhrases does not know \`${unknown}\`: it takes ${MENU_PHRASES.join(", ")}.`);
+    for (const name of MENU_PHRASES) {
+      if (given[name] !== undefined && given[name] !== null) textOf(ReplyError, `MenuPhrases({ ${name} })`, given[name], LIMITS.menuPhrase);
+      /** `option`: how one choice is read. `announce`: said at once when a choice is made. `wait`: when your code is still working. */
+      this[name] = given[name] ?? null;
+    }
+    for (const [name, needed] of [["option", ["{label}", "{key}"]], ["announce", ["{label}"]], ["repeat", ["{key}"]]]) {
+      if (this[name] !== null && !needed.every((mark) => this[name].includes(mark))) {
+        throw new ReplyError(`MenuPhrases({ ${name} }) says the choice: write ${needed.join(" and ")} in it, e.g. "Pour {label}, tape {key}."`);
+      }
+    }
+    Object.freeze(this);
+  }
+}
+
+const phrases = (option, announce, wait, unknown, repeat, goodbye, back, backTitle) =>
+  new MenuPhrases({ option, announce, wait, unknown, repeat, goodbye, back, backTitle });
+/** @internal The ready sentences, by language. */
+export const READY_PHRASES = Object.freeze({
+  fr: phrases("Pour {label}, faites le {key}.", "Choix {key} : {label}.", "Un instant.", "Je n'ai pas compris votre choix.",
+    "Pour réécouter, faites le {key}.", "Je n'ai pas eu de réponse. À bientôt.", "le menu précédent", "Menu précédent"),
+  en: phrases("For {label}, press {key}.", "Choice {key}: {label}.", "One moment.", "I did not get your choice.",
+    "To hear this again, press {key}.", "I did not get an answer. Goodbye.", "the previous menu", "Previous menu"),
+  de: phrases("Für {label} drücken Sie die {key}.", "Auswahl {key}: {label}.", "Einen Moment.", "Ich habe Ihre Auswahl nicht verstanden.",
+    "Zum Wiederholen drücken Sie die {key}.", "Ich habe keine Antwort erhalten. Auf Wiederhören.", "das vorherige Menü", "Vorheriges Menü"),
+  es: phrases("Para {label}, pulse {key}.", "Opción {key}: {label}.", "Un momento.", "No he entendido su opción.",
+    "Para volver a escuchar, pulse {key}.", "No he recibido respuesta. Hasta pronto.", "el menú anterior", "Menú anterior"),
+});
+
+function menuKey(key, what) {
+  const plain = typeof key === "number" ? String(key) : key;
+  if (!MENU_KEYS.includes(plain)) {
+    throw new ReplyError(`${what}: one key of the keypad among 0-9 and *, e.g. "3", received ${show(key)}. The # ends an entry: it is never a choice.`);
+  }
+  return plain;
+}
+
+/** One choice of a `Menu`: `new MenuChoice("3", "la conversation en direct", { words: ["conversation"] })`. */
+export class MenuChoice {
+  /**
+   * @param {string} key one of 0-9 and *
+   * @param {string} label what the choice is called, read in the menu and announced
+   * @param {{ words?: string[] }} [options] more words the caller may SAY for it (its number and its label are always heard)
+   */
+  constructor(key, label, { words = [] } = {}) {
+    this.key = menuKey(key, "MenuChoice(key)");
+    this.label = squeezed(textOf(ReplyError, "The label of a MenuChoice", label, LIMITS.menuLabel) ?? label);
+    if (!Array.isArray(words)) throw new ReplyError(`new MenuChoice("${this.key}", ..., { words }) is a list: { words: [${show(words)}] }.`);
+    if (words.length > LIMITS.menuWords) {
+      throw new ReplyError(`A MenuChoice takes ${LIMITS.menuWords} words at most; this one has ${words.length}. Keep the ones a caller really says.`);
+    }
+    for (const word of words) {
+      textOf(ReplyError, "A word of a MenuChoice", word, LIMITS.menuWord);
+      if (!/[\p{L}\p{N}]/u.test(word)) throw new ReplyError(`MenuChoice({ words }): ${show(word)} has no letter and no digit, nobody can say it.`);
+    }
+    this.words = Object.freeze(words.map(squeezed));
+    Object.freeze(this);
+  }
+
+  /** What the caller may say for this choice, besides its number: the label, then the words. */
+  heard() {
+    return [...new Set([...(this.label.length <= LIMITS.menuWord ? [this.label] : []), ...this.words])];
+  }
+}
+
+const MENU_OPTIONS = ["repeat", "language", "phrases", "voice", "audio", "secondListen", "silence", "default", "goodbye", "maxReadings"];
+
+/**
+ * The menu of a call: choices the caller picks with ONE key, or by SAYING the choice.
+ *
+ *     const MENU = new Menu("Bienvenue.", [new MenuChoice("1", "le test"), new MenuChoice("2", "la révision")], { repeat: "9", silence: 20 });
+ *     bot.onCallStart(() => MENU.say());                          // « … Pour le test, faites le 1. … »
+ *     bot.onCallKeys((entry) => MENU.choice(entry).key === "1" ? new Say("C'est parti.") : MENU.say());
+ *
+ * While this menu is the last thing your bot said, Technas stops the reading as soon as a choice arrives, announces the
+ * choice at once, says a waiting sentence if your code is still working, and reads the menu again on a key that is no
+ * choice, without calling your code. The menu ends with the next thing your bot says: return `MENU.say()` to stay in it.
+ *
+ * When nobody answers, counted from the END of the last reading: `silence: 20` says `goodbye` and hangs up;
+ * `silence: 4, default: "1"` makes the choice 1 (`entry.silent` is true); `maxReadings: 3` caps the readings.
+ *
+ * Menus with sub-menus, declared once for calls and for writing: `MenuTree`, in `technas/menus`.
+ */
+export class Menu {
+  /**
+   * @param {string} intro the sentence said before the choices ("" for none)
+   * @param {MenuChoice[]} choices 1 to 12
+   * @param {{ repeat?: string | null, language?: string, phrases?: MenuPhrases | null, voice?: boolean, audio?: string | null, secondListen?: boolean,
+   *   silence?: number | null, default?: string | null, goodbye?: string | null, maxReadings?: number | null }} [options]
+   */
+  constructor(intro, choices, options = {}) {
+    if (typeof intro !== "string") throw new ReplyError(`new Menu(intro, choices): the intro is the sentence said before the choices, received ${show(intro)}.`);
+    if (!Array.isArray(choices) || choices.some((choice) => !(choice instanceof MenuChoice))) {
+      throw new ReplyError("The choices of a Menu are a list of MenuChoice: new Menu(\"Bienvenue.\", [new MenuChoice(\"1\", \"le test\")]).");
+    }
+    if (!isPlain(options)) throw new ReplyError(`The options of a Menu are an object, e.g. { repeat: "9" }, received ${show(options)}.`);
+    const stranger = Object.keys(options).find((name) => !MENU_OPTIONS.includes(name));
+    if (stranger) throw new ReplyError(`Menu does not know \`${stranger}\`: it takes ${MENU_OPTIONS.join(", ")}.`);
+    if (choices.length < 1 || choices.length > LIMITS.menuChoices) throw new ReplyError(`A Menu has 1 to ${LIMITS.menuChoices} choices; this one has ${choices.length}.`);
+    const { language = Language.Fr, phrases: given = null, voice = true, audio = null, secondListen = false, silence = null, goodbye = null, maxReadings = null } = options;
+    const keys = choices.map((choice) => choice.key);
+    const twice = keys.find((key, i) => keys.indexOf(key) !== i);
+    if (twice !== undefined) throw new ReplyError(`Two choices of this Menu have the key "${twice}": one key, one choice.`);
+    const repeat = options.repeat === undefined || options.repeat === null ? null : menuKey(options.repeat, "Menu({ repeat })");
+    if (keys.includes(repeat)) throw new ReplyError(`Menu({ repeat: "${repeat}" }) is already the key of a choice: take a free key, e.g. "9" or "*".`);
+    if (typeof language !== "string" || language.length < 2 || language.length > 8) throw new ReplyError("Menu({ language }) is a Language, e.g. Language.Fr.");
+    if (given !== null && !(given instanceof MenuPhrases)) throw new ReplyError("Menu({ phrases }) is a MenuPhrases: new MenuPhrases({ option: \"Pour {label}, tape {key}.\" }).");
+    if (typeof voice !== "boolean" || typeof secondListen !== "boolean") throw new ReplyError("Menu({ voice, secondListen }) are true or false.");
+    if (silence !== null && !(Number.isInteger(silence) && silence >= LIMITS.menuSilenceMin && silence <= LIMITS.menuSilenceMax)) {
+      throw new ReplyError(`Menu({ silence }) is a whole number of seconds without an answer, ${LIMITS.menuSilenceMin} to ${LIMITS.menuSilenceMax}, received ${show(silence)}.`);
+    }
+    const chosen = options.default === undefined || options.default === null ? null : menuKey(options.default, "Menu({ default })");
+    if (chosen !== null && !keys.includes(chosen)) throw new ReplyError(`Menu({ default: "${chosen}" }) is the key of one of its choices: ${keys.join(", ")}.`);
+    if (chosen !== null && silence === null) throw new ReplyError(`Menu({ default }) is the choice made when nobody answers: say after how long, e.g. { silence: 4, default: "${chosen}" }.`);
+    if (maxReadings !== null && !(Number.isInteger(maxReadings) && maxReadings >= 1 && maxReadings <= LIMITS.menuReadings)) {
+      throw new ReplyError(`Menu({ maxReadings }) is a whole number of readings, 1 to ${LIMITS.menuReadings}, received ${show(maxReadings)}.`);
+    }
+    if (goodbye !== null) textOf(ReplyError, "Menu({ goodbye })", goodbye, LIMITS.menuPhrase);
+    const ready = READY_PHRASES[language.slice(0, 2).toLowerCase()] ?? null;
+    const leaves = maxReadings !== null || (silence !== null && chosen === null);
+    const needed = ["option", "announce", "wait", "unknown", ...(repeat === null ? [] : ["repeat"]), ...(leaves && goodbye === null ? ["goodbye"] : [])];
+    const missing = needed.filter((name) => !ready && !given?.[name]);
+    if (missing.length) {
+      throw new ReplyError(`Menu({ language: "${language}" }): the ready sentences exist in fr, en, de and es. For this language, write them: `
+        + `{ phrases: new MenuPhrases({ ${missing.map((name) => `${name}: "…"`).join(", ")} }) }.`);
+    }
+    this.intro = squeezed(intro);
+    this.choices = Object.freeze([...choices]);
+    this.repeat = repeat;
+    this.language = language;
+    this.phrases = new MenuPhrases(Object.fromEntries(MENU_PHRASES.map((name) => [name, given?.[name] ?? ready?.[name] ?? null])));
+    this.voice = voice;
+    this.secondListen = secondListen;
+    this.silence = silence;
+    this.default = chosen;
+    this.maxReadings = maxReadings;
+    /** Said before the call ends for want of an answer. null: this menu never ends the call. */
+    this.goodbye = silence === null && maxReadings === null ? null : goodbye === null ? this.phrases.goodbye : squeezed(goodbye);
+    if (audio !== null) playOf(audio);
+    this.audio = audio;
+    Object.freeze(this);
+    for (const choice of this.choices) textOf(ReplyError, `The announcement of the choice ${choice.key}`, this.announcement(choice), LIMITS.menuPhrase);
+  }
+
+  #fill(phrase, key, label = "") {
+    const code = this.language.slice(0, 2).toLowerCase();
+    const said = key === "*" && code === "fr" ? phrase.replaceAll("le {key}", "l'{key}") : phrase;      // « l'étoile », never « le étoile »
+    return said.replaceAll("{label}", () => label).replaceAll("{key}", () => (key === "*" ? STAR[code] ?? "*" : key));
+  }
+
+  /** What the voice says at once when this choice is made: « Choix 3 : la conversation en direct. » */
+  announcement(choice) {
+    return this.#fill(this.phrases.announce, choice.key, choice.label);
+  }
+
+  /** The menu as the voice reads it: the intro, each choice, then the key that reads it again. */
+  get sentence() {
+    return [this.intro, ...this.choices.map((choice) => this.#fill(this.phrases.option, choice.key, choice.label)),
+      ...(this.repeat === null ? [] : [this.#fill(this.phrases.repeat, this.repeat)])].filter(Boolean).join(" ");
+  }
+
+  /** The Say that reads this menu, and carries it. @param {string} [before] a sentence said first */
+  say(before = "") {
+    if (typeof before !== "string") throw new ReplyError(`MENU.say(before) is a sentence said before the menu, received ${show(before)}.`);
+    const first = squeezed(before);
+    return this.audio !== null ? new Say(first, BUILD, { plays: [playOf(this.audio)], menu: this })
+      : new Say([first, this.sentence].filter(Boolean).join(" "), BUILD, { menu: this });
+  }
+
+  /** The choice made in `bot.onCallKeys`, pressed or said, or null when the entry is not ONE key of this menu. */
+  choice(entry) {
+    const keys = entry instanceof CallKeys ? entry.keys : entry;
+    return this.choices.find((choice) => choice.key === keys) ?? null;
+  }
+
+  /** The menu as Technas receives it. You never need to call it. */
+  toWire() {
+    return {
+      choix: this.choices.map((choice) => ({ touche: choice.key, annonce: this.announcement(choice), ...(choice.heard().length ? { mots: choice.heard() } : {}) })),
+      attente: this.phrases.wait, inconnu: this.phrases.unknown, langue: this.language.slice(0, 2).toLowerCase(),
+      ...(this.repeat === null ? {} : { relire: this.repeat }),
+      ...(this.voice ? {} : { voix: false }),
+      ...(this.secondListen ? { seconde_ecoute: true } : {}),
+      ...(this.silence === null ? {} : { silence_s: this.silence }),
+      ...(this.default === null ? {} : { defaut: this.default }),
+      ...(this.maxReadings === null ? {} : { lectures_max: this.maxReadings }),
+      ...(this.goodbye === null ? {} : { au_revoir: this.goodbye }),
     };
   }
 }
@@ -6073,6 +6304,7 @@ export class Bot {
   #referral = null;
   #listing = null;
   #credits = null;
+  #tree = null;                    // bot.menu(…): the navigation of technas/menus
   #onReferralReward = null;
   #onCallback = null;
   #onChannelConnected = null;
@@ -6820,6 +7052,51 @@ export class Bot {
     return this;
   }
 
+  /**
+   * Declares the menu of this bot, with its sub-menus, once: Technas leads the person through it. Returns the bot.
+   *
+   *   import { MenuTree, Option } from "technas/menus";
+   *   bot.menu(new MenuTree("Que voulez-vous faire ?", [
+   *     new Option("Nos horaires", () => "De 8 h à 18 h."),                         // your function: (pick, ctx) => …
+   *     new Option("Mes commandes", new MenuTree("Laquelle ?", [                    // a sub-menu
+   *       new Option("La dernière", lastOrder), new Option("Une autre", otherOrder)])),
+   *   ]), { calls: true });
+   *
+   * `written` (true): the menu answers messages, with buttons or a list. Without `bot.onMessage`, any message opens it;
+   * with one, only the `words` (["menu"]) do, and `return TREE` from your handler. `calls` (false): true, or a
+   * `CallSettings`, answers the calls with it: no `bot.onCall…` is needed, and those you declare keep working.
+   *
+   * @param {object} tree a MenuTree of `technas/menus`
+   * @param {{ written?: boolean, calls?: boolean | object, words?: string[] }} [options]
+   */
+  menu(tree, options = {}) {
+    if (this.#tree) throw new BotError("invalid_bot", "bot.menu(...) is called once: put every choice in one MenuTree, with sub-menus.");
+    if (typeof tree?._navigation !== "function") {
+      throw new BotError("invalid_bot", "bot.menu(...) takes a MenuTree: import { MenuTree, Option } from \"technas/menus\", then "
+        + "bot.menu(new MenuTree(\"Que voulez-vous faire ?\", [new Option(\"Nos horaires\", () => \"De 8 h à 18 h.\")])).");
+    }
+    const navigation = tree._navigation({ language: this.language, hears: () => this.#onMessage !== null, hook: (event) => this.#hooks.get(event) ?? null }, options);
+    if (navigation.calls && this.calls === Calls.AI) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has calls: Calls.AI and a menu on calls: in that mode our AI answers the caller. Write calls: Calls.Code, or keep the menu for writing.`);
+    }
+    if (navigation.calls && this.timeout > LIMITS.hooksTimeoutMax) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has a timeout of ${this.timeout} and a menu on calls: a person waits on the line. Build it with { timeout: ${LIMITS.hooksTimeoutMax} } or less.`);
+    }
+    this.#tree = navigation;
+    return this;
+  }
+
+  /** @internal What `technas menus record` reads. */
+  get _tree() {
+    return this.#tree;
+  }
+
+  // The events of calls and of the AI this bot answers: its handlers, and those its menu answers.
+  #hooked() {
+    const led = this.#tree?.calls ? [CALL_START, CALL_SPEECH, CALL_KEYS] : [];
+    return Object.keys(HOOKS).filter((event) => this.#hooks.has(event) || led.includes(event));
+  }
+
   /** The names of the tools declared, in order. */
   get tools() {
     return [...this.#tools.keys()];
@@ -6956,7 +7233,8 @@ export class Bot {
    * time zone, language, hosts, fallback, team. Built from this object: you write none of it by hand.
    */
   manifest() {
-    const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0;
+    const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0 || this.#tree?.written === true;
+    const hooked = this.#hooked();
     if (!hears && !(this.channels.length === 1 && this.channels[0] === Channel.WhatsApp)) {
       throw new BotError("invalid_bot", `The bot ${this.name} has channels: [...] and nothing that answers a written message: add `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")).");
@@ -6977,7 +7255,7 @@ export class Bot {
     if (this.#onEnvelope && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onEnvelope and nothing that answers a written message: the envelope counts the messages your bots answer. Add bot.onMessage(...).`);
     }
-    const takesCalls = [CALL_START, CALL_SPEECH, CALL_KEYS, CALL_END].some((event) => this.#hooks.has(event));
+    const takesCalls = [CALL_START, CALL_SPEECH, CALL_KEYS, CALL_END].some((event) => hooked.includes(event));
     if (this.#onLimit && !hears && !takesCalls) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onLimit and nothing that answers a message or a call: a limit counts the messages `
         + "and the calls of a conversation. Add bot.onMessage((message, ctx) => Reply.text(\"...\")) or bot.onCallSpeech(...).");
@@ -7002,11 +7280,11 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
     }
-    if (byAi && !hears && !this.#tools.size && !this.#hooks.size && !this.#schedules.size) {
+    if (byAi && !hears && !this.#tools.size && !hooked.length && !this.#schedules.size) {
       throw new BotError("invalid_bot", `The bot ${this.name} has instructions and nothing else: add bot.tool(...) (our AI calls it on the phone and in writing), `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")) or bot.onCallStart(...).");
     }
-    if (!hears && !this.#tools.size && !this.#hooks.size && !this.#schedules.size) {
+    if (!hears && !this.#tools.size && !hooked.length && !this.#schedules.size) {
       throw new BotError("invalid_bot", `The bot ${this.name} does nothing yet: add bot.onMessage((message, ctx) => Reply.text("...")), bot.onMedia(...), bot.tool(...), `
         + "bot.onCallSpeech(...), bot.beforeReply(...) or bot.onSchedule(...).");
     }
@@ -7014,8 +7292,8 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
         + "or bot.onMessage(...) and read message.media in it.");
     }
-    const alone = [CALL_START, CALL_KEYS, CALL_END].find((event) => this.#hooks.has(event));
-    if (alone && !byAi && !this.#hooks.has(CALL_SPEECH)) {
+    const alone = [CALL_START, CALL_KEYS, CALL_END].find((event) => hooked.includes(event));
+    if (alone && !byAi && !hooked.includes(CALL_SPEECH)) {
       throw new BotError("invalid_bot", alone === CALL_KEYS
         ? `The bot ${this.name} has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. `
           + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")), or build the bot with calls: Calls.AI (our AI answers the words, your code the keys)."
@@ -7024,7 +7302,7 @@ export class Bot {
     }
     return {
       nom: this.name,
-      evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
+      evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked,
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
@@ -7092,7 +7370,9 @@ export class Bot {
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
-    const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
+    const own = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || null;
+    const led = this.#tree && !own && message.media === null ? this.#tree.reads(message) : null;       // why the menu answers it, or null
+    const handler = own || (led ? (received, context) => this.#tree.answer(led, received, context) : this.#onMessage);
     if (!handler) {
       throw new BotError("no_handler", message.choice !== null
         ? `The bot ${this.name} has no handler for the choice "${message.choice}": add bot.onChoice("${message.choice}", ...) or bot.onMessage(...).`
@@ -7100,12 +7380,13 @@ export class Bot {
           ? `The bot ${this.name} has no message handler: a file that could not come (message.mediaRefused) arrives in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text("...")).`
           : `The bot ${this.name} has no message handler: add bot.onMessage((message, ctx) => Reply.text("...")).`);
     }
-    const where = handler === this.#onMessage ? "The onMessage handler" : handler === this.#onMedia ? "The onMedia handler" : `The onChoice("${message.choice}") handler`;
+    const where = led ? "The function of the menu" : handler === this.#onMessage ? "The onMessage handler" : handler === this.#onMedia ? "The onMedia handler" : `The onChoice("${message.choice}") handler`;
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = this.#cancelRefused();
-    const reply = Reply.from(await handler(message, ctx), where);
+    const returned = await handler(message, ctx);
+    const reply = Reply.from(this.#tree ? await this.#tree.writtenReply(returned, ctx) : returned, where);
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
@@ -7337,7 +7618,8 @@ export class Bot {
   // A call, or a step around the AI: the object the handler receives, what it returned, and what leaves on the wire.
   async #answerHook(event, raw) {
     const [method] = HOOKS[event.type];
-    const handler = this.#hooks.get(event.type);
+    const led = this.#tree?.calls && [CALL_START, CALL_SPEECH, CALL_KEYS].includes(event.type);
+    const handler = led ? (received, context) => this.#tree.speak(event.type, received, context) : this.#hooks.get(event.type);
     if (!handler && event.type === CALL_SPEECH && this.calls === Calls.AI) {
       throw new BotError("no_handler", `The bot ${this.name} is built with calls: Calls.AI: our AI answers the caller, so no call turn reaches your code. `
         + "Play one of its tools instead (bot.testTool(name, args), or technas run . --tool NAME). The voice itself is not simulated.");
@@ -7359,9 +7641,13 @@ export class Bot {
       callbackOf.get(ctx).refused = this.#callbackRefused();
       cancelOf.get(ctx).refused = this.#cancelRefused();
       const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person })
-        : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person })
+        : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person,
+          spoken: event.spoken, silent: event.silent })
           : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person });
       const say = Say.from(await handler(received, ctx), where);
+      if (say.menu && !this.#hooked().includes(CALL_KEYS)) {
+        throw new ReplyError("A Menu needs bot.onCallKeys: it is where the choice of the caller arrives, pressed or said. Add the handler, and read the choice with MENU.choice(entry).");
+      }
       if (event.type !== CALL_START && (say.noVoiceLine || say.noSounds)) {
         throw new ReplyError(`${say.noVoiceLine ? ".withoutVoiceLine()" : ".withoutSounds()"} is chosen when the call starts, in bot.onCallStart, for the whole call: it cannot change during the call.`);
       }
@@ -7887,7 +8173,8 @@ export class Bot {
    *
    * @param {string} keys what the caller pressed, among 0-9, * and #, without the # that ends it ("" for a # alone)
    * @param {{ end?: string, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string,
-   *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, spoken?: boolean, silent?: boolean }} [options]
+   *   spoken: the caller said a choice of the menu; silent: nobody answered, its default choice was made
    *   end: a `KeysEnd` constant, `KeysEnd.Terminator` by default (the caller pressed #)
    * @returns {Promise<Spoken>}
    */
@@ -7901,6 +8188,7 @@ export class Bot {
       throw new BotError("invalid_event", `testCallKeys: \`end\` is a KeysEnd constant (KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max), received ${show(end)}.`);
     }
     const answer = await this.#play("testCallKeys", { type: CALL_KEYS, call: options?.call ?? "essai", keys, end,
+      ...(options?.spoken ? { spoken: true } : {}), ...(options?.silent ? { silent: true } : {}),
       turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }

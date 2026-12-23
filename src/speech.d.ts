@@ -45,6 +45,8 @@ export interface SynthesizeRequest {
   voice?: VoiceName;
   /** Defaults to `"mp3"`. */
   format?: SpeechFormat;
+  /** The language of the text, two letters, e.g. `"fr"`. Left out: read from the text. */
+  language?: string;
   /** The tone, 500 characters at most, e.g. "Ton calme et souriant.". */
   instructions?: string;
 }

@@ -46,6 +46,7 @@ code, plusieurs découpes :
 | Les parcours WhatsApp seuls | `import { createTechnasWhatsApp } from "technas/whatsapp"` |
 | Le code du bot hébergé seul | `import { createTechnasFunctions } from "technas/functions"` ; le bot lui-même s'écrit avec `import { Bot, Reply, t } from "technas/bot"` |
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
+| Un menu avec des sous-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"` : déclaré une seule fois, pour l'écrit (boutons, listes) et pour l'appel (touches) |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
 | Les crédits qu'un bot vend à ses utilisateurs | `import { Credits, Free, Pack } from "technas/credits"` : un solde par personne, un prix par activité, des gratuités, des paquets payés par mobile money ou par carte. Voir [Vendre des crédits](#vendre-des-crédits--ctxcredits) |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
@@ -74,7 +75,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.44.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.45.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -495,6 +496,34 @@ ok · local · 6 ms
   `.tokens` par genre, `.model`. La différence entre deux tours est ce que la partie entre les deux a coûté.
 - `onCallStart`, `onCallKeys` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
+
+#### Un menu avec des sous-menus
+
+Vous écrivez l'arbre et ce que fait chaque choix ; le même arbre répond aux messages (boutons, ou liste au-delà de 3
+choix, sur chaque canal) et aux appels :
+
+```js
+import { Bot } from "technas/bot";
+import { MenuTree, Option } from "technas/menus";
+
+const bot = new Bot("boutique");
+bot.menu(new MenuTree("Que voulez-vous faire ?", [
+  new Option("Nos horaires", (pick) => "Nous ouvrons de 8 h à 18 h."),
+  new Option("Mes commandes", new MenuTree("Laquelle ?", [
+    new Option("La dernière", (pick) => "Elle part demain.", { afterSilence: 5 }),
+    new Option("La précédente", (pick) => "Elle est livrée.")])),
+]), { calls: true });
+export const handle = bot.handle;
+```
+
+En appel : chaque choix annoncé dès la touche, `*` pour réécouter, `0` pour revenir, une touche coupe la voix, un au revoir
+quand personne ne répond. `afterSilence: 5` : ce choix part tout seul après 5 secondes. Votre fonction rend une chaîne
+(suivie du retour au menu), rien (le même menu), un `MenuTree`, un `Reply` ou un `Say`. Chaque règle est un réglage :
+`calls: new CallSettings({ spoken: true, silence: 15, readings: 3, repeat: "*", back: "0" })` ; `null` éteint une règle, et
+dire son choix (`spoken`) est éteint tant que vous ne le demandez pas. Textes par langue, choix par personne
+(`new MenuTree("…", (ctx) => [...])`), vos propres fonctions à côté. `technas menus record . --voice marin --base-url
+https://media.example.com/menus` enregistre les menus une fois, réécoute chaque fichier et écrit `menus.json` pour
+`Recordings.load(…)` : aucune IA dépensée pour les lire. Pour un appel seul, sans arbre : `Menu` et `MenuChoice`, dans `technas/bot`.
 
 #### Le clavier pendant un appel
 

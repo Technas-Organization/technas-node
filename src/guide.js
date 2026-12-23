@@ -136,6 +136,13 @@ const COMMANDS = [
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--no-cache", "install the dependencies of package.json again")],
     examples: ["technas check my_bot", "technas check my_bot --json"], secret: false }),
+  command("menus record", "record the menus of calls once in a voice, listen to each file again, and write menus.json: no AI is then spent to read them (AI credits)", {
+    args: [DIRECTORY("the folder of the bot (default: here)")],
+    options: [option("--dry-run", "what is missing: nothing recorded, nothing spent"), option("--voice", "the voice, the one of your calls (marin by default)", { value: "VOICE" }),
+      option("--base-url", "the public https address of the folder where you put the files", { value: "URL" }),
+      option("--out", "where the files are written (menus_audio by default)", { value: "FOLDER" }),
+      option("--max-credits", "stop at this many AI credits (200 by default)", { value: "N" })],
+    examples: ["technas menus record my_bot --dry-run", "technas menus record my_bot --voice marin --base-url https://media.example.com/menus"] }),
   command("deploy", "put the bot of a folder in service, as a new version", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--no-cache", "install the dependencies of package.json again"),
@@ -263,6 +270,9 @@ const CLASSES = [
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
         + "The object may be one of your own classes: it is written with its own fields."),
+      method("menu", "menu(tree, { written = true, calls = false, words = [\"menu\"] })", "The menu of the bot with its sub-menus, declared once for writing and for calls: "
+        + "`bot.menu(new MenuTree(\"Que faire ?\", [new Option(\"Nos horaires\", hours)]), { calls: true })`, with `import { MenuTree, Option } from \"technas/menus\"`. "
+        + "`calls: new CallSettings({ spoken: true, silence: 15 })` changes the rules of the call."),
       method("onCallStart", "onCallStart((call, ctx) => Say | string)", "A person calls the number: what the voice says first, 3 to 400 characters, nothing else. "
         + "Without it, the greeting of Technas. Needs onCallSpeech."),
       method("onCallSpeech", "onCallSpeech((turn, ctx) => Say | string)", "The caller just said something (`turn.text`): what the voice answers. Return a `Say` on every path: a call is never silent."),
