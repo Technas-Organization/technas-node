@@ -258,6 +258,8 @@ const CLASSES = [
       method("onCallback", "onCallback((result, ctx) => Reply | Say | string | nothing)", "A return address asked with `ctx.callback` was called by your server, "
         + "or expired: `result.body`, `result.data`, `result.expired`, `result.canReply`. It answers like onDue; it may call ctx.later and ctx.callback again. "
         + "One per bot; needs onMessage. Asked during a call: said while the person is on the line (`result.onCall`), as for onDue."),
+      method("keypad", "keypad(new Keypad({ maxKeys, sound }))", "How a keypad entry ends during a call, and the sound of a key: `bot.keypad(new Keypad({ maxKeys: 1 }))` for a menu or a quiz "
+        + "(one key is the answer, at once). Without it: #, 3 seconds without a key or 32 keys. Once per bot. In French, `clavier`."),
       method("tool", "tool(name, { description, params }, (args, ctx) => result)",
         "The AI of a flow may call this function. `params` is built with `t`; the function returns a string, an object, a list or a `ToolResult`. "
         + "The object may be one of your own classes: it is written with its own fields."),
@@ -369,6 +371,14 @@ const CLASSES = [
     constructor: "KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max",
     members: [attribute("Terminator", "\"terminator\": the caller pressed #. The # itself is not in turn.keys."),
       attribute("Timeout", `"timeout": ${LIMITS.callKeysSilence} seconds without a key.`), attribute("Max", `"max": ${LIMITS.callKeys} keys, the most.`)] },
+  { name: "KeySound", summary: "The short sound the caller hears as soon as a key is pressed, before your code is called: `new Keypad({ maxKeys: 1, sound: KeySound.Soft })`.",
+    constructor: "KeySound.Click, KeySound.Soft, KeySound.Rising, KeySound.None",
+    members: [attribute("Click", "\"touche\": a short, clear click. The default."), attribute("Soft", "\"touche_douce\": a softer, rounder note."),
+      attribute("Rising", "\"touche_montante\": two rising notes."), attribute("None", "\"\": no sound.")] },
+  { name: "Keypad", summary: "How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1 }))`. In French, `bot.clavier(new Clavier({ touchesMax: 1, son }))`.",
+    constructor: "new Keypad({ maxKeys, sound })",
+    members: [attribute("maxKeys", `The entry reaches bot.onCallKeys as soon as this many keys are typed, 1 to ${LIMITS.callKeys}. 1 for a menu or a quiz.`, "number"),
+      attribute("sound", "A `KeySound`, or null: the click of Technas."), method("toWire", "toWire()")] },
   { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
     constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
@@ -430,6 +440,8 @@ const CLASSES = [
         + "`Reply.audio(link)` (`FileType` from `technas/files`: MP3, OGG, PNG, JPEG). For bytes the bot built itself (a synthesized audio, a drawn image): a bot sends "
         + "a file by an https address only. 5 MB at most, 1 to 7 days, charged in AI credits (`link.creditsCharged`). The link opens the file without a key: never log it. "
         + "In a test: `bot.testFiles` (`.stored`, `.dataOf(link)`).", "Files"),
+      attribute("preuves", "Public pages of share cards (`Proofs`), or null where Technas does not offer them: "
+        + "`if (ctx.preuves) ctx.preuves.publier(card, { consentement: true })`. In a test: `bot.testMessage(\"oui\", { proofs: true })`.", "Proofs | null"),
       method("secret", "secret(name)", "The value of one secret. Not set: `MissingSecret`, with the command that sets it."),
       attribute("technas", "The Technas SDK, already connected: `ctx.technas.pay`, `ctx.technas.llm`, `ctx.technas.whatsapp`…"),
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
@@ -450,6 +462,12 @@ const CLASSES = [
       attribute("language", "The language of the bot."),
       method("now", "now()", "The time it is for the person, as a `LocalTime`: .hour, .minute, .weekday (1 Monday to 7 Sunday), .isoDate, .format(options), .date. Everything else on the server is UTC."),
     ] },
+  { name: "Proofs", summary: "Public pages of share cards, with the explicit consent of the person: `ctx.preuves`, or null where Technas does not offer them. Nothing is async.",
+    constructor: "(ctx.preuves)",
+    members: [method("publier", "publier(card, { consentement: true })", "Publish a card of family niveau or resultat, and get the address of its page at once. The first name only, "
+        + "never the caption. Two per answer. `consentement` is exactly true (the person just said yes), or `ProofError`."),
+      method("retirer", "retirer(tokenOrAddress)", "Take one of the person's pages down: true, or false for an unknown page or someone else's."),
+      attribute("mine", "The tokens of the person's pages.", "string[]"), method("toWire", "toWire()")] },
   { name: "Reply", summary: "What the person receives. Start with `Reply.text(…)`, then chain: each call returns a NEW reply and leaves the one before as it was "
       + "(a reply never changes once built). Each `.text(…)` is a SEPARATE message, and they are sent in the order written. "
       + "For one message on several lines, write ONE `Reply.text` with a line break in it: Reply.text(\"Line one\\nLine two\").", constructor: "Reply.text(text)",
@@ -468,16 +486,27 @@ const CLASSES = [
       method("document", "Reply.document(url, { name, caption }) or reply.document(…)", "Send a document (a PDF, any file), by its https address. `name`: the file name the person sees."),
       method("audio", "Reply.audio(url) or reply.audio(url)", "Send a sound, by its https address. It has no caption."),
       method("video", "Reply.video(url, { caption }) or reply.video(…)", "Send a video, by its https address."),
+      method("card", "Reply.card(model, { family, name, big, language, … }) or reply.card(…)", "Send a share card, an image Technas draws: "
+        + "`Reply.card(\"kente-vertical\", { family: \"niveau\", name: \"Awa\", big: \"B2\", language: \"Anglais\" })`. Counts among the 3 files. Not after a call. Opened account by account."),
       method("quote", "Reply.quote(messageOrId) or reply.quote(messageOrId)", "Show the reply as the answer to one message in particular: its first message quotes that one. "
         + "Give the message itself, or an id (`message.id`, `message.replyTo.id`). Once per reply."),
       method("from", "Reply.from(value)", "What a handler may return: a `Reply`, or a string (the same as `Reply.text(string)`)."),
       attribute("texts", "Every sentence the person reads, in order (texts, captions, question, hand-off sentence)."), attribute("links"),
       attribute("attachments", "The files the reply sends, in order: `Attachment` objects."), attribute("quoted", "The id of the message the reply quotes, or null."),
+      attribute("cards", "The share cards of the reply, in order: `Card` objects."),
       attribute("options", "The choices offered, when the reply ends with a question."),
       attribute("freeText", "True when the question was asked with `{ freeText: true }`: a text is never read as a typed pick."),
       attribute("handsOff", "True when the reply hands the conversation over to a person."),
       method("toWire", "toWire()", "The answer in the format Technas reads: `{\"actions\": […]}`."),
     ] },
+  { name: "Card", summary: "A share card: an image Technas draws from the words of the bot, once the code answered. Sent with `Reply.card(model, { … })`. Opened account by account.",
+    constructor: "new Card(model, { family, name, big, language, detail, figures, on, caption, … })",
+    members: [attribute("model", "A style of CARD_STYLES, then -vertical or -carre: \"kente-vertical\". `cardModels()` lists them.", "string"),
+      attribute("family", "\"niveau\", \"serie\", \"progression\", \"examen\", \"theme\" or \"resultat\". Only \"resultat\" takes overline, footer and note.", "string"),
+      attribute("name", "The name written on the card, 120 characters.", "string"), attribute("big", "The big text, 24 characters: \"B2\".", "string"),
+      attribute("language", "\"Anglais\", 30 characters.", "string"), attribute("figures", "3 pairs at most: [\"Écoute\", \"78 %\"]."),
+      attribute("verifiable", "True: a QR code to a public page that confirms the card.", "boolean"),
+      attribute("run", "A `TestRun`, or null. Also: detail, on, caption, overline, footer, note, uiLanguage."), method("toWire", "toWire()")] },
   { name: "Attachment", summary: "One file a reply sends: what `reply.attachments` lists.", constructor: "(in reply.attachments)",
     members: [attribute("kind", "A `MediaKind` constant.", "string"), attribute("url", "", "string"), attribute("caption", "", "string | null"), attribute("name", "", "string | null")] },
   { name: "Choice", summary: "One button of a question: `new Choice(\"oui\", \"Oui\")`. The person's pick comes back as `message.choice`.", constructor: "new Choice(id, title)",
@@ -499,6 +528,10 @@ const CLASSES = [
       method("image", "say.image(url, { caption })", "Send an image to the caller during the call. Also say.document(url, { name, caption }), say.audio(url), say.video(url, { caption }): "
         + "each one counts among the 3 messages of the turn."),
       method("document", "say.document(url, { name, caption })"), method("audio", "say.audio(url)"), method("video", "say.video(url, { caption })"),
+      method("silence", "Say.silence({ wait })", `Say nothing this turn: the caller goes on aloud. Written messages may follow it. \`wait\`: in a call without the voice line, up to ${LIMITS.wait} `
+        + "seconds for an answer written on WhatsApp. Not in onCallStart."),
+      method("withoutVoiceLine", "say.withoutVoiceLine()", "In onCallStart only: the whole call runs without the voice model. Your sentences are read word for word, what the caller says is transcribed."),
+      method("withoutSounds", "say.withoutSounds()", "In onCallStart only: no opening jingle and no waiting music in this call."),
       method("hangup", "say.hangup()", "The voice says the sentence, then hangs up. Ends the turn."),
       method("handoff", "say.handoff()", "The voice says the sentence, the call ends, and what a written hand-off does happens: your team is told by e-mail (without a team, nobody is), "
         + "and the bot stops answering the WRITTEN messages of this person for silence (2 hours by default), or until technas handback <number>. Voice calls are still answered meanwhile. "
@@ -507,22 +540,27 @@ const CLASSES = [
       method("from", "Say.from(value)", "What a call handler may return: a `Say`, or a string (the same as `new Say(string)`)."),
       method("toWire", "toWire()", "The turn in the format Technas reads: `{\"dire\": …, \"fin\": …, \"actions\": […]}`."),
     ] },
+  { name: "CallUsage", summary: "What the voice of a call has used so far: `turn.usage` in onCallSpeech and onCallKeys, `call.usage` in onCallEnd. Null when Technas does not say it.",
+    constructor: "(given in turn.usage and call.usage)",
+    members: [attribute("tokens", "Tokens by kind (audio_out, text_in…).", "object"), attribute("total", "All the tokens.", "number"), attribute("model", "The model of the voice.", "string")] },
   { name: "CallStart", summary: "A person calls the number of the bot.", constructor: "(given to bot.onCallStart)",
     members: [attribute("id", "The id of the call, the same in its three events.", "string"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
       attribute("language", "", "string | null")] },
   { name: "CallTurn", summary: "What the caller just said.", constructor: "(given to bot.onCallSpeech)",
     members: [attribute("id", "", "string"), attribute("text", "What the caller said, 1,000 characters at most.", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
-      attribute("language", "", "string | null")] },
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
   { name: "CallKeys", summary: "The keys a caller pressed on the phone during a call.", constructor: "(given to bot.onCallKeys)",
     members: [attribute("id", "", "string"), attribute("keys", `The keys, in order, among 0-9, * and #, without the # that ends them ("" for a # alone). ${LIMITS.callKeys} at most.`, "string"),
       attribute("end", "How they ended: a KeysEnd constant.", "string"), attribute("digits", "The digits only, without * and #.", "string"),
       attribute("turn", "From 1: spoken turns and keys count together.", "number"), attribute("elapsed", "Seconds since the call started.", "number"),
-      attribute("sender", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null")] },
+      attribute("sender", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
+      attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
   { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
     members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
       attribute("duration", "Seconds.", "number"), attribute("turns", "", "number"),
-      attribute("transcript", "The last 40 lines, oldest first: `Line` objects with .who (\"caller\" or \"bot\") and .text.", "Line[]"), attribute("sender", "", "string")] },
+      attribute("transcript", "The last 40 lines, oldest first: `Line` objects with .who (\"caller\" or \"bot\") and .text.", "Line[]"), attribute("sender", "", "string"),
+      attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
   { name: "ToolCall", summary: "The Technas AI is about to call a tool. Decide with one of its three methods.", constructor: "(given to bot.onToolCall)",
     members: [attribute("tool", "The name of your tool (\"etat_commande\"), or the full name of a tool of a Technas connector (\"agenda__creer\").", "string"),
       attribute("arguments", "What the AI chose. Read only.", "object"), attribute("text", "What the person asked.", "string"), attribute("sender", "", "string"),
@@ -691,6 +729,7 @@ const LIMIT_LIST = [
     text: `Keys pressed during a call (bot.onCallKeys): ${LIMITS.callKeys} at most among 0-9, * and #. They end on #, after ${LIMITS.callKeysSilence} seconds without a key, `
       + `or at ${LIMITS.callKeys} keys (turn.end says which). The voice answers with 1 to ${LIMITS.sayLength} characters, as for a spoken turn.` },
   { name: "call_keys_silence", value: LIMITS.callKeysSilence, unit: "seconds", text: "Seconds without a key that end the keys a caller presses." },
+  { name: "call_silence_wait", value: LIMITS.wait, unit: "seconds", text: `Say.silence({ wait }): 1 to ${LIMITS.wait} seconds for an answer written on WhatsApp, in a call without the voice line.` },
   { name: "later_delay", value: [LIMITS.laterMin, LIMITS.laterMax], unit: "seconds", text: `ctx.later({ after }): ${LIMITS.laterMin} seconds to 24 hours, whole seconds.` },
   { name: "later_data", value: LIMITS.laterDataBytes, unit: "bytes", text: `ctx.later({ data }): ${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most, given back in due.data.` },
   { name: "later_per_reply", value: LIMITS.laterPerReply, unit: "per answer", text: `ctx.later: ${LIMITS.laterPerReply} calls in one answer at most.` },
@@ -814,6 +853,7 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "StateError", summary: "`ctx.state` cannot be kept: not plain data, or more than 4,096 bytes." },
     { name: "ProfileError", summary: "`ctx.profile` cannot be kept: not JSON, more than 4,096 bytes (the message gives the size and the limit), or a key named get or clear. "
       + "`code`: \"invalid_profile\"." },
+    { name: "ProofError", summary: "`ctx.preuves.publier` refused: no explicit consent, a card that has no public page, or more than 2 pages in one answer." },
     { name: "DatabaseError", summary: "`ctx.db` refused or could not do something (from `technas/db`). `QueryError`: a query, a document or a change written wrong, "
       + "refused before any call. `DocumentTooLarge`: more than 32 KB. `LimitReached`, `QuotaExceeded`: a limit of the bot or of the account. "
       + "`DatabaseUnavailable`: try again. `DatabaseNotAvailable`: the run has no database (deploy the bot again, or it is not opened to the account)." },
@@ -1484,9 +1524,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       answer: { actions: [{ type: "texte", texte: "…" }, { type: "lien", texte: "…", bouton: "Ouvrir", url: "https://…" },
         { type: "media", genre: "document", url: "https://…", legende: "…", nom: "facture.pdf" },
         { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" }, profil: { niveau: "B2" }, citer: "wamid.1" },
-      rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video or document; url in https; legende optional, not for audio; nom for a document); "
+      rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video or document; url in https; legende optional, not for audio; nom for a document); carte (Reply.card) and rapport (Reply.report) are drawn by Technas and count among the 3 media; "
         + "choix and humain are last; citer: optional, the id of the message the first message quotes; etat: an object replaces the memory, null erases it, absent leaves it; "
         + "profil: the same for what the bot keeps of the person, sent only when it changed. "
+        + "preuves: [{ jeton, carte, consentement: true }] and preuves_retirees: [jeton] only when the event carries proofs: { offers: [{ token, url }], mine: [token] }. "
         + "In the event: channel is always there; media is null without a file (and for a bot without medias: true), and media_refused says why (\"too_large\", \"unavailable\"; null otherwise) "
         + "when a file could not come; text is then the caption; reply_to and location are null when absent. Every type that ends with .message has this shape." },
       ...["instagram", "messenger", "telegram"].map((where) => ({
@@ -1498,10 +1539,11 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },
       { event: { type: "call.start", call: "k3J9xQ2mZa", from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} },
-        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. etat as for a message." },
+        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message." },
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
-        rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most." },
+        rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most. "
+          + "silence: true, with dire \"\": nothing is said; attente_s: with it only, 1 to 900. In the event, usage: null or { jetons: { audio_out: 1500 }, modele }." },
       { event: { type: "call.keys", call: "k3J9xQ2mZa", keys: "1234", end: "terminator", turn: 4, elapsed: 50, from: "22890000000", state: {} },
         answer: { dire: "Votre commande 1234 part demain." },
         rules: "keys: 0-9, * and #, 32 at most, without the # that ends them. end: terminator (#), timeout (3 s without a key) or max (32 keys). "

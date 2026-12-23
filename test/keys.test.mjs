@@ -249,7 +249,7 @@ test("the guide: the options, the handler, the classes, the limits, the wire, an
   const bot = GUIDE.classes.find((c) => c.name === "Bot").members.map((m) => m.name);
   assert.ok(bot.includes("onCallKeys") && bot.includes("testCallKeys"));
   assert.deepEqual(GUIDE.classes.find((c) => c.name === "KeysEnd").members.map((m) => m.name), ["Terminator", "Timeout", "Max"]);
-  assert.deepEqual(GUIDE.classes.find((c) => c.name === "CallKeys").members.map((m) => m.name), ["id", "keys", "end", "digits", "turn", "elapsed", "sender", "country", "language"]);
+  assert.deepEqual(GUIDE.classes.find((c) => c.name === "CallKeys").members.map((m) => m.name), ["id", "keys", "end", "digits", "turn", "elapsed", "sender", "country", "language", "usage"]);
   const limit = (name) => GUIDE.limits.find((one) => one.name === name);
   assert.deepEqual([limit("call_tools").value, limit("call_keys").value, limit("call_keys_silence").value], [8, 32, 3]);
   assert.ok(limit("call_tools").text.includes("8 tools at most, the same as in writing; our hand-off to your team comes on top"));

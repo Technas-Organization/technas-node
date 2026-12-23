@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.44.0
+
+- `Reply.card(model, { family, name, big, language, … })`: a share card, an image Technas draws once your code answered (a
+  level, a streak, a result) and sends. `cardModels()` lists the 52 models: a style of `CARD_STYLES`, then `-vertical` or
+  `-carre`. `detail`, `figures`, `on`, `caption`, `verifiable`, `uiLanguage`, `run`; the family `"resultat"` also takes
+  `overline`, `footer` and `note`. `new Card(model, fields)` builds one to reuse, `reply.cards` lists them. It counts as a file
+  (3 per reply). Never « certifié », « diplôme » nor « TOEIC ». Opened account by account.
+- `ctx.preuves` (`Proofs`): a public page for a card of level or of result, with the explicit consent of the person.
+  `ctx.preuves.publier(card, { consentement: true })` gives the address at once, `ctx.preuves.retirer(tokenOrAddress)` takes a
+  page down, `ctx.preuves.mine` lists the person's. Null where Technas does not offer it: write `if (ctx.preuves)`.
+  `ProofError` when the consent is not exactly `true`. In your tests: `bot.testMessage("oui", { proofs: true })`, then
+  `result.wire.preuves`.
+- `bot.keypad(new Keypad({ maxKeys: 1 }))`: in a call, the entry reaches `bot.onCallKeys` as soon as this many keys are typed,
+  without waiting 3 seconds or `#`. `new Keypad({ maxKeys: 1, sound: KeySound.Soft })` chooses the short sound that confirms a
+  key: `KeySound.Click` (the default), `Soft`, `Rising`, `None`. `bot.clavier(new Clavier({ touchesMax: 1, son }))` in French.
+- `new Say("…").withoutSounds()`, returned by `bot.onCallStart`: this call has no opening jingle and no waiting music.
+- `Say.silence()`: the voice says nothing this turn and the caller goes on. `Say.silence({ wait: 600 }).text("…")` waits for an
+  answer written on WhatsApp, 1 to 900 seconds, in a call without the voice line.
+- `new Say("…").withoutVoiceLine()`, returned by `bot.onCallStart`: the whole call runs without the voice model. Your sentences
+  are read word for word, what the caller says is transcribed.
+- `CallUsage`: what the voice of a call has used so far, in `turn.usage` (`bot.onCallSpeech`, `bot.onCallKeys`) and `call.usage`
+  (`bot.onCallEnd`): `.tokens` by kind, `.total`, `.model`; null when Technas does not say it.
+- A `Say` keeps every choice along a chain (`.text(…)`, `.play(…)`, `.hangup()`…).
+- `technas run` accepts an answer with a report (`Reply.report`): it was refused on your machine only.
+
 ## 0.43.0
 
 - `ctx.media` (`technas/files`): the files a bot makes itself (a synthesized audio, a drawn image), kept by Technas for 1

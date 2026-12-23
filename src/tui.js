@@ -13,6 +13,8 @@
 //   a file sent    Test › [image photo.jpg · 120.4 KB] caption      by the person: kind, name, weight
 //                  Bot › [image] https://…                           by the bot: kind (and the name of a document),
 //                        caption                                     its address, the caption under it
+//   a card         Bot › caption                                     drawn by Technas; under it, dim:
+//                        card kente-vertical · niveau · B2 · Awa     its model, family, big text and name (a report: its style)
 //   a place        Test › [location 6.13, 1.22]
 //   a quote              replying to <id>                            six spaces, under the message that quotes
 //   a hand-off           handed over to a person of your team        yellow, under the sentence of the hand-off; then, dim,
@@ -421,6 +423,11 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
         lines.push(...says(BOT, sent(action.genre ?? "file", action.nom, action.url ?? "", paint), paint),
           ...(typeof action.legende === "string" && action.legende ? action.legende.split(/\r?\n/).map((line) => under + line) : []));
       }
+      // Drawn by Technas once the code answered: here, what it will say.
+      else if (action.type === "carte" || action.type === "rapport") {
+        lines.push(...says(BOT, action.legende ?? "", paint), under + paint.dim([action.type === "carte" ? `card ${action.modele}` : `report ${action.style}`,
+          ...(action.famille ? [action.famille] : []), action.grand, action.nom].join(" · ")));
+      }
       else if (action.type === "choix") {
         const titles = (Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? ""));
         // Beyond LIMITS.buttons WhatsApp shows a list: a button that opens one line per choice.
@@ -442,7 +449,13 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
   };
   if (type === "call.start" || type === "call.speech" || type === "call.keys") {
     if (typeof response.dire !== "string") return raw();
-    lines.push(...says(VOICE, response.dire, paint));
+    // Say.silence() and Say.play(url) say no sentence.
+    if (response.dire) lines.push(...says(VOICE, response.dire, paint));
+    for (const play of Array.isArray(response.jouer) ? response.jouer : []) {
+      if (!isObject(play)) continue;
+      const url = String(play.url ?? "");
+      lines.push(under + paint.yellow("plays ") + url.slice(0, 60) + (url.length > 60 ? "…" : ""), ...(play.apres ? says(VOICE, play.apres, paint) : []));
+    }
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());

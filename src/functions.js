@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.43.0";
+export const VERSION = "0.44.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1073,6 +1073,9 @@ export async function check(directory = ".", options = {}) {
 const httpsLink = (l) => isObject(l) && typeof l.texte === "string" && Boolean(l.texte.trim()) && typeof l.bouton === "string"
   && l.bouton.length > 0 && l.bouton.length <= MAX_BUTTON && typeof l.url === "string" && /^https:\/\/\S+$/.test(l.url);
 
+// What Technas draws for the bot: Reply.card, Reply.report.
+const DRAWN = ["carte", "rapport"];
+
 // The actions of an answer: at least `least`, at most `most`, among `kinds`. Returns the first defect, or null.
 function actionDefect(actions, { least, most, kinds }) {
   if (!Array.isArray(actions) || actions.length < least || actions.length > most) return `\`actions\`: ${least} to ${most} actions`;
@@ -1094,12 +1097,15 @@ function actionDefect(actions, { least, most, kinds }) {
       const defect = mediaDefect(action);
       if (defect) return defect;
       speaks = true;
+    } else if (DRAWN.includes(action.type)) {
+      if (["nom", "grand", "langue"].some((key) => typeof action[key] !== "string" || !action[key].trim())) return `${action.type}: { nom, grand, langue, … }, each a text that is not empty`;
+      speaks = true;
     } else if (typeof action.texte !== "string" || !action.texte.trim() || action.texte.length > MAX_TEXT) {
       return `${action.type}: a \`texte\` that is not empty, ${MAX_TEXT} characters at most`;
     } else speaks = true;
   }
   if (actions.filter((action) => action.type === "lien").length > MAX_LINKS) return `${MAX_LINKS} links at most`;
-  if (actions.filter((action) => action.type === "media").length > MAX_MEDIA) return `${MAX_MEDIA} media actions at most`;
+  if (actions.filter((action) => action.type === "media" || DRAWN.includes(action.type)).length > MAX_MEDIA) return `${MAX_MEDIA} media actions at most (cards and reports included)`;
   return speaks || !least ? null : "at least one texte, media, humain or choix action: the person reads an answer";
 }
 
@@ -1232,7 +1238,7 @@ export function responseDefects(eventType, response, offered = null) {
       if (!isObject(send) || typeof send.a !== "string" || !/^[0-9]{6,15}$/.test(send.a) || Object.keys(send).some((key) => key !== "a" && key !== "actions")) {
         return [`\`envois[${i}]\` is { a, actions }: \`a\` is the number, digits only with the country code (6 to 15 digits)`];
       }
-      const defect = actionDefect(send.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "choix"] });
+      const defect = actionDefect(send.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "choix"] });
       if (defect) return [`\`envois[${i}]\`: ${defect}`];
     }
     return new Set(sends.map((send) => send.a)).size === sends.length ? [] : ["`envois`: one message per person in one run"];
@@ -1247,7 +1253,7 @@ export function responseDefects(eventType, response, offered = null) {
     return extra ? [`an account just connected answers {} or { etat } and nothing else: \`${extra}\` is not sent (nobody wrote)`] : [];
   }
   if (MESSAGE_EVENTS.includes(eventType)) {
-    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
+    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix"] }) ?? quoteDefect(response, true)
       ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
@@ -1263,7 +1269,7 @@ export function responseDefects(eventType, response, offered = null) {
       }
       if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     }
-    return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] })
+    return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix"] })
       ?? quoteDefect(response, true) ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
@@ -1282,7 +1288,16 @@ export function responseDefects(eventType, response, offered = null) {
         return ["`jouer` is 1 to 3 files played as they are: { url: \"https://…\", apres?: \"…\" }"];
       }
     }
-    const onlyFiles = Array.isArray(response.jouer) && response.dire === "";
+    if (["silence", "sans_ligne", "sans_sons"].some((key) => key in response && response[key] !== true)) return ["`silence`, `sans_ligne` and `sans_sons` are true, or left out"];
+    if (response.silence === true) {
+      if (start) return ["a call starts with a greeting, not `silence`"];
+      if (response.dire !== "" || "jouer" in response || "fin" in response || "direct" in response) return ["`silence` says nothing: `dire` is \"\", without `jouer`, `fin` nor `direct`"];
+    }
+    if ("attente_s" in response && !(response.silence === true && Number.isInteger(response.attente_s) && response.attente_s >= 1 && response.attente_s <= LIMITS.wait)) {
+      return [`\`attente_s\` goes with \`silence\`: a whole number of seconds, 1 to ${LIMITS.wait}`];
+    }
+    if (!start && ("sans_ligne" in response || "sans_sons" in response)) return ["`sans_ligne` and `sans_sons` are chosen in call.start, for the whole call"];
+    const onlyFiles = response.silence === true || (Array.isArray(response.jouer) && response.dire === "");
     if (!onlyFiles && (typeof response.dire !== "string" || response.dire.trim().length < least || response.dire.length > most)) {
       return [`\`dire\` is what the voice says, ${least} to ${most} characters: a call is never silent`];
     }
@@ -1382,7 +1397,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     : MESSAGE_EVENTS.includes(event.type) ? { type: event.type, channel: event.type.split(".")[0], id: event.id ?? LOCAL_MESSAGE_ID, text: String(event.text ?? ""),
       choice: event.choice ?? null, name: event.name ?? "Test", media: received && !tooLarge ? sent : null, media_refused: refused,
       reply_to: isObject(event.reply_to) && typeof event.reply_to.id === "string" ? { id: event.reply_to.id } : null,
-      location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...common }
+      location: isObject(event.location) ? { latitude: Number(event.location.latitude), longitude: Number(event.location.longitude) } : null, ...(isObject(event.proofs) ? { proofs: event.proofs } : {}), ...common }
       // What Technas fills in when a field is left out of a try.
       : { ...EVENT_DEFAULTS[event.type], ...event, ...common };
   // As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.

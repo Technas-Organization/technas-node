@@ -73,6 +73,8 @@ export declare const LIMITS: Readonly<{
   /** Written messages (texts, links and files) sent during a call turn, or after the call: 3. */
   callActions: number;
   plays: number;
+  /** The longest `Say.silence({ wait })`, in seconds. */
+  wait: number;
   liveInstructions: number;
   playSeconds: number;
   playBytes: number;
@@ -223,6 +225,32 @@ export declare const KeysEnd: {
 /** A `KeysEnd` constant. */
 export type KeysEndName = (typeof KeysEnd)[keyof typeof KeysEnd];
 
+/** The short sound the caller hears as soon as a key is pressed. `Click` is the default, `None` is no sound. */
+export declare const KeySound: {
+  readonly Click: "touche";
+  readonly Soft: "touche_douce";
+  readonly Rising: "touche_montante";
+  readonly None: "";
+};
+/** A `KeySound` constant. */
+export type KeySoundName = (typeof KeySound)[keyof typeof KeySound];
+
+/**
+ * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }))`.
+ * `maxKeys` (1 to 32): the entry reaches `bot.onCallKeys` as soon as this many keys are typed, without waiting 3 seconds or #.
+ */
+export declare class Keypad {
+  constructor(options?: { maxKeys?: number; sound?: KeySoundName | null });
+  readonly maxKeys: number;
+  /** Null: the click of Technas. */
+  readonly sound: KeySoundName | null;
+  toWire(): { saisie_max: number; son?: string };
+}
+/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.Soft }))`. */
+export declare class Clavier extends Keypad {
+  constructor(options?: { touchesMax?: number; son?: KeySoundName | null });
+}
+
 /**
  * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WindowClosed`. Null when it can.
  * `WindowClosed`: WhatsApp's 24 hours since the last message of the person are over. `HandedOver`: your team has
@@ -341,6 +369,29 @@ export declare class Later {
   private constructor();
   /** The request in the format Technas reads: { dans_s, data, cle }. */
   toWire(): { dans_s: number; data: unknown; cle?: string };
+}
+
+/** The card families that have a public page. */
+export declare const PROOF_FAMILIES: readonly ("niveau" | "resultat")[];
+/** Where the public pages of a run on this machine point: nothing listens there. */
+export declare const LOCAL_PROOF_URL: "https://example.com/technas/r/";
+/**
+ * `ctx.preuves`: a public page for a share card, with the person's EXPLICIT consent. The page shows the card, the first
+ * name only, never the caption; it is not indexed, lives a limited time, and the person takes it down when they want.
+ */
+export declare class Proofs {
+  constructor(given: { offers?: Array<{ token: string; url: string }>; mine?: string[] });
+  /**
+   * Publishes the card and gives back the address of its page, at once (no network call; the page exists once your answer
+   * is sent). `consentement: true`: the person just said yes to a question that told them the page is public. A card of
+   * family "niveau" or "resultat", two pages at most per answer. Throws `ProofError`, and nothing is published, otherwise.
+   */
+  publier(carte: Card, options: { consentement: true }): string;
+  /** Takes one of the person's pages down, by its token or its address: true when withdrawn, false for an unknown page or someone else's. */
+  retirer(jeton: string): boolean;
+  /** The tokens of the person's pages. */
+  readonly mine: readonly string[];
+  toWire(): { preuves?: Array<{ jeton: string; carte: WireCard; consentement: true }>; preuves_retirees?: string[] };
 }
 
 /** Where the return addresses of a run on this machine point: nothing listens there. */
@@ -996,7 +1047,7 @@ export declare const Model: {
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | IdentityErrorCode;
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_proof" | IdentityErrorCode;
 /**
  * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
  * (`not_available`, `identity_not_available`, `service_disabled`, `unavailable`, `insufficient_credits`…).
@@ -1031,6 +1082,11 @@ export declare class StateError extends BotError {
 /** `ctx.profile` cannot be kept: not JSON, more than 4,096 bytes (the message gives the size and the limit), or a key named `get` or `clear`. */
 export declare class ProfileError extends BotError {
   readonly code: "invalid_profile";
+  constructor(message: string);
+}
+/** `ctx.preuves.publier` refused: no explicit consent, a card that has no public page, or no page left in this answer. */
+export declare class ProofError extends BotError {
+  readonly code: "invalid_proof";
   constructor(message: string);
 }
 
@@ -1244,6 +1300,20 @@ export declare class CallStart {
   constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null });
 }
 
+/**
+ * What the voice of a call has used SO FAR: tokens by kind (`audio_out`, `text_in`…) and the model. The difference between
+ * two events is what the part of the call between them cost: `turn.usage?.total ?? 0`.
+ */
+export declare class CallUsage {
+  constructor(fields?: { tokens?: Record<string, number>; model?: string });
+  readonly tokens: Readonly<Record<string, number>>;
+  /** The model of the voice, "" when it is not said. */
+  readonly model: string;
+  /** All the tokens, every kind. */
+  readonly total: number;
+  static fromEvent(raw: unknown): CallUsage | null;
+}
+
 /** What the caller just said, in one turn of a call. Read only. `bot.onCallSpeech` receives one. */
 export declare class CallTurn {
   /** The id of the call. */
@@ -1260,8 +1330,10 @@ export declare class CallTurn {
   readonly sender: string;
   /** The country of the number, two letters, or null. */
   readonly country: string | null;
+  /** What the voice of the call has used so far, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
   constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null });
+    language?: string | null; usage?: CallUsage | null });
 }
 
 /** The keys a caller pressed on the phone during a call. Read only. `bot.onCallKeys` receives one. */
@@ -1284,8 +1356,10 @@ export declare class CallKeys {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
+  /** What the voice of the call has used so far, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null });
+    language?: string | null; usage?: CallUsage | null });
 }
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
@@ -1302,8 +1376,10 @@ export declare class CallEnd {
   readonly transcript: readonly Line[];
   /** The caller's number, digits only. */
   readonly sender: string;
+  /** What the voice of the whole call has used, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
   constructor(fields?: { id?: string; reason?: string; duration?: number; turns?: number;
-    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string });
+    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string; usage?: CallUsage | null });
 }
 
 /** A moment, read in a time zone. `ctx.now()` gives one. */
@@ -1598,6 +1674,11 @@ export declare class Context {
    */
   get media(): Files;
   /**
+   * Public pages of share cards, or null where Technas does not offer them (elsewhere than in the answer to a written
+   * message, or on an account where they are not opened): `if (ctx.preuves) ctx.preuves.publier(card, { consentement: true })`.
+   */
+  get preuves(): Proofs | null;
+  /**
    * The credits of the person of this turn (`technas/credits`): `ctx.credits.charge("exam")`, `ctx.credits.balance`,
    * `ctx.credits.packsReply()`. Declare them first with `bot.credits(new Credits({ … }))`: it throws otherwise.
    */
@@ -1607,7 +1688,8 @@ export declare class Context {
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
     more?: { timezone?: string; language?: string; now?: number; state?: State; technas?: object | null;
       connect?: ((options: { secret: string; fetch: typeof fetch }) => object) | null; replyWindowUntil?: number | null;
-      settings?: Settings | Record<string, SettingValue> | null; profile?: Record<string, unknown> | null });
+      settings?: Settings | Record<string, SettingValue> | null; profile?: Record<string, unknown> | null;
+      proofs?: { offers?: Array<{ token: string; url: string }>; mine?: string[] } | null });
   /** Forgets the memory of this conversation. */
   clearState(): void;
   /** The value of a secret. Throws `MissingSecret`, which names the command to run, when it is not set. */
@@ -1801,8 +1883,16 @@ export declare class MemoryIdentity extends PersonIdentity {
 
 // ── The level report (Reply.report) ─────────────────────────────────────────────────────────────────────────
 
-/** The styles Technas draws a report in; the last eight are premium. */
+/** The styles Technas draws a report or a share card in; the last eight are premium. */
 export declare const CARD_STYLES: readonly string[];
+/** The premium styles: the last eight of CARD_STYLES. */
+export declare const CARD_PREMIUM_STYLES: readonly string[];
+/** The formats of a share card: "vertical" (1080 x 1920, a WhatsApp status), "carre" (1080 x 1080). */
+export declare const CARD_FORMATS: readonly ("vertical" | "carre")[];
+/** What a share card is about: its title. */
+export declare const CARD_FAMILIES: readonly CardFamily[];
+/** Every model of a share card: a style, then a format ("kente-vertical"). */
+export declare function cardModels(): readonly string[];
 /** The languages of the words Technas adds (`uiLanguage`): fr, en, es, de, pt, it. Null: French. */
 export declare const CARD_UI_LANGUAGES: readonly ("fr" | "en" | "es" | "de" | "pt" | "it")[];
 export declare const MAX_REPORT_QUESTIONS: number;
@@ -1938,6 +2028,67 @@ export type WireReport = {
   fichier?: string; langue_interface?: string; chiffres?: Array<[string, string]>; date?: string; deroule?: WireTestRun;
 };
 
+export type CardFamily = "niveau" | "serie" | "progression" | "examen" | "theme" | "resultat";
+
+export interface CardFields {
+  family: CardFamily;
+  /** The name written on the card, as the person gave it, 120 characters. */
+  name: string;
+  /** The big text: "B2", "30", "A2 → B1", 24 characters. */
+  big: string;
+  /** e.g. "Anglais", 30 characters. */
+  language: string;
+  /** One line under the big text, 60 characters. */
+  detail?: string | null;
+  /** 3 pairs at most, e.g. [["Écoute", "78 %"]]. */
+  figures?: ReadonlyArray<readonly [string, string]>;
+  /** The date written on the card: a Date (its calendar day) or "YYYY-MM-DD"; null: the day it is drawn. */
+  on?: Date | string | null;
+  /** The sentence under the image, 1,000 characters. */
+  caption?: string | null;
+  /** family "resultat" only: the title above the big text, 30 characters; null: « RÉSULTAT ». */
+  overline?: string | null;
+  /** family "resultat" only: the foot, 40 characters. Null: « niveau estimé »; "": the date alone. */
+  footer?: string | null;
+  /** family "resultat" only: one short line, 60 characters. */
+  note?: string | null;
+  /** True: a QR code to a public page that confirms the card, and the verified name and its seal only when Technas Identity verified this person. False by default. */
+  verifiable?: boolean;
+  /** One of CARD_UI_LANGUAGES; null: French. */
+  uiLanguage?: "fr" | "en" | "es" | "de" | "pt" | "it" | null;
+  /** How the test went, shown on the page that confirms the card. */
+  run?: TestRun | null;
+}
+
+/** A share card: an image Technas draws and sends. Built by `Reply.card(...)`. Opened account by account. */
+export declare class Card {
+  constructor(model: string, fields: CardFields);
+  readonly model: string;
+  readonly family: CardFamily;
+  readonly name: string;
+  readonly big: string;
+  readonly language: string;
+  readonly detail: string | null;
+  readonly figures: readonly (readonly [string, string])[];
+  /** "YYYY-MM-DD", or null. */
+  readonly on: string | null;
+  readonly caption: string | null;
+  readonly overline: string | null;
+  readonly footer: string | null;
+  readonly note: string | null;
+  readonly verifiable: boolean;
+  readonly uiLanguage: string | null;
+  readonly run: TestRun | null;
+  toWire(): WireCard;
+}
+
+/** A share card as Technas receives it. */
+export type WireCard = {
+  type: "carte"; modele: string; famille: CardFamily; nom: string; grand: string; langue: string; detail?: string;
+  chiffres?: Array<[string, string]>; date?: string; legende?: string; surtitre?: string; mention?: string; note?: string;
+  verifiable?: true; langue_interface?: string; deroule?: WireTestRun;
+};
+
 /** One file a reply sends: what `reply.attachments` lists. */
 export declare class Attachment {
   private constructor();
@@ -1957,7 +2108,8 @@ export type ReplyAction =
   | MediaAction
   | { readonly kind: "handoff"; readonly text: string }
   | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[] }
-  | { readonly kind: "report"; readonly report: Report };
+  | { readonly kind: "report"; readonly report: Report }
+  | { readonly kind: "card"; readonly card: Card };
 
 export type WireAction =
   | { type: "texte"; texte: string }
@@ -1965,7 +2117,8 @@ export type WireAction =
   | WireMedia
   | { type: "humain"; texte: string }
   | { type: "choix"; texte: string; options: Array<{ id: string; titre: string }> }
-  | WireReport;
+  | WireReport
+  | WireCard;
 
 /** Choices as `{ id: "Title" }`, or as `Choice` objects. */
 export type Choices = Choice | Readonly<Record<string, string>>;
@@ -2021,6 +2174,9 @@ export declare class Reply {
   /** A level report, as a PDF Technas draws. Counts as a file (3 at most per reply). See the instance method. */
   static report(style: string, fields: ReportFields): Reply;
   static report(report: Report): Reply;
+  /** A share card Technas draws. Counts as a file (3 at most per reply). See the instance method. */
+  static card(model: string, fields: CardFields): Reply;
+  static card(card: Card): Reply;
   /**
    * A reply shown as the answer to one message in particular: its first message quotes that one.
    * Give the message itself, or an id (`message.id`, `message.replyTo.id`). Then chain: `Reply.quote(message).text("Reçu.")`.
@@ -2050,6 +2206,13 @@ export declare class Reply {
    */
   report(style: string, fields: ReportFields): Reply;
   report(report: Report): Reply;
+  /**
+   * Adds a share card Technas draws once your code answered: `.card("kente-vertical", { family: "niveau", name, big: "B2",
+   * language: "Anglais" })`. `overline`, `footer` and `note` go with family "resultat" only. Never « certifié ». Counts as a
+   * file (3 at most per reply). Opened account by account: elsewhere it is not sent, and your journal says so. Not after a call.
+   */
+  card(model: string, fields: CardFields): Reply;
+  card(card: Card): Reply;
   /** The first message of the reply quotes this message. Once per reply. A message without an id quotes nothing. */
   quote(message: Message | Quoted | string): Reply;
   /**
@@ -2080,6 +2243,8 @@ export declare class Reply {
   readonly attachments: Attachment[];
   /** The PDF reports Technas draws and sends, in order (`Reply.report`). */
   readonly reports: Report[];
+  /** The share cards Technas draws and sends, in order (`Reply.card`). */
+  readonly cards: Card[];
   /** The id of the message the reply quotes, or null. */
   readonly quoted: string | null;
   /** The key given to `.track(key)`, or null: not tracked. */
@@ -2104,6 +2269,14 @@ export type SayAction =
 /** A call turn as Technas receives it. */
 export interface SayWire {
   dire: string;
+  /** `Say.silence()`: `dire` is then "". */
+  silence?: true;
+  /** `.withoutVoiceLine()`, in call.start. */
+  sans_ligne?: true;
+  /** `.withoutSounds()`, in call.start. */
+  sans_sons?: true;
+  /** `Say.silence({ wait })`. */
+  attente_s?: number;
   fin?: "raccrocher" | "humain";
   actions?: Array<Extract<WireAction, { type: "texte" | "lien" | "media" }>>;
 }
@@ -2131,6 +2304,27 @@ export declare class Say {
   static text(text: string): Say;
   /** What a call handler may return, as a Say: a Say, or a string. */
   static from(value: unknown, where?: string): Say;
+  /**
+   * Says nothing this turn: the caller goes on, no AI is spent. Written messages may follow it, not `.play`, `.hangup`,
+   * `.handoff` nor `.live`. `wait` (1 to 900 whole seconds): in a call `.withoutVoiceLine()`, how long the call waits for an
+   * answer WRITTEN on WhatsApp before the usual silence rule. Not in `bot.onCallStart`.
+   */
+  static silence(options?: { wait?: number | null }): Say;
+  /**
+   * In `bot.onCallStart` only: this whole call runs without the voice model. Your sentences are read by speech synthesis, word
+   * for word; what the caller says reaches `bot.onCallSpeech` through transcription only.
+   */
+  withoutVoiceLine(): Say;
+  /** In `bot.onCallStart` only: no opening jingle and no waiting music in this whole call. */
+  withoutSounds(): Say;
+  /** True for `Say.silence()`. */
+  readonly silent: boolean;
+  /** The seconds of `Say.silence({ wait })`, or null. */
+  readonly wait: number | null;
+  /** True after `.withoutVoiceLine()`. */
+  readonly noVoiceLine: boolean;
+  /** True after `.withoutSounds()`. */
+  readonly noSounds: boolean;
 
   /** What the voice says. */
   readonly sentence: string;
@@ -2684,6 +2878,8 @@ export interface BotManifest {
   medias?: true;
   /** Who is told at each hand-off (`new Bot(name, { team })`): `avis` left out for `Notify.Both`. Absent without a team. */
   equipe?: { email?: string; whatsapp?: string; avis?: "le_premier"; silence_min?: number };
+  /** What `bot.keypad(...)` set. Absent without it. */
+  clavier?: { saisie_max: number; son?: string };
 }
 
 /** What `bot.testMessage` gives back. */
@@ -2833,6 +3029,11 @@ export interface TestMessageOptions {
    * « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` set, `message.choiceTyped` the text.
    */
   after?: MessageResult;
+  /**
+   * True, or the tokens of the person's pages: offers `ctx.preuves`, as on an account where Technas opened public card pages.
+   * Read what was claimed in `result.wire.preuves` and `result.wire.preuves_retirees`.
+   */
+  proofs?: boolean | string[];
   /** The place the person shares: read in `message.location`. */
   location?: { latitude: number; longitude: number };
   /** A file that could not come: `message.media` is null and `message.mediaRefused` holds this. */
@@ -3197,6 +3398,13 @@ export declare class Bot {
   onLimitNear(handler: LimitNearHandler): this;
   /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
   regrouper(regroupement: { readonly waitS: number }): this;
+  /**
+   * How a keypad entry ends during a call, and the sound of a key: `bot.keypad(new Keypad({ maxKeys: 1 }))` for a menu or a
+   * quiz (one key is the answer, at once). Without it: #, 3 seconds without a key or 32 keys. Once per bot.
+   */
+  keypad(keypad: Keypad): this;
+  /** `bot.keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1 }))`. */
+  clavier(clavier: Keypad): this;
   onStatus(kinds: readonly StatusKindName[], handler: StatusHandler): this;
   /** The kinds `bot.onStatus([...], …)` named; empty when it receives all four. */
   readonly statusKinds: readonly StatusKindName[];

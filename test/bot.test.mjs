@@ -577,7 +577,7 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 10, buttons: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, settings: 20, settingChoices: 20, settingText: 500, settingDescription: 200, emailLength: 254, hosts: 20, stateBytes: 4096, profile: 4096,
-    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, plays: 3, liveInstructions: 4000, playSeconds: 180, playBytes: 10485760, playUrlLength: 2048, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3,
+    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, plays: 3, wait: 900, liveInstructions: 4000, playSeconds: 180, playBytes: 10485760, playUrlLength: 2048, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3,
     laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 100, laterChainTime: 86400,
     laterIntervals: [[10, 5], [30, 30], [100, 60]], laterPerPerson: 3, laterPerAccount: 20, key: 64, cancelKeys: 20, retries: 2, retryDelays: [30, 120],
     callbackMin: 30, callbackMax: 86400, callbackDataBytes: 4096, callbackBodyBytes: 16384, callbackPerReply: 2, callbackPerPerson: 3, callbackPerAccount: 20,
@@ -692,7 +692,7 @@ test("handle call.speech: what the voice says, the ending, the messages, and the
   // La mémoire vidée repart en null, comme pour un message écrit.
   assert.deepEqual(await reader.handle({ type: "call.speech", call: "c1", text: "Bonjour", turn: 2, elapsed: 7, ...PERSON, state: { step: "a" } }, {}), { dire: "Oui.", etat: null });
   assert.ok(seen instanceof CallTurn && Object.isFrozen(seen));
-  assert.deepEqual({ ...seen }, { id: "c1", text: "Bonjour", language: "fr", turn: 2, elapsed: 7, sender: "22890000000", country: "TG" });
+  assert.deepEqual({ ...seen }, { id: "c1", text: "Bonjour", language: "fr", turn: 2, elapsed: 7, sender: "22890000000", country: "TG", usage: null });
 
   // Jamais de silence : ne rien rendre est une erreur claire, pas un tour muet.
   const silent = (returned) => new Bot("muet").onCallSpeech(() => returned).handle({ type: "call.speech", text: "a" }, {});

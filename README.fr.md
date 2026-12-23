@@ -74,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.43.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.44.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -480,6 +480,19 @@ ok · local · 6 ms
   écrit (voir « Le renvoi à l'équipe »).
 - Le silence n'est pas un événement pendant l'appel. Un long silence termine l'appel, et `onCallEnd`
   le reçoit avec la raison `"silence"`.
+- **Un tour silencieux** (0.44.0) : `Say.silence()` ne dit rien et laisse la personne continuer : elle répond à voix haute, et
+  `onCallSpeech` reçoit chaque morceau. Des messages écrits peuvent l'accompagner (`Say.silence().text("…")`), pas un fichier à
+  jouer ni une fin.
+- **Un appel sans le modèle de voix** (0.44.0) : `new Say("Bonjour, examen blanc.").withoutVoiceLine()`, rendu par `onCallStart`
+  seulement. Tout l'appel lit alors vos phrases mot pour mot, par synthèse, et la parole arrive à `onCallSpeech` par
+  transcription. Là, `Say.silence({ wait: 600 }).text("Écris ta réponse ici.")` attend jusqu'à 600 secondes (900 au plus) une
+  réponse écrite sur WhatsApp avant de mettre fin à l'appel.
+- **Pas de jingle si vous le dites** (0.44.0) : un appel commence par un court jingle (2,5 secondes au moins), et une musique douce
+  couvre un tour de votre code qui dure. `new Say("Bonjour, ici la boutique.").withoutSounds()`, rendu par `onCallStart`
+  seulement, retire les deux pour cet appel : il commence environ 1,5 seconde plus tôt. Un tour lent est alors silencieux :
+  dites vous-même une phrase d'attente.
+- **Ce que la voix a dépensé** (0.44.0) : `turn.usage` et `call.usage` (`CallUsage`, ou null) : `.total` jetons depuis le début,
+  `.tokens` par genre, `.model`. La différence entre deux tours est ce que la partie entre les deux a coûté.
 - `onCallStart`, `onCallKeys` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
 
@@ -509,6 +522,11 @@ bot.onCallKeys((turn, ctx) => {
 - Le clavier n'est demandé que si le bot a `onCallKeys`. Sans lui rien ne change : une touche est ignorée.
 - Avec `calls: Calls.Code` (ou rien), il va avec `onCallSpeech`. Avec `calls: Calls.AI`, il va seul : notre IA
   répond aux paroles, votre code aux touches, et notre IA dit votre phrase.
+- **Une touche, tout de suite** (0.44.0) : `bot.keypad(new Keypad({ maxKeys: 1 }))` (`import { Keypad, KeySound } from "technas/bot"`) :
+  la saisie arrive à `onCallKeys` dès cette touche, pour un menu ou un quiz, sans 3 secondes de silence. En français :
+  `bot.clavier(new Clavier({ touchesMax: 1 }))`.
+- **Une touche est confirmée par un son**, avant l'appel de votre code : `new Keypad({ maxKeys: 1, sound: KeySound.Soft })` le
+  choisit parmi `KeySound.Click` (par défaut), `Soft`, `Rising` et `None` (aucun son).
 - Une touche peut être un code ou un numéro de carte : n'écrivez jamais `turn.keys` dans le journal. Technas ne les écrit jamais dans le sien.
 - Quand `onCallKeys` tombe ou répond trop tard, la voix dit le `fallback`, comme pour `onCallSpeech`.
 - `technas run . --call-keys 1234 [--keys-end timeout]`, la même chose avec `technas invoke`, `/keys 1234` dans `technas chat`,
@@ -1939,6 +1957,36 @@ joint la façon dont le test s'est passé (`TestMode.Written`, `TestMode.Call`, 
 questions ; 8 compétences au plus). La page de vérification montre le mode, le nombre de questions, le temps total,
 le score par compétence et si les confirmations de lecture WhatsApp étaient activées (`readReceipts`) : le temps est
 compté depuis la lecture si oui, depuis l'envoi sinon. Jamais l'énoncé ni la réponse. Sans `run`, rien ne change.
+
+**Une carte à partager** (0.44.0). `Reply.card(modele, { ... })` envoie une image que Technas dessine avec vos mots : un niveau, une
+série, un résultat à mettre en statut WhatsApp. Elle est dessinée après la réponse de votre code : elle ne prend rien sur son
+délai. Ouverte compte par compte : ailleurs la carte ne part pas, et `technas logs` le dit.
+
+```js
+return Reply.text("Bravo !").card("kente-vertical", { family: "niveau", name: "Akossiwa KPODAR", big: "B2", language: "Anglais",
+  detail: "Intermédiaire avancé", figures: [["Écoute", "78 %"]], caption: "Ton niveau estimé" });
+```
+
+`cardModels()` donne les 52 modèles : un style de `CARD_STYLES` (les huit derniers, `CARD_PREMIUM_STYLES`, sont les premium), puis
+`-vertical` (1080 x 1920) ou `-carre` (1080 x 1080). `family` vaut `niveau`, `serie`, `progression`, `examen`, `theme` ou `resultat`.
+Seule `resultat` (un quiz, une séance) prend `overline`, `footer` (null : « niveau estimé » ; `""` : la date seule) et `note`.
+`verifiable: true` ajoute un QR vers une page publique qui confirme la carte ; `run` joint le déroulé du test, comme pour un
+document. Une carte compte comme un fichier (3 par réponse) ; elle ne part ni dans un `Say`, ni après un appel.
+
+**La page publique d'une carte** (0.44.0). `ctx.preuves` publie une carte de famille `niveau` ou `resultat`, avec l'accord EXPLICITE
+de la personne, demandé juste avant. Il est null là où Technas ne l'offre pas : testez-le d'abord.
+
+```js
+if (ctx.preuves && message.choice === "publier") {
+  const url = ctx.preuves.publier(carte, { consentement: true });     // carte : new Card(modele, { ... })
+  return Reply.text(`Ta page : ${url}`);
+}
+```
+
+La page montre la carte, le prénom seul, jamais la légende ; les moteurs de recherche ne l'indexent pas et elle vit un temps
+limité. `consentement` vaut exactement `true`, sinon `ProofError` et rien n'est publié. Deux pages par réponse. La personne retire
+une page par `ctx.preuves.retirer(jetonOuAdresse)` : true si elle est retirée, false si elle est inconnue ou à quelqu'un d'autre.
+Dans vos essais : `bot.testMessage("oui", { proofs: true })`, puis `result.wire.preuves`.
 
 ## Une limite atteinte : `LimitReached`
 

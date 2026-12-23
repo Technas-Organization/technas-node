@@ -168,6 +168,8 @@ export const LIMITS = Object.freeze({
   callActions: 3,
   /** Audio files one Say plays as they are (`Say.play`). */
   plays: 3,
+  /** The longest `Say.silence({ wait })`, in seconds. */
+  wait: 900,
   /** The longest instructions of `say.live(...)`: what the voice follows while it leads a part of a call. */
   liveInstructions: 4000,
   /** Seconds of one played file: Technas cuts it there. */
@@ -288,6 +290,13 @@ export class StateError extends BotError {
 export class ProfileError extends BotError {
   constructor(message) {
     super("invalid_profile", message);
+  }
+}
+
+/** A public page of a share card (`ctx.preuves`) asked without the explicit yes of the person, or for something that has no page. */
+export class ProofError extends BotError {
+  constructor(message) {
+    super("invalid_proof", message);
   }
 }
 
@@ -1297,6 +1306,48 @@ export const Calls = Object.freeze({ AI: "ia", Code: "code" });
 export const KeysEnd = Object.freeze({ Terminator: "terminator", Timeout: "timeout", Max: "max" });
 
 /**
+ * The short sound the caller hears as soon as a key is pressed: `new Keypad({ maxKeys: 1, sound: KeySound.Soft })`. Technas
+ * plays it at once, before your code is called, and it costs nothing. `Click`: a short, clear click (the default). `Soft`: a
+ * softer, rounder note. `Rising`: two rising notes. `None`: no sound.
+ */
+export const KeySound = Object.freeze({ Click: "touche", Soft: "touche_douce", Rising: "touche_montante", None: "" });
+
+/**
+ * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }))`.
+ *
+ * `maxKeys`: the entry reaches `bot.onCallKeys` as soon as this many keys are typed, without waiting 3 seconds or #.
+ * `new Keypad({ maxKeys: 1 })` for a menu or a quiz answered with ONE key: the answer counts at once. 1 to 32 (32 when left out).
+ * `sound`: a `KeySound`; left out, the click. `new Clavier({ touchesMax: 1, son: KeySound.Soft })` in French.
+ */
+export class Keypad {
+  /** @param {{ maxKeys?: number, sound?: string | null }} [options] */
+  constructor({ maxKeys = LIMITS.callKeys, sound = null } = {}) {
+    if (!Number.isInteger(maxKeys) || maxKeys < 1 || maxKeys > LIMITS.callKeys) {
+      throw new BotError("invalid_bot", `new Keypad({ maxKeys }) is a whole number of keys from 1 to ${LIMITS.callKeys}, received ${show(maxKeys)}.`);
+    }
+    if (sound !== null && !Object.values(KeySound).includes(sound)) {
+      throw new BotError("invalid_bot", `new Keypad({ sound }) is KeySound.Click, KeySound.Soft, KeySound.Rising or KeySound.None, received ${show(sound)}.`);
+    }
+    this.maxKeys = maxKeys;
+    this.sound = sound;
+    Object.freeze(this);
+  }
+
+  /** The keypad as Technas receives it: `{ saisie_max: 1, son?: "touche_douce" }`. You never need to call it. */
+  toWire() {
+    return { saisie_max: this.maxKeys, ...(this.sound === null ? {} : { son: this.sound }) };
+  }
+}
+
+/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.Soft }))`. */
+export class Clavier extends Keypad {
+  /** @param {{ touchesMax?: number, son?: string | null }} [options] */
+  constructor({ touchesMax, son } = {}) {
+    super({ maxKeys: touchesMax, sound: son });
+  }
+}
+
+/**
  * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
  * an audio, a video or a document (a sticker is received only).
  */
@@ -1571,13 +1622,44 @@ export class CallStart {
   }
 }
 
+/**
+ * What the voice of a call has used SO FAR: the tokens the AI gateway bills, by kind (`audio_out`, `text_in`…), and the
+ * model. In `turn.usage` (onCallSpeech, onCallKeys) and `call.usage` (onCallEnd), or null when Technas does not say it: the
+ * difference between two events is what the part of the call between them cost.
+ *
+ *   const before = turn.usage?.total ?? 0;
+ */
+export class CallUsage {
+  /** @param {{ tokens?: Record<string, number>, model?: string }} [fields] */
+  constructor({ tokens = {}, model = "" } = {}) {
+    /** Tokens by kind, as the gateway counts them. */
+    this.tokens = Object.freeze({ ...tokens });
+    /** The model of the voice, "" when it is not said. */
+    this.model = String(model ?? "");
+    Object.freeze(this);
+  }
+
+  /** All the tokens, every kind. */
+  get total() {
+    return Object.values(this.tokens).reduce((sum, count) => sum + count, 0);
+  }
+
+  /** What the `usage` of an event says, or null. You never need to call it. @returns {CallUsage | null} */
+  static fromEvent(raw) {
+    const given = isObject(raw) ? raw.tokens ?? raw.jetons : null;
+    if (!isPlain(given)) return null;
+    const tokens = Object.fromEntries(Object.entries(given).filter(([, count]) => Number.isInteger(count) && count >= 0));
+    return Object.keys(tokens).length ? new CallUsage({ tokens, model: raw.model || raw.modele || "" }) : null;
+  }
+}
+
 /** What the caller just said, in one turn of a call. Read only. `bot.onCallSpeech` receives one. */
 export class CallTurn {
   /**
    * @param {{ id?: string, text?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null }} [fields]
+   *   language?: string | null, usage?: CallUsage | null }} [fields]
    */
-  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null } = {}) {
+  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /** What the caller just said, as text (1,000 characters at most). */
@@ -1592,6 +1674,8 @@ export class CallTurn {
     this.sender = String(sender ?? "");
     /** The country of the number, two letters, or null. */
     this.country = country ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
     Object.freeze(this);
   }
 }
@@ -1603,9 +1687,9 @@ export class CallTurn {
 export class CallKeys {
   /**
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null }} [fields]
+   *   language?: string | null, usage?: CallUsage | null }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -1625,6 +1709,8 @@ export class CallKeys {
     this.country = country ?? null;
     /** The language of the bot, or null. */
     this.language = language ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
     Object.freeze(this);
   }
 
@@ -1638,9 +1724,9 @@ export class CallKeys {
 export class CallEnd {
   /**
    * @param {{ id?: string, reason?: string, duration?: number, turns?: number, transcript?: Array<Line | { who: string, text: string }>,
-   *   sender?: string }} [fields]
+   *   sender?: string, usage?: CallUsage | null }} [fields]
    */
-  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "" } = {}) {
+  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "", usage = null } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -1657,6 +1743,8 @@ export class CallEnd {
       .map((line) => (line instanceof Line ? line : new Line(line.who, line.text))));
     /** The caller's number, digits only. */
     this.sender = String(sender ?? "");
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
     Object.freeze(this);
   }
 }
@@ -1929,8 +2017,8 @@ function callbackBody(body) {
 export const LOCAL_CALLBACK_URL = "https://example.com/technas/callbacks/";
 
 // 32 random bytes written in base64url: 43 characters, as Technas makes them.
-function randomId() {
-  const values = new Uint8Array(32);
+function randomId(bytes = 32) {
+  const values = new Uint8Array(bytes);
   if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(values);
   else for (let i = 0; i < values.length; i += 1) values[i] = Math.floor(Math.random() * 256);
   return btoa(String.fromCharCode(...values)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1942,6 +2030,106 @@ export function localCallbacks() {
     const id = randomId();
     return { id, url: LOCAL_CALLBACK_URL + id, secret: randomId() };
   });
+}
+
+/** The card families that have a public page: an estimated level, and a result (a quiz, a session). */
+export const PROOF_FAMILIES = Object.freeze(["niveau", "resultat"]);
+/** Where the public pages of a run on this machine point: nothing listens there. */
+export const LOCAL_PROOF_URL = "https://example.com/technas/r/";
+const PROOF_TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
+
+// Two page tokens as Technas prepares them, for a run on this machine: on example.com, never served.
+function localProofs(mine = []) {
+  const offers = Array.from({ length: 2 }, () => randomId(16)).map((token) => ({ token, url: LOCAL_PROOF_URL + token }));
+  return { offers, mine: [...mine] };
+}
+
+/**
+ * `ctx.preuves`: a public page for a share card, `https://bot.technas.fr/r/<token>`, with the person's EXPLICIT consent.
+ * There only where Technas offers it (an account opened to cards, pages switched on, a written message); elsewhere
+ * `ctx.preuves` is null, so test it first:
+ *
+ *   if (ctx.preuves && message.choice === "publier") {        // she said yes, just now, to THIS question
+ *     const url = ctx.preuves.publier(card, { consentement: true });
+ *     return Reply.text(`Ta page : ${url}`);
+ *   }
+ *
+ * The page shows the card and nothing more: the FIRST NAME only (the first word of `name`, on the page and on its image),
+ * never its caption. Search engines do not index it, it lives a limited time (decided by Technas), and the person can take
+ * it down at any time: `ctx.preuves.retirer(token)`. Nothing here is async: the page exists once your answer is sent.
+ */
+export class Proofs {
+  #offers;
+  #mine;
+  #published = [];
+  #withdrawn = [];
+
+  /** Built by the bot from the event. @param {{ offers?: Array<{ token: string, url: string }>, mine?: string[] }} given */
+  constructor(given) {
+    const { offers, mine } = isObject(given) ? given : {};
+    this.#offers = (Array.isArray(offers) ? offers : []).filter((one) => isObject(one) && typeof one.token === "string" && typeof one.url === "string");
+    this.#mine = (Array.isArray(mine) ? mine : []).filter((token) => typeof token === "string");
+    Object.freeze(this);
+  }
+
+  /**
+   * Publishes the card as a public page and gives back its address, at once (no network call).
+   *
+   * `consentement` must be exactly `true`: the person said yes, explicitly, to a question that told them the page is
+   * public. Anything else throws `ProofError` and nothing is published. A `Card` of family "niveau" or "resultat"; two
+   * pages at most per answer. When the answer is refused, the address leads nowhere (404).
+   *
+   * @param {Card} carte @param {{ consentement: true }} options @returns {string}
+   */
+  publier(carte, options) {
+    if (!isObject(options) || options.consentement !== true) {
+      throw new ProofError("ctx.preuves.publier(card, { consentement: true }): a public page needs the explicit yes of the person, asked just before "
+        + "(they see what will be public). Nothing was published.");
+    }
+    if (!(carte instanceof Card)) throw new ProofError(`ctx.preuves.publier(card, ...): card is a new Card(model, { ... }), received ${show(carte)}.`);
+    if (!PROOF_FAMILIES.includes(carte.family)) {
+      throw new ProofError(`A public page is for a card of family ${PROOF_FAMILIES.join(" or ")}, received "${carte.family}".`);
+    }
+    if (this.#published.length >= this.#offers.length) {
+      throw new ProofError(`ctx.preuves.publier(...) publishes ${this.#offers.length} pages at most in one answer.`);
+    }
+    const offer = this.#offers[this.#published.length];
+    // The first name only, and no caption: nothing more travels to a public page.
+    const { legende, ...wire } = carte.toWire();
+    this.#published.push({ jeton: offer.token, carte: { ...wire, nom: carte.name.trim().split(/\s+/)[0] }, consentement: true });
+    this.#mine.push(offer.token);
+    return offer.url;
+  }
+
+  /**
+   * Takes one of the person's pages down: true when it is withdrawn (or was already), false for an unknown token or a page
+   * of someone else (a person takes down only their own pages). Done once your answer is sent.
+   *
+   * @param {string} jeton the token, or the whole address @returns {boolean}
+   */
+  retirer(jeton) {
+    if (typeof jeton !== "string") return false;
+    const token = jeton.replace(/\/+$/, "").split("/").pop();
+    if (!PROOF_TOKEN_RE.test(token) || !this.#mine.includes(token)) return false;
+    const published = this.#published.findIndex((page) => page.jeton === token);
+    if (published >= 0) {
+      // Published in this very answer: it never goes out.
+      this.#published.splice(published, 1);
+      this.#mine.splice(this.#mine.indexOf(token), 1);
+    } else if (!this.#withdrawn.includes(token)) this.#withdrawn.push(token);
+    return true;
+  }
+
+  /** The tokens of the person's pages for this bot's account (still up, or withdrawn but not expired). @returns {readonly string[]} */
+  get mine() {
+    return Object.freeze([...this.#mine]);
+  }
+
+  /** What the answer says of the pages: `{ preuves?, preuves_retirees? }`. You never need to call it. */
+  toWire() {
+    return { ...(this.#published.length ? { preuves: this.#published.map((page) => ({ ...page })) } : {}),
+      ...(this.#withdrawn.length ? { preuves_retirees: [...this.#withdrawn] } : {}) };
+  }
 }
 
 // The return addresses an event carries (callbacks), or null when it carries none at all.
@@ -2905,6 +3093,7 @@ export class Context {
   #callLabel;
   #window;
   #settings;
+  #proofs;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
@@ -2912,12 +3101,12 @@ export class Context {
    * @param {{ function?: string, version?: number, secrets?: Record<string, string>, deadline?: number, log?: Function }} [raw]
    * @param {{ timezone?: string, language?: string, now?: number, state?: Record<string, unknown>, technas?: object, connect?: Function,
    *   callbacks?: Array<{ id: string, url: string, secret?: string }>, replyWindowUntil?: number | null, settings?: Settings,
-   *   profile?: Record<string, unknown> | null, user?: User | null }} [more]
+   *   profile?: Record<string, unknown> | null, user?: User | null, proofs?: object | null }} [more]
    *   replyWindowUntil: what the event says in `reply_window_until`, seconds since 1970, or null (the 24 hours are over);
    *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
   constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
-    profile = null, user = null, referral = null } = {}) {
+    profile = null, user = null, referral = null, proofs = null } = {}) {
     /** The person who wrote: `ctx.user.phone`, `ctx.user.country` (`Country.TG`); null when nobody wrote (a web request). */
     this.user = user instanceof User ? user : null;
     /** The name of the bot. */
@@ -2939,6 +3128,7 @@ export class Context {
     this.#callLabel = callLabelHeaders(raw.callLabel);
     this.#window = typeof replyWindowUntil === "number" && Number.isFinite(replyWindowUntil) && replyWindowUntil > 0 ? replyWindowUntil * 1000 : null;
     this.#settings = settings instanceof Settings ? settings : new Settings(isObject(settings) ? settings : {});
+    this.#proofs = isObject(proofs) ? new Proofs(proofs) : null;
     /** Lift your limits for one person: `ctx.limits.grant(message.sender, { messages: 100 })`, `{ calls: 2 }`, `{ callMinutes: 30 }`. */
     this.limits = new Limits();
     // Technas Identity for the person who wrote: what a test gives (bot.testIdentity), else what the launcher put on the context.
@@ -3280,6 +3470,16 @@ export class Context {
   }
 
   /**
+   * Public pages of share cards (`Proofs`): `ctx.preuves.publier(card, { consentement: true })`, `ctx.preuves.retirer(token)`.
+   * Null where Technas does not offer them (elsewhere than in the answer to a written message, or on an account where the
+   * pages are not opened): write `if (ctx.preuves)`. In your tests: `bot.testMessage("oui", { proofs: true })`.
+   * @returns {Proofs | null}
+   */
+  get preuves() {
+    return this.#proofs;
+  }
+
+  /**
    * The credits of the person of this turn (`technas/credits`): `ctx.credits.charge("exam")`, `ctx.credits.balance`,
    * `ctx.credits.packsReply()`. Declare them first: `bot.credits(new Credits({ … }))`.
    */
@@ -3419,8 +3619,10 @@ const SENT = Object.freeze({
   [MediaKind.Video]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
 });
 const isSent = (action) => action.kind in SENT;
-// A file of a reply: a file sent by its address, or a report Technas draws.
-const isFile = (action) => isSent(action) || action.kind === "report";
+// What Technas draws for the bot: a report (Reply.report), a share card (Reply.card).
+const isDrawn = (action) => action.kind === "report" || action.kind === "card";
+// A file of a reply: a file sent by its address, or one Technas draws.
+const isFile = (action) => isSent(action) || isDrawn(action);
 const article = (kind) => (/^[aeiou]/.test(kind) ? "an" : "a");
 
 // One file to send, checked: its https address, its caption, its name. Returns the action kept by a Reply or a Say.
@@ -3478,14 +3680,27 @@ function quotedOf(value) {
 export const CARD_STYLES = Object.freeze(["blanc", "noir", "bleu-nuit", "sable", "gris-perle", "ligne",
   "kente", "bogolan", "indigo", "wax", "savane", "nuit", "emeraude", "terracotta", "billet", "sport",
   "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore"]);
-/** The languages of the words Technas adds to a report (« Identité vérifiée », the QR caption, the headings): `uiLanguage`. Null: French. */
+/** The premium styles of CARD_STYLES. */
+export const CARD_PREMIUM_STYLES = Object.freeze(CARD_STYLES.slice(-8));
+/** The two formats of a share card: "vertical" (1080 x 1920, a WhatsApp status) and "carre" (1080 x 1080). */
+export const CARD_FORMATS = Object.freeze(["vertical", "carre"]);
+/** What a share card is about: its title. "resultat" is the one that takes `overline`, `footer` and `note`. */
+export const CARD_FAMILIES = Object.freeze(["niveau", "serie", "progression", "examen", "theme", "resultat"]);
+const CARD_MODELS = Object.freeze(CARD_STYLES.flatMap((style) => CARD_FORMATS.map((format) => `${style}-${format}`)));
+
+/** Every model of a share card: a style of `CARD_STYLES`, then a format, e.g. "kente-vertical". @returns {readonly string[]} */
+export function cardModels() {
+  return CARD_MODELS;
+}
+
+/** The languages of the words Technas adds to a report or a card (« Identité vérifiée », the QR caption, the headings): `uiLanguage`. Null: French. */
 export const CARD_UI_LANGUAGES = Object.freeze(["fr", "en", "es", "de", "pt", "it"]);
 /** A report lists 1 to 200 questions; a skill has 40 characters at most, a file name 60. */
 export const MAX_REPORT_QUESTIONS = 200;
 export const MAX_REPORT_SKILL = 40;
 export const MAX_REPORT_FILE_NAME = 60;
-const CARD_MAX = Object.freeze({ name: 120, big: 24, language: 30, detail: 60, figures: 3, label: 20, value: 12, overline: 30, note: 60 });
-// Never in a report, whatever the case or the accents: a report is an estimate, not a certificate.
+const CARD_MAX = Object.freeze({ name: 120, big: 24, language: 30, detail: 60, figures: 3, label: 20, value: 12, overline: 30, footer: 40, note: 60 });
+// Never in a report nor on a card, whatever the case or the accents: it is an estimate, not a certificate.
 const CARD_FORBIDDEN_WORDS = Object.freeze(["certifi", "diplome", "toeic"]);
 const REPORT_FILE_NAME_RE = /^[\p{L}\p{N}_ .()-]{1,56}\.pdf$/u;
 const REPORT_OPTIONS = Object.freeze(["name", "big", "language", "questions", "overline", "detail", "figures", "on", "totalSeconds",
@@ -3494,6 +3709,37 @@ const REPORT_OPTIONS = Object.freeze(["name", "big", "language", "questions", "o
 function forbiddenWord(text) {
   const flat = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
   return CARD_FORBIDDEN_WORDS.find((word) => flat.includes(word)) ?? null;
+}
+
+const CARD_OPTIONS = Object.freeze(["family", "name", "big", "language", "detail", "figures", "on", "caption", "overline", "footer", "note",
+  "verifiable", "uiLanguage", "run"]);
+
+// What a report and a card check alike. `what`: "report" or "card".
+function refuseForbidden(what, texts) {
+  for (const text of texts) {
+    if (text && forbiddenWord(text)) {
+      throw new ReplyError(`A ${what} never says « certifié », « diplôme » or « TOEIC » (found ${show(text)}): it is an estimate. Write « niveau estimé », or « résultat ».`);
+    }
+  }
+}
+
+function figurePairs(what, figures) {
+  const pairs = Array.isArray(figures) ? figures.map((pair) => (Array.isArray(pair) ? Object.freeze([...pair]) : pair)) : null;
+  if (pairs === null || pairs.length > CARD_MAX.figures || pairs.some((pair) => !Array.isArray(pair) || pair.length !== 2)) {
+    throw new ReplyError(`A ${what} has ${CARD_MAX.figures} figures at most, each a pair ["Écoute", "78 %"].`);
+  }
+  for (const [label, value] of pairs) {
+    reportText("The label of a figure", label, CARD_MAX.label, 'write it, e.g. "Écoute".');
+    reportText("The value of a figure", value, CARD_MAX.value, 'write it, e.g. "78 %".');
+  }
+  return Object.freeze(pairs);
+}
+
+function runOf(run, where) {
+  if (run !== null && !(run instanceof TestRun)) {
+    throw new ReplyError(`${where}: run is a new TestRun({ mode, questions, ... }) or null, received ${show(run)}.`);
+  }
+  return run;
 }
 
 // Rounds half to even, as Technas reads the seconds: 41.5 gives 42, 42.5 gives 42.
@@ -3520,8 +3766,8 @@ function uiLanguageOf(value, where) {
   return value;
 }
 
-// The date written on a report: a Date (its calendar day, where the code runs) or "YYYY-MM-DD".
-function reportDate(value) {
+// The date written on a report or a card: a Date (its calendar day, where the code runs) or "YYYY-MM-DD".
+function reportDate(value, what = "report") {
   if (value === undefined || value === null) return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     const pad = (n, size = 2) => String(n).padStart(size, "0");
@@ -3529,7 +3775,7 @@ function reportDate(value) {
   }
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())
     && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)) return value;
-  throw new ReplyError(`The date of a report is a Date or "YYYY-MM-DD", received ${show(value)}.`);
+  throw new ReplyError(`The date of a ${what} is a Date or "YYYY-MM-DD", received ${show(value)}.`);
 }
 
 /** How a test was taken, written on the page that confirms a report (`TestRun.mode`): in writing, during a voice call,
@@ -3690,9 +3936,7 @@ export class Report {
     if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a report: it takes ${REPORT_OPTIONS.join(", ")}.`);
     const { name, big, language, questions, overline = null, detail = null, figures = [], on = null, totalSeconds = null, estimate = true,
       note = null, caption = null, fileName = null, uiLanguage = null, verifiable = true, run = null } = fields;
-    if (run !== null && !(run instanceof TestRun)) {
-      throw new ReplyError(`Reply.report(...): run is a new TestRun({ mode, questions, ... }) or null, received ${show(run)}.`);
-    }
+    runOf(run, "Reply.report(...)");
     reportText("The name on a report", name, CARD_MAX.name, "write the name the person confirmed.");
     reportText("The big text of a report", big, CARD_MAX.big, 'write the level, e.g. "B2".');
     reportText("The language of a report", language, CARD_MAX.language, 'write it, e.g. "Anglais".');
@@ -3700,14 +3944,7 @@ export class Report {
     if (lines.length < 1 || lines.length > MAX_REPORT_QUESTIONS || !lines.every((q) => q instanceof ReportQuestion)) {
       throw new ReplyError(`A report lists 1 to ${MAX_REPORT_QUESTIONS} questions, each a new ReportQuestion(number, skill, correct, seconds).`);
     }
-    const pairs = Array.isArray(figures) ? figures.map((pair) => (Array.isArray(pair) ? [...pair] : pair)) : null;
-    if (pairs === null || pairs.length > CARD_MAX.figures || pairs.some((pair) => !Array.isArray(pair) || pair.length !== 2)) {
-      throw new ReplyError(`A report has ${CARD_MAX.figures} figures at most, each a pair ["Écoute", "78 %"].`);
-    }
-    for (const [label, value] of pairs) {
-      reportText("The label of a figure", label, CARD_MAX.label, 'write it, e.g. "Écoute".');
-      reportText("The value of a figure", value, CARD_MAX.value, 'write it, e.g. "78 %".');
-    }
+    const pairs = figurePairs("report", figures);
     for (const [value, what, most] of [[overline, "overline", CARD_MAX.overline], [detail, "detail", CARD_MAX.detail],
       [note, "note", CARD_MAX.note], [caption, "caption", LIMITS.captionLength]]) {
       if (value !== null) reportText(`The ${what} of a report`, value, most, "leave it out.");
@@ -3723,13 +3960,9 @@ export class Report {
       throw new ReplyError(`fileName ends with .pdf, ${MAX_REPORT_FILE_NAME} characters at most (letters, digits, spaces, . ( ) - _), e.g. "niveau-anglais.pdf".`);
     }
     const ui = uiLanguageOf(uiLanguage, "Reply.report(...)");
-    for (const text of [name, big, language, overline, detail, note, caption, ...pairs.flat()]) {
-      if (text && forbiddenWord(text)) {
-        throw new ReplyError(`A report never says « certifié », « diplôme » or « TOEIC » (found ${show(text)}): it is an estimate. Write « niveau estimé », or « résultat ».`);
-      }
-    }
+    refuseForbidden("report", [name, big, language, overline, detail, note, caption, ...pairs.flat()]);
     Object.assign(this, { style, name, big, language, questions: Object.freeze(lines), overline, detail,
-      figures: Object.freeze(pairs.map((pair) => Object.freeze(pair))), on: day, totalSeconds, estimate, note, caption, fileName, uiLanguage: ui, verifiable, run });
+      figures: pairs, on: day, totalSeconds, estimate, note, caption, fileName, uiLanguage: ui, verifiable, run });
     Object.freeze(this);
   }
 
@@ -3749,6 +3982,100 @@ export class Report {
     }
     if (this.figures.length) wire.chiffres = this.figures.map((pair) => [...pair]);
     if (this.on !== null) wire.date = this.on;
+    if (this.run !== null) wire.deroule = this.run.toWire();
+    return wire;
+  }
+}
+
+/**
+ * An image Technas draws for the bot and sends: a share card (a level, a streak, a progress). Built by `Reply.card(...)`.
+ *
+ * The bot gives the words; the background, the fonts, the contrast and the shortening of a long name are Technas's. The
+ * card is drawn after your code answered: it costs nothing of your timeout. Opened account by account: elsewhere it is
+ * not sent, and your journal says so.
+ */
+export class Card {
+  /**
+   * @param {string} model a style of CARD_STYLES, then the format: "kente-vertical", "kente-carre" (see cardModels())
+   * @param {{ family: string, name: string, big: string, language: string, detail?: string, figures?: Array<[string, string]>,
+   *   on?: Date | string, caption?: string, overline?: string, footer?: string, note?: string, verifiable?: boolean,
+   *   uiLanguage?: string, run?: TestRun }} fields
+   */
+  constructor(model, fields) {
+    if (!CARD_MODELS.includes(model)) {
+      throw new ReplyError(`Unknown card model ${show(model)}: a style (${CARD_STYLES.join(", ")}), then -vertical or -carre, e.g. "kente-vertical".`);
+    }
+    if (!isPlain(fields)) {
+      throw new ReplyError(`A card takes its model, then { family, name, big, language, ... }, e.g. Reply.card("kente-vertical", { family: "niveau", `
+        + `name: "Akossiwa", big: "B2", language: "Anglais" }), received ${show(fields)}.`);
+    }
+    const unknown = Object.keys(fields).find((key) => !CARD_OPTIONS.includes(key));
+    if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a card: it takes ${CARD_OPTIONS.join(", ")}.`);
+    const { family, name, big, language, detail = null, figures = [], on = null, caption = null, overline = null, footer = null, note = null,
+      verifiable = false, uiLanguage = null, run = null } = fields;
+    if (typeof verifiable !== "boolean") throw new ReplyError(`verifiable is true or false, received ${show(verifiable)}.`);
+    runOf(run, "Reply.card(...)");
+    const ui = uiLanguageOf(uiLanguage, "Reply.card(...)");
+    if (!CARD_FAMILIES.includes(family)) throw new ReplyError(`Unknown card family ${show(family)}: one of ${CARD_FAMILIES.join(", ")}.`);
+    reportText("The name on a card", name, CARD_MAX.name, "write the name the person confirmed.");
+    reportText("The big text of a card", big, CARD_MAX.big, 'write the level, e.g. "B2".');
+    reportText("The language of a card", language, CARD_MAX.language, 'write it, e.g. "Anglais".');
+    const pairs = figurePairs("card", figures);
+    const day = reportDate(on, "card");
+    const given = Object.entries({ overline, footer, note }).filter(([, value]) => value !== null).map(([key]) => key);
+    if (given.length && family !== "resultat") {
+      throw new ReplyError(`${given.join(", ")}: for a card with family: "resultat" only. A "${family}" card keeps its title and « niveau estimé »: leave them out.`);
+    }
+    for (const [value, what, most, empty] of [[detail, "detail", CARD_MAX.detail, "leave it out."], [caption, "caption", LIMITS.captionLength, "leave it out."],
+      [overline, "overline", CARD_MAX.overline, "leave it out (the card says « RÉSULTAT »)."], [note, "note", CARD_MAX.note, "leave it out."]]) {
+      if (value !== null) reportText(`The ${what} of a card`, value, most, empty);
+    }
+    // The one text that may be empty: "" writes the date alone.
+    if (footer !== null && footer !== "") reportText("The footer of a card", footer, CARD_MAX.footer, 'write it, or "" for the date alone.');
+    refuseForbidden("card", [name, big, language, detail, caption, overline, footer, note, ...pairs.flat()]);
+    /** "kente-vertical" (1080 x 1920) or "kente-carre" (1080 x 1080). */
+    this.model = model;
+    /** One of CARD_FAMILIES: the title of the card. */
+    this.family = family;
+    /** The name written on the card, as the person gave it. */
+    this.name = name;
+    /** The big text: "B2", "30", "A2 → B1". */
+    this.big = big;
+    this.language = language;
+    /** One line under the big text, or null. */
+    this.detail = detail;
+    /** Up to 3 pairs ["Écoute", "78 %"]. */
+    this.figures = pairs;
+    /** The date written on the card, "YYYY-MM-DD"; null: the day it is drawn. */
+    this.on = day;
+    /** The sentence under the image, or null. */
+    this.caption = caption;
+    /** family "resultat" only: the title above the big text; null: « RÉSULTAT ». */
+    this.overline = overline;
+    /** family "resultat" only: the foot of the card. null: « niveau estimé »; "": the date alone. */
+    this.footer = footer;
+    /** family "resultat" only: one short line. */
+    this.note = note;
+    /** True: a QR code to a public page that confirms the card, and the name read on the identity document with its seal
+     * only when Technas Identity verified this person. */
+    this.verifiable = verifiable;
+    /** The language of the words Technas adds (CARD_UI_LANGUAGES); null: French. */
+    this.uiLanguage = ui;
+    /** How the test went (TestRun), shown on the page that confirms the card, or null. */
+    this.run = run;
+    Object.freeze(this);
+  }
+
+  /** The card as Technas receives it: `{ type: "carte", ... }`. You never need to call it. */
+  toWire() {
+    const wire = { type: "carte", modele: this.model, famille: this.family, nom: this.name, grand: this.big, langue: this.language };
+    if (this.detail !== null) wire.detail = this.detail;
+    if (this.figures.length) wire.chiffres = this.figures.map((pair) => [...pair]);
+    for (const [key, value] of [["date", this.on], ["legende", this.caption], ["surtitre", this.overline], ["mention", this.footer], ["note", this.note]]) {
+      if (value !== null) wire[key] = value;
+    }
+    if (this.verifiable) wire.verifiable = true;
+    if (this.uiLanguage !== null) wire.langue_interface = this.uiLanguage;
     if (this.run !== null) wire.deroule = this.run.toWire();
     return wire;
   }
@@ -3854,6 +4181,11 @@ export class Reply {
     return new Reply(BUILD, []).report(style, fields);
   }
 
+  /** A share card Technas draws. See the instance method. */
+  static card(model, fields) {
+    return new Reply(BUILD, []).card(model, fields);
+  }
+
   /** A reply shown as the answer to one message in particular. Then chain: `Reply.quote(message).text("...")`. See the instance method. */
   static quote(messageOrId) {
     return new Reply(BUILD, []).quote(messageOrId);
@@ -3889,7 +4221,7 @@ export class Reply {
 
   #addFile(action) {
     if (this.#actions.filter(isFile).length >= LIMITS.attachments) {
-      throw new ReplyError(`A reply sends ${LIMITS.attachments} files at most (images, documents, sounds, videos and reports together): send the others in the next reply, or give their address in a text.`);
+      throw new ReplyError(`A reply sends ${LIMITS.attachments} files at most (images, documents, sounds, videos, reports and cards together): send the others in the next reply, or give their address in a text.`);
     }
     return this.#add(action);
   }
@@ -3913,6 +4245,24 @@ export class Reply {
    */
   report(style, fields) {
     return this.#addFile({ kind: "report", report: style instanceof Report ? style : new Report(style, fields) });
+  }
+
+  /**
+   * Sends a share card Technas draws (see `Card`): an image to put in a WhatsApp status. Counts as a file (3 at most in a reply).
+   *
+   *   Reply.text("Bravo !").card("kente-vertical", { family: "niveau", name: "Akossiwa", big: "B2", language: "Anglais",
+   *     detail: "Intermédiaire avancé", figures: [["Écoute", "78 %"]], caption: "Ton niveau estimé" })
+   *
+   * `family: "resultat"` (a quiz, a session) takes its own title (`overline`), foot (`footer`: null « niveau estimé », "" the date
+   * alone) and line (`note`); the other families keep theirs. `verifiable: true`: a QR code to a public page that confirms the card.
+   * Never « certifié », « diplôme » nor « TOEIC ». Opened account by account: elsewhere the card is not sent, and your journal says so.
+   * Not during a call, nor after it.
+   *
+   * @param {string | Card} model a model of cardModels(), or a Card already built
+   * @param {ConstructorParameters<typeof Card>[1]} [fields]
+   */
+  card(model, fields) {
+    return this.#addFile({ kind: "card", card: model instanceof Card ? model : new Card(model, fields) });
   }
 
   /**
@@ -4046,14 +4396,14 @@ export class Reply {
     return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText });
   }
 
-  /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", "report" (`.report`: a Report), or a `MediaKind` for a file. */
+  /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", "report" (`.report`: a Report), "card" (`.card`: a Card), or a `MediaKind` for a file. */
   get actions() {
     return this.#actions;
   }
 
   /** The texts the person reads, in order (messages, link texts, captions, the handoff sentence, the question). */
   get texts() {
-    return this.#actions.flatMap((action) => (action.kind === "report" ? [] : !isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
+    return this.#actions.flatMap((action) => (isDrawn(action) ? [] : !isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
   }
 
   /** The links of the reply. */
@@ -4069,6 +4419,11 @@ export class Reply {
   /** The PDF reports Technas draws and sends, in order (`Reply.report`). */
   get reports() {
     return this.#actions.filter((action) => action.kind === "report").map((action) => action.report);
+  }
+
+  /** The share cards Technas draws and sends, in order (`Reply.card`). */
+  get cards() {
+    return this.#actions.filter((action) => action.kind === "card").map((action) => action.card);
   }
 
   /** The id of the message the reply quotes, or null. */
@@ -4126,6 +4481,7 @@ function actionWire(action) {
   if (action.kind === "handoff") return { type: "humain", texte: action.text };
   if (isSent(action)) return fileWire(action);
   if (action.kind === "report") return action.report.toWire();
+  if (action.kind === "card") return action.card.toWire();
   return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}) };
 }
 
@@ -4301,12 +4657,19 @@ export class Say {
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [], plays = [], live = null } = token === BUILD ? more : {};
+    const { ending = null, actions = [], plays = [], live = null, silent = false, wait = null, noVoiceLine = false, noSounds = false } = token === BUILD ? more : {};
+    if (silent && (plays.length || ending)) {
+      throw new ReplyError("Say.silence() says nothing: no file and no .hangup() nor .handoff() with it. To say something, return new Say(\"...\") instead; "
+        + "to play a file, Say.play(url).");
+    }
+    if (live !== null && (silent || noVoiceLine)) {
+      throw new ReplyError(".live(...) and .endLive() go with a sentence the voice says, in a call with the voice line: not with Say.silence() nor .withoutVoiceLine().");
+    }
     if (plays.length > LIMITS.plays) {
       throw new ReplyError(`A Say plays ${LIMITS.plays} files at most; this is the ${plays.length}th. Join them into one file, or play the next ones in the next turn.`);
     }
-    /** What the voice says. Empty only when the turn plays files (`Say.play(url)`). */
-    this.sentence = plays.length && typeof text === "string" && !text.trim() ? ""
+    /** What the voice says. Empty only when the turn plays files (`Say.play(url)`) or says nothing (`Say.silence()`). */
+    this.sentence = silent ? "" : plays.length && typeof text === "string" && !text.trim() ? ""
       : spokenOf("What the voice says", text, LIMITS.sayLength);
     /** How the turn ends: "hangup", "handoff", or null when the call goes on. */
     this.ending = ending;
@@ -4314,7 +4677,77 @@ export class Say {
     this.#plays = Object.freeze(plays);
     /** null (nothing changes), `{ instructions, tools }` after `.live(...)`, or false after `.endLive()`. */
     this.direct = live;
+    /** True for `Say.silence()`: the voice says nothing this turn, the caller goes on. */
+    this.silent = silent;
+    /** `Say.silence({ wait })`: the seconds the call waits for a written answer, or null. */
+    this.wait = wait;
+    /** True after `.withoutVoiceLine()`: the whole call runs without the voice model. */
+    this.noVoiceLine = noVoiceLine;
+    /** True after `.withoutSounds()`: no opening jingle and no waiting music in this call. */
+    this.noSounds = noSounds;
     Object.freeze(this);
+  }
+
+  // A copy that changes only what it is given: every other choice of this Say stays.
+  #with(changes) {
+    return new Say(this.sentence, BUILD, { ending: this.ending, actions: this.#actions, plays: this.#plays, live: this.direct, silent: this.silent, wait: this.wait,
+      noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, ...changes });
+  }
+
+  /**
+   * Says nothing this turn: the caller is answering aloud, and the voice lets them speak. No AI is spent for the turn.
+   *
+   *     bot.onCallSpeech((turn, ctx) => {
+   *       ctx.state.answer = `${ctx.state.answer ?? ""} ${turn.text}`;
+   *       return Say.silence();                       // keep listening; # on the keypad ends the answer
+   *     });
+   *
+   * `.text(...)` and the other written messages may follow it; `.play(...)`, `.hangup()`, `.handoff()` and `.live(...)` may not.
+   *
+   * `wait` (whole seconds, 1 to 900): in a call `.withoutVoiceLine()`, the call does not hang up for silence before then,
+   * because the caller is WRITING the answer on WhatsApp: `Say.silence({ wait: 600 }).text("Écris ta réponse ici.")`. Each
+   * message the caller sends restarts the usual silence rule; the next turn you return ends the wait. With the voice line,
+   * `wait` changes nothing. Not in `bot.onCallStart`: a call starts with a greeting.
+   *
+   * @param {{ wait?: number | null }} [options]
+   */
+  static silence(options = {}) {
+    if (!isPlain(options) || Object.keys(options).some((key) => key !== "wait")) {
+      throw new ReplyError(`Say.silence() takes nothing, or { wait: seconds }, e.g. Say.silence({ wait: 600 }), received ${show(options)}.`);
+    }
+    const { wait = null } = options;
+    if (wait !== null && (!Number.isInteger(wait) || wait < 1 || wait > LIMITS.wait)) {
+      throw new ReplyError(`Say.silence({ wait }) waits a whole number of seconds, from 1 to ${LIMITS.wait}, e.g. Say.silence({ wait: 600 }), received ${show(wait)}.`);
+    }
+    return new Say("", BUILD, { silent: true, wait });
+  }
+
+  /**
+   * In `bot.onCallStart` only: runs this whole call WITHOUT the voice model.
+   *
+   *     bot.onCallStart(() => new Say("Bonjour, examen blanc d'anglais.").withoutVoiceLine());
+   *
+   * Every sentence of the bot is then read by speech synthesis (the same words, never rephrased), what the caller says
+   * reaches `bot.onCallSpeech` through transcription only, and the keypad works as before. Nothing is said unless your code
+   * returns it. For a test on the keypad, with files (`Say.play`) and answers spoken aloud.
+   */
+  withoutVoiceLine(...rest) {
+    if (rest.length) throw new ReplyError("say.withoutVoiceLine() takes nothing.");
+    return this.#with({ noVoiceLine: true, wait: null });
+  }
+
+  /**
+   * In `bot.onCallStart` only: this whole call has NO opening jingle and NO waiting music.
+   *
+   *     bot.onCallStart(() => new Say("Bonjour, ici la boutique. Pour commander, faites le 1.").withoutSounds());
+   *
+   * Without it a short jingle plays when the call is picked up, then your greeting, and a soft music covers a turn of your
+   * code that lasts. With it the call starts with your greeting, about 1.5 seconds sooner, and a slow turn is silent: say a
+   * waiting sentence yourself. The sound that confirms a key (`new Keypad({ sound })`) is not changed by this.
+   */
+  withoutSounds(...rest) {
+    if (rest.length) throw new ReplyError("say.withoutSounds() takes nothing.");
+    return this.#with({ noSounds: true });
   }
 
   /**
@@ -4350,7 +4783,7 @@ export class Say {
     if (value instanceof Say) return value;
     if (typeof value === "string") return new Say(value);
     if (value === undefined || value === null) {
-      throw new ReplyError(`${where} returned ${show(value)}: a call is never silent. Return new Say("...") or a string, on every path.`);
+      throw new ReplyError(`${where} returned ${show(value)}: a call is never silent. Return new Say("...") or a string, on every path (Say.silence() to let the caller go on).`);
     }
     throw new ReplyError(`${where} returned ${show(value)}: during a call, return a Say (new Say("...")) or a string.`
       + (value instanceof Reply ? " A Reply is for written messages: send one during the call with new Say(\"...\").text(\"...\")." : ""));
@@ -4363,13 +4796,13 @@ export class Say {
     if (this.#actions.length >= LIMITS.callActions) {
       throw new ReplyError(`A call turn sends ${LIMITS.callActions} written messages at most (texts, links and files together): join two texts in one message.`);
     }
-    return new Say(this.sentence, BUILD, { ending: null, actions: [...this.#actions, Object.freeze(action)], plays: this.#plays, live: this.direct });
+    return this.#with({ actions: [...this.#actions, Object.freeze(action)] });
   }
 
   #end(ending) {
     if (this.ending) throw new ReplyError(`This Say already ends with .${this.ending}(): a turn ends once.`);
     if (this.direct !== null) throw new ReplyError(`.live(...) and .endLive() keep the call going: not with .${ending}().`);
-    return new Say(this.sentence, BUILD, { ending, actions: this.#actions, plays: this.#plays });
+    return this.#with({ ending });
   }
 
   /**
@@ -4382,7 +4815,7 @@ export class Say {
     if (this.ending) {
       throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .play(...) before it.`);
     }
-    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: [...this.#plays, playOf(url, after)], live: this.direct });
+    return this.#with({ plays: [...this.#plays, playOf(url, after)] });
   }
 
   /**
@@ -4405,14 +4838,14 @@ export class Say {
    */
   live(instructions, options) {
     if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): .live(...) keeps the call going.`);
-    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: this.#plays, live: liveOf(instructions, options) });
+    return this.#with({ live: liveOf(instructions, options) });
   }
 
   /** After `.live(...)`: the voice says the sentence and your code leads the call again (`bot.onCallSpeech`). */
   endLive(...rest) {
     if (rest.length) throw new ReplyError("say.endLive() takes nothing.");
     if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): .endLive() keeps the call going.`);
-    return new Say(this.sentence, BUILD, { ending: null, actions: this.#actions, plays: this.#plays, live: false });
+    return this.#with({ live: false });
   }
 
   /** The files played as they are, in order: `{ url, after }`. */
@@ -4531,6 +4964,10 @@ export class Say {
   toWire() {
     return {
       dire: this.sentence,
+      ...(this.silent ? { silence: true } : {}),
+      ...(this.noVoiceLine ? { sans_ligne: true } : {}),
+      ...(this.noSounds ? { sans_sons: true } : {}),
+      ...(this.wait === null ? {} : { attente_s: this.wait }),
       ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
@@ -5012,6 +5449,7 @@ const HOOKS = Object.freeze({
 
 // What a Reply may hold when it is not the answer to a written message.
 function afterCallWire(reply) {
+  if (reply.cards.length) throw new ReplyError("After a call the bot sends texts, links and files only: no card. Send it when the person writes.");
   const other = reply.actions.find((action) => action.kind !== "text" && action.kind !== "link" && !isFile(action));
   if (other) {
     throw new ReplyError(`After a call the bot sends texts, links and files only: ${other.kind === "choices" ? "no choices" : "no handoff"}. `
@@ -5649,6 +6087,7 @@ export class Bot {
   #onLimit = null;
   #onLimitNear = null;
   #bursts = null;
+  #keypad = null;
   #countries = null;
   #statusKinds = [];
   #schedules = new Map();
@@ -6219,6 +6658,29 @@ export class Bot {
   regrouper(regroupement) { return this.groupBursts(regroupement); }
 
   /**
+   * How a keypad entry ends during a call, and the sound of a key, for this bot:
+   *
+   *   bot.keypad(new Keypad({ maxKeys: 1 }));                          // a menu, a quiz: one key is the answer, at once
+   *   bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }));
+   *
+   * Without this call, an entry ends on #, after 3 seconds without a key or at 32 keys, and each key clicks.
+   * `bot.clavier(new Clavier({ touchesMax: 1 }))` in French.
+   *
+   * @param {Keypad} keypad
+   */
+  keypad(keypad) {
+    if (!(keypad instanceof Keypad)) {
+      throw new BotError("invalid_bot", `bot.keypad(new Keypad({ maxKeys: 1 })): a Keypad, never a bare number, received ${show(keypad)}.`);
+    }
+    if (this.#keypad) throw new BotError("invalid_bot", "bot.keypad(...) is called once.");
+    this.#keypad = keypad;
+    return this;
+  }
+
+  /** `bot.keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1 }))`. */
+  clavier(clavier) { return this.keypad(clavier); }
+
+  /**
    * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`, or
    * `technas channels connect`).
    *
@@ -6575,6 +7037,7 @@ export class Bot {
       ...(this.#abuseMessage ? { mot_anti_abus: this.#abuseMessage.toWire() } : {}),
       ...(this.#countries ? { pays: this.#countries } : {}),
       ...(this.#bursts ? { regroupement: this.#bursts } : {}),
+      ...(this.#keypad ? { clavier: this.#keypad.toWire() } : {}),
       // Only the kinds named: left out, the four come.
       ...(this.#statusKinds.length ? { statuts: [...this.#statusKinds] } : {}),
       outils: [...this.#tools].map(([nom, tool]) => ({ nom, description: tool.description, parametres: tool.schema })),
@@ -6626,7 +7089,7 @@ export class Bot {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const handler = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || this.#onMessage;
@@ -6646,7 +7109,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, wire: this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire() }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -6886,6 +7349,7 @@ export class Bot {
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
+    const usage = CallUsage.fromEvent(event.usage);
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
 
     if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
@@ -6895,9 +7359,15 @@ export class Bot {
       callbackOf.get(ctx).refused = this.#callbackRefused();
       cancelOf.get(ctx).refused = this.#cancelRefused();
       const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person })
-        : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, ...person })
-          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, ...person });
+        : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person })
+          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person });
       const say = Say.from(await handler(received, ctx), where);
+      if (event.type !== CALL_START && (say.noVoiceLine || say.noSounds)) {
+        throw new ReplyError(`${say.noVoiceLine ? ".withoutVoiceLine()" : ".withoutSounds()"} is chosen when the call starts, in bot.onCallStart, for the whole call: it cannot change during the call.`);
+      }
+      if (event.type === CALL_START && say.silent) {
+        throw new ReplyError("A call starts with a greeting, not Say.silence(): say who answers, e.g. new Say(\"Bonjour, examen blanc.\").withoutVoiceLine().");
+      }
       if (say.direct !== null && event.type === CALL_START) {
         throw new ReplyError(`${where} returns the greeting: .live(...) starts during the call, in bot.onCallSpeech or bot.onCallKeys. `
           + "For a call the Technas AI leads from the first second, use new Bot(name, { calls: Calls.AI }).");
@@ -6926,7 +7396,7 @@ export class Bot {
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
-        transcript: event.transcript, sender: event.from }), ctx);
+        transcript: event.transcript, sender: event.from, usage }), ctx);
       if (returned === undefined || returned === null) return done({}, { reply: null });
       const reply = Reply.from(returned, where);
       return done(afterCallWire(reply), { reply });
@@ -7033,7 +7503,9 @@ export class Bot {
    * @param {{ state?: Record<string, unknown>, choice?: string, sender?: string, name?: string, country?: string,
    *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, id?: string | null, replyTo?: string,
    *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string,
-   *   after?: MessageResult }} [options]
+   *   after?: MessageResult, proofs?: boolean | string[] }} [options]
+   *   proofs: true (or the tokens of the person's pages) offers `ctx.preuves`, as on an account where Technas opened public
+   *   card pages; read what was claimed in `result.wire.preuves`
    * @returns {Promise<MessageResult>}
    */
   async testMessage(text = "", options = {}) {
@@ -7047,7 +7519,7 @@ export class Bot {
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile, proofs = false } = options;
     let { sender = "22890000000" } = options;
     if (channel !== Channel.WhatsApp && WRITTEN.includes(channel)) {
       if (!this.channels.includes(channel)) {
@@ -7069,13 +7541,16 @@ export class Bot {
     if (mediaRefused !== null && !Object.values(MediaRefused).includes(mediaRefused)) {
       throw new BotError("invalid_event", `testMessage: \`mediaRefused\` is a MediaRefused constant (MediaRefused.TooLarge, MediaRefused.Unavailable), received ${show(mediaRefused)}.`);
     }
+    if (typeof proofs !== "boolean" && !(Array.isArray(proofs) && proofs.every((token) => typeof token === "string"))) {
+      throw new BotError("invalid_event", `testMessage: \`proofs\` is true, or the tokens of the person's pages, received ${show(proofs)}.`);
+    }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
     const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
-      profile: testProfile(profile, "testMessage") };
+      profile: testProfile(profile, "testMessage"), ...(proofs === false ? {} : { proofs: localProofs(proofs === true ? [] : proofs) }) };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
