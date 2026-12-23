@@ -4,6 +4,7 @@ import type { TechnasLlm } from "./llm.js";
 import type { TechnasSpeech } from "./speech.js";
 import type { TechnasImages } from "./images.js";
 import type { TechnasIdentity } from "./identity.js";
+import type { TechnasSocial } from "./social.js";
 import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
@@ -39,6 +40,8 @@ export interface Technas {
   readonly images: TechnasImages;
   /** Technas Identity: is this name the one on the person's ID document? Paid in Technas credits. Server side only. */
   readonly identity: TechnasIdentity;
+  /** A person's own Instagram account, read with their agreement. Server side only. */
+  readonly social: TechnasSocial;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;

@@ -552,7 +552,7 @@ test("ctx.technas: off by default, a fake client in a test, and the real SDK wit
       return "ok";
     });
     await bot.testMessage("a", { secrets: { TECHNAS_SECRET: "tps_test_pk_demo12345678.whsec_demo" } });
-    assert.deepEqual(Object.keys(Object.getOwnPropertyDescriptors(client)).sort(), ["accounts", "functions", "identity", "images", "llm", "pay", "speech", "whatsapp"]);
+    assert.deepEqual(Object.keys(Object.getOwnPropertyDescriptors(client)).sort(), ["accounts", "functions", "identity", "images", "llm", "pay", "social", "speech", "whatsapp"]);
     assert.equal(seen.length, 1);
     assert.ok(seen[0].url.startsWith("https://pay-api.technas.fr/") && seen[0].auth === "Bearer pk_demo12345678");
     assert.ok(seen[0].signal instanceof AbortSignal, "the call is cut when the run is");

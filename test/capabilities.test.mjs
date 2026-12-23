@@ -17,11 +17,11 @@ import { createTechnas } from "../src/index.js";
 const RAW = readFileSync(new URL("./capabilities.json", import.meta.url));
 const CAPABILITIES = JSON.parse(RAW.toString("utf8")).capabilities;
 // The same file in technas-python. A capability added or caught up changes the two files, and this.
-const CONTRACT_SHA256 = "8438ad97c875c6cb1032204d5c418ad96ba938e13ff4fd57ef8f0da69f4ae2b9";
+const CONTRACT_SHA256 = "5af86c5fd3cb89a0232211bc31722241c16dc16a8d8d139b9752c9df6d9edb39";
 const SECRET = "tps_test_pk_x.whsec_y";
 const STATES = ["present", "planned", "none"];
 // The products whose methods must each be named. `accounts` and `pay.client` belong to the thin packages.
-const PRODUCTS = ["pay", "whatsapp", "functions", "llm", "speech", "images", "identity"];
+const PRODUCTS = ["pay", "whatsapp", "functions", "llm", "speech", "images", "identity", "social"];
 const SAMPLES = { Bot: () => new Bot("garde"), Context: () => new Context() };
 
 function help() {

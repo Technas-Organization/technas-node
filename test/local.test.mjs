@@ -836,7 +836,7 @@ test("{ sdk: true }: the whole SDK travels, and ctx.technas works where nothing 
 
   const secrets = { TECHNAS_SECRET: SECRET };
   let r = hosted(found.archive, { type: "whatsapp.message", text: "produits", from: "228", name: "Awa" }, secrets);
-  assert.equal(r.answer.actions[0].texte, "accounts,functions,identity,images,llm,pay,speech,whatsapp");
+  assert.equal(r.answer.actions[0].texte, "accounts,functions,identity,images,llm,pay,social,speech,whatsapp");
   r = hosted(found.archive, { type: "whatsapp.message", text: "ia", from: "228", name: "Awa" }, secrets);
   assert.equal(r.answer.actions[0].texte, "de l'IA");
   assert.ok(r.lines.some((l) => l.startsWith("FETCH https://pay-api.technas.fr/") && l.endsWith("Bearer pk_demo12345678")), r.lines.join("\n"));
@@ -876,7 +876,7 @@ test("deploy stores the key of the account as the secret TECHNAS_SECRET of an SD
 test("run gives ctx.technas the TECHNAS_SECRET of this machine, and only to a bot built with the SDK", async () => {
   const root = folder({ "bot.mjs": SDK_BOT });
   let r = await technas(["run", root, "--message", "produits", "--json"], { env: { TECHNAS_SECRET: SECRET } });
-  assert.deepEqual([r.code, JSON.parse(r.out).response.actions[0].texte], [0, "accounts,functions,identity,images,llm,pay,speech,whatsapp"]);
+  assert.deepEqual([r.code, JSON.parse(r.out).response.actions[0].texte], [0, "accounts,functions,identity,images,llm,pay,social,speech,whatsapp"]);
   assert.ok(!r.out.includes(SECRET));
   r = await technas(["run", root, "--message", "produits"]);
   assert.ok(r.code === 1 && r.out.includes("MissingSecret") && r.out.includes("TECHNAS_SECRET is not set on avec_sdk"));

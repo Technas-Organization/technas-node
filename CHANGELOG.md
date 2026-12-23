@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.37.0
+
+- `t.social`: a person's own Instagram account, read with their agreement. `t.social.account("user-42")` has
+  `connect({ returnUrl })` (the link where the person agrees), `status()`, `profile({ limit })` (name, bio, website and
+  posts, as objects) and `disconnect()`. `SocialOutcome.of(url.searchParams)` reads how the person came back;
+  `NotLinked` asks to connect again. Read only, and the access token never leaves Technas.
+- Switch the service on in the Technas Console (app, API access) and declare your return URL there first.
+  On a par with technas-python 0.57.0.
+
 ## 0.36.0
 
 - Instagram and Messenger, with the same code. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram,

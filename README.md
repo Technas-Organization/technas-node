@@ -30,6 +30,7 @@ const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });      
 const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
 await image.save("velo.png");                                                                  // the URL expires
 const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });           // does a name match an ID document?
+const insta = await t.social.account("user-42").connect({ returnUrl: "https://example.com/back" });   // their Instagram, once they agree
 ```
 
 ## Pick your package
@@ -49,10 +50,11 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
+| Social accounts only | `import { createTechnasSocial, SocialOutcome } from "technas/social"`: a person's own Instagram account, read with their agreement. |
 | Images only | `import { createTechnasImages } from "technas/images"`: `ImageProvider.FLUX` today (on Technas' own graphics card, open by default), paid in AI credits. Describe what you want to see: a negative instruction makes the thing appear, and FLUX renders text and hands poorly. One image at a time per environment, a daily cap (`Limit.IMAGES_PER_DAY`) |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images` and `technas/identity` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity` and `technas/social` let a bundler keep only the product you import.
 
 ## Install
 
@@ -68,7 +70,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.36.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.37.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -92,6 +94,7 @@ in `TECHNAS_SECRET`.
 | `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 | `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, the name read on the document, since when). In a hosted bot: `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
+| `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram), `status`, `profile` (bio and posts), `disconnect`. Read only. |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console

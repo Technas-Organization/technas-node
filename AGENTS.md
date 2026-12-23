@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, huit produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.36.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.37.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -17,7 +17,7 @@ import { createTechnas } from "technas";
 export const technas = createTechnas();   // lit TECHNAS_SECRET au premier appel
 ```
 
-Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images` ou `technas/identity`.
+Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity` ou `technas/social`.
 
 ## Quel produit pour quoi
 
@@ -38,6 +38,7 @@ Un seul produit dans le bundle : `technas/pay`, `technas/accounts`, `technas/wha
 | Un petit backend JSON pour un site ou une appli (tarifs, rendez-vous, formulaire), hébergé par Technas | `new App(name, { origins })` de `technas/web`, puis `technas deploy` | [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `technas.llm.chat({ model, messages })` | [IA](#ia--technasllm) |
 | Lister les modèles, lire le solde de crédits IA | `technas.llm.models()`, `technas.llm.balance()` | [IA](#ia--technasllm) |
+| Lire le compte Instagram d'une personne, avec son accord | `technas.social.account("user-42")` : `.connect({ returnUrl })`, `.profile()` | [Comptes sociaux](#comptes-sociaux--technassocial) |
 | Vérifier qu'un nom correspond à une pièce d'identité | `technas.identity.start({ person, declaredName })`, `technas.identity.status({ person })`, `ctx.identity` dans un bot | [Identité](#identité--technasidentity) |
 
 ## Paiements : le montant et sa devise, écrits ensemble (0.10.0)
@@ -1309,6 +1310,19 @@ se dit à l'utilisateur sans réessayer.
 - `chat({ stream: true })` est refusé : le flux est `technas.llm.stream(…)`. Son dernier morceau porte `usage` et `creditsCharged`.
 - Jamais de prix ni d'équivalent en euros des crédits IA dans votre interface : affichez des crédits.
 
+## Comptes sociaux : `technas.social`
+
+Lire le profil et les publications Instagram d'une personne, avec son accord. Lecture seule ; le jeton d'accès ne quitte jamais Technas.
+
+| Besoin | Appel |
+|---|---|
+| Relier son compte | `await technas.social.account("user-42").connect({ returnUrl })` → `SocialLink` : `.url` (y envoyer la personne, sert une fois), `.expiresIn` |
+| Savoir où elle en est | `await technas.social.account("user-42").status()` → `SocialStatus` : `.linked`, `.available`, `.username`, `.since`, `.needsRelink` |
+| Lire son profil | `await technas.social.account("user-42").profile({ limit: 12 })` → `SocialProfile` : `.username`, `.name`, `.bio`, `.website`, `.posts` (`SocialPost` : `.caption`, `.type`, `.coverUrl`, `.media`) |
+| Oublier l'accès | `await technas.social.account("user-42").disconnect()` |
+
+`"user-42"` est VOTRE identifiant de la personne (minuscules, chiffres, `-`, `_`), jamais un numéro ni un e-mail. Au retour sur votre page, `SocialOutcome.of(url.searchParams)` (`technas/social`) rend `LINKED`, `REFUSED`, `MISSING_PERMISSION` ou `ERROR` ; il sert à afficher, l'état se lit par `status()`. `NotLinked` (`.expired`) : relancer `connect`. Copiez les images : leur adresse expire en quelques jours. Avant le premier appel, dans la Console : service « Comptes sociaux » allumé et adresse de retour déclarée (Accès de l'API).
+
 ## Identité : `technas.identity`
 
 Technas Identity vérifie qu'un nom correspond à une pièce d'identité : la personne ouvre un lien, montre sa pièce et son visage au prestataire ; l'app ne voit jamais la pièce, seulement le verdict et le nom lu dessus. Payé par le compte, en crédits Technas, au verdict facturé. Fermé par défaut : la Console l'ouvre par environnement, et Technas l'ouvre compte par compte pour un bot hébergé.
@@ -1370,7 +1384,7 @@ Créez le paiement côté serveur, envoyez la personne sur `checkoutUrl`, et ne 
 
 ### 2. Connecter par numéro
 
-`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient. Savoir que le nom est bien celui de sa pièce d'identité est une autre question : `technas.identity.start({ person, declaredName })` rend le lien à lui envoyer, `technas.identity.status({ person })` le verdict (le service doit être ouvert dans la Console).
+`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient. Savoir que le nom est bien celui de sa pièce d'identité est une autre question : `technas.identity.start({ person, declaredName })` rend le lien à lui envoyer, `technas.identity.status({ person })` le verdict (le service doit être ouvert dans la Console). Lire le profil Instagram qu'une personne vous confie, pour préparer sa fiche par exemple : `technas.social.account("user-42")` ([Comptes sociaux](#comptes-sociaux--technassocial)).
 
 ### 3 et 4. Accueil et vente sur WhatsApp
 
