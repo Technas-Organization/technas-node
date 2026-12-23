@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.41.0";
+export const VERSION = "0.42.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -46,7 +46,7 @@ export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
@@ -61,6 +61,28 @@ export const LIMIT_EVENT = "limit.reached";
 export const LIMIT_NEAR_EVENT = "limit.near";
 /** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
 export const STATUS_EVENT = "whatsapp.status";
+/** An Instagram account or a Facebook page was just connected with a link: what a bot with `bot.onChannelConnected` receives. */
+export const CHANNEL_CONNECTED_EVENT = "channel.connected";
+/** The channels an account is connected to with a link (`t.functions.channels.link`). */
+export const LINK_CHANNELS = Object.freeze(["instagram", "messenger"]);
+/** How long a connection link may stay valid, in seconds. */
+export const MIN_LINK_SECONDS = 300;
+export const MAX_LINK_SECONDS = 86_400;
+/** How a connection with a link ended: what your return page reads in `?result=…`. */
+export const ChannelLinkResult = Object.freeze({
+  /** The account is connected: the bot answers its messages. */
+  Connected: "connected",
+  /** The person said no on the page of Meta: nothing changed. */
+  Refused: "refused",
+  /** The person left out a permission the bot needs: they open a new link and leave every permission on. */
+  MissingPermission: "missing_permission",
+  /** The person ticked several Facebook pages: they start again with a new link and tick only one. */
+  ChooseOnePage: "choose_one_page",
+  /** This account already answers for another customer: it cannot be connected here. */
+  Taken: "taken",
+  /** The connection failed on the way: the person opens a new link. */
+  Error: "error",
+});
 /** A scheduled task is due (`bot.onSchedule`): what a bot with `planifiees` receives. */
 export const SCHEDULE_EVENT = "schedule.run";
 /** The statuses Meta sends. `read` never comes when the person turned read receipts off: never wait for it. */
@@ -1212,6 +1234,10 @@ export function responseDefects(eventType, response, offered = null) {
     const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
     return extra ? [`a status answers {} or { etat } (and profil when the profile changed) and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
   }
+  if (eventType === CHANNEL_CONNECTED_EVENT) {
+    const extra = Object.keys(response).find((key) => key !== "etat");
+    return extra ? [`an account just connected answers {} or { etat } and nothing else: \`${extra}\` is not sent (nobody wrote)`] : [];
+  }
   if (MESSAGE_EVENTS.includes(eventType)) {
     return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", "humain", "choix"] }) ?? quoteDefect(response, true)
       ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
@@ -1321,6 +1347,10 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   if (event.type === STATUS_EVENT && !(manifest.evenements ?? []).includes(STATUS_EVENT)) {
     throw new TechnasError("invalid_request", "this bot does not receive whatsapp.status: add bot.onStatus((status, ctx) => …) (node) or @bot.on_status "
       + "(python), then .track(key) on the replies to follow");
+  }
+  if (event.type === CHANNEL_CONNECTED_EVENT && !(manifest.evenements ?? []).includes(CHANNEL_CONNECTED_EVENT)) {
+    throw new TechnasError("invalid_request", "this bot does not receive channel.connected: add bot.onChannelConnected((connected, ctx) => …) (node) or "
+      + "@bot.on_channel_connected (python)");
   }
   // As Technas does: a message of Instagram or Messenger reaches only a bot that declares the channel.
   if (MESSAGE_EVENTS.indexOf(event.type) > 0 && !(manifest.evenements ?? []).includes(event.type)) {
@@ -1697,6 +1727,85 @@ export function statusEvent(status = "read", options = {}) {
 }
 
 /**
+ * A `channel.connected` event to give to `run`: an Instagram account or a Facebook page was just connected to the bot
+ * with a link (`bot.onChannelConnected`). `accountId`: the id Meta gives it; `accountName`: its name there. Nobody
+ * wrote: the bot sends nothing back.
+ */
+export function channelConnectedEvent(channel = "instagram", { accountId = "17841400000000001", accountName = "salon.awa" } = {}) {
+  const where = linkChannel(channel);
+  if (typeof accountId !== "string" || !accountId.trim() || accountId.length > 200) {
+    throw new TechnasError("invalid_request", "accountId is the id Meta gives the account or the page, 1 to 200 characters");
+  }
+  if (typeof accountName !== "string" || accountName.length > 200) {
+    throw new TechnasError("invalid_request", "accountName is the name of the account or the page, 200 characters at most");
+  }
+  return { type: CHANNEL_CONNECTED_EVENT, channel: where, account: { id: accountId, name: accountName } };
+}
+
+// Channel.Instagram or Channel.Messenger, refused with a sentence otherwise, before any call.
+function linkChannel(channel) {
+  if (channel === "whatsapp") {
+    throw new TechnasError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up with you. channel is Channel.Instagram or Channel.Messenger");
+  }
+  if (channel === "call") {
+    throw new TechnasError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp number. channel is Channel.Instagram or Channel.Messenger");
+  }
+  if (!LINK_CHANNELS.includes(channel)) {
+    throw new TechnasError("invalid_request", `channel is Channel.Instagram or Channel.Messenger, received ${JSON.stringify(String(channel).slice(0, 40))}`);
+  }
+  return channel;
+}
+
+const RETURN_URL = "returnUrl is the https:// address of a page of yours (http:// for localhost only), with no ? and no #: "
+  + "Technas adds ?channel=…&result=… to it, e.g. https://example.com/connected";
+function returnUrlOf(url) {
+  let parts = null;
+  if (typeof url === "string" && url && url.length <= 2000 && !/[\s?#]/.test(url)) {
+    try { parts = new URL(url); } catch { /* refused below */ }
+  }
+  const host = parts?.hostname ?? "";
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(host) || host.endsWith(".localhost");
+  if (!host || parts.username || parts.password || !(parts.protocol === "https:" || (parts.protocol === "http:" && local))) {
+    throw new TechnasError("invalid_request", RETURN_URL);
+  }
+  return url;
+}
+
+/**
+ * What your return page received, as constants: `{ channel: Channel.Instagram, result: ChannelLinkResult.Connected }`.
+ *
+ *   const { channel, result } = parseChannelReturn(request.url);   // …/connected?channel=instagram&result=connected
+ *   if (result === ChannelLinkResult.ChooseOnePage) …              // ask the person to start again, with one page
+ *
+ * Give the address of the page, its query, a `URL`, a `URLSearchParams` or the query as an object. A value this version
+ * does not know throws a TechnasError (`invalid_request`): never guess a result. Nothing here proves who opened the
+ * page: `t.functions.channels.list(name)` says what is really connected.
+ */
+export function parseChannelReturn(urlOrQuery) {
+  let query;
+  if (urlOrQuery instanceof URL) query = urlOrQuery.searchParams;
+  else if (urlOrQuery instanceof URLSearchParams) query = urlOrQuery;
+  else if (typeof urlOrQuery === "string") {
+    const text = urlOrQuery.split("#", 1)[0];
+    query = new URLSearchParams(text.includes("?") ? text.slice(text.indexOf("?") + 1) : /^\/|:\/\//.test(text) ? "" : text);
+  } else if (isObject(urlOrQuery)) {
+    query = { get: (key) => (Array.isArray(urlOrQuery[key]) ? urlOrQuery[key][0] : urlOrQuery[key]) };
+  } else {
+    throw new TechnasError("invalid_request", "parseChannelReturn takes the address of your return page, its query (\"channel=instagram&result=connected\") or the query as an object");
+  }
+  const shown = (value) => (value === null || value === undefined || value === "" ? "nothing" : JSON.stringify(String(value).slice(0, 40)));
+  const [channel, result] = [query.get("channel"), query.get("result")];
+  if (!LINK_CHANNELS.includes(channel)) {
+    throw new TechnasError("invalid_request", `the return page received channel=${shown(channel)}: Technas sends ${LINK_CHANNELS.join(" or ")}. Read the address Technas opened, with its query`);
+  }
+  const known = Object.values(ChannelLinkResult);
+  if (!known.includes(result)) {
+    throw new TechnasError("invalid_request", `the return page received result=${shown(result)}: Technas sends ${known.join(", ")}. Update the technas package if Technas added one`);
+  }
+  return Object.freeze({ channel, result });
+}
+
+/**
  * A `schedule.run` event to give to `invoke` or `run`: a scheduled task runs now (`bot.onSchedule`). `name`: the task
  * (`run` plays the only task of the bot when it is left out; `invoke` needs it). `at`: the time it was due, in seconds
  * since 1970 (now when left out); `retry`: 0, or 1 and 2 as Technas plays it again after a failure; `late`: seconds.
@@ -1968,9 +2077,12 @@ export class Handoff {
 }
 
 // The number as it goes in the address of a call: digits only. Refused before any call, as the server would (422).
+// A person who writes on another channel has no number there: Technas gives them an id (`instagram-1784…`).
+const CHANNEL_PERSON = /^(?:instagram|messenger|telegram)-[0-9]{5,30}$/;
 function numberOf(number) {
+  if (typeof number === "string" && CHANNEL_PERSON.test(number)) return number;
   if (typeof number !== "string" || !NUMBER_RE.test(number)) {
-    throw new TechnasError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without the +: +22890000001");
+    throw new TechnasError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without the +: +22890000001 (or the id of a person on another channel: instagram-17841400000000000)");
   }
   return number.replace(/^\+/, "");
 }
@@ -1985,9 +2097,10 @@ const PROFILE_NUMBER = /^\+?[0-9]{6,15}$/;
  * (a `+` ahead is allowed), sent WITHOUT the `+`. Anything else throws TechnasError `invalid_request`, before any call.
  */
 function profileNumber(number) {
+  if (typeof number === "string" && CHANNEL_PERSON.test(number)) return number;
   const written = String(number ?? "").replace(/[\s().-]/g, "");
   if (!PROFILE_NUMBER.test(written)) {
-    throw new TechnasError("invalid_request", "number is a phone number with its country code, e.g. +22890000000");
+    throw new TechnasError("invalid_request", "number is a phone number with its country code, e.g. +22890000000, or the id of a person on another channel, e.g. instagram-17841400000000000");
   }
   return written.replace(/^\+/, "");
 }
@@ -2064,7 +2177,59 @@ export function createTechnasFunctions(options = {}) {
     },
   });
 
+  const LINK_ERRORS = {
+    return_url_not_allowed: "this return URL is not on the list of your app: add this return URL in the Technas Console: app › API access › return URLs",
+    channel_link_unavailable: "connecting an account with a link is not open yet for this channel: Technas opens it account by account",
+  };
+  async function askChannels(method, path, body) {
+    try {
+      return await call(method, path, body === undefined ? undefined : { body });
+    } catch (error) {
+      if (error instanceof TechnasError && Object.hasOwn(LINK_ERRORS, error.code)) error.message = LINK_ERRORS[error.code];
+      throw error;
+    }
+  }
+  const whole = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null);
+  /**
+   * Connect an Instagram account or a Facebook page to a bot with a link, and list the accounts connected. Technas opens
+   * this account by account. Until Meta has approved it, only the accounts that have a role on the app can accept.
+   */
+  const channelsClient = Object.freeze({
+    /**
+     * A link the owner of an Instagram account or of a Facebook page opens to connect it to the bot `name`.
+     *
+     *   const link = await t.functions.channels.link("accueil", Channel.Instagram, { returnUrl: "https://example.com/connected" });
+     *   link.url                                                  // send it to the owner of the account: they open it
+     *
+     * `returnUrl`: the page of yours the person lands on afterwards (`parseChannelReturn` reads what it receives). It must
+     * be on the list of your app in the Technas Console (`return_url_not_allowed` otherwise). `expiresIn`: seconds, 300 to
+     * 86,400. `channel_link_unavailable`: connecting with a link is not open yet for this channel.
+     */
+    async link(name, channel, { returnUrl, expiresIn } = {}) {
+      const path = pathOf(name, `/channels/${linkChannel(channel)}/link`);
+      const body = { return_url: returnUrlOf(returnUrl) };
+      if (expiresIn !== undefined) {
+        if (!Number.isInteger(expiresIn) || expiresIn < MIN_LINK_SECONDS || expiresIn > MAX_LINK_SECONDS) {
+          throw new TechnasError("invalid_request", `expiresIn is a whole number of seconds from ${MIN_LINK_SECONDS} to ${MAX_LINK_SECONDS.toLocaleString("en-US")}, received ${String(expiresIn).slice(0, 40)}`);
+        }
+        body.expires_in = expiresIn;
+      }
+      const d = await askChannels("POST", path, body);
+      return Object.freeze({ url: String(d?.url ?? ""), expiresIn: whole(d?.expires_in) ?? 0, channel: String(d?.channel ?? ""), function: String(d?.function ?? "") });
+    },
+    /** The Instagram accounts and Facebook pages connected to the bot `name`. */
+    async list(name) {
+      const d = await askChannels("GET", pathOf(name, "/channels"));
+      return (Array.isArray(d?.accounts) ? d.accounts : []).filter(isObject).map((x) => Object.freeze({ channel: String(x.channel ?? ""), account: String(x.account ?? ""),
+        name: typeof x.name === "string" && x.name ? x.name : null, function: String(x.function ?? ""), open: x.open === true,
+        connectedAt: whole(x.connected_at), quietAfterTeamReplyMin: whole(x.quiet_after_team_reply_min) }));
+    },
+  });
+
   return {
+    /** Connect an Instagram account or a Facebook page to a bot with a link; list the accounts connected. */
+    channels: channelsClient,
+
     /** True with a tps_test_ secret. */
     get testMode() {
       return secret().mode === "test";

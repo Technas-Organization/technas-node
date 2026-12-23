@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.42.0
+
+- Connect an Instagram account or a Facebook page to a bot with a link: `t.functions.channels.link(name, channel,
+  { returnUrl })`, `t.functions.channels.list(name)`, `parseChannelReturn(url)` with `ChannelLinkResult`,
+  `bot.onChannelConnected((connected, ctx) => …)`, `bot.testChannelConnected(channel)`, `technas channels connect|list`,
+  `technas run . --channel-connected instagram`. Technas opens it account by account.
+- `handBack`, `profiles` and their commands take the id of a person on another channel (`instagram-1784…`).
+
 ## 0.41.0
 
 - One sheet per channel. `import { SHEETS } from "technas/channels"` is the file Technas reads when it sends: the size

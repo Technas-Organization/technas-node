@@ -72,7 +72,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.41.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.42.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1216,10 +1216,27 @@ ou `technas run . --message menu --channel instagram`. Les mêmes phrases pour u
 
 Là, `message.sender` est un identifiant (`instagram-…`, `messenger-…`), jamais un numéro, et `message.country` vaut
 `null`. N'existent pas là : les appels, `bot.onStatus` (refusé quand le bot n'a pas `Channel.WhatsApp`), les liens de
-parrainage, les limites par pays, et `technas handback` ou `technas profile` pour une personne. Comme sur WhatsApp,
+parrainage et les limites par pays. `technas handback` et `technas profile` prennent cet identifiant. Comme sur WhatsApp,
 rien ne part après les 24 heures qui suivent le dernier message de la personne. Dans le manifeste, un message
 d'Instagram ou de Messenger vient sous son propre type (`instagram.message`, `messenger.message`), de la même forme
 que `whatsapp.message` : le bot traite comme un message tout type qui finit par `.message`.
+
+**Connecter un compte par un lien** (0.42.0). Le titulaire du compte Instagram ou de la page Facebook ouvre un lien,
+accepte sur la page de Meta, puis arrive sur votre page. Technas l'ouvre compte par compte (`channel_link_unavailable`
+avant) ; avant l'accord de Meta, seuls les comptes qui ont un rôle sur l'app peuvent accepter.
+
+```js
+import { ChannelLinkResult, createTechnasFunctions, parseChannelReturn } from "technas/functions";
+const link = await t.functions.channels.link("accueil", Channel.Instagram, { returnUrl: "https://example.com/connected" });
+link.url;                                                    // à envoyer au titulaire du compte
+const { channel, result } = parseChannelReturn(request.url);  // sur votre page : ChannelLinkResult.Connected, Refused…
+await t.functions.channels.list("accueil");                  // ce qui est vraiment connecté
+bot.onChannelConnected((connected, ctx) => ctx.log(`connecté : ${connected.accountName}`));   // dans le bot
+```
+
+`returnUrl` doit être sur la liste de votre app dans la Console Technas. Au terminal : `technas channels connect accueil
+instagram --return-url https://example.com/connected`, `technas channels list accueil`, et pour essayer ici
+`technas run . --channel-connected instagram` (ou `bot.testChannelConnected(Channel.Instagram)`).
 
 Deux cas que vous rencontrerez, avec ce qui existe déjà (`npx technas init --more` écrit les deux, avec leurs essais) :
 
@@ -1630,6 +1647,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
 | `technas settings set <nom> <réglage> <valeur>` | Change un réglage du bot (`ctx.settings`) sans redéployer : l'événement suivant le porte |
 | `technas settings unset <nom> <réglage>` / `technas settings list <nom>` | Retour au défaut / chaque réglage avec son type, ses choix, son défaut et sa valeur actuelle |
+| `technas channels connect <nom> <instagram\|messenger> --return-url URL` / `technas channels list <nom>` | Un lien qui connecte un compte à un bot / les comptes connectés |
 | `technas profile get <nom> <numéro>` / `technas profile delete <nom> <numéro>` | Ce qu'un bot garde d'une personne (`ctx.profile`) / l'oublier. Par numéro, jamais une liste |
 | `technas profile export <numéro>` / `technas profile erase <numéro>` | Ce que chaque bot de l'app garde d'une personne / l'oublier dans tous les bots. Pas pour des données sensibles |
 | `technas logs <nom> [-n 20] [--follow]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit. `--follow` relit toutes les 2 secondes et affiche ce qui est nouveau, jusqu'à Ctrl-C |

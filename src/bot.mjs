@@ -98,6 +98,8 @@ const DUE = "task.due";
 const CALLBACK = "task.callback";
 // WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
 const STATUS = "whatsapp.status";
+// An Instagram account or a Facebook page was just connected with a link: bot.onChannelConnected receives it.
+const CHANNEL_CONNECTED = "channel.connected";
 // A scheduled task is due: the handler of bot.onSchedule receives it.
 const SCHEDULE = "schedule.run";
 const ENVELOPE = "envelope.threshold";
@@ -1717,6 +1719,29 @@ export class Due {
 // An epoch of the wire (seconds since 1970) as a Date, or null.
 function wireMoment(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? new Date(value * 1000) : null;
+}
+
+/**
+ * An Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected`
+ * receives. Read only. Nobody wrote: the handler returns nothing and nothing is sent to anyone.
+ */
+export class ChannelConnected {
+  /** @param {{ channel?: string, accountId?: string, accountName?: string }} [fields] */
+  constructor({ channel = Channel.Instagram, accountId = "", accountName = "" } = {}) {
+    /** `Channel.Instagram` or `Channel.Messenger`. */
+    this.channel = String(channel ?? "");
+    /** The id Meta gives the account or the page. */
+    this.accountId = String(accountId ?? "");
+    /** Its name there ("salon.awa"), "" when Technas does not know it. */
+    this.accountName = String(accountName ?? "");
+    Object.freeze(this);
+  }
+
+  /** The account carried by a `channel.connected` event. */
+  static fromEvent(event) {
+    const account = isObject(event?.account) ? event.account : {};
+    return new ChannelConnected({ channel: event?.channel, accountId: account.id, accountName: account.name });
+  }
 }
 
 /**
@@ -4809,6 +4834,27 @@ export class CallbackTurn {
   }
 }
 
+/** What `bot.testChannelConnected` gives back: one account just connected, played as Technas would play it. */
+export class ChannelConnectedResult {
+  /**
+   * @param {ChannelConnected} connected
+   * @param {Record<string, unknown>} state
+   * @param {string[]} logs
+   * @param {Record<string, unknown>} wire
+   */
+  constructor(connected, state, logs, wire) {
+    /** What the handler received. */
+    this.connected = connected;
+    /** What the handler kept in `ctx.state`. */
+    this.state = state;
+    /** What the handler logged with `ctx.log`, one line per call. */
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas: `{}`, or `{ etat: … }`. Nothing is ever sent to anyone. */
+    this.wire = wire;
+    Object.freeze(this);
+  }
+}
+
 /** What `bot.testStatus` gives back: one status of a tracked message, played as Technas would play it. */
 export class StatusResult {
   /**
@@ -5554,6 +5600,7 @@ export class Bot {
   #listing = null;
   #onReferralReward = null;
   #onCallback = null;
+  #onChannelConnected = null;
   #onStatus = null;
   #onEnvelope = null;
   #limitMessage = null;
@@ -6106,6 +6153,22 @@ export class Bot {
   /** `bot.groupBursts` in French: `bot.regrouper(new Regroupement({ attenteS: 3 }))`. */
   regrouper(regroupement) { return this.groupBursts(regroupement); }
 
+  /**
+   * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`, or
+   * `technas channels connect`).
+   *
+   *   bot.onChannelConnected((connected, ctx) => ctx.log(`connected on ${connected.channel}: ${connected.accountName}`));
+   *
+   * The handler returns nothing: nobody wrote, nothing is sent to anyone. Needs `Channel.Instagram` or
+   * `Channel.Messenger` in `new Bot(name, { channels: [...] })`. One per bot.
+   */
+  onChannelConnected(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onChannelConnected takes a function (connected, ctx) => nothing, received ${show(handler)}.`);
+    if (this.#onChannelConnected) throw new BotError("invalid_bot", "bot.onChannelConnected is already set: a bot has one. Branch inside it on connected.channel.");
+    this.#onChannelConnected = handler;
+    return this;
+  }
+
   onStatus(kindsOrHandler, handler) {
     let kinds = [];
     if (typeof kindsOrHandler === "function" && handler === undefined) {
@@ -6404,6 +6467,10 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WhatsApp: Instagram, Messenger and Telegram send no status. `
         + "Add Channel.WhatsApp to channels, or remove bot.onStatus.");
     }
+    if (this.#onChannelConnected && !this.channels.includes(Channel.Instagram) && !this.channels.includes(Channel.Messenger)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onChannelConnected and neither Channel.Instagram nor Channel.Messenger: only an Instagram account or a `
+        + "Facebook page is connected with a link. Add one of them to new Bot(name, { channels: [...] }), or remove bot.onChannelConnected.");
+    }
     if (byAi && !this.#tools.size && this.#instructions === null) {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with calls: Calls.AI but has neither a tool nor instructions: our AI would have nothing to say on the phone. `
         + "Add bot.tool(...) or bot.instructions(\"...\").");
@@ -6432,7 +6499,7 @@ export class Bot {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...Object.keys(HOOKS).filter((event) => this.#hooks.has(event)),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
-        ...(this.#onStatus ? [STATUS] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
+        ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
@@ -6692,6 +6759,23 @@ export class Bot {
     return { status, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
   }
 
+  // An account was just connected with a link: nobody wrote, nothing leaves but the memory.
+  async #answerConnected(event, raw) {
+    if (!this.#onChannelConnected) {
+      throw new BotError("no_handler", `The bot ${this.name} received ${CHANNEL_CONNECTED} and has no onChannelConnected handler: add bot.onChannelConnected((connected, ctx) => { ... }).`);
+    }
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+      { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
+    grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onChannelConnected: nobody wrote.";
+    const connected = ChannelConnected.fromEvent(event);
+    const returned = await this.#onChannelConnected(connected, ctx);
+    if (returned !== undefined && returned !== null) {
+      throw new ReplyError(`The onChannelConnected handler returned ${show(returned)}: nobody wrote, there is nobody to answer. Return nothing.`);
+    }
+    return { connected, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+  }
+
   async #answerTool(event, raw, strict) {
     const name = event.outil;
     const tool = this.#tools.get(name);
@@ -6822,18 +6906,18 @@ export class Bot {
     }
     // A scheduled task has no conversation: its answer carries the messages to send, never a memory or a profile.
     if (event.type === SCHEDULE) return (await this.#answerSchedule(event, raw)).wire;
-    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS
+    if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS || event.type === CHANNEL_CONNECTED
       || event.type === LIMIT || event.type === LIMIT_NEAR) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
         : event.type === LIMIT || event.type === LIMIT_NEAR ? this.#answerLimit(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
-          : event.type === STATUS ? this.#answerStatus(event, raw) : this.#answerHook(event, raw));
+          : event.type === STATUS ? this.#answerStatus(event, raw) : event.type === CHANNEL_CONNECTED ? this.#answerConnected(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
       // The profile: `profil` only when the handler changed it (null once emptied), never without a person.
       if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, CHANNEL_CONNECTED, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**
@@ -7076,6 +7160,43 @@ export class Bot {
     const answer = await this.#answerSchedule(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testSchedule"),
       deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("schedule") });
     return new ScheduleResult(answer.run, answer.sends, logs, answer.wire);
+  }
+
+  /**
+   * Plays an account that was just connected with a link, on this machine: what `bot.onChannelConnected` receives.
+   *
+   *   const seen = await bot.testChannelConnected(Channel.Messenger, { accountId: "100000000000001", accountName: "Salon Awa" });
+   *   seen.wire                                                   // {}: nothing is sent to anyone
+   *
+   * @param {string} [channel] `Channel.Instagram` or `Channel.Messenger`, one the bot declares
+   * @param {{ accountId?: string, accountName?: string, state?: Record<string, unknown>, secrets?: Record<string, string>, now?: Date, log?: Function,
+   *   technas?: object, settings?: Record<string, unknown> }} [options]
+   * @returns {Promise<ChannelConnectedResult>}
+   */
+  async testChannelConnected(channel = Channel.Instagram, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testChannelConnected: the options are an object, e.g. { accountName: "salon.awa" }, received ${show(options)}.`);
+    const { accountId = "17841400000000001", accountName = "salon.awa", state = {}, secrets = {}, now, log = () => {}, technas, settings } = options;
+    if (channel !== Channel.Instagram && channel !== Channel.Messenger) {
+      throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.Instagram or Channel.Messenger. Only an Instagram account or a Facebook page is connected with a link.`);
+    }
+    if (!this.channels.includes(channel)) {
+      const name = channel === Channel.Instagram ? "Instagram" : "Messenger";
+      throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${name}: declare it, new Bot(name, { channels: [Channel.WhatsApp, Channel.${name}] }).`);
+    }
+    if (typeof accountId !== "string" || !accountId.trim()) throw new BotError("invalid_event", "testChannelConnected: `accountId` is the id Meta gives the account or the page, e.g. \"17841400000000001\".");
+    if (typeof accountName !== "string") throw new BotError("invalid_event", `testChannelConnected: \`accountName\` is a text, received ${show(accountName)}.`);
+    if (!isPlain(state)) throw new StateError(`testChannelConnected: \`state\` is a plain object, received ${show(state)}.`);
+    const logs = [];
+    const kept = (...values) => {
+      logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
+      return log(...values);
+    };
+    const event = { type: CHANNEL_CONNECTED, channel, account: { id: accountId, name: accountName }, state,
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000) };
+    const answer = await this.#answerConnected(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testChannelConnected"),
+      deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("channel") });
+    const wire = Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {};
+    return new ChannelConnectedResult(answer.connected, answer.state, logs, wire);
   }
 
   /**

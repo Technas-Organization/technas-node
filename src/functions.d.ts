@@ -19,7 +19,7 @@ export declare const RUNTIMES: readonly ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export declare const MESSAGE_EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
 export declare const EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "schedule.run", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
 /** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. */
@@ -294,6 +294,13 @@ export interface CallbackEvent extends EventCommon {
  * Meta says what became of the LAST message of a reply sent with `.track(key)`. Your code answers `{}` or `{ etat }`:
  * nothing is sent to the person. `read` may never come (read receipts off): never wait for it.
  */
+/** An Instagram account or a Facebook page was just connected with a link. Nobody wrote. */
+export interface ChannelConnectedEvent {
+  type: "channel.connected";
+  channel: "instagram" | "messenger";
+  account: { id: string; name: string };
+}
+
 export interface StatusEvent extends EventCommon {
   type: "whatsapp.status";
   channel?: "whatsapp";
@@ -382,7 +389,7 @@ export interface ScheduleEvent {
 }
 
 export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
-  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent;
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent;
 
 type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
@@ -792,6 +799,30 @@ export declare function callbackEvent(body?: unknown, options?: TryOptions & { d
  * A `whatsapp.status` event: Meta says how a message sent with `.track(key)` went (`bot.onStatus`). `status`: "read" by
  * default. `at`: seconds since 1970 (now when left out). `error`: with "failed" only. `read` may never come: never wait for it.
  */
+export declare const CHANNEL_CONNECTED_EVENT: "channel.connected";
+export declare const LINK_CHANNELS: readonly ["instagram", "messenger"];
+export declare const MIN_LINK_SECONDS: 300;
+export declare const MAX_LINK_SECONDS: 86400;
+/** How a connection with a link ended: what your return page reads in `?result=…`. */
+export declare const ChannelLinkResult: {
+  readonly Connected: "connected";
+  readonly Refused: "refused";
+  readonly MissingPermission: "missing_permission";
+  readonly ChooseOnePage: "choose_one_page";
+  readonly Taken: "taken";
+  readonly Error: "error";
+};
+export type ChannelLinkResultValue = (typeof ChannelLinkResult)[keyof typeof ChannelLinkResult];
+/** What your return page received. An unknown value throws a TechnasError (`invalid_request`). */
+export declare function parseChannelReturn(urlOrQuery: string | URL | URLSearchParams | Record<string, unknown>): { readonly channel: "instagram" | "messenger"; readonly result: ChannelLinkResultValue };
+/** A `channel.connected` event to give to `run`. */
+export declare function channelConnectedEvent(channel?: "instagram" | "messenger", options?: { accountId?: string; accountName?: string }): ChannelConnectedEvent;
+/** A link that connects an Instagram account or a Facebook page to a bot. It works once, until `expiresIn` (seconds) is over. */
+export interface ChannelLink { readonly url: string; readonly expiresIn: number; readonly channel: string; readonly function: string }
+/** One account connected to a bot. `open`: the bot answers its messages. `quietAfterTeamReplyMin`: how long it stays silent after your team answers there. */
+export interface ConnectedAccount { readonly channel: string; readonly account: string; readonly name: string | null; readonly function: string; readonly open: boolean;
+  readonly connectedAt: number | null; readonly quietAfterTeamReplyMin: number | null }
+
 export declare function statusEvent(status?: "sent" | "delivered" | "read" | "failed", options?: TryOptions & { key?: string; messageId?: string; at?: number;
   error?: { code: number; title?: string } }): StatusEvent;
 /**
@@ -824,6 +855,11 @@ export interface TechnasFunctionsOptions {
  */
 export interface TechnasFunctions {
   readonly testMode: boolean;
+  /** Connect an Instagram account or a Facebook page to a bot with a link. Opened account by account (`channel_link_unavailable` before). */
+  channels: {
+    link(name: string, channel: "instagram" | "messenger", options: { returnUrl: string; expiresIn?: number }): Promise<ChannelLink>;
+    list(name: string): Promise<ConnectedAccount[]>;
+  };
   /**
    * Throws TechnasError `invalid_function` (with `defects`), before any call when the folder is wrong. Waits up to 60 s.
    * A bot built with `{ sdk: true }`: the secret of this client is stored as its secret TECHNAS_SECRET, so

@@ -2754,6 +2754,27 @@ export declare class CallbackTurn {
     cancel?: { keys: string[]; all: boolean });
 }
 
+/** An Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected` receives. */
+export declare class ChannelConnected {
+  constructor(fields?: { channel?: string; accountId?: string; accountName?: string });
+  static fromEvent(event: unknown): ChannelConnected;
+  /** `Channel.Instagram` or `Channel.Messenger`. */
+  readonly channel: "instagram" | "messenger" | (string & {});
+  /** The id Meta gives the account or the page. */
+  readonly accountId: string;
+  /** Its name there ("salon.awa"), "" when Technas does not know it. */
+  readonly accountName: string;
+}
+
+/** What `bot.testChannelConnected` gives back: one account just connected, played as Technas would play it. */
+export declare class ChannelConnectedResult {
+  readonly connected: ChannelConnected;
+  readonly state: State;
+  readonly logs: readonly string[];
+  /** The exact answer sent to Technas: `{}`, or `{ etat: … }`. Nothing is ever sent to anyone. */
+  readonly wire: Record<string, unknown>;
+}
+
 /** What `bot.testStatus` gives back: one status of a tracked message, played as Technas would play it. */
 export declare class StatusResult {
   /** What the handler received. */
@@ -3126,6 +3147,14 @@ export declare class Bot {
    * One per bot; needs `onMessage`.
    */
   onStatus(handler: StatusHandler): this;
+  /**
+   * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`).
+   * The handler returns nothing: nobody wrote. Needs `Channel.Instagram` or `Channel.Messenger` in `channels`. One per bot.
+   */
+  onChannelConnected(handler: (connected: ChannelConnected, ctx: Context) => void | Promise<void>): this;
+  /** Plays an account that was just connected with a link, here. Nothing is connected, nothing is sent. */
+  testChannelConnected(channel?: "instagram" | "messenger", options?: { accountId?: string; accountName?: string; state?: State;
+    secrets?: Record<string, string>; now?: Date; log?: (...values: unknown[]) => void; technas?: object; settings?: Record<string, unknown> }): Promise<ChannelConnectedResult>;
   /**
    * How long Technas waits for the person to stop typing, then hands the bot their messages ONCE (`message.texts`,
    * `message.medias`): `bot.groupBursts(new BurstGrouping({ waitS: 3 }))`. Without the call, 2.5 seconds.

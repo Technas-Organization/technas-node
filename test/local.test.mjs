@@ -367,7 +367,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.steps.length, 11);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
-    "secrets list", "settings set", "settings unset", "settings list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade"]);
+    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
     assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
@@ -377,15 +377,15 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--schedule", "--channel"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
-  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--raw", ...requests]);
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.filter((flag) => flag !== "--channel-connected"), "--raw", ...requests]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--expired", "--raw", "--web"]);
   for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason" && one !== "--attempt" && one !== "--key" && one !== "--expired")) for (const c of [run, invoke]) {
-    if (flag !== "--channel" || c === run) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
+    if ((flag !== "--channel" && flag !== "--channel-connected") || c === run) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   }
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
@@ -677,7 +677,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && !MESSAGE_EVENTS.slice(1).includes(event)),
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && !MESSAGE_EVENTS.slice(1).includes(event)),
     "every event of a bot but a scheduled task; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 

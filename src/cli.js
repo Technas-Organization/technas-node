@@ -32,7 +32,7 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
-  callbackEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
+  ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
@@ -144,6 +144,8 @@ const GROUPS = [
     ["profile delete <name> <number>", "forget what a bot keeps of one person"],
     ["profile export <number>", "what each bot of the app keeps of one person"],
     ["profile erase <number>", "forget one person in every bot of the app"],
+    ["channels connect <name> <instagram|messenger> --return-url URL", "a link the owner of the account opens to connect it to the bot"],
+    ["channels list <name>", "the Instagram accounts and Facebook pages connected to a bot"],
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
     ["remove <name>", "delete a bot, its versions and its secrets"],
   ]],
@@ -179,7 +181,7 @@ function help(paint = tui.PLAIN) {
       const [first, ...more] = text.split("\n");
       const wide = usage.length > columns;
       // The name of the command in bold: one word, two for `secrets set`, `settings set` and `profile get`.
-      const name = usage.split(" ").slice(0, /^(secrets|settings|profile) /.test(usage) ? 2 : 1).join(" ");
+      const name = usage.split(" ").slice(0, /^(secrets|settings|channels|profile) /.test(usage) ? 2 : 1).join(" ");
       lines.push(`  ${paint.bold(name)}${usage.slice(name.length)}${wide ? "" : `${" ".repeat(columns - usage.length)}  ${first}`}`);
       for (const next of wide ? [first, ...more] : more) lines.push(`  ${" ".repeat(columns)}  ${next}`);
     }
@@ -194,13 +196,13 @@ class Usage extends Error {}
 // How many arguments each command takes: [least, most].
 const ARITY = { upgrade: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
-  "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
+  "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--reason": "reason",
-  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--schedule": "schedule",
+  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -228,7 +230,7 @@ function parse(argv) {
     } else rest.push(arg);
   }
   let command = rest.shift();
-  if (command === "secrets" || command === "settings" || command === "profile") command = rest.length ? `${command} ${rest.shift()}` : command;
+  if (["secrets", "settings", "channels", "profile"].includes(command)) command = rest.length ? `${command} ${rest.shift()}` : command;
   return { flags, command, args: rest };
 }
 
@@ -376,7 +378,7 @@ async function eventOf(flags, json, command) {
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
     callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined, due: flags.due !== undefined,
-    callback: flags.callback !== undefined, status: flags.status !== undefined, schedule: flags.schedule !== undefined };
+    callback: flags.callback !== undefined, status: flags.status !== undefined, channelConnected: flags.channelConnected !== undefined, schedule: flags.schedule !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
@@ -449,6 +451,14 @@ async function eventOf(flags, json, command) {
   if (kind === "due") return dueOf(flags, who);
   if (kind === "callback") return callbackOf(flags, who);
   if (kind === "schedule") return scheduleOf(flags, command);
+  if (kind === "channelConnected") {
+    if (command === "invoke") throw new Usage("--channel-connected is played here only: technas run . --channel-connected instagram");
+    if (!LINK_CHANNELS.includes(flags.channelConnected)) throw new Usage("--channel-connected is instagram or messenger: only an Instagram account or a Facebook page is connected with a link");
+    if (flags.state !== undefined || flags.from !== undefined || flags.senderName !== undefined || flags.profile !== undefined) {
+      throw new Usage("--channel-connected has no --sender, --sender-name, --state or --profile: nobody wrote");
+    }
+    return channelConnectedEvent(flags.channelConnected);
+  }
   if (kind === "status") {
     // Meta says how a message sent with .track(key) went. read may never come: a bot never waits for it.
     try {
@@ -1493,6 +1503,28 @@ const COMMANDS = {
     out.say(`${key} unset on ${name}. Secrets: ${secrets.join(", ") || "none"}`, { secrets });
     return 0;
   },
+  async "channels connect"(functions, flags, [name, channel], out) {
+    if (!LINK_CHANNELS.includes(channel)) throw new Usage("the channel is instagram or messenger, e.g. technas channels connect my_bot instagram --return-url https://example.com/connected");
+    if (flags.returnUrl === undefined) {
+      throw new Usage(`--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels connect ${name} ${channel} --return-url https://example.com/connected`);
+    }
+    if (flags.expiresIn !== undefined && !/^[0-9]{1,6}$/.test(flags.expiresIn)) throw new Usage("--expires-in is a whole number of seconds, 300 to 86400");
+    const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }) });
+    const [where, account] = channel === "instagram" ? ["Instagram", "Instagram account"] : ["Messenger", "Facebook page"];
+    out.say(`Send this link to the owner of the ${account}: they open this link to connect it to ${name} on ${where}. It is valid for ${tui.span(link.expiresIn)}.\n${link.url}\n`
+      + `Your return page then receives ?channel=${channel}&result=… (${Object.values(ChannelLinkResult).join(", ")}).`,
+    { url: link.url, expires_in: link.expiresIn, channel: link.channel, function: link.function });
+    return 0;
+  },
+  async "channels list"(functions, flags, [name], out) {
+    const found = await functions.channels.list(name);
+    out.say(found.length ? found.map((x) => `${x.channel.padEnd(10)} ${x.name ?? "-"} (${x.account})  ${x.open ? "open" : "not open"}`
+      + `${x.quietAfterTeamReplyMin ? `, silent ${x.quietAfterTeamReplyMin} min after your team answers` : ""}`).join("\n")
+      : `${name} has no Instagram account and no Facebook page connected`,
+    { accounts: found.map((x) => ({ channel: x.channel, account: x.account, name: x.name, function: x.function, open: x.open, connected_at: x.connectedAt,
+      quiet_after_team_reply_min: x.quietAfterTeamReplyMin })) });
+    return 0;
+  },
   async "settings list"(functions, flags, [name], out) {
     const found = await functions.settings.list(name);
     out.say(showSettings(name, found), { settings: settingsWire(found) });
@@ -1641,12 +1673,12 @@ async function command(argv, io) {
       return out.fail("not_in_node", "`technas mcp` (a server for coding agents) is in the python command: pip install \"technas>=0.6.0\", "
         + "then `technas mcp`. Here, `technas guide --json` gives an agent the same knowledge as data.");
     }
-    if (command === undefined || command === "secrets" || command === "settings" || command === "profile") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
+    if (command === undefined || command === "secrets" || command === "settings" || command === "channels" || command === "profile") throw new Usage("a command is missing. Try: technas --help (or: technas guide)");
     if (!(command in ARITY)) throw new Usage("unknown command. Try: technas --help");
     const [least, most] = ARITY[command];
     if (args.length < least) {
       throw new Usage(`\`technas ${command}\` needs ${least === 3 ? "a name, a setting and a value"
-        : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
+        : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("channels") ? "a name and a channel (instagram or messenger)" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
           : command.startsWith("profile") ? "a phone number" : "a name"}. `
         + `Try: technas ${command} --help`);
     }

@@ -71,7 +71,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.41.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.42.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1218,10 +1218,27 @@ or `technas run . --message menu --channel instagram`. The same sentences for an
 
 There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
 `null`. Not available there: voice calls, `bot.onStatus` (refused when the bot has no `Channel.WhatsApp`), referral
-links, limits by country, and `technas handback` or `technas profile` for one person. As on WhatsApp, nothing
+links and limits by country. `technas handback` and `technas profile` take that id. As on WhatsApp, nothing
 leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
 Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
 `whatsapp.message`: the bot treats every type that ends in `.message` as a message.
+
+**Connect an account with a link** (0.42.0). The owner of the Instagram account or of the Facebook page opens a link,
+accepts on the page of Meta, and lands on your page. Technas opens this account by account
+(`channel_link_unavailable` before); until Meta has approved it, only the accounts that have a role on the app can accept.
+
+```js
+import { ChannelLinkResult, createTechnasFunctions, parseChannelReturn } from "technas/functions";
+const link = await t.functions.channels.link("accueil", Channel.Instagram, { returnUrl: "https://example.com/connected" });
+link.url;                                                    // send it to the owner of the account
+const { channel, result } = parseChannelReturn(request.url);  // on your page: ChannelLinkResult.Connected, Refused…
+await t.functions.channels.list("accueil");                  // what is really connected
+bot.onChannelConnected((connected, ctx) => ctx.log(`connected: ${connected.accountName}`));   // in the bot
+```
+
+`returnUrl` must be on the list of your app in the Technas Console. In the terminal: `technas channels connect accueil
+instagram --return-url https://example.com/connected`, `technas channels list accueil`, and to try the handler here
+`technas run . --channel-connected instagram` (or `bot.testChannelConnected(Channel.Instagram)`).
 
 Two cases you will meet, with what already exists (`npx technas init --more` writes both, with their tests):
 
@@ -1607,6 +1624,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
+| `technas channels connect <name> <instagram\|messenger> --return-url URL` / `technas channels list <name>` | A link that connects an account to a bot / the accounts connected |
 | `technas profile get <name> <number>` / `technas profile delete <name> <number>` | What a bot keeps of one person (`ctx.profile`) / forget it. By number, never a list |
 | `technas profile export <number>` / `technas profile erase <number>` | What each bot of the app keeps of one person / forget them in every bot. Not for sensitive data |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
