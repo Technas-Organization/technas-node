@@ -114,8 +114,9 @@ test("a file refused when the reply is built: each message says what to write", 
   refused(() => Reply.text("a").text("b").text("c").image("https://a.b/1.png").image("https://a.b/2.png").image("https://a.b/3.png"), ReplyError, "5");
   refused(() => Reply.handoff("Je vous passe quelqu'un.").image("https://a.b/1.png"), ReplyError, "handoff");
   refused(() => new Attachment({}, {}), ReplyError, "Reply.image(");
-  // Un autocollant se reçoit, il ne s'envoie pas : aucune méthode ne l'écrit.
-  assert.equal(Reply.sticker, undefined);
+  refused(() => Reply.sticker("https://a.b/1.gif?v=2"), ReplyError, "A sticker is a WebP file");
+  refused(() => Reply.sticker("https://a.b/1.webp", { caption: "Bravo" }), ReplyError, "A sticker has no caption");
+  refused(() => Reply.sticker("bravo.webp"), ReplyError, "https://");
 });
 
 test("a reply quotes one message: the message itself, what it answers, or an id; once, and the first message carries it", () => {
@@ -298,7 +299,8 @@ test("responseDefects: a media action and a quote, as the hub checks them", () =
   for (const type of ["ai.before_reply", "ai.after_reply", "ai.unknown"]) fine({ actions: [image], citer: "wamid.1" }, type);
   fine({ dire: "Voici.", actions: [image] }, "call.speech");
   fine({ actions: [image] }, "call.end");
-  wrong({ actions: [{ type: "media", genre: "sticker", url: "https://a.b/1.webp" }] }, "genre among image, audio, video, document");
+  wrong({ actions: [{ type: "media", genre: "dessin", url: "https://a.b/1.webp" }] }, "genre among image, audio, video, document, sticker");
+  wrong({ actions: [{ type: "media", genre: "sticker", url: "https://a.b/1.webp", legende: "Bravo" }] }, "not for audio nor sticker");
   wrong({ actions: [{ type: "media", genre: "image", url: "http://a.b/1.png" }] }, "https");
   wrong({ actions: [{ type: "media", genre: "image", url: `https://a.b/${"a".repeat(2000)}` }] }, "2000");
   wrong({ actions: [{ ...image, legende: "x".repeat(1001) }] }, "1000");
@@ -472,4 +474,16 @@ test("the conversation: what a person sends and what the bot sends, in the forms
   assert.deepEqual(bot({ actions: [{ type: "media", genre: "document", url: "https://exemple.com/f.pdf", nom: "facture.pdf" }] }), ["Bot › [document facture.pdf] https://exemple.com/f.pdf"]);
   assert.deepEqual(bot({ actions: [{ type: "texte", texte: "Reçu." }, { type: "texte", texte: "Merci." }], citer: "wamid.1" }), ["Bot › Reçu.", "      replying to wamid.1", "Bot › Merci."]);
   assert.deepEqual(bot({ actions: [{ type: "media", genre: "audio", url: "https://exemple.com/a.ogg" }], citer: "wamid.1" }), ["Bot › [audio] https://exemple.com/a.ogg", "      replying to wamid.1"]);
+});
+
+test("a sticker leaves by its address, and as an image where the channel has none", async () => {
+  const { fallbacks } = await import("../src/channels.js");
+  const wire = Reply.text("Bravo !").sticker("https://a.b/1.webp").toWire();
+  assert.deepEqual(wire.actions[1], { type: "media", genre: "sticker", url: "https://a.b/1.webp" });
+  assert.equal(Reply.sticker("https://a.b/s/42?size=512").attachments[0].kind, MediaKind.Sticker);
+  for (const [channel, name] of [["instagram", "Instagram"], ["messenger", "Messenger"]]) {
+    assert.deepEqual([...fallbacks(wire, channel)],
+      [`${name} has no sticker of your own: the file leaves as an image, or as its address when ${name} does not take it.`]);
+  }
+  assert.deepEqual([...fallbacks(wire, "telegram"), ...fallbacks(wire, "whatsapp")], []);
 });

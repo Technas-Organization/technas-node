@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.46.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.47.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -429,7 +429,7 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 | `t.string()`, `t.number()`, `t.integer()`, `t.boolean()`, `t.enum([…])`, `.optional()`, `.default(v)` | Les paramètres d'un outil ; les arguments arrivent à votre fonction vérifiés et typés |
 | `new ToolResult(content).link(text, { button, url })` | Ce qu'un outil répond, avec un lien envoyé à côté de la phrase de l'IA. `content` est un texte, une liste ou un objet, et l'objet peut être celui d'une de vos classes : `new ToolResult(new OrderSummary(order))` est écrit avec ses propres champs (objets et listes imbriqués compris, une `Date` en texte ISO, un `Money` en `{ amount, currency }`, `toJSON` quand l'objet en a un). Le fil reste du JSON, et l'objet ne coûte rien de mesurable : la conversion est un seul passage sur ses champs, très en dessous du temps d'un appel réseau. Ce qui ne s'écrit pas (une fonction, un symbole, un bigint, un objet qui se contient lui-même) est refusé à la construction du résultat, avec l'endroit où il se trouve |
 | `await bot.testMessage("42", { state, choice, secrets, technas })`, `await bot.testTool(name, args)` | Jouer le bot dans vos propres essais : `{ reply, state }` et un `ToolResult` ; `{ after: tour }` : le message répond à ce tour, un titre écrit y vaut le clic |
-| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Des fichiers envoyés par leur adresse https, et la réponse à un message précis (plus bas) |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)`, `.quote(message)` | Des fichiers envoyés par leur adresse https, et la réponse à un message précis (plus bas) |
 | `await bot.testMedia("./photo.jpg", { caption })` | Jouer dans vos essais un message qui porte un fichier de votre poste |
 | `Say`, `bot.onCallStart`, `bot.onCallSpeech`, `bot.onCallKeys`, `bot.onCallEnd` | Les appels vocaux (plus bas) |
 | `Say.silence()`, `new Say("…").withoutVoiceLine()`, `.withoutSounds()`, `bot.keypad(new Keypad({ maxKeys: 1 }))` | Se taire un tour ; dans `onCallStart`, un appel sans modèle de voix, ou sans jingle ni musique ; une touche qui compte tout de suite (plus bas) |
@@ -896,7 +896,7 @@ export const handle = bot.handle;
 | `bot.onMedia((message, ctx) => …)` | Répond quand une personne envoie un fichier. `message.media` est le fichier, `message.text` sa légende. Un fichier qui n'a pas pu venir arrive dans `onMessage` : `message.media` vaut `null` et `message.mediaRefused` dit pourquoi (`MediaRefused.TooLarge`, `MediaRefused.Unavailable`) |
 | `new Bot(name, { media: true })` | Sans `onMedia` : les fichiers arrivent dans `onMessage`, dans `message.media` |
 | `message.media` | `.kind` (`MediaKind.Image`, `Audio`, `Video`, `Document`, `Sticker`), `.mime`, `.size` (octets), `.name` (un document ; `null` pour une photo), `.expiresAt`, `.expired`, `await media.download()` (un `Uint8Array` ; `MediaError` `media_expired` une fois le lien expiré) |
-| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })` | Envoie un fichier par son adresse https, en un message. 3 fichiers au plus par réponse, chacun compté dans ses 5 actions ; une légende de 1 000 signes au plus, aucune sur un audio. Un fichier seul est une réponse valable |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)` | Envoie un fichier par son adresse https, en un message. 3 fichiers au plus par réponse, chacun compté dans ses 5 actions ; une légende de 1 000 signes au plus, aucune sur un audio. Un fichier seul est une réponse valable |
 | `Reply.quote(message)` ou `reply.quote(message)` | Le premier message de la réponse s'affiche comme la réponse à ce message. Prend le message, ou un identifiant (`message.id`, `message.replyTo.id`). Une fois par réponse |
 | `message.replyTo` | `{ id }` quand la personne répond à un message précis, sinon `null` |
 | `message.location` | `{ latitude, longitude }` quand la personne partage une position, sinon `null` |
@@ -960,7 +960,9 @@ Bot › [document facture.pdf] https://example.com/facture.pdf
 - Un fichier reçu pèse 16 Mo au plus. Plus lourd, il ne vient pas : `message.mediaRefused`.
 - Un bot envoie un fichier par son adresse https. Un fichier fabriqué par le code lui-même (ses
   octets) ne s'envoie pas dans cette version : mettez-le d'abord en ligne.
-- Un autocollant se reçoit, il ne s'envoie pas.
+- `Reply.sticker(url)` (0.47.0) envoie un autocollant : un WebP de 512 × 512 (100 Ko au plus, 500 Ko animé), sans légende.
+  Ouvert compte par compte : ailleurs la personne lit le repli de votre bot. Sur Instagram et Messenger, il part en image.
+  Trop lourd, WhatsApp le refuse après coup (`FAILED` dans `bot.onStatus`).
 - Quand un fichier de la réponse ne peut pas partir, les autres messages partent et le journal dit lequel a échoué.
 
 ### Le renvoi à l'équipe

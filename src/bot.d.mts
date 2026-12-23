@@ -496,7 +496,7 @@ export declare class CallbackResult {
 /** A channel known today, or one added since this version. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
 
-/** The kinds of file. `media.kind === MediaKind.Image`. A sticker is received, never sent. */
+/** The kinds of file. `media.kind === MediaKind.Image`. A sticker is sent with `Reply.sticker(url)`. */
 export declare const MediaKind: {
   readonly Image: "image";
   readonly Audio: "audio";
@@ -505,8 +505,8 @@ export declare const MediaKind: {
   readonly Sticker: "sticker";
 };
 export type MediaKindName = (typeof MediaKind)[keyof typeof MediaKind];
-/** The kinds a bot sends: every kind but the sticker. */
-export type AttachmentKind = Exclude<MediaKindName, "sticker">;
+/** The kinds a bot sends. */
+export type AttachmentKind = MediaKindName;
 
 /** Why a file a person sent did not reach the bot: what `message.mediaRefused` holds. */
 export declare const MediaRefused: {
@@ -2208,7 +2208,7 @@ export declare class Attachment {
 }
 
 export type MediaAction = { readonly kind: AttachmentKind; readonly url: string; readonly caption: string | null; readonly name: string | null };
-/** A file as Technas receives it. `legende`: not for an audio. `nom`: for a document. */
+/** A file as Technas receives it. `legende`: not for an audio nor a sticker. `nom`: for a document. */
 export type WireMedia = { type: "media"; genre: AttachmentKind; url: string; legende?: string; nom?: string };
 
 export type ReplyAction =
@@ -2280,6 +2280,8 @@ export declare class Reply {
   static audio(url: string | StoredFile): Reply;
   /** A video, by its https address. */
   static video(url: string | StoredFile, options?: CaptionOptions): Reply;
+  /** A sticker, by its https address: a WebP of 512 × 512, 100 KB at most, 500 KB when it moves. No caption. */
+  static sticker(url: string | StoredFile): Reply;
   /** A level report, as a PDF Technas draws. Counts as a file (3 at most per reply). See the instance method. */
   static report(style: string, fields: ReportFields): Reply;
   static report(report: Report): Reply;
@@ -2307,6 +2309,8 @@ export declare class Reply {
   audio(url: string | StoredFile): Reply;
   /** Adds a video, by its https address. */
   video(url: string | StoredFile, options?: CaptionOptions): Reply;
+  /** Adds a sticker, by its https address: a WebP of 512 × 512, 100 KB at most, 500 KB when it moves. No caption. */
+  sticker(url: string | StoredFile): Reply;
   /**
    * Adds a level report as a PDF Technas draws: page 1 the result and the total time, then one line per question
    * (number, skill, right or wrong, time), then the signature, the identity line and a QR code to the page that

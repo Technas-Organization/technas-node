@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.46.0";
+export const VERSION = "0.47.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -163,8 +163,8 @@ function teamIsValid(team) {
 const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 /** The number of a person: its country code then the number, digits only, with or without a "+" in front. */
 const NUMBER_RE = /^\+?[0-9]{6,15}$/;
-/** The kinds of file a bot sends (a sticker is received only). */
-const SENT_KINDS = [MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document];
+/** The kinds of file a bot sends. */
+const SENT_KINDS = [MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker];
 /** The id a message has when it is played on this machine: what `.quote(message)` quotes there. */
 export const LOCAL_MESSAGE_ID = "local";
 const EXTENSIONS = { node: ".mjs", python: ".py" };
@@ -1135,10 +1135,10 @@ function actionDefect(actions, { least, most, kinds }) {
 
 // One file an answer sends: { type: "media", genre, url, legende?, nom? }. Returns its defect, or null.
 function mediaDefect(action) {
-  const shape = `media: { genre among ${SENT_KINDS.join(", ")}, url in https of ${MAX_MEDIA_URL} characters at most, legende of ${MAX_CAPTION} characters at most (not for audio), nom for a document only }`;
+  const shape = `media: { genre among ${SENT_KINDS.join(", ")}, url in https of ${MAX_MEDIA_URL} characters at most, legende of ${MAX_CAPTION} characters at most (not for audio nor sticker), nom for a document only }`;
   if (!SENT_KINDS.includes(action.genre)) return shape;
   if (typeof action.url !== "string" || !/^https:\/\/\S+$/.test(action.url) || action.url.length > MAX_MEDIA_URL) return shape;
-  if ("legende" in action && (action.genre === MediaKind.Audio || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
+  if ("legende" in action && (action.genre === MediaKind.Audio || action.genre === MediaKind.Sticker || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
   if ("nom" in action && (action.genre !== MediaKind.Document || typeof action.nom !== "string" || !action.nom.trim() || action.nom.length > MAX_FILE_NAME)) return shape;
   return null;
 }

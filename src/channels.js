@@ -95,6 +95,9 @@ export function fallbacks(wire, channel) {
       if (kind === "media" && action.genre === "document" && sheet.documents === "pdf" && !address.endsWith(".pdf")) {
         say(`${name} only takes PDF documents: the address of the file is written in a text.`);
       }
+      if (kind === "media" && action.genre === "sticker" && sheet.stickers === "image") {
+        say(`${name} has no sticker of your own: the file leaves as an image, or as its address when ${name} does not take it.`);
+      }
     }
   }
   if (wire.citer && !sheet.citation) say(`${name} cannot quote a message: the reply leaves without the quote.`);

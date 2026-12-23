@@ -415,7 +415,7 @@ export type ReplyAction =
   /** 2 links at most per reply. `bouton`: 20 characters at most. `url`: https:// only. */
   | { type: "lien"; texte: string; bouton: string; url: string }
   /** A file sent by its https address. 3 at most per reply. `legende`: 1,000 characters at most, not for an audio. `nom`: for a document. */
-  | { type: "media"; genre: "image" | "audio" | "video" | "document"; url: string; legende?: string; nom?: string }
+  | { type: "media"; genre: "image" | "audio" | "video" | "document" | "sticker"; url: string; legende?: string; nom?: string }
   /** Hands the conversation to a person of your team. */
   | { type: "humain"; texte: string }
   /** 1 to 3 buttons, always the last action. `id`: 1 to 40 lowercase letters, digits or underscores. `titre`: 20 characters at most. */

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.47.0
+
+- `Reply.sticker(url)`: send a sticker by its https address, a WebP file of 512 × 512, 100 KB at most, 500 KB when it moves.
+  No caption: `Reply.text("Bravo !").sticker(url)`. It counts as a file (3 at most per reply) and leaves as an image on
+  Instagram and Messenger (`result.fallbacks` says so). Opened account by account: elsewhere the person reads the fallback of
+  the bot, and `technas logs` says why.
+- The channel sheets have a `stickers` line, the same file as technas-python 0.65.0.
+
 ## 0.46.0
 
 - `technas mcp`: the command for a coding agent, as an MCP server on standard input and output, no dependency added. Its

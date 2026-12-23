@@ -74,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.46.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.47.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -338,7 +338,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `export const handle = bot.handle` | The line that makes the file deployable |
 | `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below), `.choiceTyped` (a title typed instead of tapped: what was written) |
 | `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was. A title the person TYPES instead of tapping it (« changer langue » for « Changer de langue ») arrives as the tap: same `message.choice`, the title in `message.text`, what was written in `message.choiceTyped`; never for a payment or a purchase unless written exactly, never when two options are as close. `{ freeText: true }` among the choices turns that off for a question whose answer is written (a conversation, a dictation) |
-| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
 | `ctx.now()` | The time where the bot lives (`.hour`, `.weekday`, `.isoDate`, `.format()`): the server runs in universal time |
@@ -1331,7 +1331,7 @@ export const handle = bot.handle;
 | `bot.onMedia((message, ctx) => …)` | Answers when a person sends a file. `message.media` is the file, `message.text` its caption. A file that could not come arrives in `onMessage`: `message.media` is `null` and `message.mediaRefused` says why (`MediaRefused.TooLarge`, `MediaRefused.Unavailable`) |
 | `new Bot(name, { media: true })` | Without `onMedia`: the files reach `onMessage`, in `message.media` |
 | `message.media` | `.kind` (`MediaKind.Image`, `Audio`, `Video`, `Document`, `Sticker`), `.mime`, `.size` (bytes), `.name` (a document; `null` for a photo), `.expiresAt`, `.expired`, `await media.download()` (a `Uint8Array`; `MediaError` `media_expired` past the link) |
-| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })` | Sends a file by its https address, as one message. 3 files at most per reply, each one among its 5 actions; a caption of 1,000 characters at most, none for an audio. A file alone is a valid reply |
+| `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)` | Sends a file by its https address, as one message. 3 files at most per reply, each one among its 5 actions; a caption of 1,000 characters at most, none for an audio. A file alone is a valid reply |
 | `Reply.quote(message)` or `reply.quote(message)` | The first message of the reply is shown as the answer to that message. Takes the message, or an id (`message.id`, `message.replyTo.id`). Once per reply |
 | `message.replyTo` | `{ id }` when the person answers one message in particular, else `null` |
 | `message.location` | `{ latitude, longitude }` when the person shares a place, else `null` |
@@ -1451,7 +1451,8 @@ To know before you build on it:
 - A received file weighs 16 MB at most. A heavier one does not come: `message.mediaRefused`.
 - A bot sends a file by its https address. A file made by the code itself (its bytes) cannot be
   sent in this version: put it online first.
-- A sticker is received, never sent.
+- `Reply.sticker(url)` sends a WebP file of 512 × 512 (100 KB at most, 500 KB when it moves), without caption. It is opened
+  account by account: elsewhere the person reads the fallback of your bot. On Instagram and Messenger it leaves as an image.
 - When a file of the reply cannot be sent, the other messages are sent and the logs say which file failed.
 
 ### Hand-offs to your team

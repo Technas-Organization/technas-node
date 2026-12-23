@@ -417,10 +417,10 @@ const CLASSES = [
   { name: "Preload", summary: "A collection of ctx.db that Technas reads as soon as it answers a call, for the caller. See `bot.preload`.",
     constructor: "new Preload(collection, { by })",
     members: [attribute("collection", "The name of the collection."), attribute("by", "The field of your documents that holds the phone of the person."), method("toWire", "toWire()")] },
-  { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video or a document.",
+  { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video, a document or a sticker.",
     constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
-      attribute("Sticker", "\"sticker\": received only.")] },
+      attribute("Sticker", "\"sticker\": a WebP file, sent with `Reply.sticker`.")] },
   { name: "MediaRefused", summary: "Why a file a person sent did not reach the bot, as constants: what `message.mediaRefused` holds.",
     constructor: "MediaRefused.TooLarge, MediaRefused.Unavailable",
     members: [attribute("TooLarge", "\"too_large\": more than 16 MB."), attribute("Unavailable", "\"unavailable\": the file could not be read or stored.")] },
@@ -531,6 +531,8 @@ const CLASSES = [
       method("document", "Reply.document(url, { name, caption }) or reply.document(…)", "Send a document (a PDF, any file), by its https address. `name`: the file name the person sees."),
       method("audio", "Reply.audio(url) or reply.audio(url)", "Send a sound, by its https address. It has no caption."),
       method("video", "Reply.video(url, { caption }) or reply.video(…)", "Send a video, by its https address."),
+      method("sticker", "Reply.sticker(url) or reply.sticker(url)", "Send a sticker, by its https address: a WebP file of 512 × 512, 100 KB at most, 500 KB when it moves. "
+        + "It has no caption. Opened account by account. An image on Instagram and Messenger."),
       method("card", "Reply.card(model, { family, name, big, language, … }) or reply.card(…)", "Send a share card, an image Technas draws: "
         + "`Reply.card(\"kente-vertical\", { family: \"niveau\", name: \"Awa\", big: \"B2\", language: \"Anglais\" })`. Counts among the 3 files. Not after a call. Opened account by account."),
       method("quote", "Reply.quote(messageOrId) or reply.quote(messageOrId)", "Show the reply as the answer to one message in particular: its first message quotes that one. "
@@ -1569,7 +1571,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       answer: { actions: [{ type: "texte", texte: "…" }, { type: "lien", texte: "…", bouton: "Ouvrir", url: "https://…" },
         { type: "media", genre: "document", url: "https://…", legende: "…", nom: "facture.pdf" },
         { type: "choix", texte: "…", options: [{ id: "oui", titre: "Oui" }] }, { type: "humain", texte: "…" }], etat: { order: "42" }, profil: { niveau: "B2" }, citer: "wamid.1" },
-      rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video or document; url in https; legende optional, not for audio; nom for a document); carte (Reply.card) and rapport (Reply.report) are drawn by Technas and count among the 3 media; "
+      rules: "1 to 5 actions; 2 links at most; 3 media at most (genre: image, audio, video, document or sticker; url in https; legende optional, not for audio nor sticker; nom for a document); carte (Reply.card) and rapport (Reply.report) are drawn by Technas and count among the 3 media; "
         + "choix and humain are last; citer: optional, the id of the message the first message quotes; etat: an object replaces the memory, null erases it, absent leaves it; "
         + "profil: the same for what the bot keeps of the person, sent only when it changed. "
         + "preuves: [{ jeton, carte, consentement: true }] and preuves_retirees: [jeton] only when the event carries proofs: { offers: [{ token, url }], mine: [token] }. "

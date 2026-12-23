@@ -381,7 +381,7 @@ test("the channel sheets are the file Technas reads", async () => {
   const { readFile } = await import("node:fs/promises");
   const raw = await readFile(new URL("../src/channel_sheets.json", import.meta.url));
   // The same bytes as technas-python (src/technas/channel_sheets.json): changing one is changing the three.
-  assert.equal(createHash("sha256").update(raw).digest("hex"), "f291adc215485db82edd02f36e36cfbfc4dca8e45a4411a37ce09952373430b2");
+  assert.equal(createHash("sha256").update(raw).digest("hex"), "7202877349f40586c90d3199b769bd840271c280688684c1390d1cb2dfd5fab9");
   assert.deepEqual(Object.keys(SHEETS), ["whatsapp", "instagram", "messenger", "telegram"]);
   assert.ok(Object.isFrozen(SHEETS) && Object.isFrozen(SHEETS.telegram.texte));
 });

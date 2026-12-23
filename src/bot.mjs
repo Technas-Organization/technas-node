@@ -1417,7 +1417,7 @@ export class Clavier extends Keypad {
 
 /**
  * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
- * an audio, a video or a document (a sticker is received only).
+ * an audio, a video, a document or a sticker.
  */
 export const MediaKind = Object.freeze({ Image: "image", Audio: "audio", Video: "video", Document: "document", Sticker: "sticker" });
 
@@ -3740,7 +3740,10 @@ const SENT = Object.freeze({
   [MediaKind.Document]: { options: ["name", "caption"], example: '.document("https://exemple.com/facture.pdf", { name: "facture.pdf" })' },
   [MediaKind.Audio]: { options: [], example: '.audio("https://exemple.com/note.mp3")' },
   [MediaKind.Video]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
+  [MediaKind.Sticker]: { options: [], example: '.sticker("https://exemple.com/bravo.webp")' },
 });
+// The endings that are surely not a sticker: WhatsApp takes WebP only, and refuses the rest after it took the message.
+const NOT_A_STICKER = /\.(gif|png|jpe?g|mp4|webm|tgs|json)$/i;
 const isSent = (action) => action.kind in SENT;
 // What Technas draws for the bot: a report (Reply.report), a share card (Reply.card).
 const isDrawn = (action) => action.kind === "report" || action.kind === "card";
@@ -3759,13 +3762,16 @@ function sentFile(kind, given, options) {
   if (url.length > LIMITS.mediaUrlLength) {
     throw new ReplyError(`The address of the ${kind} has ${url.length} characters, ${LIMITS.mediaUrlLength} at most: give a shorter address.`);
   }
+  if (kind === MediaKind.Sticker && NOT_A_STICKER.test(new URL(url).pathname)) {
+    throw new ReplyError(`A sticker is a WebP file, 512 × 512, e.g. ${example}, received ${show(url)}: give the address of a .webp, or send this file with .image(...) or .video(...).`);
+  }
   if (!isObject(options)) {
     throw new ReplyError(allowed.length
       ? `.${kind} takes the address, then { ${allowed.join(", ")} }, e.g. ${example}, received ${show(options)}.`
-      : `.${kind} takes the address only, e.g. ${example}, received ${show(options)} after it. An audio has no caption: send the sentence with .text("...").`);
+      : `.${kind} takes the address only, e.g. ${example}, received ${show(options)} after it. ${kind === MediaKind.Sticker ? "A sticker" : "An audio"} has no caption: send the sentence with .text("...").`);
   }
   const unknown = Object.keys(options).find((key) => !allowed.includes(key));
-  if (unknown === "caption") throw new ReplyError(`An audio has no caption: send the sentence as a message, with .text("...") before ${example}.`);
+  if (unknown === "caption") throw new ReplyError(`${kind === MediaKind.Sticker ? "A sticker" : "An audio"} has no caption: send the sentence as a message, with .text("...") before ${example}.`);
   if (unknown === "name") throw new ReplyError(`Only a document has a name: write ${SENT[MediaKind.Document].example}, and say the rest in a caption.`);
   if (unknown) throw new ReplyError(`Unknown option \`${unknown}\` for .${kind}: ${allowed.length ? `it takes ${allowed.join(" and ")}` : "it takes the address only"}, e.g. ${example}.`);
   const { caption, name } = options;
@@ -4208,7 +4214,7 @@ export class Card {
 export class Attachment {
   /** @internal */
   constructor(token, { kind, url, caption, name }) {
-    if (token !== BUILD) throw new ReplyError("A file is sent with Reply.image(...), Reply.document(...), Reply.audio(...) or Reply.video(...).");
+    if (token !== BUILD) throw new ReplyError("A file is sent with Reply.image(...), Reply.document(...), Reply.audio(...), Reply.video(...) or Reply.sticker(...).");
     this.kind = kind;
     this.url = url;
     this.caption = caption;
@@ -4297,6 +4303,11 @@ export class Reply {
   /** A video. See the instance method. */
   static video(url, options) {
     return new Reply(BUILD, []).video(url, options);
+  }
+
+  /** A sticker. See the instance method. */
+  static sticker(url, ...rest) {
+    return new Reply(BUILD, []).sticker(url, ...rest);
   }
 
   /** A level report, as a PDF Technas draws. See the instance method. */
@@ -4425,6 +4436,17 @@ export class Reply {
    */
   video(url, options) {
     return this.#file(MediaKind.Video, url, options);
+  }
+
+  /**
+   * Adds a sticker: a WebP file of 512 × 512, 100 KB at most, 500 KB when it moves. It has no caption. 3 files at most
+   * per reply. Opened account by account: elsewhere the person reads the fallback of the bot. On Instagram and
+   * Messenger it leaves as an image.
+   *
+   * @param {string} url the https address of the sticker
+   */
+  sticker(url, ...rest) {
+    return this.#file(MediaKind.Sticker, url, rest.length ? rest[0] ?? null : {});
   }
 
   /**

@@ -58,7 +58,7 @@ export interface ChoiceAction {
 
 export interface MediaAction {
   type: "media";
-  genre: "image" | "document" | "video" | "audio";
+  genre: "image" | "document" | "video" | "audio" | "sticker";
   /** https:// only. */
   url: string;
   /** Not for an audio. 1,024 characters at most. */
