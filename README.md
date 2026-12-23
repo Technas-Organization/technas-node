@@ -509,7 +509,7 @@ To know before you build on it:
 
 #### A menu with sub-menus
 
-You write the tree and what each choice does; the same tree answers messages (buttons, or a list beyond 3 choices, on
+[The guide, in French](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), with an example for Python and Node. You write the tree and what each choice does; the same tree answers messages (buttons, or a list beyond 3 choices, on
 every channel) and calls:
 
 ```js

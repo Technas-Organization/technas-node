@@ -499,7 +499,7 @@ ok · local · 6 ms
 
 #### Un menu avec des sous-menus
 
-Vous écrivez l'arbre et ce que fait chaque choix ; le même arbre répond aux messages (boutons, ou liste au-delà de 3
+[Le guide « un menu en 10 lignes »](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), en Python et en Node. Vous écrivez l'arbre et ce que fait chaque choix ; le même arbre répond aux messages (boutons, ou liste au-delà de 3
 choix, sur chaque canal) et aux appels :
 
 ```js
