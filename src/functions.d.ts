@@ -461,6 +461,8 @@ export interface FunctionVersion {
   createdAt: number | null;
   /** The one in service. */
   active: boolean;
+  /** What this version changes, as written with `deploy(dir, { note })` or in the Console. Never sent to a person. */
+  note: string | null;
 }
 
 /** Where a listing stands. Born a `DRAFT`; `PREVIEW`: Technas lets its page be seen by its link, unlisted. Nothing in the SDK changes a status. */
@@ -926,8 +928,9 @@ export interface TechnasFunctions {
    * Throws TechnasError `invalid_function` (with `defects`), before any call when the folder is wrong. Waits up to 60 s.
    * A bot built with `{ sdk: true }`: the secret of this client is stored as its secret TECHNAS_SECRET, so
    * that `ctx.technas` works (`keyStored` says whether it was sent). `key: false` leaves that to you.
+   * `note`: what this version changes, for you and your team, 500 characters at most (`versions[].note`).
    */
-  deploy(directory?: string, options?: PackOptions & { key?: boolean }): Promise<HostedFunction & { keyStored?: boolean }>;
+  deploy(directory?: string, options?: PackOptions & { key?: boolean; note?: string }): Promise<HostedFunction & { keyStored?: boolean }>;
   list(): Promise<HostedFunction[]>;
   /** Throws TechnasError `not_found`. */
   get(name: string): Promise<HostedFunction>;

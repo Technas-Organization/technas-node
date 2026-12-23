@@ -151,6 +151,12 @@ class Tool {
 
 const valued = (args, key) => (args[key] ? [flag(key), word(args, key)] : []);
 const switched = (args, key) => (args[key] === true ? [flag(key)] : []);
+// Written --note=…: a note that starts with a dash stays a note.
+function noted(args) {
+  if (!given(args, "note")) return [];
+  if (typeof args.note !== "string") throw new Refused("`note` is a string.");
+  return args.note.trim() ? [`--note=${args.note}`] : [];
+}
 const inFolder = { required: ["directory"] };
 const ofBot = { required: ["name"] };
 
@@ -184,8 +190,9 @@ export const TOOLS = Object.freeze([
       + "started by the person: it runs until stopped.",
     { directory: DIRECTORY, ...PLAY }, (a) => ["run", word(a, "directory"), ...play(a)], inFolder),
   new Tool("technas_deploy", "Put the bot of a folder in service, as a new version (needs TECHNAS_SECRET). Run technas_check first.",
-    { directory: DIRECTORY, no_key: yes("For a bot with { sdk: true }: do not store TECHNAS_SECRET as a secret of the bot") },
-    (a) => ["deploy", word(a, "directory"), ...switched(a, "no_key")], inFolder),
+    { directory: DIRECTORY, no_key: yes("For a bot with { sdk: true }: do not store TECHNAS_SECRET as a secret of the bot"),
+      note: text("What this version changes, for the person and their team", { maxLength: 500 }) },
+    (a) => ["deploy", word(a, "directory"), ...switched(a, "no_key"), ...noted(a)], inFolder),
   new Tool("technas_list", "The bots in service on this account.", {}, () => ["list"], { readOnly: true }),
   new Tool("technas_versions", "The versions kept for a bot, and the one in service.", { name: NAME }, (a) => ["versions", word(a, "name")], { ...ofBot, readOnly: true }),
   new Tool("technas_rollback", "Put an earlier version of a bot back in service (default: the previous one).",

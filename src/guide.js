@@ -146,8 +146,9 @@ const COMMANDS = [
   command("deploy", "put the bot of a folder in service, as a new version", {
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--no-cache", "install the dependencies of package.json again"),
-      option("--no-key", "for a bot with sdk: true: do not store TECHNAS_SECRET as a secret of the bot")],
-    examples: ["technas deploy my_bot", "technas deploy my_bot --json"] }),
+      option("--no-key", "for a bot with sdk: true: do not store TECHNAS_SECRET as a secret of the bot"),
+      option("--note", "what this version changes, for you and your team (500 characters at most)", { value: "TEXT" })],
+    examples: ["technas deploy my_bot", "technas deploy my_bot --note \"Fixes the price on Mondays\"", "technas deploy my_bot --json"] }),
   command("list", "your bots in service", { examples: ["technas list"] }),
   command("versions", "the versions kept for a bot, and the one in service", { args: [NAME], examples: ["technas versions my_bot"] }),
   command("rollback", "put an earlier version back in service (default: the previous one)", {

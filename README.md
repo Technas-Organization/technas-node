@@ -74,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.47.1`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.48.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1775,7 +1775,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A file, a quote, a place: `--media ./photo.jpg [--message "caption"]`, `--reply-to ID`, `--location 6.13,1.22`. A voice call: `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
 | `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. After a hand-off the bot stays silent, as in production, until `/handback`. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1. Its `team` line says who is told at each hand-off, or, in yellow, that nobody is |
-| `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key` |
+| `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key`, `--note "…"` (what this version changes) |
 | `technas list` | Your functions; under a bot with a listing: its listing, its `wa.me` link and the QR code of the link |
 | `technas versions <name>` | The versions kept, and the one in service |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |

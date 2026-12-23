@@ -75,7 +75,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.47.1`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.48.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1804,7 +1804,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas run [dossier] --message "42"` | Joue le code sur ce poste et montre la conversation. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. Un fichier, une citation, une position : `--media ./photo.jpg [--message "légende"]`, `--reply-to ID`, `--location 6.13,1.22`. Un appel vocal : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Autour de l'IA : `--before-reply "…"`, `--tool-call NOM --arg CLE=VALEUR`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw` : la réponse telle qu'elle voyage, et rien d'autre. La mémoire de la conversation est gardée dans `.technas/state.json` |
 | `technas chat [dossier]` | Une conversation en direct avec le bot sur ce poste : écrire, choisir un bouton avec les flèches, lire la mémoire et le journal à côté de chaque réponse. `/media FICHIER [légende]` envoie un fichier de votre poste, `/reset` oublie la mémoire. Demande un terminal. Après un renvoi le bot se tait, comme en production, jusqu'à `/handback` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1. Sa ligne `team` dit qui est prévenu à chaque renvoi, ou, en jaune, que personne ne l'est |
-| `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key` |
+| `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change) |
 | `technas list` | Vos fonctions ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |

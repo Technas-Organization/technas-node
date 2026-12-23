@@ -31,8 +31,8 @@ const FUNCTION = {
 const PARSED = {
   name: NAME, runtime: "node", version: 3, events: ["whatsapp.message", "connector.tool"], tools: ["etat_commande"],
   timeoutS: 3, memoryMb: 128, fallback: "Un instant, je reviens vers vous.", updatedAt: 1797000000,
-  versions: [{ version: 3, digest: "abc123", createdAt: 1797000000, active: true },
-    { version: 2, digest: "def456", createdAt: 1796000000, active: false }],
+  versions: [{ version: 3, digest: "abc123", createdAt: 1797000000, active: true, note: null },
+    { version: 2, digest: "def456", createdAt: 1796000000, active: false, note: null }],
   secrets: ["CLE_API"], instructions: false, media: false,
 };
 
@@ -111,6 +111,32 @@ test("deploy: PUT /v1/functions/{name} with the manifest as written and the zip 
   assert.ok(req.signal instanceof AbortSignal, "deploy carries its own 60 s limit");
   await functions(s.fetch).get(NAME);
   assert.equal(s.seen[1].signal, undefined);
+});
+
+test("deploy: the note of a version is sent trimmed, and comes back on the version", async () => {
+  const noted = { ...FUNCTION, versions: [{ ...FUNCTION.versions[0], note: "Fixes the price." }, FUNCTION.versions[1]] };
+  const s = server(() => ({ status: 200, body: noted }));
+  const root = folder();
+  const fn = await functions(s.fetch).deploy(root, { note: "  Fixes the price. " });
+  assert.equal(s.seen[0].body.note, "Fixes the price.");
+  assert.deepEqual(fn.versions.map((v) => v.note), ["Fixes the price.", null]);
+  // 500 characters, whatever their weight; a line break and a tab are text.
+  const longest = `a\n\t${"😀".repeat(497)}`;
+  await functions(s.fetch).deploy(root, { note: longest });
+  assert.equal(s.seen[1].body.note, longest);
+  for (const none of ["", " \n ", null, undefined]) {
+    await functions(s.fetch).deploy(root, { note: none });
+    assert.ok(!("note" in s.seen.at(-1).body), JSON.stringify(none));
+  }
+});
+
+test("deploy: a wrong note is refused before the folder is even read", async () => {
+  const s = server();
+  for (const note of ["x".repeat(501), 5, true, ["a"], "a\u0000b", "a\rb", "a\u001bb"]) {
+    const error = await refused(functions(s.fetch).deploy(join(tmpdir(), "no-such-folder"), { note }), "invalid_request");
+    assert.ok(error.message.includes("note is a text of 500 characters at most: what this version changes"), error.message);
+  }
+  assert.deepEqual(s.seen, []);
 });
 
 test("the archive leaves out what must not leave, and keeps node_modules", async () => {

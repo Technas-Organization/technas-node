@@ -141,6 +141,18 @@ test("calls Technas with the client of the server", async () => {
   assert.ok(!r.failed && r.text.includes("CLE_API"));
 });
 
+test("technas_deploy: a note that starts with dashes stays a note", async () => {
+  const deploy = TOOLS.find((tool) => tool.name === "technas_deploy");
+  assert.deepEqual(deploy.argv({ directory: "bot", note: "--no-key" }), ["deploy", "bot", "--note=--no-key"]);
+  assert.deepEqual(deploy.argv({ directory: "bot", note: "  " }), ["deploy", "bot"]);
+  assert.equal(deploy.describe().inputSchema.properties.note.maxLength, 500);
+  const { functions, seen } = client();
+  const r = await call("technas_deploy", { directory: folder(), note: "--no-key" }, functions);
+  assert.ok(!r.failed, r.text);
+  assert.equal(seen[0].body.note, "--no-key");
+  assert.ok((await call("technas_deploy", { directory: ".", note: 3 })).text.includes("`note` is a string"));
+});
+
 test("refuses to set a secret, and gives the command the person runs", async () => {
   const { functions, seen } = client();
   for (const name of ["technas_secrets_set", "technas_secret_set", "technas_secrets_put", "technas_secrets_unset"]) {

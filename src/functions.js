@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.47.1";
+export const VERSION = "0.48.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -225,6 +225,18 @@ export function qrText(rows, { color = false } = {}) {
   return lines.join("\n");
 }
 
+/** The longest note of a version, in characters. */
+const NOTE_MAX = 500;
+
+// The note of a version as it is sent: "" when there is none.
+function versionNote(note) {
+  if (note === undefined || note === null) return "";
+  if (typeof note !== "string" || [...note].length > NOTE_MAX || /[\x00-\x08\x0b-\x1f]/.test(note)) {
+    throw new TechnasError("invalid_request", `note is a text of ${NOTE_MAX} characters at most: what this version changes`);
+  }
+  return note.trim();
+}
+
 function hostedFunction(d) {
   return {
     name: String(d.name), runtime: d.runtime ?? null, version: d.version ?? null, events: stringList(d.events),
@@ -237,7 +249,7 @@ function hostedFunction(d) {
     ...((d.calls ?? d.appels) === "ia" ? { calls: "ia" } : {}),
     updatedAt: d.updated_at ?? null,
     versions: (Array.isArray(d.versions) ? d.versions : []).map((v) => ({ version: v.version, digest: v.digest ?? null,
-      createdAt: v.created_at ?? null, active: Boolean(v.active) })),
+      createdAt: v.created_at ?? null, active: Boolean(v.active), note: typeof v.note === "string" && v.note ? v.note : null })),
     secrets: stringList(d.secrets),
     // The settings the bot declares and the value of each now (`technas settings list`). Left out for a web app.
     ...(Array.isArray(d.settings) ? { settings: d.settings.filter(isObject).map(functionSetting) } : {}),
@@ -2290,13 +2302,16 @@ export function createTechnasFunctions(options = {}) {
      * A bot built with `{ sdk: true }` reads `ctx.technas`: the secret of this client is then stored as
      * its secret TECHNAS_SECRET (when it is not there yet, or has changed), and `keyStored` says so.
      * `key: false` leaves that to you.
+     * `note` says what this version changes (500 characters at most), for you and your team, never for the people who
+     * write to the bot: `versions[].note` gives it back, and the Console shows it.
      */
-    async deploy(directory = ".", { cache = true, key = true, onStep } = {}) {
+    async deploy(directory = ".", { cache = true, key = true, note, onStep } = {}) {
+      const said = versionNote(note);                       // before the packages are installed: a long note costs nothing
       const checked = await check(directory, { cache, onStep });
       const { manifest } = checked;
       const archive = checked.archive.toString("base64");
       const fn = hostedFunction(await staged(onStep, "send", { bytes: checked.bytes },
-        () => call("PUT", pathOf(manifest.nom), { body: { manifest, archive }, timeoutMs: DEPLOY_TIMEOUT_MS })));
+        () => call("PUT", pathOf(manifest.nom), { body: { manifest, archive, ...(said ? { note: said } : {}) }, timeoutMs: DEPLOY_TIMEOUT_MS })));
       onStep?.("serve", "done", { version: fn.version });
       if (!checked.sdk) return fn;
       if (!key) return { ...fn, keyStored: false };
@@ -2306,17 +2321,17 @@ export function createTechnasFunctions(options = {}) {
       const { createHash } = await import("node:crypto");
       const value = resolveSecret(options.secret);
       const print = createHash("sha256").update(`${baseUrl}\0${fn.name}\0${value}`).digest("hex").slice(0, 32);
-      const note = path.join(String(directory), LOCAL_DIRECTORY, "key");
+      const stamp = path.join(String(directory), LOCAL_DIRECTORY, "key");
       let known = "";
       try {
-        known = fs.readFileSync(note, "utf8").trim();
+        known = fs.readFileSync(stamp, "utf8").trim();
       } catch { /* never stored from this folder */ }
       if (fn.secrets.includes(SDK_SECRET) && known === print) return { ...fn, keyStored: false };
       const d = await staged(onStep, "key", {}, () => call("PUT", pathOf(fn.name, "/secrets"), { body: { values: { [SDK_SECRET]: value } } }));
       try {
-        fs.mkdirSync(path.dirname(note), { recursive: true });
-        if (!fs.existsSync(path.join(path.dirname(note), ".gitignore"))) fs.writeFileSync(path.join(path.dirname(note), ".gitignore"), "*\n");
-        fs.writeFileSync(note, `${print}\n`);   // a fingerprint, to know next time that the key has not changed: never the key
+        fs.mkdirSync(path.dirname(stamp), { recursive: true });
+        if (!fs.existsSync(path.join(path.dirname(stamp), ".gitignore"))) fs.writeFileSync(path.join(path.dirname(stamp), ".gitignore"), "*\n");
+        fs.writeFileSync(stamp, `${print}\n`);   // a fingerprint, to know next time that the key has not changed: never the key
       } catch { /* a folder that cannot be written: the key is simply stored again next time */ }
       return { ...fn, secrets: stringList(d?.secrets).length ? stringList(d.secrets) : [...fn.secrets, SDK_SECRET], keyStored: true };
     },

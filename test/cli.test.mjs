@@ -158,6 +158,21 @@ test("unavailable says the account is not in the pilot yet", async () => {
 
 // ---- list, versions, rollback, remove, logs ------------------------------------------------------
 
+test("deploy --note: sent with the version, shown on one line by versions, refused when too long", async () => {
+  const root = join(tmp, "noted");
+  await run(["init", root, "--name", NAME]);
+  for (const argv of [["--note", "Fixes the price"], ["--note=Fixes the price"]]) {
+    const r = await run(["deploy", root, ...argv]);
+    assert.deepEqual([r.code, r.err, r.seen[0].body.note], [0, "", "Fixes the price"]);
+  }
+  let r = await run(["deploy", root, "--note", "x".repeat(501)]);
+  assert.ok(r.code === 1 && r.err.includes("500 characters at most") && !r.seen.length, r.err);
+  r = await run(["versions", NAME], { reply: () => ({ status: 200, body: { ...FUNCTION, versions: [{ ...FUNCTION.versions[0], note: "Fixes\n\tthe   price\n" }, FUNCTION.versions[1]] } }) });
+  assert.deepEqual(r.out.trimEnd().split("\n"), ["v3  2026-12-11 14:40:00Z  abc123abc123  in service  Fixes the price", "v2  2026-11-30 00:53:20Z  def456"]);
+  r = await run(["deploy", root, "--sekret=sk_live_x"]);
+  assert.ok(r.code === 2 && r.err.includes("unknown option") && !r.err.includes("sk_live_x"), r.err);
+});
+
 test("list, versions, rollback and remove", async () => {
   let r = await run(["list"], { reply: () => ({ status: 200, body: { functions: [FUNCTION] } }) });
   assert.ok(r.code === 0 && r.out.startsWith(`${NAME}  v3  node`) && r.seen[0].path === "/v1/functions");

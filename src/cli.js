@@ -134,7 +134,7 @@ const GROUPS = [
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
-    ["deploy [directory]", "put the code of a folder in service, as a new version"],
+    ["deploy [directory] [--note TEXT]", "put the code of a folder in service, as a new version"],
     ["secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"],
     ["secrets unset <name> <KEY>", "remove a secret"],
     ["secrets list <name>", "the names of the secrets (never their values)"],
@@ -207,7 +207,7 @@ const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
-  "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
+  "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web",
@@ -226,6 +226,8 @@ function parse(argv) {
       if (i + 1 >= argv.length) throw new Usage(`${arg} needs a value`);
       if (arg in VALUED) flags[VALUED[arg]] = argv[++i];
       else flags[REPEATED[arg]].push(argv[++i]);
+    } else if (/^--[a-z-]+=/.test(arg) && arg.slice(0, arg.indexOf("=")) in VALUED) {
+      flags[VALUED[arg.slice(0, arg.indexOf("="))]] = arg.slice(arg.indexOf("=") + 1);
     } else if (/^--?[a-z]/i.test(arg)) {
       // Not echoed: it may be the value of a secret typed as an argument by mistake.
       throw new Usage("unknown option. Try: technas --help");
@@ -1470,7 +1472,7 @@ const COMMANDS = {
       watch.onStep(name, state, details);
     };
     try {
-      fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey, onStep });
+      fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey, note: flags.note, onStep });
       watch.shown();
     } finally {
       watch.stop();
@@ -1510,7 +1512,8 @@ const COMMANDS = {
   },
   async versions(functions, flags, [name], out) {
     const fn = await functions.get(name);
-    const lines = fn.versions.map((v) => `v${v.version}  ${when(v.createdAt)}  ${(v.digest ?? "-").slice(0, 12)}${v.active ? `  ${out.paint.green("in service")}` : ""}`);
+    const lines = fn.versions.map((v) => `v${v.version}  ${when(v.createdAt)}  ${(v.digest ?? "-").slice(0, 12)}${v.active ? `  ${out.paint.green("in service")}` : ""}`
+      + (v.note ? `  ${v.note.trim().split(/\s+/).join(" ")}` : ""));
     out.say(lines.join("\n") || `${fn.name} has no version`, fn.versions);
     return 0;
   },
