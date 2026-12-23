@@ -251,6 +251,9 @@ const CLASSES = [
         + "`ScheduledRun` and returns nothing; ctx.db, ctx.settings and the secrets work, ctx.state does not; `ctx.send(number, reply)` writes to people whose 24 hours "
         + `of WhatsApp are open. \`name\`: 1 to ${LIMITS.scheduleName} of a-z 0-9 _, the name of the function when it has one. ${LIMITS.schedules} tasks per bot, `
         + `each ${LIMITS.scheduleGapMinutes} minutes apart at least. May be async.`),
+      method("credits", "credits(new Credits({ prices, packs, free }))", "Sell and spend credits (`Credits`, `Pack`, `Free` from `technas/credits`): "
+        + "`bot.credits(new Credits({ prices: { lesson: 5 }, packs: [new Pack(100, { cfa: 500, eur: 0.99 })], free: [Free.daily(\"lesson\")] }))`. Each turn then reads "
+        + "`ctx.credits`. Declares the setting `credits_prix`, which changes the prices without deploying. Once per bot."),
       attribute("schedules", "The scheduled tasks of this bot, by name.", "Record<string, Schedule>"),
       method("onCallback", "onCallback((result, ctx) => Reply | Say | string | nothing)", "A return address asked with `ctx.callback` was called by your server, "
         + "or expired: `result.body`, `result.data`, `result.expired`, `result.canReply`. It answers like onDue; it may call ctx.later and ctx.callback again. "
@@ -419,6 +422,14 @@ const CLASSES = [
         + "32 KB a document, 20 collections, 10,000 documents per collection, 100 results. Also `ctx.db.cache` (get, set, incr, lock, unlock, delete, ttl), "
         + "`ctx.db.sql` (query, execute, transaction, tables) and `ctx.db.graph` (mergeNode, mergeEdge, neighbors, shortestPath), opened account by account. "
         + "In a test: `bot.testDb`, in memory with the same rules.", "Database"),
+      attribute("credits", "The credits of this person, after `bot.credits(…)`: `const charge = ctx.credits.charge(\"lesson\")` BEFORE the activity, then "
+        + "`if (!charge.ok) return charge.reply`; `charge.refund()` gives back once. `.balance`, `.freeLeft(activity)`, `.grant(credits, reason, reference)`, `.packsReply()`, "
+        + "`.packOf(message.choice)`, `await ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer })`, `.pending()`, `.settle(reference, status, amount, currency)`: "
+        + "credited once, at the amount asked. Kept in `ctx.profile`.", "CreditsView"),
+      attribute("media", "The files the bot makes, kept by Technas: `const link = await ctx.media.put(audio, { contentType: FileType.MP3, ttlDays: 3 })`, then "
+        + "`Reply.audio(link)` (`FileType` from `technas/files`: MP3, OGG, PNG, JPEG). For bytes the bot built itself (a synthesized audio, a drawn image): a bot sends "
+        + "a file by an https address only. 5 MB at most, 1 to 7 days, charged in AI credits (`link.creditsCharged`). The link opens the file without a key: never log it. "
+        + "In a test: `bot.testFiles` (`.stored`, `.dataOf(link)`).", "Files"),
       method("secret", "secret(name)", "The value of one secret. Not set: `MissingSecret`, with the command that sets it."),
       attribute("technas", "The Technas SDK, already connected: `ctx.technas.pay`, `ctx.technas.llm`, `ctx.technas.whatsapp`…"),
       method("log", "log(...parts)", "Write a line that `technas logs` shows. Never log a secret or a full message."),
@@ -806,6 +817,11 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
     { name: "DatabaseError", summary: "`ctx.db` refused or could not do something (from `technas/db`). `QueryError`: a query, a document or a change written wrong, "
       + "refused before any call. `DocumentTooLarge`: more than 32 KB. `LimitReached`, `QuotaExceeded`: a limit of the bot or of the account. "
       + "`DatabaseUnavailable`: try again. `DatabaseNotAvailable`: the run has no database (deploy the bot again, or it is not opened to the account)." },
+    { name: "CreditsError", summary: "`technas/credits` was declared or called with something that cannot work: an unknown activity, a pack without a price, a payment asked "
+      + "without a customer. The message says what to write." },
+    { name: "FileError", summary: "`ctx.media.put` refused or could not keep a file (from `technas/files`). `FileTooLarge`: more than 5 MB. `UnsupportedFileType`: not a "
+      + "FileType, or the bytes are something else. `FileQuotaExceeded`: the files of the day are used. `NoCreditsForFile`: no AI credits, nothing was kept. "
+      + "`FilesUnavailable`: try again. `FilesNotAvailable`: outside a hosted turn, or a bot to deploy again." },
     { name: "SettingError", summary: "A setting declared wrong (thrown when the file loads), or a test given a setting the bot does not declare or a value it does not allow." },
     { name: "MissingSecret", summary: "The code read a secret that is not set. `command` is what to run to set it." },
     { name: "MediaError", summary: "A file a person sent cannot be read. `code`: \"media_expired\" (its link lived its 15 minutes: download it as soon as the message arrives) "

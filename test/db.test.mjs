@@ -357,9 +357,9 @@ test("the database travels with the bot, and loads nothing of its own", async ()
     + 'bot.onMessage(async (message, ctx) => Reply.text(String(await ctx.db.collection("x").count(new Where()))));\nexport const handle = bot.handle;\n');
   writeFileSync(join(root, "technas.json"), JSON.stringify({ nom: "essai", runtime: "node", entree: "bot.mjs" }));
   const files = unzip(await pack(root, { cache: false }));
-  assert.deepEqual(Object.keys(files).sort(), ["bot.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/package.json", "technas.json"]);
+  assert.deepEqual(Object.keys(files).sort(), ["bot.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/files.mjs", "node_modules/technas/package.json", "technas.json"]);
   assert.ok(files["node_modules/technas/db.mjs"].equals(readFileSync(new URL("src/db.mjs", REPO))), "the very file of the SDK");
-  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]).exports, { "./bot": "./bot.mjs", "./db": "./db.mjs" });
+  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]).exports, { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs" });
   // With the whole SDK it travels too, under its entry.
   const whole = unzip(await pack(root, { cache: false, sdk: true }));
   assert.ok("node_modules/technas/src/db.mjs" in whole && JSON.parse(whole["node_modules/technas/package.json"]).exports["./db"].default === "./src/db.mjs");

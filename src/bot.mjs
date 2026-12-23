@@ -63,13 +63,14 @@
 // 24 hours of WhatsApp are open. Try it: `await bot.testSchedule("morning")`.
 //
 // THIS FILE TRAVELS WITH YOUR CODE: `technas deploy` copies it into the archive, because the hosted
-// function has no SDK installed. It imports one module when it loads, `./db.mjs` (`ctx.db`, `bot.testDb`), which
-// travels next to it and imports nothing itself. Keep it so.
+// function has no SDK installed. It imports two modules when it loads, `./db.mjs` (`ctx.db`, `bot.testDb`) and
+// `./files.mjs` (`ctx.media`, `bot.testFiles`), which travel next to it and import nothing themselves. Keep it so.
 // Two things are loaded later, only when asked for: `new Bot(name, { sdk: true })` loads the whole SDK,
 // which then travels too, and `ctx.technas` is its client (payments, AI, WhatsApp…), already connected;
 // and a file of THIS machine (a local try, `Media.fromFile`) is read with the file module of Node.
 
 import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";
+import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const PARAM_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -432,6 +433,9 @@ function textOf(Failure, what, value, most) {
   }
   return value;
 }
+
+// A file kept with ctx.media.put IS its address: it goes wherever an address goes.
+const addressOf = (url) => (url instanceof StoredFile ? url.url : url);
 
 function httpsOf(Failure, value) {
   let url = null;
@@ -2883,10 +2887,15 @@ export class MemoryIdentity extends PersonIdentity {
   }
 }
 
+// A Credits of technas/credits, which this file does not import: it travels only when the bot imports it.
+const CREDITS_MARK = Symbol.for("technas.credits");
+
 export class Context {
   #bubbles = null;
   #identity;
   #db;
+  #files;
+  #credits;
   #secrets;
   #log;
   #now;
@@ -2936,6 +2945,10 @@ export class Context {
     this.#identity = raw.identity instanceof PersonIdentity ? raw.identity : identityFromContext(raw.identite);
     // The database of the bot: what a test gives (bot.testDb), else what the launcher put on the context.
     this.#db = raw.db instanceof Database ? raw.db : databaseFromContext(raw.documents);
+    // The files the bot makes: what a test gives (bot.testFiles), else what the launcher put on the context.
+    this.#files = raw.files instanceof Files ? raw.files : filesFromContext(raw.fichiers);
+    // The credits the bot declared (bot.credits), or null.
+    this.#credits = raw.credits?.[CREDITS_MARK] === true ? raw.credits : null;
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
@@ -3255,6 +3268,26 @@ export class Context {
     return this.#db;
   }
 
+  /**
+   * The files the bot makes, kept by Technas: `const link = await ctx.media.put(audio, { contentType: FileType.MP3,
+   * ttlDays: 3 })`, then `Reply.audio(link)` (see `technas/files`). For a file the bot built itself (a synthesized
+   * audio, a drawn image): a bot sends a file by an https address only. 5 MB at most, MP3, OGG, PNG or JPEG, 1 to 7
+   * days, charged in AI credits (`link.creditsCharged`). In your tests: `bot.testFiles`.
+   * @returns {Files}
+   */
+  get media() {
+    return this.#files;
+  }
+
+  /**
+   * The credits of the person of this turn (`technas/credits`): `ctx.credits.charge("exam")`, `ctx.credits.balance`,
+   * `ctx.credits.packsReply()`. Declare them first: `bot.credits(new Credits({ … }))`.
+   */
+  get credits() {
+    if (this.#credits === null) throw new BotError("invalid_credits", "ctx.credits needs bot.credits(new Credits({ prices: { lesson: 5 } })) first.");
+    return this.#credits.view(this);
+  }
+
   set profile(value) {
     if (!isPlain(value)) throw new ProfileError(`ctx.profile is replaced by a plain object, e.g. ctx.profile = { niveau: "B1" }, received ${show(value)}.`);
     const reserved = Object.keys(value).find((key) => PROFILE_METHODS.includes(key));
@@ -3334,7 +3367,7 @@ export class Link {
     Link.check(ReplyError, text, options);
     this.text = text;
     this.button = options.button;
-    this.url = options.url;
+    this.url = addressOf(options.url);
     Object.freeze(this);
   }
 
@@ -3345,7 +3378,7 @@ export class Link {
     }
     textOf(Failure, "The text of a link", text, LIMITS.textLength);
     textOf(Failure, "The button of a link", options.button, LIMITS.buttonLength);
-    httpsOf(Failure, options.url);
+    httpsOf(Failure, addressOf(options.url));
   }
 
   /** The link as Technas receives it. */
@@ -3391,7 +3424,8 @@ const isFile = (action) => isSent(action) || action.kind === "report";
 const article = (kind) => (/^[aeiou]/.test(kind) ? "an" : "a");
 
 // One file to send, checked: its https address, its caption, its name. Returns the action kept by a Reply or a Say.
-function sentFile(kind, url, options) {
+function sentFile(kind, given, options) {
+  const url = addressOf(given);
   const { options: allowed, example } = SENT[kind];
   if (typeof url !== "string" || /\s/.test(url) || !url.startsWith("https://") || !URL.canParse(url)) {
     throw new ReplyError(`The address of ${article(kind)} ${kind} starts with https://, e.g. ${example}, received ${show(url)}. `
@@ -4221,7 +4255,8 @@ function spokenOf(what, value, most) {
  * written messages to the caller during the call (3 at most), `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
  * Each call returns a NEW Say and checks the limits at once.
  */
-function playOf(url, after) {
+function playOf(given, after) {
+  const url = addressOf(given);
   if (typeof url !== "string") throw new ReplyError(`Say.play(url): the url is a string, received ${show(url)}.`);
   if (!url.startsWith("https://") || /\s/.test(url)) {
     throw new ReplyError("Say.play(url): the file is played from an https:// address without spaces, e.g. "
@@ -5594,10 +5629,12 @@ export class Bot {
   #onMessage = null;
   #testIdentity = null;
   #testDb = null;
+  #testFiles = null;
   #onMedia = null;
   #onDue = null;
   #referral = null;
   #listing = null;
+  #credits = null;
   #onReferralReward = null;
   #onCallback = null;
   #onChannelConnected = null;
@@ -5798,6 +5835,34 @@ export class Bot {
     }
     if (this.#listing) throw new BotError("invalid_bot", `The bot ${this.name} already declares its listing: once per bot.`);
     this.#listing = declared;
+    return declared;
+  }
+
+  /**
+   * Declare the credits of this bot (`technas/credits`): what each activity costs, the packs sold, the free uses.
+   * Returns it. Each turn then reads `ctx.credits`.
+   *
+   *   import { Credits, Free, Pack } from "technas/credits";
+   *   bot.credits(new Credits({ prices: { lesson: 5, exam: 60 }, packs: [new Pack(100, { cfa: 500, eur: 0.99 })],
+   *     free: [Free.daily("lesson")] }));
+   *   const charge = ctx.credits.charge("exam");          // in a handler, BEFORE the activity
+   *
+   * Declares the setting of the prices (`credits_prix`, or the name in `new Credits({ priceSetting })`; a setting of
+   * yours with that name is kept). Once per bot.
+   *
+   * @param {object} declared a `Credits` of `technas/credits`
+   */
+  credits(declared) {
+    if (declared?.[CREDITS_MARK] !== true) {
+      throw new BotError("invalid_credits", 'bot.credits(...) takes a Credits: import { Credits } from "technas/credits", then bot.credits(new Credits({ prices: { lesson: 5 } })).');
+    }
+    if (this.#credits) throw new BotError("invalid_credits", `The bot ${this.name} already declares its credits: once per bot.`);
+    const added = declared.settings().filter((setting) => !this.#settings.has(setting.name));
+    if (this.#settings.size + added.length > LIMITS.settings) {
+      throw new BotError("invalid_credits", `The bot already declares ${LIMITS.settings} settings: free one, or name one of yours in new Credits({ priceSetting }).`);
+    }
+    for (const setting of added) this.#settings.set(setting.name, setting);
+    this.#credits = declared;
     return declared;
   }
 
@@ -6559,7 +6624,7 @@ export class Bot {
 
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
@@ -6616,7 +6681,7 @@ export class Bot {
         : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
     }
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     if (near) {
@@ -6651,7 +6716,7 @@ export class Bot {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
@@ -6670,7 +6735,7 @@ export class Bot {
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
   async #answerReward(event, raw) {
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
@@ -6693,7 +6758,7 @@ export class Bot {
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
@@ -6720,7 +6785,7 @@ export class Bot {
       throw new BotError("no_handler", `The bot ${this.name} received the scheduled task ${show(run.name)} and declares ${[...this.#schedules.keys()].sort().join(", ") || "none"}: `
         + "deploy again (technas deploy) after renaming a task.");
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { timezone: event.timezone ? run.timezone : this.timezone, language, now: event.now, state: {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     sendOf.get(ctx).refused = null;
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a scheduled task: nobody wrote.";
@@ -6746,7 +6811,7 @@ export class Bot {
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
@@ -6782,7 +6847,7 @@ export class Bot {
     if (!tool) {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
@@ -6816,7 +6881,7 @@ export class Bot {
     }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
@@ -6941,6 +7006,15 @@ export class Bot {
   }
 
   /**
+   * What the turns you play here keep with `ctx.media.put` (in memory): `bot.testFiles.stored` lists the links,
+   * `bot.testFiles.dataOf(link)` gives the bytes, `bot.testFiles.clear()` empties it.
+   * @returns {MemoryFiles}
+   */
+  get testFiles() {
+    return (this.#testFiles ??= new MemoryFiles());
+  }
+
+  /**
    * Plays a message on this machine, as the channel would: no network, no key, nothing sent.
    * Gives the reply and the memory after it; pass that memory back as `state` to play the next turn.
    * `technas`: what `ctx.technas` is during the test, e.g. a fake client, so that nothing is called.
@@ -7002,7 +7076,7 @@ export class Bot {
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage") };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
+    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
@@ -7053,7 +7127,7 @@ export class Bot {
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -7104,7 +7178,7 @@ export class Bot {
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -7158,7 +7232,7 @@ export class Bot {
       return log(...values);
     };
     const answer = await this.#answerSchedule(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testSchedule"),
-      deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("schedule") });
+      deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for("schedule") });
     return new ScheduleResult(answer.run, answer.sends, logs, answer.wire);
   }
 
@@ -7252,7 +7326,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
@@ -7289,7 +7363,7 @@ export class Bot {
    */
   async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile } = {}) {
     const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
-      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) }, true);
+      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) }, true);
     return new ToolTurn(result, profiled.profile);
   }
 
@@ -7300,7 +7374,7 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for(sender) });
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
   }
 
   /**

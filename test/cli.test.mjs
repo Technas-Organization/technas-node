@@ -128,7 +128,7 @@ test("deploy sends the folder and says what is in service", async () => {
   // Les étapes d'abord (hors terminal : une ligne chacune, une fois le dépôt réussi), puis ce qui est en service.
   const lines = out.split("\n");
   assert.ok(/^✓ Read the bot · suivi_commande · node \(bot\.mjs\) · \d+ ms$/.test(lines[0]) && lines[1] === "✓ Install the packages · none to install", out);
-  assert.ok(/^✓ Pack · █░{7} [\d.]+ KB of 10\.0 MB · 5 files · \d+ ms$/.test(lines[2]) && /^✓ Send · [\d.]+ KB · \d+ ms$/.test(lines[3]) && lines[4] === "✓ Put in service · v3", out);
+  assert.ok(/^✓ Pack · █░{7} [\d.]+ KB of 10\.0 MB · 6 files · \d+ ms$/.test(lines[2]) && /^✓ Send · [\d.]+ KB · \d+ ms$/.test(lines[3]) && lines[4] === "✓ Put in service · v3", out);
   assert.ok(out.includes(`\n✓ Deployed ${NAME} · v3 · node\n`) && out.includes("  tools     etat_commande\n") && out.includes(`Try it: technas invoke ${NAME} --message "42"`));
   assert.ok(!out.includes("TECHNAS_SECRET"), "a bot without the SDK needs no key");
 });

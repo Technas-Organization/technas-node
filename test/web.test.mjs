@@ -338,9 +338,9 @@ test("readManifest and check read the App of the entry file; the archive carries
       { method: "PUT", path: "/api/echo" }, { method: "GET", path: "/api/boum" }, { method: "GET", path: "/api/gros" }], origines: ["https://example.com"] },
     delai_s: 2, fuseau: "Africa/Lome", langue: "fr", reseau: [] });
   const found = await check(root);
-  assert.deepEqual([found.bot, found.sdk, found.files], [true, false, ["node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/package.json", "node_modules/technas/web.mjs", "technas.json", "web.mjs"]]);
+  assert.deepEqual([found.bot, found.sdk, found.files], [true, false, ["node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/files.mjs", "node_modules/technas/package.json", "node_modules/technas/web.mjs", "technas.json", "web.mjs"]]);
   const files = unzip(await pack(root));
-  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: VERSION, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./web": "./web.mjs" } });
+  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: VERSION, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs", "./web": "./web.mjs" } });
   assert.ok(files["node_modules/technas/web.mjs"].equals(readFileSync(join(REPO, "src/web.mjs"))));
   // As the hosted launcher does, in a folder where the SDK is NOT installed: import the entry, call handle.
   const home = mkdtempSync(join(tmp, "hosted-"));
@@ -367,12 +367,14 @@ test("a bot project is packed exactly as before: no web module, the same package
   const root = folder({ "technas.json": JSON.stringify({ runtime: "node", entree: "bot.mjs" }),
     "bot.mjs": 'import { Bot } from "technas/bot";\nconst bot = new Bot("suivi_commande");\nbot.onMessage(() => "Bonjour");\nexport const handle = bot.handle;\n' });
   const files = unzip(await pack(root));
-  assert.deepEqual(Object.keys(files).sort(), ["bot.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/package.json", "technas.json"]);
-  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: VERSION, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs" } });
+  assert.deepEqual(Object.keys(files).sort(), ["bot.mjs", "node_modules/technas/bot.mjs", "node_modules/technas/db.mjs", "node_modules/technas/files.mjs", "node_modules/technas/package.json", "technas.json"]);
+  assert.deepEqual(JSON.parse(files["node_modules/technas/package.json"]), { name: "technas", version: VERSION, type: "module", exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs" } });
   assert.deepEqual((await readManifest(root)).evenements, ["whatsapp.message"]);
-  // The bot module still loads without the SDK: it imports the database module that travels with it, nothing else.
-  assert.deepEqual(read("src/bot.mjs").match(/^import .*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";']);
+  // The bot module still loads without the SDK: it imports the two modules that travel with it, nothing else.
+  assert.deepEqual(read("src/bot.mjs").match(/^import .*$/gm), ['import { Database, MemoryDatabase, databaseFromContext } from "./db.mjs";',
+    'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";']);
   assert.equal(read("src/db.mjs").match(/^import .*$/gm), null);
+  assert.equal(read("src/files.mjs").match(/^import .*$/gm), null);
   assert.deepEqual(read("src/web.mjs").match(/^import .*$/gm), ['import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, plainOf } from "./bot.mjs";']);
 });
 
@@ -971,7 +973,7 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
 
 test("0.13.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.42.0", "0.42.0", "0.42.0"]);
+  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.43.0", "0.43.0", "0.43.0"]);
   assert.deepEqual(pkg.exports["./web"], { types: "./src/web.d.mts", default: "./src/web.mjs" });
   assert.deepEqual(pkg.exports["./bot"], { types: "./src/bot.d.mts", default: "./src/bot.mjs" });
   const listed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });

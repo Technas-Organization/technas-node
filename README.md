@@ -46,8 +46,10 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
+| Credits a bot sells to its users | `import { Credits, Free, Pack } from "technas/credits"`: a balance per person, prices per activity, free uses, packs paid by mobile money or card. See [Selling credits](#selling-credits-ctxcredits) |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
 | The documents of a hosted bot | `import { Where, Desc, Gte, Set, Push } from "technas/db"`: what `ctx.db` reads and writes (documents, cache, SQL, graph), kept by Technas. See [The documents of a bot](#the-documents-of-a-bot-ctxdb) |
+| The files a hosted bot makes | `import { FileType } from "technas/files"`: `ctx.media.put` keeps a synthesized audio or a drawn image for a few days and gives its https link. See [A file the bot makes](#a-file-the-bot-makes-ctxmediaput) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
@@ -71,7 +73,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.42.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.43.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1020,6 +1022,89 @@ const route = await g.shortestPath(["Place", "Lomé"], ["Place", "Kara"], "ROAD"
 
 No query language: depth 6, 1,000 nodes returned, 100,000 nodes and 500,000 links per bot. Also `node`, `nodes`,
 `deleteNode`, `deleteEdge`, `count`. In tests, `bot.testDb.graph` runs in memory with the same bounds.
+
+### Selling credits: `ctx.credits`
+
+`technas/credits` keeps a balance of credits per person, takes the price of an activity before it starts, and sells
+packs through Technas Pay:
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { Credits, Free, Pack } from "technas/credits";
+import { Customer } from "technas/pay";
+
+const bot = new Bot("tutor", { sdk: true, timeout: 20 });
+
+bot.credits(new Credits({
+  prices: { lesson: 5, exam: 60 },
+  packs: [new Pack(100, { cfa: 500, eur: 0.99 }), new Pack(1000, { cfa: 3500, eur: 6.99 })],
+  free: [Free.first("lesson", 20)],
+}));
+
+bot.onMessage(async (message, ctx) => {
+  const pack = ctx.credits.packOf(message.choice);                      // a pack was picked: the payment link
+  if (pack) return ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email: "awa@example.com", name: "Awa" }) });
+  if (message.choice === "credits_buy") return ctx.credits.packsReply();
+  for (const reference of Object.keys(ctx.credits.pending())) {         // was a link paid since?
+    const paid = await ctx.technas.pay.payments.getByReference(reference);
+    ctx.credits.settle(reference, paid.status, paid.amount, paid.currency);
+  }
+  const charge = ctx.credits.charge("lesson");                          // BEFORE the activity
+  if (!charge.ok) return charge.reply;
+  return Reply.text(`Here is your lesson. Free ones left: ${ctx.credits.freeLeft("lesson")}`);
+});
+
+export const handle = bot.handle;
+```
+
+- `ctx.credits.charge(activity)` takes a free use if one is left, else the price. `charge.ok` false: nothing was taken,
+  and `charge.reply` is ready to send (price, balance, "Buy credits" button). `charge.refund()` gives back once.
+- `Free.once`, `Free.first(activity, uses)`, `Free.daily` and `Free.monthly`; `ctx.credits.freeLeft(activity)` says
+  how many are left. `ctx.credits.grant(30, "welcome", "welcome-1")` offers credits, once per reference.
+- `checkout` is the only call to await. Mobile money in the CFA franc zone, card in euros elsewhere. The credits come
+  only with `settle`, once, when the payment is `completed` at the amount asked.
+- The setting `credits_prix` changes the prices without deploying (`lesson=5 exam=60`). With `messages: { exam: 84 }`
+  (the bubbles an activity sends), its price is raised in the person's country to cover its WhatsApp messages;
+  `pays=non` in the setting turns that off.
+- The balance ends 365 days after the last purchase (`validityDays`, 0 for never). It lives in `ctx.profile`, under
+  `_cr`, as the Python SDK writes it. Two turns of the same person at the same time share that profile: the last one
+  to end wins, so do not run `charge` in two functions at once for one person.
+- Sentences in French, English, Spanish and German: `new Credits({ language: "en" })`, or `charge(…, { language })`.
+
+### A file the bot makes: `ctx.media.put`
+
+A bot sends a file by an `https://` address only, and a synthesized audio is bytes. `ctx.media.put` keeps the
+file for a few days and gives its link:
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { FileType } from "technas/files";
+
+const bot = new Bot("listening", { sdk: true, timeout: 20 });
+
+bot.onMessage(async (message, ctx) => {
+  const { audio } = await ctx.technas.speech.synthesize({ text: "Listen: the present perfect." });
+  const link = await ctx.media.put(audio, { contentType: FileType.MP3, ttlDays: 3 });
+  ctx.log("kept", link.size, "bytes for", link.creditsCharged, "credits");     // never log the link itself
+  return Reply.audio(link);
+});
+
+export const handle = bot.handle;
+```
+
+- The link **is** the address (a `StoredFile`): give it to `Reply.audio(…)`, `Reply.image(…)`,
+  `new Say(…).audio(…)`. `link.url` is the plain string. It also says `link.expiresAt`, `link.size`,
+  `link.contentType` and `link.creditsCharged`.
+- **Bounded**: 5 MB a file; `FileType.MP3`, `OGG`, `PNG` or `JPEG`, checked on the content itself; 1 to 7 days
+  (3 by default), after which the file and its link are gone; a quota of files per bot and per day.
+- **Charged** in the AI credits of the account, as `llm` and the voice. Without credits: `NoCreditsForFile`, and
+  nothing is kept.
+- Errors, all of them `FileError`: `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile`,
+  `FilesUnavailable`, `FilesNotAvailable`.
+- The link opens the file without a key: never write it in a log.
+
+In your tests nothing leaves the machine: `bot.testFiles.stored` lists what the turns kept, and
+`bot.testFiles.dataOf(link)` gives the bytes. A bot deployed before 0.43.0 must be deployed again to use `ctx.media`.
 
 ### Keep the caller on the line
 

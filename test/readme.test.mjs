@@ -16,9 +16,9 @@ const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ se
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
 test("the guard sees the six modules, the bot entry and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "bot", "channels", "db", "functions", "identity", "images", "listing", "llm", "pay", "social", "speech", "web", "whatsapp"]);
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "channels", "credits", "db", "files", "functions", "identity", "images", "listing", "llm", "pay", "social", "speech", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
-  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "channels" && e !== "db" && e !== "web" && e !== "listing"));
+  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "channels" && e !== "credits" && e !== "db" && e !== "files" && e !== "web" && e !== "listing"));
   assert.deepEqual(CONSTANTS, ["ImageProvider", "Limit", "LimitReached", "Model", "Period", "Voice"]);
 });
 

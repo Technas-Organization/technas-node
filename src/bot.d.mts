@@ -19,6 +19,7 @@
 // and ctx.send(number, Reply.text("…")) to write from it. Try it: await bot.testSchedule("morning").
 
 import type { Database, MemoryDatabase } from "./db.mjs";
+import type { Files, MemoryFiles, StoredFile } from "./files.mjs";
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
@@ -995,7 +996,7 @@ export declare const Model: {
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | IdentityErrorCode;
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | IdentityErrorCode;
 /**
  * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
  * (`not_available`, `identity_not_available`, `service_disabled`, `unavailable`, `insufficient_credits`…).
@@ -1591,6 +1592,16 @@ export declare class Context {
    * `ctx.db.cache`, `ctx.db.sql` and `ctx.db.graph`, opened account by account. In your tests: `bot.testDb`.
    */
   get db(): Database;
+  /**
+   * The files the bot makes, kept by Technas: `await ctx.media.put(audio, { contentType: FileType.MP3, ttlDays: 3 })`
+   * gives the link `Reply.audio(link)` sends (see `technas/files`). Charged in AI credits. In your tests: `bot.testFiles`.
+   */
+  get media(): Files;
+  /**
+   * The credits of the person of this turn (`technas/credits`): `ctx.credits.charge("exam")`, `ctx.credits.balance`,
+   * `ctx.credits.packsReply()`. Declare them first with `bot.credits(new Credits({ … }))`: it throws otherwise.
+   */
+  get credits(): import("./credits.mjs").CreditsView;
   set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
@@ -1658,7 +1669,7 @@ export declare class Context {
 /** The button of a link (20 characters at most) and its https address. */
 export interface LinkOptions {
   button: string;
-  url: string;
+  url: string | StoredFile;
 }
 
 /** A link sent as a button. */
@@ -2000,13 +2011,13 @@ export declare class Reply {
   /** A question (1,000 characters at most) and 1 to 10 choices: up to 3 buttons, then a WhatsApp list. Ends the reply. */
   static choices(text: string, ...choices: (Choices | ChoicesOptions)[]): Reply;
   /** An image, by its https address. `caption`: the text under it. 3 files at most per reply. */
-  static image(url: string, options?: CaptionOptions): Reply;
+  static image(url: string | StoredFile, options?: CaptionOptions): Reply;
   /** A document (a PDF, any file), by its https address. `name`: the file name the person sees. */
-  static document(url: string, options?: DocumentOptions): Reply;
+  static document(url: string | StoredFile, options?: DocumentOptions): Reply;
   /** A sound, by its https address. It has no caption. */
-  static audio(url: string): Reply;
+  static audio(url: string | StoredFile): Reply;
   /** A video, by its https address. */
-  static video(url: string, options?: CaptionOptions): Reply;
+  static video(url: string | StoredFile, options?: CaptionOptions): Reply;
   /** A level report, as a PDF Technas draws. Counts as a file (3 at most per reply). See the instance method. */
   static report(style: string, fields: ReportFields): Reply;
   static report(report: Report): Reply;
@@ -2024,13 +2035,13 @@ export declare class Reply {
   link(text: string, options: LinkOptions): Reply;
   link(link: Link): Reply;
   /** Adds an image, by its https address. 3 files at most per reply, each one a separate message. */
-  image(url: string, options?: CaptionOptions): Reply;
+  image(url: string | StoredFile, options?: CaptionOptions): Reply;
   /** Adds a document, by its https address. */
-  document(url: string, options?: DocumentOptions): Reply;
+  document(url: string | StoredFile, options?: DocumentOptions): Reply;
   /** Adds a sound, by its https address. It has no caption. */
-  audio(url: string): Reply;
+  audio(url: string | StoredFile): Reply;
   /** Adds a video, by its https address. */
-  video(url: string, options?: CaptionOptions): Reply;
+  video(url: string | StoredFile, options?: CaptionOptions): Reply;
   /**
    * Adds a level report as a PDF Technas draws: page 1 the result and the total time, then one line per question
    * (number, skill, right or wrong, time), then the signature, the identity line and a QR code to the page that
@@ -2112,9 +2123,9 @@ export declare class Say {
    * `https://` only, mp3, wav, flac or ogg, 180 s at most (cut beyond), 10 MB (not played beyond), 3 per Say.
    * `after`: a short sentence the voice says once the file has played.
    */
-  static play(url: string, after?: string): Say;
+  static play(url: string | StoredFile, after?: string): Say;
   /** After the sentence, plays an audio file as it is, without the voice model (see `Say.play`). */
-  play(url: string, after?: string): Say;
+  play(url: string | StoredFile, after?: string): Say;
   /** The files played as they are, in order. */
   readonly plays: ReadonlyArray<{ readonly url: string; readonly after: string | null }>;
   static text(text: string): Say;
@@ -2144,13 +2155,13 @@ export declare class Say {
   link(text: string, options: LinkOptions): Say;
   link(link: Link): Say;
   /** Sends an image to the caller during the call. Each file counts among the 3 messages of the turn. */
-  image(url: string, options?: CaptionOptions): Say;
+  image(url: string | StoredFile, options?: CaptionOptions): Say;
   /** Sends a document to the caller during the call. */
-  document(url: string, options?: DocumentOptions): Say;
+  document(url: string | StoredFile, options?: DocumentOptions): Say;
   /** Sends a sound to the caller during the call. */
-  audio(url: string): Say;
+  audio(url: string | StoredFile): Say;
   /** Sends a video to the caller during the call. */
-  video(url: string, options?: CaptionOptions): Say;
+  video(url: string | StoredFile, options?: CaptionOptions): Say;
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
   /**
    * From this turn on, the voice leads the call on its own (a real-time conversation): `bot.onCallSpeech` is not
@@ -3116,6 +3127,11 @@ export declare class Bot {
   onDue(handler: DueHandler): this;
   /** Declare the referral programme of this bot (one per bot): each person gets a link, the milestone rewards both. */
   referral(programme: Referral): Referral;
+  /**
+   * Declare the credits of this bot (`technas/credits`): what each activity costs, the packs sold, the free uses. Each
+   * turn then reads `ctx.credits`. Declares the setting of the prices (`credits_prix`). Once per bot.
+   */
+  credits(declared: import("./credits.mjs").Credits): import("./credits.mjs").Credits;
   /** Declare the listing of this bot (`technas/listing`): what a store shows of it. Once per bot. A listing is born a draft. */
   listing(declared: import("./listing.mjs").Listing): import("./listing.mjs").Listing;
   /** `listing`, in French. */
@@ -3263,6 +3279,11 @@ export declare class Bot {
    * `await bot.testDb.collection("sessions").find()`, `bot.testDb.clear()`, `bot.testDb.now` moves its clock.
    */
   readonly testDb: MemoryDatabase;
+  /**
+   * What the turns you play here keep with `ctx.media.put`: `bot.testFiles.stored`, `bot.testFiles.dataOf(link)`,
+   * `bot.testFiles.clear()`.
+   */
+  readonly testFiles: MemoryFiles;
   /** Plays a message on this machine, as the channel would: no network, no key, nothing sent. */
   testMessage(text?: string, options?: TestMessageOptions): Promise<MessageResult>;
   /**

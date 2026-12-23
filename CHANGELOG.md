@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.43.0
+
+- `ctx.media` (`technas/files`): the files a bot makes itself (a synthesized audio, a drawn image), kept by Technas for 1
+  to 7 days. `const link = await ctx.media.put(bytes, { contentType: FileType.MP3, ttlDays: 3 })` gives a `StoredFile`:
+  the https address itself, which `Reply.audio(link)`, `Reply.image(link)` and `Say` take, with `.url`, `.expiresAt`,
+  `.size`, `.contentType` and `.creditsCharged`. 5 MB at most; MP3, OGG, PNG or JPEG, checked on the content before the
+  call. Errors: `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile`, `FilesUnavailable`,
+  `FilesNotAvailable`. In your tests: `bot.testFiles` (`.stored`, `.dataOf(link)`, `.clear()`). `technas/files` travels
+  in the archive next to `technas/bot`: deploy again a bot deployed before.
+- `bot.credits` and `ctx.credits` (`technas/credits`): credits your bot sells to its users.
+  `bot.credits(new Credits({ prices: { lesson: 5 }, packs: [new Pack(100, { cfa: 500, eur: 0.99 })], free: [Free.daily("lesson")] }))`,
+  then `ctx.credits.charge("lesson")` before the activity: a free use if one is left, else the price; `charge.reply` when
+  the balance is too low, `charge.refund()` once. `Free.once`, `Free.first(activity, uses)`, `Free.daily`,
+  `Free.monthly` and `ctx.credits.freeLeft`. Packs through Technas Pay: `await ctx.credits.checkout(pack, { pay, customer })`,
+  then `ctx.credits.settle(reference, status, amount, currency)`, which credits once, at the amount asked. The setting
+  `credits_prix` changes the prices without deploying. The balance is kept in `ctx.profile` in the shape the Python SDK
+  writes. Errors: `CreditsError`. The module travels in the archive when the bot imports it.
+
 ## 0.42.0
 
 - Connect an Instagram account or a Facebook page to a bot with a link: `t.functions.channels.link(name, channel,

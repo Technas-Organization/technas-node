@@ -151,7 +151,7 @@ test("check and deploy in a pipe: one line per step, no control character, then 
   assert.ok(!r.out.includes(ESC) && !r.out.includes("\r"));
   assert.ok(/^✓ Read the bot · suivi_commande · node \(bot\.mjs\) · \d+ ms$/.test(lines[0]), lines[0]);
   assert.equal(lines[1], "✓ Install the packages · none to install");
-  assert.ok(/^✓ Pack · █░░░░░░░ \d+\.\d KB of 10\.0 MB · 5 files · \d+ ms$/.test(lines[2]), lines[2]);
+  assert.ok(/^✓ Pack · █░░░░░░░ \d+\.\d KB of 10\.0 MB · 6 files · \d+ ms$/.test(lines[2]), lines[2]);
   assert.deepEqual([lines[3], lines[4], lines[5], lines.at(-2)], ["", "✓ suivi_commande is ready to deploy. Nothing was sent.", "  runtime   node (bot.mjs)", `Next: technas deploy ${root}`]);
 
   r = await technas(["deploy", root], { reply: () => ({ status: 200, body: FUNCTION }), io: { random: () => 0 } });
@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.42.0");
+  assert.equal(version, "0.43.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {

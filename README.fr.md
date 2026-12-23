@@ -47,8 +47,10 @@ code, plusieurs découpes :
 | Le code du bot hébergé seul | `import { createTechnasFunctions } from "technas/functions"` ; le bot lui-même s'écrit avec `import { Bot, Reply, t } from "technas/bot"` |
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
+| Les crédits qu'un bot vend à ses utilisateurs | `import { Credits, Free, Pack } from "technas/credits"` : un solde par personne, un prix par activité, des gratuités, des paquets payés par mobile money ou par carte. Voir [Vendre des crédits](#vendre-des-crédits--ctxcredits) |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
 | Les documents d'un bot hébergé | `import { Where, Desc, Gte, Set, Push } from "technas/db"` : ce que `ctx.db` lit et écrit (documents, cache, SQL, graphe), tenu par Technas. Voir [Les documents d'un bot](#les-documents-dun-bot--ctxdb) |
+| Les fichiers qu'un bot hébergé fabrique | `import { FileType } from "technas/files"` : `ctx.media.put` garde quelques jours un audio synthétisé ou une image dessinée, et rend son lien https. Voir [Un fichier que le bot fabrique](#un-fichier-que-le-bot-fabrique--ctxmediaput) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
@@ -72,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.42.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.43.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1015,6 +1017,91 @@ const route = await g.shortestPath(["Lieu", "Lomé"], ["Lieu", "Kara"], "ROUTE")
 
 Pas de langage de requête : profondeur 6, 1 000 nœuds rendus, 100 000 nœuds et 500 000 liens par bot. Aussi `node`,
 `nodes`, `deleteNode`, `deleteEdge`, `count`. En essai, `bot.testDb.graph` tourne en mémoire avec les mêmes bornes.
+
+### Vendre des crédits : `ctx.credits`
+
+`technas/credits` tient un solde de crédits par personne, prend le prix d'une activité avant qu'elle commence, et vend
+des paquets par Technas Pay :
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { Credits, Free, Pack } from "technas/credits";
+import { Customer } from "technas/pay";
+
+const bot = new Bot("prof", { sdk: true, timeout: 20 });
+
+bot.credits(new Credits({
+  prices: { lesson: 5, exam: 60 },
+  packs: [new Pack(100, { cfa: 500, eur: 0.99 }), new Pack(1000, { cfa: 3500, eur: 6.99 })],
+  free: [Free.first("lesson", 20)],
+}));
+
+bot.onMessage(async (message, ctx) => {
+  const pack = ctx.credits.packOf(message.choice);                      // un paquet choisi : le lien de paiement
+  if (pack) return ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email: "awa@example.com", name: "Awa" }) });
+  if (message.choice === "credits_buy") return ctx.credits.packsReply();
+  for (const reference of Object.keys(ctx.credits.pending())) {         // un lien payé entre-temps ?
+    const paid = await ctx.technas.pay.payments.getByReference(reference);
+    ctx.credits.settle(reference, paid.status, paid.amount, paid.currency);
+  }
+  const charge = ctx.credits.charge("lesson");                          // AVANT l'activité
+  if (!charge.ok) return charge.reply;
+  return Reply.text(`Voici ta leçon. Leçons offertes restantes : ${ctx.credits.freeLeft("lesson")}`);
+});
+
+export const handle = bot.handle;
+```
+
+- `ctx.credits.charge(activité)` prend une gratuité s'il en reste, sinon le prix. `charge.ok` faux : rien n'est pris,
+  et `charge.reply` est prête à envoyer (prix, solde, bouton « Acheter des crédits »). `charge.refund()` rend une
+  seule fois.
+- `Free.once`, `Free.first(activité, nombre)`, `Free.daily` et `Free.monthly` ; `ctx.credits.freeLeft(activité)` dit
+  ce qu'il reste. `ctx.credits.grant(30, "bienvenue", "bienvenue-1")` offre des crédits, une fois par référence.
+- `checkout` est le seul appel à attendre. Mobile money dans la zone franc CFA, carte en euros ailleurs. Les crédits
+  n'arrivent qu'avec `settle`, une fois, quand le paiement est `completed` au montant demandé.
+- Le réglage `credits_prix` change les prix sans redéployer (`lesson=5 exam=60`). Avec `messages: { exam: 84 }` (les
+  bulles qu'envoie une activité), son prix est relevé dans le pays de la personne pour couvrir ses messages WhatsApp ;
+  `pays=non` dans le réglage coupe ce plancher.
+- Le solde finit 365 jours après le dernier achat (`validityDays`, 0 pour jamais). Il vit dans `ctx.profile`, sous
+  `_cr`, comme l'écrit le SDK Python. Deux tours de la même personne au même moment partagent ce profil : le dernier
+  fini l'emporte ; ne lancez donc pas `charge` dans deux fonctions à la fois pour une personne.
+- Phrases en français, anglais, espagnol et allemand : `new Credits({ language: "en" })`, ou `charge(…, { language })`.
+
+### Un fichier que le bot fabrique : `ctx.media.put`
+
+Un bot n'envoie un fichier que par une adresse `https://`, et un audio synthétisé n'est que des octets.
+`ctx.media.put` garde le fichier quelques jours et rend son lien :
+
+```js
+import { Bot, Reply } from "technas/bot";
+import { FileType } from "technas/files";
+
+const bot = new Bot("ecoute", { sdk: true, timeout: 20 });
+
+bot.onMessage(async (message, ctx) => {
+  const { audio } = await ctx.technas.speech.synthesize({ text: "Écoute bien : le passé composé." });
+  const lien = await ctx.media.put(audio, { contentType: FileType.MP3, ttlDays: 3 });
+  ctx.log("gardé", lien.size, "octets pour", lien.creditsCharged, "crédits");    // jamais le lien lui-même
+  return Reply.audio(lien);
+});
+
+export const handle = bot.handle;
+```
+
+- Le lien **est** l'adresse (un `StoredFile`) : il se donne à `Reply.audio(…)`, `Reply.image(…)`,
+  `new Say(…).audio(…)`. `lien.url` est la chaîne simple. Il dit aussi `lien.expiresAt`, `lien.size`,
+  `lien.contentType` et `lien.creditsCharged`.
+- **Borné** : 5 Mo par fichier ; `FileType.MP3`, `OGG`, `PNG` ou `JPEG`, vérifié sur le contenu lui-même ;
+  1 à 7 jours (3 par défaut), après quoi le fichier et son lien disparaissent ; un quota de fichiers par bot et
+  par jour.
+- **Payé** en crédits d'IA du compte, comme `llm` et la voix. Sans crédits : `NoCreditsForFile`, et rien n'est
+  gardé.
+- Erreurs, toutes des `FileError` : `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile`,
+  `FilesUnavailable`, `FilesNotAvailable`.
+- Le lien ouvre le fichier sans clé : ne l'écrivez jamais dans un journal.
+
+Dans vos essais rien ne sort de la machine : `bot.testFiles.stored` liste ce que les tours ont gardé, et
+`bot.testFiles.dataOf(lien)` rend les octets. Un bot déployé avant 0.43.0 se redéploie pour se servir de `ctx.media`.
 
 ### Garder la personne en ligne
 
