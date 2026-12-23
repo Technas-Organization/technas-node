@@ -1,6 +1,8 @@
 import type { LimitReached, TechnasError } from "./whatsapp.js";
 import type { Allowed, AutoTopUp, Blocked, CountryCode, CountryMessage, LimitMessage, MaxPricePerMessage, Threshold } from "./limits.js";
 
+import type { TrackName } from "./bot.mjs";
+
 export { LimitReached, TechnasError };
 export declare const DEFAULT_BASE_URL: string;
 export declare const VERSION: string;
@@ -465,6 +467,59 @@ export interface FunctionVersion {
   note: string | null;
 }
 
+/** The numbers one call adds to the internal test, at most: 100. */
+export declare const MAX_TESTERS_PER_CALL: number;
+
+/** A person of a test. */
+export interface Tester {
+  id: string;
+  /** Only for the internal test, whose numbers you wrote. */
+  number: string | null;
+  /** The last two digits of a person who came by the link. */
+  endsWith: string | null;
+  /** Epoch seconds. */
+  since: number | null;
+}
+
+/** A test, internal or external: its version, its testers and its limits. */
+export interface TestTrack {
+  version: number | null;
+  testers: Tester[];
+  maxTesters: number | null;
+  creditsPerDay: number | null;
+  /** The last 30 days. */
+  stats: { messages: number; replies: number; failures: number; credits: number; activeTesters: number };
+  /** External only: whether the link still takes new people. */
+  open: boolean | null;
+  /** External only: when the test ends, in epoch seconds. */
+  endsAt: number | null;
+  ended: boolean;
+  /** External only: the link to share, or null when the bot has none; a person may also write `test <code>`. */
+  link: string | null;
+  code: string | null;
+}
+
+/** What a tester wrote to you with « feedback: … ». Never says who. */
+export interface Feedback {
+  text: string;
+  track: TrackName | null;
+  version: number | null;
+  /** Epoch seconds. */
+  at: number | null;
+}
+
+/** The tests of a bot and its production (`t.functions.tracks(name)`). */
+export interface Tracks {
+  internal: TestTrack;
+  external: TestTrack;
+  /** The version everyone else gets. Null: only testers can use the bot. */
+  production: number | null;
+  feedback: Feedback[];
+}
+
+/** The version each track serves. Null: no version there. */
+export type FunctionTracks = Record<TrackName, number | null>;
+
 /** Where a listing stands. Born a `DRAFT`; `PREVIEW`: Technas lets its page be seen by its link, unlisted. Nothing in the SDK changes a status. */
 export declare const ListingStatus: { readonly DRAFT: "draft"; readonly PREVIEW: "preview" };
 export type ListingStatus = (typeof ListingStatus)[keyof typeof ListingStatus];
@@ -527,6 +582,8 @@ export interface HostedFunction {
   web?: { url: string | null; routes: number | null; origins: number | null };
   /** The listing of the bot in short (`technas list`). Left out without a listing. */
   listing?: ListingSummary;
+  /** The version of each track. Left out while the tests are not open for this bot. */
+  tracks?: FunctionTracks;
 }
 
 /** One setting of a hosted bot, as Technas keeps it: what the bot declares, and the value now in force. */
@@ -929,11 +986,18 @@ export interface TechnasFunctions {
    * A bot built with `{ sdk: true }`: the secret of this client is stored as its secret TECHNAS_SECRET, so
    * that `ctx.technas` works (`keyStored` says whether it was sent). `key: false` leaves that to you.
    * `note`: what this version changes, for you and your team, 500 characters at most (`versions[].note`).
+   * `track`: `Track.INTERNAL` or `Track.EXTERNAL` gives the version to the people of that test only. Default: production.
    */
-  deploy(directory?: string, options?: PackOptions & { key?: boolean; note?: string }): Promise<HostedFunction & { keyStored?: boolean }>;
+  deploy(directory?: string, options?: PackOptions & { key?: boolean; note?: string; track?: TrackName }): Promise<HostedFunction & { keyStored?: boolean }>;
   list(): Promise<HostedFunction[]>;
   /** Throws TechnasError `not_found`. */
   get(name: string): Promise<HostedFunction>;
+  /** The tests of a bot. Throws TechnasError `tracks_closed` while Technas has not opened them for it. */
+  tracks(name: string): Promise<Tracks>;
+  /** Moves the version of a test up, without a new deploy: `promote("my_bot", Track.INTERNAL, Track.EXTERNAL)`. */
+  promote(name: string, from: "internal" | "external", to: "external" | "production"): Promise<Tracks>;
+  /** Gives the internal test to these people, by phone number with the country code (100 per call). */
+  addTesters(name: string, numbers: string | readonly string[]): Promise<Tracks>;
   /** Without `version`: the previous one. */
   rollback(name: string, version?: number): Promise<HostedFunction>;
   remove(name: string): Promise<{ removed: boolean }>;
@@ -979,8 +1043,8 @@ export interface TechnasFunctions {
     erase(number: string): Promise<string[]>;
   };
   logs(name: string, options?: { limit?: number }): Promise<FunctionLog[]>;
-  /** Never throws because the code failed: read `ok` and `outcome`. */
-  invoke(name: string, event: FunctionEvent | Record<string, unknown>): Promise<Invocation>;
+  /** Never throws because the code failed: read `ok` and `outcome`. `track`: run the version of a test, not production. */
+  invoke(name: string, event: FunctionEvent | Record<string, unknown>, options?: { track?: TrackName }): Promise<Invocation>;
   /** The messages your hosted bots may still answer, and your credits. */
   envelope(): Promise<Envelope>;
   /** The countries the bot `name` serves, as they are in force. */

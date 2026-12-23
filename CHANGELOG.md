@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.49.0
+
+- Tests before production. `technas deploy --track internal` gives a version to you and your team, `--track external` to
+  the people you invite with a link, and production does not move. `technas promote my_bot --from internal` moves the
+  same version up, one step at a time. `technas tracks my_bot` shows each version, its testers, the link to share and
+  what the testers wrote; `--add NUMBER` adds a tester. Technas opens it bot by bot: until then, `tracks_closed`.
+- `ctx.track === Track.INTERNAL`: the code knows which version a person is on. `bot.testMessage("…", { track: Track.INTERNAL })`
+  for your tests.
+- A live Technas key is never given to the code of a test: set the secret `TECHNAS_SECRET_TEST` for `ctx.technas` there.
+- `t.functions.tracks`, `promote`, `addTesters`, `deploy(dir, { track })`, `invoke(name, event, { track })`, `tracks` on a
+  function, and the `technas_tracks` and `technas_promote` tools. The same wire as technas-python 0.66.0.
+
 ## 0.48.0
 
 - `technas deploy --note "Fixes the price on Mondays"`, `t.functions.deploy(dir, { note })` and `note` on the `technas_deploy` tool:

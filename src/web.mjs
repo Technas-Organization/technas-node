@@ -669,7 +669,7 @@ export class App {
           + `(${error?.message ?? error}). Put it in service with \`technas deploy\`, which packs the SDK with the app.`);
       }
     }
-    const ctx = new WebContext({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log },
+    const ctx = new WebContext({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, track: event.track },
       { timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now, ...connect });
     const where = `The handler of ${route.method} ${route.path}`;
     try {

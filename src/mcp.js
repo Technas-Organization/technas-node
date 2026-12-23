@@ -157,10 +157,15 @@ function noted(args) {
   if (typeof args.note !== "string") throw new Refused("`note` is a string.");
   return args.note.trim() ? [`--note=${args.note}`] : [];
 }
+function tracked(args, key) {
+  if (!given(args, key)) return [];
+  if (!["internal", "external", "production"].includes(args[key])) throw new Refused(`\`${key}\` is internal, external or production.`);
+  return [`--${key}=${args[key]}`];
+}
 const inFolder = { required: ["directory"] };
 const ofBot = { required: ["name"] };
 
-/** The tools of the server: the same twelve as the python command. */
+/** The tools of the server: the same fourteen as the python command. */
 export const TOOLS = Object.freeze([
   new Tool("technas_guide",
     "Read this first. The whole guide to hosted WhatsApp bots, offline: how to write a bot with technas/bot (Bot, Reply, tools, memory, choices, voice "
@@ -191,10 +196,16 @@ export const TOOLS = Object.freeze([
     { directory: DIRECTORY, ...PLAY }, (a) => ["run", word(a, "directory"), ...play(a)], inFolder),
   new Tool("technas_deploy", "Put the bot of a folder in service, as a new version (needs TECHNAS_SECRET). Run technas_check first.",
     { directory: DIRECTORY, no_key: yes("For a bot with { sdk: true }: do not store TECHNAS_SECRET as a secret of the bot"),
-      note: text("What this version changes, for the person and their team", { maxLength: 500 }) },
-    (a) => ["deploy", word(a, "directory"), ...switched(a, "no_key"), ...noted(a)], inFolder),
+      note: text("What this version changes, for the person and their team", { maxLength: 500 }),
+      track: text("Give the version to a test only: internal (the team) or external (invited people). Default: production", { enum: ["internal", "external", "production"] }) },
+    (a) => ["deploy", word(a, "directory"), ...switched(a, "no_key"), ...noted(a), ...tracked(a, "track")], inFolder),
   new Tool("technas_list", "The bots in service on this account.", {}, () => ["list"], { readOnly: true }),
   new Tool("technas_versions", "The versions kept for a bot, and the one in service.", { name: NAME }, (a) => ["versions", word(a, "name")], { ...ofBot, readOnly: true }),
+  new Tool("technas_tracks", "The tests of a bot and its production: the version, the testers and the last 30 days of each, the link to share, and what the testers wrote.",
+    { name: NAME }, (a) => ["tracks", word(a, "name")], { ...ofBot, readOnly: true }),
+  new Tool("technas_promote", "Move the version of a test up, as it was tested, without a new deploy. To production, everyone gets it: ask the person first.",
+    { name: NAME, from: text("The test it comes from", { enum: ["internal", "external"] }), to: text("Where it goes", { enum: ["external", "production"] }) },
+    (a) => ["promote", word(a, "name"), ...tracked(a, "from"), ...tracked(a, "to")], { required: ["name", "from", "to"] }),
   new Tool("technas_rollback", "Put an earlier version of a bot back in service (default: the previous one).",
     { name: NAME, version: { type: "integer", minimum: 1, description: "The version to go back to" } },
     (a) => ["rollback", word(a, "name"), ...(given(a, "version") ? [whole(a, "version")] : [])], ofBot),

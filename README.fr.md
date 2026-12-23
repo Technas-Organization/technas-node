@@ -75,7 +75,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.48.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.49.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -96,7 +96,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (vos numéros WhatsApp, et le numéro pilote en test) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (le parcours de conversation d'un numéro) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
+| `t.functions` | `deploy`, `list`, `get`, `tracks`, `promote`, `addTesters`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 | `t.identity` | `start` (un lien où la personne montre sa pièce d'identité), `status` (`IdentityStatus` : vérifiée, le nom lu sur la pièce, depuis quand). Dans un bot hébergé : `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 | `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram ou TikTok), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
@@ -322,6 +322,7 @@ Suivez-le, et revenez en arrière quand une version se comporte mal :
 ```bash
 npx technas logs suivi_commande -n 20   # les derniers appels : issue, durée, ce que ctx.log a écrit (--follow continue de regarder)
 npx technas versions suivi_commande
+npx technas deploy suivi_commande --track internal     # une version pour votre équipe seulement ; puis : technas promote suivi_commande --from internal
 npx technas rollback suivi_commande     # la version précédente (ou : rollback suivi_commande 2)
 npx technas handoffs                    # qui est avec votre équipe après un renvoi
 npx technas handback +22890000001       # le bot répond de nouveau à cette personne (--all : tout le monde)
@@ -347,6 +348,7 @@ fournis ; chaque erreur est refusée à la construction de l'objet, par une phra
 | `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` | La réponse : 5 actions au plus, 2 liens (https, bouton de 20 caractères), 1 à 10 choix (jusqu'à 3 des boutons, au-delà une liste WhatsApp) ; `handoff` et `choices` la terminent. Chaque `.text(…)` est un message WhatsApp SÉPARÉ, envoyés dans l'ordre écrit ; pour un seul message sur plusieurs lignes, un seul `Reply.text("Ligne une\nLigne deux")`. Chaque appel rend un NOUVEAU `Reply` et laisse le précédent tel quel. Un titre que la personne ÉCRIT au lieu de le toucher (« changer langue » pour « Changer de langue ») arrive comme le clic : même `message.choice`, le titre dans `message.text`, ce qui a été écrit dans `message.choiceTyped` ; jamais pour un paiement ou un achat sauf écrit exactement, jamais quand deux options sont aussi proches. `{ freeText: true }` parmi les choix l'éteint pour une question dont la réponse s'écrit (une conversation, une dictée) |
 | `ctx.secret("CLE_API")` | Un secret, ou `MissingSecret` dont le message donne la commande à lancer |
 | `ctx.state` | La mémoire de la conversation avec cette personne : un objet simple, 4 096 octets, gardé 24 heures. `ctx.clearState()` l'oublie |
+| `ctx.track` | `Track.PRODUCTION`, ou `Track.INTERNAL` / `Track.EXTERNAL` pour un testeur. `ctx.technas` y demande le secret `TECHNAS_SECRET_TEST` : une clé réelle n'est jamais donnée à un test |
 | `ctx.now()` | L'heure là où vit le bot (`.hour`, `.weekday`, `.isoDate`, `.format()`) : le serveur tourne en temps universel |
 | `ctx.log(…)`, `ctx.remaining()` | Une ligne dans les journaux ; les secondes qui restent avant le repli |
 | `ctx.technas` | Le SDK Technas, déjà connecté (plus bas) |
@@ -1789,6 +1791,16 @@ const { handoffs } = await t.functions.handoffs();       // qui est avec votre �
 if (handoffs[0]?.waiting) await t.functions.handBack(handoffs[0].number);       // le bot répond de nouveau à cette personne
 await t.functions.handBackAll();                         // tout le monde : à combien de personnes le bot répond de nouveau
 await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
+
+// Tester avant la production (ouvert bot par bot) : l'équipe, puis des personnes invitées, puis tout le monde
+import { Track } from "technas/bot";
+
+await t.functions.deploy("./suivi_commande", { track: Track.INTERNAL });
+await t.functions.addTesters(fn.name, ["22890000000"]);
+const tests = await t.functions.promote(fn.name, Track.INTERNAL, Track.EXTERNAL);
+console.log(tests.external.link, tests.feedback);        // le lien à partager, les avis reçus
+await t.functions.promote(fn.name, Track.EXTERNAL, Track.PRODUCTION);
+await t.functions.tracks(fn.name);                       // versions, testeurs et les 30 derniers jours
 ```
 
 Un constructeur par événement, pour `run` et `invoke` : `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`, `callKeysEvent`,
@@ -1804,9 +1816,11 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas run [dossier] --message "42"` | Joue le code sur ce poste et montre la conversation. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. Un fichier, une citation, une position : `--media ./photo.jpg [--message "légende"]`, `--reply-to ID`, `--location 6.13,1.22`. Un appel vocal : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Autour de l'IA : `--before-reply "…"`, `--tool-call NOM --arg CLE=VALEUR`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw` : la réponse telle qu'elle voyage, et rien d'autre. La mémoire de la conversation est gardée dans `.technas/state.json` |
 | `technas chat [dossier]` | Une conversation en direct avec le bot sur ce poste : écrire, choisir un bouton avec les flèches, lire la mémoire et le journal à côté de chaque réponse. `/media FICHIER [légende]` envoie un fichier de votre poste, `/reset` oublie la mémoire. Demande un terminal. Après un renvoi le bot se tait, comme en production, jusqu'à `/handback` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1. Sa ligne `team` dit qui est prévenu à chaque renvoi, ou, en jaune, que personne ne l'est |
-| `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change) |
+| `technas deploy [dossier]` | Vérifie, installe les dépendances, compresse, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change), `--track internal` ou `external` (cette version pour les personnes d'un test seulement) |
 | `technas list` | Vos fonctions ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
+| `technas tracks <nom> [--add NUMERO]` | Les tests d'un bot et sa production : versions, testeurs, lien à partager, avis des testeurs |
+| `technas promote <nom> --from internal\|external [--to production]` | Fait monter une version testée, sans nouveau déploiement. Par défaut : d'un cran |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho sur un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
@@ -1850,8 +1864,8 @@ Pour un agent de code, `technas mcp` sert les mêmes commandes en serveur MCP (e
 { "mcpServers": { "technas": { "command": "technas", "args": ["mcp"], "env": { "TECHNAS_SECRET": "tps_test_…" } } } }
 ```
 
-Ses douze outils : `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
-`technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+Ses quatorze outils : `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
+`technas_list`, `technas_versions`, `technas_tracks`, `technas_promote`, `technas_rollback`, `technas_logs`, `technas_invoke`,
 `technas_remove`, `technas_secrets_list`.
 Aucun outil ne règle un secret : sa valeur ne passe jamais par un agent, qui donne à la personne la commande
 `technas secrets set <nom> <CLE>` à lancer elle-même.

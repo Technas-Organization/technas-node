@@ -147,10 +147,19 @@ const COMMANDS = [
     args: [DIRECTORY("the folder of the bot (default: here)")],
     options: [option("--no-cache", "install the dependencies of package.json again"),
       option("--no-key", "for a bot with sdk: true: do not store TECHNAS_SECRET as a secret of the bot"),
-      option("--note", "what this version changes, for you and your team (500 characters at most)", { value: "TEXT" })],
-    examples: ["technas deploy my_bot", "technas deploy my_bot --note \"Fixes the price on Mondays\"", "technas deploy my_bot --json"] }),
+      option("--note", "what this version changes, for you and your team (500 characters at most)", { value: "TEXT" }),
+      option("--track", "give this version to the people of a test only: internal (you and your team) or external (the people you invite). Default: production", { value: "TRACK" })],
+    examples: ["technas deploy my_bot", "technas deploy my_bot --track internal", "technas deploy my_bot --note \"Fixes the price on Mondays\"", "technas deploy my_bot --json"] }),
   command("list", "your bots in service", { examples: ["technas list"] }),
   command("versions", "the versions kept for a bot, and the one in service", { args: [NAME], examples: ["technas versions my_bot"] }),
+  command("promote", "move the version of a test up, as it was tested, without a new deploy", {
+    args: [NAME],
+    options: [option("--from", "the test the version comes from: internal or external", { value: "TRACK" }),
+      option("--to", "external or production (default: one step up)", { value: "TRACK" })],
+    examples: ["technas promote my_bot --from internal", "technas promote my_bot --from external --to production"] }),
+  command("tracks", "the tests of a bot and its production: versions, testers, link, what the testers wrote", {
+    args: [NAME], options: [option("--add", "give the internal test to this number, with its country code (repeat it)", { value: "NUMBER", repeatable: true })],
+    examples: ["technas tracks my_bot", "technas tracks my_bot --add 22890000000"] }),
   command("rollback", "put an earlier version back in service (default: the previous one)", {
     args: [NAME, { name: "version", help: "the version to put back, as listed by `technas versions`", required: false }],
     examples: ["technas rollback my_bot", "technas rollback my_bot 2"] }),
@@ -200,7 +209,7 @@ const COMMANDS = [
     examples: ["technas handback +22890000001", "technas handback --all", "technas handback +22890000001 --json"] }),
   command("invoke", "run the version in service once, as the channel would, and print its answer (sends nothing to anyone)", {
     args: [NAME, { name: "event", help: "the raw event as JSON, for a case the options do not cover", required: false }],
-    options: [...EVENT_OPTIONS(false), RAW_OPTION, ...WEB_OPTIONS],
+    options: [...EVENT_OPTIONS(false), option("--track", "run the version of a test (internal or external) instead of production", { value: "TRACK" }), RAW_OPTION, ...WEB_OPTIONS],
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
@@ -455,6 +464,8 @@ const CLASSES = [
         + "for the next message of the same person. ctx.clearState() forgets everything.", "object"),
       method("clearState", "clearState()", "Forget the memory of this conversation."),
       attribute("function", "The name of the function that runs."), attribute("version", "The version in service."),
+      attribute("track", "The track this run serves: `Track.PRODUCTION`, or `Track.INTERNAL` / `Track.EXTERNAL` for a tester (`technas deploy --track internal`). A tester has a memory, "
+        + "a profile and documents apart from production. A live Technas key is never given to the code of a test: set the secret TECHNAS_SECRET_TEST for ctx.technas there."),
       attribute("secrets", "Every secret set with `technas secrets set`, read-only. Prefer `secret(name)`."),
       attribute("settings", "The settings of the bot as they are set now (`technas settings set`, without deploying), defaults included: "
         + "`ctx.settings.images`, `ctx.settings.get(\"images\", \"noir_et_blanc\")`. A `Settings`, read-only.", "Settings"),
@@ -852,6 +863,7 @@ export const GUIDE = Object.freeze({
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
     { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
     { do: "Put it in service, as a new version", command: "technas deploy suivi_commande" },
+    { do: "Give a version to your team first, production not moving (then: technas promote suivi_commande --from internal)", command: "technas deploy suivi_commande --track internal" },
     { do: "Set the secrets the code reads with ctx.secret (the value on standard input, never an argument)", command: "technas secrets set suivi_commande CLE_API < cle.txt" },
     { do: "Run the version in service once, as the channel would", command: "technas invoke suivi_commande --message \"42\"" },
     { do: "Put the bot in a WhatsApp flow, in a step that waits for free text: replyWithFunction(\"suivi_commande\") (your code answers) "
@@ -1529,6 +1541,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
     { code: "runtime_missing", where: "command", meaning: "What the command needs to run the bot (npm, or Python for a python bot) is not installed on this machine.",
       fix: "Install what the message names, then run the same command again" },
     { code: "not_found", where: "server", meaning: "No bot of that name on this account and in this mode (test or live), or a malformed name.", fix: "See the names: technas list" },
+    { code: "tracks_closed", where: "server", meaning: "Technas has not opened the tests before production for this bot yet.", fix: "Ask Technas to open them, or deploy without --track: production" },
     { code: "unavailable", where: "server", meaning: "Hosted bots are a pilot and this account is not in it yet; with status 0, Technas could not be reached.",
       fix: "Ask Technas for access to the pilot; if the network failed, run the same command again" },
     { code: "invalid_request", where: "server, SDK", meaning: "An argument is wrong.", fix: "Fix the field named in the message" },

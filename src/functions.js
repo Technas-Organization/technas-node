@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, checkSchedule, localCallbacks } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.48.0";
+export const VERSION = "0.49.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -237,6 +237,41 @@ function versionNote(note) {
   return note.trim();
 }
 
+// The tracks, and the French words read too (`technas deploy --track interne`).
+const TRACKS = new Map([...Object.values(Track).map((name) => [name, name]), ["interne", Track.INTERNAL], ["externe", Track.EXTERNAL]]);
+/** The numbers one call adds to the internal test, at most. */
+export const MAX_TESTERS_PER_CALL = 100;
+
+// A track as it is sent; refused when it is not one of `allowed`.
+export function trackName(value, ...allowed) {
+  const named = TRACKS.get(value);
+  if (named === undefined || (allowed.length && !allowed.includes(named))) {
+    throw new TechnasError("invalid_request", `track is ${(allowed.length ? allowed : Object.values(Track)).join(" or ")}`);
+  }
+  return named;
+}
+
+const wholeOr = (value, other = null) => (Number.isInteger(value) ? value : other);
+
+// A test, internal or external: its version, its testers and its limits.
+function testTrack(raw) {
+  const d = isObject(raw) ? raw : {};
+  const stats = isObject(d.stats) ? d.stats : {};
+  const count = (value) => Math.max(0, wholeOr(value, 0));
+  return { version: wholeOr(d.version),
+    testers: (Array.isArray(d.testers) ? d.testers : []).filter(isObject).map((one) => ({ id: String(one.id), number: textOf(one.number), endsWith: textOf(one.ends_with), since: one.since ?? null })),
+    maxTesters: d.max_testers ?? null, creditsPerDay: d.credits_per_day ?? null,
+    stats: { messages: count(stats.messages), replies: count(stats.replies), failures: count(stats.failures), credits: count(stats.credits), activeTesters: count(stats.active_testers) },
+    open: typeof d.open === "boolean" ? d.open : null, endsAt: d.ends_at ?? null, ended: d.ended === true, link: textOf(d.link), code: textOf(d.code) };
+}
+
+const tracksOf = (raw) => {
+  const d = isObject(raw) ? raw : {};
+  return { internal: testTrack(d.internal), external: testTrack(d.external), production: isObject(d.production) ? wholeOr(d.production.version) : null,
+    feedback: (Array.isArray(d.feedback) ? d.feedback : []).filter(isObject).map((said) => ({ text: String(said.text ?? ""),
+      track: Object.values(Track).includes(said.track) ? said.track : null, version: said.version ?? null, at: said.at ?? null })) };
+};
+
 function hostedFunction(d) {
   return {
     name: String(d.name), runtime: d.runtime ?? null, version: d.version ?? null, events: stringList(d.events),
@@ -255,6 +290,8 @@ function hostedFunction(d) {
     ...(Array.isArray(d.settings) ? { settings: d.settings.filter(isObject).map(functionSetting) } : {}),
     // The listing of the bot in short (`technas list`). Left out without a listing.
     ...(isObject(d.listing) ? { listing: listingSummary(d.listing) } : {}),
+    // The version of each track. Left out while the tests are not open for this bot.
+    ...(isObject(d.tracks) ? { tracks: Object.fromEntries(Object.values(Track).map((name) => [name, wholeOr(d.tracks[name])])) } : {}),
     // A web app only: its public address, and how many routes and origins it declares.
     ...(isObject(d.web) ? { web: { url: typeof d.web.url === "string" ? d.web.url : null,
       routes: Array.isArray(d.web.routes) ? d.web.routes.length : typeof d.web.routes === "number" ? d.web.routes : null,
@@ -2304,14 +2341,17 @@ export function createTechnasFunctions(options = {}) {
      * `key: false` leaves that to you.
      * `note` says what this version changes (500 characters at most), for you and your team, never for the people who
      * write to the bot: `versions[].note` gives it back, and the Console shows it.
+     * `track: Track.INTERNAL` or `Track.EXTERNAL` gives the version to the people of that test only: production does not
+     * move, and `promote` then moves the same version up. Without `track`: production.
      */
-    async deploy(directory = ".", { cache = true, key = true, note, onStep } = {}) {
+    async deploy(directory = ".", { cache = true, key = true, note, track, onStep } = {}) {
+      const named = track == null ? null : trackName(track);
       const said = versionNote(note);                       // before the packages are installed: a long note costs nothing
       const checked = await check(directory, { cache, onStep });
       const { manifest } = checked;
       const archive = checked.archive.toString("base64");
       const fn = hostedFunction(await staged(onStep, "send", { bytes: checked.bytes },
-        () => call("PUT", pathOf(manifest.nom), { body: { manifest, archive, ...(said ? { note: said } : {}) }, timeoutMs: DEPLOY_TIMEOUT_MS })));
+        () => call("PUT", pathOf(manifest.nom), { body: { manifest, archive, ...(said ? { note: said } : {}), ...(named ? { track: named } : {}) }, timeoutMs: DEPLOY_TIMEOUT_MS })));
       onStep?.("serve", "done", { version: fn.version });
       if (!checked.sdk) return fn;
       if (!key) return { ...fn, keyStored: false };
@@ -2345,6 +2385,36 @@ export function createTechnasFunctions(options = {}) {
     /** One function: the version in service, the versions kept, the names of its secrets. */
     async get(name) {
       return hostedFunction(await call("GET", pathOf(name)));
+    },
+
+    /**
+     * The tests of a bot: the version, the testers and the last 30 days of each, the link to share, and what the testers
+     * wrote. TechnasError `tracks_closed` while Technas has not opened them for this bot.
+     */
+    async tracks(name) {
+      return tracksOf(await call("GET", pathOf(name, "/tracks")));
+    },
+
+    /**
+     * Moves the version of a test up, as it was tested: `promote("my_bot", Track.INTERNAL, Track.EXTERNAL)`, then
+     * `promote("my_bot", Track.EXTERNAL, Track.PRODUCTION)`. No new deploy; `rollback` still goes back.
+     */
+    async promote(name, from, to) {
+      const path = pathOf(name, "/promote");
+      const [start, end] = [trackName(from, Track.INTERNAL, Track.EXTERNAL), trackName(to, Track.EXTERNAL, Track.PRODUCTION)];
+      if (start === end) throw new TechnasError("invalid_request", "a version moves up: internal, external, production");
+      return tracksOf(await call("POST", path, { body: { from: start, to: end }, timeoutMs: DEPLOY_TIMEOUT_MS }));
+    },
+
+    /** Gives the internal test to these people, by phone number with the country code (100 per call). */
+    async addTesters(name, numbers) {
+      const path = pathOf(name, "/tracks/internal/testers");
+      const given = typeof numbers === "string" ? [numbers] : Array.isArray(numbers) ? [...numbers] : [];
+      if (!given.length || given.length > MAX_TESTERS_PER_CALL || !given.every((one) => typeof one === "string" && /^\+?[0-9][0-9 ().-]{5,24}$/.test(one))) {
+        // The numbers are not echoed: they are people's.
+        throw new TechnasError("invalid_request", `numbers is a list of 1 to ${MAX_TESTERS_PER_CALL} phone numbers with their country code, e.g. ["22890000000"]`);
+      }
+      return tracksOf(await call("POST", path, { body: { numbers: given } }));
     },
 
     /** Puts an earlier version back in service. Without `version`: the previous one. */
@@ -2454,13 +2524,15 @@ export function createTechnasFunctions(options = {}) {
     /**
      * Runs the function once with this event, as WhatsApp would, and returns its answer. Sends nothing
      * to anyone. A code that crashes does not throw: read `ok` and `outcome`.
+     * `track`: run the version of a test (`Track.INTERNAL`), not production.
      */
-    async invoke(name, event) {
+    async invoke(name, event, { track } = {}) {
       const path = pathOf(name, "/invoke");
+      const named = track == null ? null : trackName(track);
       if (!isObject(event) || typeof event.type !== "string") {
         throw new TechnasError("invalid_request", "event is an object with a `type`: build it with messageEvent(\"42\"), toolEvent(...), callSpeechEvent(\"Bonjour\"), beforeReplyEvent(\"horaires\")…");
       }
-      const d = await call("POST", path, { body: { event } });
+      const d = await call("POST", path, { body: { event, ...(named ? { track: named } : {}) } });
       return { ok: Boolean(d.ok), outcome: d.outcome ?? null, version: d.version ?? null, ms: d.ms ?? null,
         response: d.response ?? null, logs: String(d.logs ?? "") };
     },

@@ -31,8 +31,9 @@
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
+import { Track } from "./bot.mjs";
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
-  ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, unknownEvent, webEvent } from "./functions.js";
+  ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
@@ -134,7 +135,7 @@ const GROUPS = [
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
   ["Ship", "at Technas, with TECHNAS_SECRET", [
-    ["deploy [directory] [--note TEXT]", "put the code of a folder in service, as a new version"],
+    ["deploy [directory] [--note TEXT] [--track TRACK]", "put the code of a folder in service, as a new version;\n--track internal or external: for the people of a test only"],
     ["secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"],
     ["secrets unset <name> <KEY>", "remove a secret"],
     ["secrets list <name>", "the names of the secrets (never their values)"],
@@ -147,12 +148,14 @@ const GROUPS = [
     ["profile erase <number>", "forget one person in every bot of the app"],
     ["channels connect <name> <instagram|messenger> --return-url URL", "a link the owner of the account opens to connect it to the bot"],
     ["channels list <name>", "the Instagram accounts and Facebook pages connected to a bot"],
+    ["promote <name> --from internal|external", "move a tested version up: internal, external, then production"],
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
     ["remove <name>", "delete a bot, its versions and its secrets"],
   ]],
   ["Watch", "at Technas, with TECHNAS_SECRET", [
     ["list", "your bots"],
     ["versions <name>", "the versions kept for a bot"],
+    ["tracks <name> [--add NUMBER]", "the tests of a bot: versions, testers, link, what the testers wrote"],
     ["logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"],
     ["handoffs", "who the bot handed over to your team, and whether it is silent for them"],
     ["handback <number> | --all", "give a conversation back to the bot: it answers this person again"],
@@ -196,7 +199,7 @@ function help(paint = tui.PLAIN) {
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], rollback: [1, 2],
+const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], tracks: [1, 1], promote: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
   "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
@@ -207,8 +210,8 @@ const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
-  "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
-const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings" };
+  "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
+const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings", "--add": "add" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web",
   "--expired": "expired", "--dry-run": "dryRun" };
@@ -216,7 +219,7 @@ const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version"
 const OPTIONAL = { "--callback": "null", "--schedule": "" };
 
 function parse(argv) {
-  const flags = { args: [], secrets: [], settings: [] };
+  const flags = { args: [], secrets: [], settings: [], add: [] };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -235,6 +238,7 @@ function parse(argv) {
   }
   let command = rest.shift();
   if (["secrets", "settings", "channels", "profile", "menus"].includes(command)) command = rest.length ? `${command} ${rest.shift()}` : command;
+  if (flags.track !== undefined && !flags.help && !["deploy", "invoke"].includes(command)) throw new Usage("--track goes with deploy and invoke");
   return { flags, command, args: rest };
 }
 
@@ -1461,8 +1465,31 @@ function pause(ms, signal) {
   });
 }
 
+// A track typed after an option: `internal`, `external`, `production`, or the French words.
+function trackTyped(option, text, ...allowed) {
+  try {
+    return trackName(text.trim().toLowerCase(), ...allowed);
+  } catch (error) {
+    throw new Usage(`${option}: ${error.message}`);
+  }
+}
+
+function tracksText(name, tracks, paint) {
+  const test = (track) => (track.version === null ? "no version"
+    : `v${track.version}  ${track.testers.length}/${track.maxTesters ?? "-"} testers  ${track.stats.messages} messages in 30 days`
+      + (track.ended ? "  ended" : track.endsAt ? `  until ${when(track.endsAt)}` : ""));
+  const rows = [["internal", test(tracks.internal)], ["external", test(tracks.external)],
+    ["production", tracks.production === null ? "no version: testers only" : `v${tracks.production}`],
+    ...(tracks.external.link ? [["link", tracks.external.link]] : tracks.external.code ? [["to join", `write « test ${tracks.external.code} » to the bot`]] : [])];
+  return [paint.bold(name), ...tui.table(rows, paint),
+    ...tracks.feedback.map((said) => `v${said.version ?? "-"}  ${when(said.at)}  ${said.text.trim().split(/\s+/).join(" ")}`)].join("\n");
+}
+
 const COMMANDS = {
   async deploy(functions, flags, [directory = "."], out, io) {
+    const track = flags.track === undefined ? undefined : trackTyped("--track", flags.track);
+    const tested = track === Track.INTERNAL || track === Track.EXTERNAL;
+    const trackRow = tested ? [["track", `${track} test: production has not moved`]] : [];
     const watch = watcher(out, await holdsWebApp(directory) ? { labels: WEB_STEPS } : {});
     let fn;
     // What was read from the bot before it left: the answer of Technas never gives the address of the team back.
@@ -1472,7 +1499,7 @@ const COMMANDS = {
       watch.onStep(name, state, details);
     };
     try {
-      fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey, note: flags.note, onStep });
+      fn = await functions.deploy(directory, { cache: !flags.noCache, key: !flags.noKey, note: flags.note, track, onStep });
       watch.shown();
     } finally {
       watch.stop();
@@ -1483,7 +1510,7 @@ const COMMANDS = {
       const url = fn.web?.url ?? null;
       const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...webRows(manifest.web),
         ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]),
-        ["address", url ?? paint.yellow("not given by Technas yet: technas list shows it")]];
+        ["address", url ?? paint.yellow("not given by Technas yet: technas list shows it")], ...trackRow];
       const first = manifest.web.routes.find((route) => route.method === "GET" && !route.path.includes("{"));
       out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
         ...tui.table(rows, paint),
@@ -1495,14 +1522,15 @@ const COMMANDS = {
       return 0;
     }
     const rows = [...(fn.events.length ? [["events", fn.events.join(", ")]] : []), ...(fn.tools.length ? [["tools", fn.tools.join(", ")]] : []),
-      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...callsRow(manifest), ...laterRow(manifest, true), ...(manifest ? [teamRow(manifest, paint)] : [])];
+      ...(fn.timeoutS == null ? [] : [["timeout", `${fn.timeoutS} s`]]), ...callsRow(manifest), ...laterRow(manifest, true), ...(manifest ? [teamRow(manifest, paint)] : []), ...trackRow];
     const closing = out.ui.humor ? CLOSING[Math.floor((io.random ?? Math.random)() * CLOSING.length) % CLOSING.length] : null;
     out.say(["", `${paint.green(tui.CHECK)} Deployed ${tui.state(paint.bold(fn.name), fn.version == null ? "no version" : `v${fn.version}`, fn.runtime ?? "-")}`,
       ...tui.table(rows, paint),
       ...(fn.keyStored ? ["TECHNAS_SECRET stored as a secret of this bot, so ctx.technas works"] : []),
       ...(fn.keyStored === false && !fn.secrets.includes("TECHNAS_SECRET")
         ? [`${paint.yellow(tui.WARNING)} TECHNAS_SECRET is not a secret of this bot yet, and ctx.technas needs it: technas secrets set ${fn.name} TECHNAS_SECRET`] : []),
-      `Try it: ${paint.bold(`technas invoke ${fn.name} --message "42"`)}`, ...(closing ? [paint.dim(closing)] : [])].join("\n"), fn);
+      `Try it: ${paint.bold(`technas invoke ${fn.name} --message "42"${tested ? ` --track ${track}` : ""}`)}`,
+      ...(tested ? [`When it is good: ${paint.bold(`technas promote ${fn.name} --from ${track}`)}`] : []), ...(closing ? [paint.dim(closing)] : [])].join("\n"), fn);
     return 0;
   },
   async list(functions, flags, args, out) {
@@ -1515,6 +1543,21 @@ const COMMANDS = {
     const lines = fn.versions.map((v) => `v${v.version}  ${when(v.createdAt)}  ${(v.digest ?? "-").slice(0, 12)}${v.active ? `  ${out.paint.green("in service")}` : ""}`
       + (v.note ? `  ${v.note.trim().split(/\s+/).join(" ")}` : ""));
     out.say(lines.join("\n") || `${fn.name} has no version`, fn.versions);
+    return 0;
+  },
+  async tracks(functions, flags, [name], out) {
+    const tracks = flags.add.length ? await functions.addTesters(name, flags.add) : await functions.tracks(name);
+    out.say(tracksText(name, tracks, out.paint), tracks);
+    return 0;
+  },
+  async promote(functions, flags, [name], out) {
+    if (flags.from === undefined) throw new Usage(`promote needs the test the version comes from: technas promote ${name} --from internal`);
+    const from = trackTyped("--from", flags.from, Track.INTERNAL, Track.EXTERNAL);
+    // Without --to: one step up, never straight from the internal test to everyone.
+    const to = flags.to === undefined ? (from === Track.INTERNAL ? Track.EXTERNAL : Track.PRODUCTION) : trackTyped("--to", flags.to, Track.EXTERNAL, Track.PRODUCTION);
+    const tracks = await functions.promote(name, from, to);
+    const live = to === Track.PRODUCTION;
+    out.say(`${out.paint.bold(name)} v${live ? tracks.production : tracks.external.version} is now ${live ? "in production, for everyone" : "in the external test"}`, tracks);
     return 0;
   },
   async rollback(functions, flags, [name, version], out) {
@@ -1663,10 +1706,11 @@ const COMMANDS = {
     return 0;
   },
   async invoke(functions, flags, [name, json], out) {
+    const track = flags.track === undefined ? undefined : trackTyped("--track", flags.track);
     const event = await eventOf(flags, json, "invoke");
     let result;
     try {
-      result = await functions.invoke(name, event);
+      result = await functions.invoke(name, event, { track });
     } catch (error) {
       // A call turn Technas refuses to play: say what is played instead when our AI leads the calls.
       const refused = error instanceof TechnasError && event.type === "call.speech" && error.status >= 400 && error.status < 500 && ![401, 403, 404].includes(error.status);

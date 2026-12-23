@@ -74,7 +74,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.48.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.49.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -95,7 +95,7 @@ in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` | `list` (your WhatsApp numbers, and the test pilot number) |
 | `t.whatsapp.flows` | `validate`, `get`, `put`, `remove` (the conversation flow of a number) |
 | `t.whatsapp.connectors` / `t.whatsapp.salonBot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `tracks`, `promote`, `addTesters`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `profiles.get` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 | `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, the name read on the document, since when). In a hosted bot: `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 | `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram or TikTok), `status`, `profile` (bio and posts), `disconnect`. Read only. |
@@ -315,6 +315,7 @@ Watch it, and go back when a version misbehaves:
 ```bash
 npx technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote (--follow keeps watching)
 npx technas versions suivi_commande
+npx technas deploy suivi_commande --track internal     # a version for your team only; then: technas promote suivi_commande --from internal
 npx technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
 npx technas handoffs                    # who is with your team after a hand-off
 npx technas handback +22890000001       # the bot answers that person again (--all: everyone)
@@ -341,6 +342,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
+| `ctx.track` | `Track.PRODUCTION`, or `Track.INTERNAL` / `Track.EXTERNAL` for a tester. `ctx.technas` needs the secret `TECHNAS_SECRET_TEST` there: a live key is never given to a test |
 | `ctx.now()` | The time where the bot lives (`.hour`, `.weekday`, `.isoDate`, `.format()`): the server runs in universal time |
 | `ctx.log(…)`, `ctx.remaining()` | A line in the logs; the seconds left before the fallback |
 | `ctx.technas` | The Technas SDK, already connected (below) |
@@ -1760,6 +1762,16 @@ const { handoffs } = await t.functions.handoffs();       // who is with your tea
 if (handoffs[0]?.waiting) await t.functions.handBack(handoffs[0].number);       // the bot answers that person again
 await t.functions.handBackAll();                         // everyone: how many people the bot answers again
 await t.functions.list(); await t.functions.get(fn.name); await t.functions.remove(fn.name);
+
+// Test before production (opened bot by bot): your team, then the people you invite, then everyone
+import { Track } from "technas/bot";
+
+await t.functions.deploy("./suivi_commande", { track: Track.INTERNAL });
+await t.functions.addTesters(fn.name, ["22890000000"]);
+const tests = await t.functions.promote(fn.name, Track.INTERNAL, Track.EXTERNAL);
+console.log(tests.external.link, tests.feedback);        // the link to share, what the testers wrote
+await t.functions.promote(fn.name, Track.EXTERNAL, Track.PRODUCTION);
+await t.functions.tracks(fn.name);                       // versions, testers and the last 30 days
 ```
 
 One builder per event, for `run` and `invoke`: `messageEvent`, `toolEvent`, `callStartEvent`, `callSpeechEvent`, `callKeysEvent`,
@@ -1775,9 +1787,11 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A file, a quote, a place: `--media ./photo.jpg [--message "caption"]`, `--reply-to ID`, `--location 6.13,1.22`. A voice call: `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
 | `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. After a hand-off the bot stays silent, as in production, until `/handback`. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1. Its `team` line says who is told at each hand-off, or, in yellow, that nobody is |
-| `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key`, `--note "…"` (what this version changes) |
+| `technas deploy [directory]` | Checks, installs the dependencies, zips, puts a new version in service. `--no-cache`, `--no-key`, `--note "…"` (what this version changes), `--track internal` or `external` (this version for the people of a test only) |
 | `technas list` | Your functions; under a bot with a listing: its listing, its `wa.me` link and the QR code of the link |
 | `technas versions <name>` | The versions kept, and the one in service |
+| `technas tracks <name> [--add NUMBER]` | The tests of a bot and its production: versions, testers, the link to share, what the testers wrote |
+| `technas promote <name> --from internal\|external [--to production]` | Moves a tested version up, without a new deploy. Default: one step up |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
@@ -1819,8 +1833,8 @@ Add it to its configuration:
 { "mcpServers": { "technas": { "command": "technas", "args": ["mcp"], "env": { "TECHNAS_SECRET": "tps_test_…" } } } }
 ```
 
-Its twelve tools: `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
-`technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+Its fourteen tools: `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
+`technas_list`, `technas_versions`, `technas_tracks`, `technas_promote`, `technas_rollback`, `technas_logs`, `technas_invoke`,
 `technas_remove`, `technas_secrets_list`.
 No tool sets a secret: its value never passes through an agent, which gives you the command
 `technas secrets set <name> <KEY>` to run yourself.

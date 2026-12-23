@@ -1291,6 +1291,24 @@ export const Channel = Object.freeze({
   Call: "call",
 });
 
+/**
+ * Which version of your bot a person gets: `ctx.track === Track.PRODUCTION`, `t.functions.deploy(dir, { track: Track.INTERNAL })`.
+ *
+ * `INTERNAL`: you and your team, by phone number. `EXTERNAL`: the people you invite with a link. `PRODUCTION`: everyone
+ * else. Each track serves its own version. A tester has a memory, a profile and documents apart from production, and a
+ * live Technas key is never given to the code of a test.
+ */
+export const Track = Object.freeze({ INTERNAL: "internal", EXTERNAL: "external", PRODUCTION: "production" });
+
+// The track an event names. Left out: production. A track this version does not know stays as it came.
+const trackOf = (event) => (typeof event?.track === "string" && event.track ? event.track : Track.PRODUCTION);
+
+// The track of a turn played on this machine: a wrong one throws here.
+function testTrack(track, method) {
+  if (track === undefined || Object.values(Track).includes(track)) return track ?? Track.PRODUCTION;
+  throw new BotError("invalid_event", `${method}: \`track\` is a Track constant (Track.INTERNAL, Track.EXTERNAL, Track.PRODUCTION), received ${show(track)}.`);
+}
+
 // The channels a person writes on, in the order a manifest lists them.
 const WRITTEN = Object.freeze([Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram]);
 const channelName = (value) => Object.keys(Channel).find((name) => Channel[name] === value);
@@ -3169,6 +3187,7 @@ export class Context {
   #proofs;
   #persona;
   #preloaded;
+  #track;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
@@ -3188,6 +3207,7 @@ export class Context {
     this.function = String(raw.function ?? "");
     /** The version in service (0 in a local run). */
     this.version = raw.version ?? 0;
+    this.#track = trackOf(raw);
     /** When the run must be over: milliseconds since 1970, like Date.now(). See `remaining()`. */
     this.deadline = typeof raw.deadline === "number" ? raw.deadline : Date.now() + 3000;
     /** The time zone of the conversation (IANA). */
@@ -3226,6 +3246,11 @@ export class Context {
     const person = profileGiven(profile);
     const kept = profileObject(person ?? {});
     profileOf.set(this, { profile: kept, before: person === null ? null : JSON.stringify(kept) });
+  }
+
+  /** The track this run serves: `Track.PRODUCTION`, or `Track.INTERNAL` / `Track.EXTERNAL` for a tester. */
+  get track() {
+    return this.#track;
   }
 
   /**
@@ -8104,7 +8129,8 @@ export class Bot {
     // person (their name, else their number, which Technas masks before writing it down) and the exchange.
     // A copy that keeps what the launcher hid (`identite` and `documents` are not enumerable).
     raw = Object.defineProperties({}, { ...(isObject(raw) ? Object.getOwnPropertyDescriptors(raw) : {}),
-      callLabel: { value: callLabelOf(this.name, event), enumerable: true, configurable: true, writable: true } });
+      callLabel: { value: callLabelOf(this.name, event), enumerable: true, configurable: true, writable: true },
+      track: { value: trackOf(event), enumerable: true, configurable: true, writable: true } });
     if (event.type === TOOL) {
       // A tool may change what the bot keeps of the person: `profil` rides along with the content.
       const { result, profiled } = await this.#answerTool(event, raw, false);
@@ -8231,7 +8257,7 @@ export class Bot {
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage"), ...(proofs === false ? {} : { proofs: localProofs(proofs === true ? [] : proofs) }) };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), track: testTrack(options.track, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
@@ -8282,7 +8308,7 @@ export class Bot {
     const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), track: testTrack(options.track, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -8301,7 +8327,7 @@ export class Bot {
     };
     const answer = await this.#answerLimit({ ...event, resets_at: moment + (per === Period.DAY ? 1 : 31) * 86400, from: sender, name, country, language: this.language,
       timezone: this.timezone, now: moment, reply_window_until: window ? moment + WINDOW_SECONDS : null, state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log: kept, technas, settings: values, deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    { version: 0, secrets, log: kept, technas, settings: values, track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...answer.wire, ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return { ...answer, logs, wire, profile: answer.profiled.profile };
   }
@@ -8457,7 +8483,7 @@ export class Bot {
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), track: testTrack(options.track, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -8605,7 +8631,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), track: testTrack(options.track, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
@@ -8640,9 +8666,9 @@ export class Bot {
    * @param {{ secrets?: Record<string, string>, sender?: string, log?: Function, technas?: object }} [options]
    * @returns {Promise<ToolResult>}
    */
-  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile } = {}) {
+  async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile, track } = {}) {
     const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
-      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) }, true);
+      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), track: testTrack(track, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) }, true);
     return new ToolTurn(result, profiled.profile);
   }
 
@@ -8653,7 +8679,7 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
   }
 
   /**

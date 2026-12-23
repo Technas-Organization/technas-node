@@ -364,9 +364,9 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
     "calls", "ai_hooks", "media", "handoffs", "web", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
-  assert.equal(guide.steps.length, 11);
+  assert.equal(guide.steps.length, 12);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
-  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "rollback", "secrets set", "secrets unset",
+  assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "promote", "tracks", "rollback", "secrets set", "secrets unset",
     "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade", "mcp"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
@@ -382,7 +382,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
-  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.filter((flag) => flag !== "--channel-connected"), "--raw", ...requests]);
+  assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.filter((flag) => flag !== "--channel-connected"), "--track", "--raw", ...requests]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-end", "--expired", "--raw", "--web"]);
   for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason" && one !== "--attempt" && one !== "--key" && one !== "--expired")) for (const c of [run, invoke]) {
     if ((flag !== "--channel" && flag !== "--channel-connected") || c === run) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
@@ -449,7 +449,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   const fallbacks = [...guide.calls.fallbacks, ...guide.ai_hooks.fallbacks].map((f) => `${f.when}: ${f.then}`).join(" | ");
   for (const word of ["the greeting of Technas", "the fallback of the bot and the call goes on", "twice in a row", "hangs up", "the call is already over", "the AI answers",
     "leaves as it is", "the handoff of Technas is sent", "the tool is NOT called"]) assert.ok(fallbacks.includes(word), word);
-  assert.deepEqual(guide.errors.map((e) => e.code), ["usage", "invalid_secret", "invalid_function", "runtime_missing", "not_found", "unavailable", "invalid_request",
+  assert.deepEqual(guide.errors.map((e) => e.code), ["usage", "invalid_secret", "invalid_function", "runtime_missing", "not_found", "tracks_closed", "unavailable", "invalid_request",
     "rate_limited", "io", "upgrade_failed"]);
   for (const error of guide.errors) assert.deepEqual(Object.keys(error), ["code", "where", "meaning", "fix"]);
   assert.deepEqual(guide.outcomes.map((o) => o.outcome), ["ok", "crash", "timeout", "memory", "invalid_response", "suspended", "unavailable"]);

@@ -176,6 +176,13 @@ export declare const LIMITS: Readonly<{
 export declare const MEDIA_USER_AGENT: "technas-bot";
 
 /**
+ * Which version of your bot a person gets: `ctx.track === Track.PRODUCTION`. `INTERNAL`: you and your team. `EXTERNAL`:
+ * the people you invite with a link. `PRODUCTION`: everyone else.
+ */
+export declare const Track: { readonly INTERNAL: "internal"; readonly EXTERNAL: "external"; readonly PRODUCTION: "production" };
+export type TrackName = (typeof Track)[keyof typeof Track];
+
+/**
  * Where a message comes from. `message.channel === Channel.WhatsApp`.
  *
  * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] })`
@@ -1726,6 +1733,8 @@ export declare class Context {
   readonly function: string;
   /** The version in service (0 in a local run). */
   readonly version: number;
+  /** The track this run serves: `Track.PRODUCTION`, or `Track.INTERNAL` / `Track.EXTERNAL` for a tester. */
+  readonly track: TrackName | (string & {});
   /** When the run must be over: milliseconds since 1970, like `Date.now()`. See `remaining()`. */
   readonly deadline: number;
   /** The time zone of the conversation (IANA). */
@@ -3224,6 +3233,8 @@ export declare class StatusResult {
 }
 
 export interface TestMessageOptions {
+  /** What `ctx.track` gives. Default `Track.PRODUCTION`. */
+  track?: TrackName;
   /** The memory of the conversation before this message. Default `{}`. */
   state?: State;
   /** The id of the choice the person picks. */
@@ -3345,6 +3356,8 @@ export declare class Guarded {
 
 /** What every local try of a call or of a step around the AI accepts. */
 export interface TestHookOptions {
+  /** What `ctx.track` gives. Default `Track.PRODUCTION`. */
+  track?: TrackName;
   /** The memory of the conversation before this event. Default `{}`. */
   state?: State;
   /** The person's number. Default "22890000000". */
@@ -3508,6 +3521,8 @@ export interface TestUnknownOptions extends TestHookOptions {
 }
 
 export interface TestToolOptions {
+  /** What `ctx.track` gives. Default `Track.PRODUCTION`. */
+  track?: TrackName;
   /** What `ctx.technas` is during the test: a fake client, so that nothing is called. */
   technas?: object;
   /** What `ctx.settings` holds, over the defaults of the bot: `{ images: "couleur" }`. An unknown setting or a value not allowed throws `SettingError`. */

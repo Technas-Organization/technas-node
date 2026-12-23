@@ -93,10 +93,10 @@ test("initialize, ping, notifications, and what is not a request", async () => {
   assert.equal(unknown.result.protocolVersion, PROTOCOLS[0]);
 });
 
-test("twelve tools, and none sets a secret", async () => {
+test("fourteen tools, and none sets a secret", async () => {
   const [{ result: { tools } }] = await mcp([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]);
   assert.deepEqual(tools.map((t) => t.name), ["technas_guide", "technas_init", "technas_check", "technas_run", "technas_deploy", "technas_list", "technas_versions",
-    "technas_rollback", "technas_logs", "technas_invoke", "technas_remove", "technas_secrets_list"]);
+    "technas_tracks", "technas_promote", "technas_rollback", "technas_logs", "technas_invoke", "technas_remove", "technas_secrets_list"]);
   for (const { name, description, inputSchema } of tools) {
     assert.ok(inputSchema.type === "object" && inputSchema.additionalProperties === false && description.length > 30, name);
     assert.deepEqual(Object.keys(inputSchema.properties).filter((p) => /secret/i.test(p) || ["value", "values"].includes(p)), [], name);
@@ -104,7 +104,7 @@ test("twelve tools, and none sets a secret", async () => {
   }
   assert.deepEqual(tools.filter((t) => t.annotations.destructiveHint).map((t) => t.name), ["technas_remove"]);
   assert.deepEqual(tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name),
-    ["technas_guide", "technas_check", "technas_list", "technas_versions", "technas_logs", "technas_secrets_list"]);
+    ["technas_guide", "technas_check", "technas_list", "technas_versions", "technas_tracks", "technas_logs", "technas_secrets_list"]);
 });
 
 test("the guide, a new bot, its check and its run", async () => {
