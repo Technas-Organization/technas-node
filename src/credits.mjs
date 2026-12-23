@@ -421,6 +421,9 @@ function freeUsed(value, stamp) {
 
 const freeMark = (stamp, used) => (used <= 1 ? stamp : `${stamp}#${used}`);
 
+/** Is this person on Telegram? Their id says so (`telegram-…`), on every event. */
+const onTelegram = (ctx) => String(ctx.user?.phone ?? "").startsWith("telegram-");
+
 /** `ctx.credits`: the credits of the person of this turn. */
 export class CreditsView {
   #ctx;
@@ -613,8 +616,12 @@ export class CreditsView {
   }
 
   // ── buying ──
-  /** The packs sold in this person's country: `{ pack, amount, currency }`. */
+  /**
+   * The packs sold in this person's country: `{ pack, amount, currency }`. None on Telegram, which only allows its own
+   * Stars for digital goods: a bot that sells there another way gets closed.
+   */
   packs() {
+    if (onTelegram(this.#ctx)) return [];
     const country = this.#ctx.user?.country;
     return this.#declared.packs.flatMap((pack) => {
       const price = pack.priceIn(country);
@@ -663,6 +670,11 @@ export class CreditsView {
     if (!(pack instanceof Pack)) throw new CreditsError("ctx.credits.checkout(pack, …): a Pack, e.g. ctx.credits.packOf(message.choice).");
     if (!isObject(options) || typeof options.pay?.payments?.create !== "function" || !options.customer) {
       throw new CreditsError("ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email, name }) }): `pay` and `customer` are required.");
+    }
+    if (onTelegram(this.#ctx)) {
+      throw new CreditsError("Nothing can be sold on Telegram: it only allows its own Stars for digital goods, and closes a bot that "
+        + "takes another payment. ctx.credits.packs() is empty there: show no pack, no price and no payment link when "
+        + "message.channel is Channel.Telegram.");
     }
     const { pay, customer, reference: given = null, language = null, ...more } = options;
     const price = pack.priceIn(this.#ctx.user?.country);

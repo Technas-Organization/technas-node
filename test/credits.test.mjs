@@ -430,3 +430,24 @@ test("the types name what the module exports", async () => {
   const bot = readFileSync(new URL("src/bot.d.mts", REPO), "utf8");
   assert.ok(bot.includes('get credits(): import("./credits.mjs").CreditsView;') && bot.includes('credits(declared: import("./credits.mjs").Credits)'));
 });
+
+test("nothing is sold on Telegram: no pack, no button to buy, no payment created", async () => {
+  const { Channel } = await import("../src/bot.mjs");
+  const bot = new Bot("essai_telegram", { channels: [Channel.WhatsApp, Channel.Telegram] });
+  bot.credits(new Credits({ prices: { exam: 60 }, packs: PACKS }));
+  let created = 0;
+  const pay = { payments: { create: async () => { created += 1; return {}; } } };
+  let seen;
+  bot.onMessage(async (message, ctx) => {
+    if (message.channel === Channel.Telegram) {
+      seen = [ctx.credits.packs(), ctx.credits.packOf(PACKS[1].id), ctx.credits.packsReply().options.length];
+      await assert.rejects(() => ctx.credits.checkout(PACKS[1], { pay, customer: CUSTOMER }), refused("Nothing can be sold on Telegram"));
+    }
+    return ctx.credits.charge("exam").reply;
+  });
+  for (const country of ["TG", "FR", null]) {
+    const { reply } = await bot.testMessage("x", { channel: Channel.Telegram, country });
+    assert.deepEqual([reply.options.map((c) => c.id), seen, created], [[MENU_CHOICE], [[], null, 0], 0]);
+  }
+  assert.ok((await bot.testMessage("x", { sender: NUMBERS.TG })).reply.options.some((c) => c.id === BUY_CHOICE));
+});

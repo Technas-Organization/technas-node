@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.50.0
+
+- Nothing is sold on Telegram, which only allows its own Stars for digital goods and closes a bot that takes another
+  payment. `bot.testMessage("…", { channel: Channel.Telegram })` and `testMedia` refuse a reply with a payment link (Technas
+  Pay, Stripe, SasPay, PayPal.me) and say why. In production Technas hides the link, and `technas logs` says it.
+- `ctx.credits` on Telegram: `packs()` is empty, so `packsReply()` and the answer « not enough credits » offer nothing to
+  buy, and `checkout` rejects with `CreditsError` before any payment is created. Nothing changes on the other channels.
+  The same behaviour as technas-python 0.67.0.
+
 ## 0.49.0
 
 - Tests before production. `technas deploy --track internal` gives a version to you and your team, `--track external` to

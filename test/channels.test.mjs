@@ -413,3 +413,26 @@ for (const [actions, plus, said] of [
     assert.deepEqual(fallbacks({ actions, ...plus }, Channel.Telegram), said);
   });
 }
+
+// ── 0.50.0: nothing is sold on Telegram ──────────────────────────────────────
+
+const PAY_PAGE = "https://pay-api.technas.fr/checkout/0b1c-2d3e?lang=fr";
+const seller = (reply) => {
+  const bot = new Bot("seller", { channels: [Channel.WhatsApp, Channel.Telegram] });
+  bot.onMessage(() => reply);
+  return bot;
+};
+
+for (const reply of [Reply.text(`Paie ici : ${PAY_PAGE}`), Reply.text("100 crédits").link("Régler", { button: "Payer", url: PAY_PAGE }),
+  Reply.text("https://buy.stripe.com/x"), Reply.image("https://x.example.com/a.jpg", { caption: "paypal.me/awa" })]) {
+  test(`a payment link is refused on Telegram only: ${JSON.stringify(reply.toWire().actions).slice(0, 60)}`, async () => {
+    await assert.rejects(() => seller(reply).testMessage("acheter", { channel: Channel.Telegram }),
+      (error) => error instanceof BotError && error.message.includes("Telegram only allows its own Stars"));
+    assert.ok((await seller(reply).testMessage("acheter")).reply);
+  });
+}
+
+test("another link, and a price in a lesson, leave on Telegram", async () => {
+  const reply = Reply.text("This shirt costs $20.").link("La leçon", { button: "Ouvrir", url: "https://technas.fr/lecon" });
+  assert.equal((await seller(reply).testMessage("x", { channel: Channel.Telegram })).reply.links.length, 1);
+});

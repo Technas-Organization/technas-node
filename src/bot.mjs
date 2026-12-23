@@ -5580,6 +5580,20 @@ export const t = Object.freeze({
 
 // ---- The bot -------------------------------------------------------------------------------------
 
+// The pages where people pay. The same list as Technas and technas-python: a link to one never leaves on Telegram.
+const PAYMENT_PAGES = ["pay-api\\.technas\\.fr/checkout", "pay\\.technas\\.fr", "checkout\\.stripe\\.com", "buy\\.stripe\\.com",
+  "(?:[a-z0-9-]+\\.)*saspay\\.me", "(?:www\\.)?paypal\\.me"];
+const PAYMENT_LINK = new RegExp(`(?<![\\w.-])(?:${PAYMENT_PAGES.join("|")})(?![\\w-])`, "i");
+
+/** A test refuses the reply Technas would have to mask: the developer learns it before anyone writes. */
+function noPaymentOnTelegram(channel, wire) {
+  if (channel === Channel.Telegram && PAYMENT_LINK.test(JSON.stringify(wire?.actions ?? []))) {
+    throw new ReplyError("This reply has a payment link, and Telegram only allows its own Stars for digital goods: it closes a bot that "
+      + "takes another payment. Technas hides the link there, and the bot can no longer join Telegram with this version. When "
+      + "message.channel is Channel.Telegram, send no price and no payment link.");
+  }
+}
+
 /** What `bot.testMessage` gives back: the reply, and the memory of the conversation after it. */
 export class MessageResult {
   /**
@@ -8258,6 +8272,7 @@ export class Bot {
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage"), ...(proofs === false ? {} : { proofs: localProofs(proofs === true ? [] : proofs) }) };
     const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), track: testTrack(options.track, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    noPaymentOnTelegram(channel, answer.wire);
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
