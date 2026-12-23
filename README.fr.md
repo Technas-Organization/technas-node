@@ -72,7 +72,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.40.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.41.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1203,16 +1203,16 @@ console.log(result.fallbacks);
 ou `technas run . --message menu --channel instagram`. Les mêmes phrases pour une réponse que vous tenez déjà :
 `import { fallbacks } from "technas/channels"`, puis `fallbacks(result.wire, Channel.Instagram)`.
 
-| Dans votre `Reply` | WhatsApp | Instagram | Messenger |
-|---|---|---|---|
-| un long texte | un message | plusieurs, 1 000 octets chacun | plusieurs, 2 000 signes chacun |
-| `*gras*`, `_italique_` | affichés | marques retirées | marques retirées |
-| 1 à 3 choix | boutons | boutons | boutons |
-| 4 à 10 choix | une liste | réponses rapides, aussi écrites dans le texte | réponses rapides |
-| un lien | un bouton | un bouton | un bouton |
-| une légende | sous le fichier | un message juste après | un message juste après |
-| un document | tous | PDF ; sinon son adresse dans un texte | tous |
-| `.quote(message)` | oui | oui | envoyé sans la citation |
+| Dans votre `Reply` | WhatsApp | Instagram | Messenger | Telegram (pas encore ouvert) |
+|---|---|---|---| --- |
+| un long texte | un message | plusieurs, 1 000 octets chacun | plusieurs, 2 000 signes chacun | plusieurs, 4 096 signes chacun |
+| `*gras*`, `_italique_` | affichés | marques retirées | marques retirées | affichés |
+| 1 à 3 choix | boutons | boutons | boutons | boutons |
+| 4 à 10 choix | une liste | réponses rapides, aussi écrites dans le texte | réponses rapides | boutons, un par ligne |
+| un lien | un bouton | un bouton | un bouton | un bouton |
+| une légende | sous le fichier | un message juste après | un message juste après | sous le fichier jusqu'à 1 024 signes |
+| un document | tous | PDF ; sinon son adresse dans un texte | tous | tous |
+| `.quote(message)` | oui | oui | envoyé sans la citation | oui |
 
 Là, `message.sender` est un identifiant (`instagram-…`, `messenger-…`), jamais un numéro, et `message.country` vaut
 `null`. N'existent pas là : les appels, `bot.onStatus` (refusé quand le bot n'a pas `Channel.WhatsApp`), les liens de

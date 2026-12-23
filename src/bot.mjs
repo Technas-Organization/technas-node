@@ -1201,11 +1201,14 @@ export const Channel = Object.freeze({
   Instagram: "instagram",
   /** The messages of a Facebook page. */
   Messenger: "messenger",
+  /** The private messages of a Telegram bot (groups and broadcast channels are not read). Not open yet on Technas:
+   * a deploy that declares it is refused until it is. */
+  Telegram: "telegram",
   Call: "call",
 });
 
 // The channels a person writes on, in the order a manifest lists them.
-const WRITTEN = Object.freeze([Channel.WhatsApp, Channel.Instagram, Channel.Messenger]);
+const WRITTEN = Object.freeze([Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram]);
 const channelName = (value) => Object.keys(Channel).find((name) => Channel[name] === value);
 
 // `new Bot(name, { channels: [...] })`, checked: written channels, at least one, each once.
@@ -4943,7 +4946,7 @@ function afterCallWire(reply) {
 // The channel a reminder is played on, in a test: a written channel or Channel.Call.
 function testChannel(channel, method) {
   if (!WRITTEN.includes(channel) && channel !== Channel.Call) {
-    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WhatsApp (written, the default), Channel.Instagram, Channel.Messenger or Channel.Call (the person is still on `
+    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WhatsApp (written, the default), Channel.Instagram, Channel.Messenger, Channel.Telegram or Channel.Call (the person is still on `
       + `the call that asked it), received ${show(channel)}.`);
   }
 }
@@ -6398,7 +6401,7 @@ export class Bot {
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
     if (this.#onStatus && !this.channels.includes(Channel.WhatsApp)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WhatsApp: Instagram and Messenger send no status. `
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WhatsApp: Instagram, Messenger and Telegram send no status. `
         + "Add Channel.WhatsApp to channels, or remove bot.onStatus.");
     }
     if (byAi && !this.#tools.size && this.#instructions === null) {
@@ -6888,7 +6891,7 @@ export class Bot {
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
       id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile } = options;
     let { sender = "22890000000" } = options;
-    if (channel === Channel.Instagram || channel === Channel.Messenger) {
+    if (channel !== Channel.WhatsApp && WRITTEN.includes(channel)) {
       if (!this.channels.includes(channel)) {
         throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${channelName(channel)}: declare it, `
           + `new Bot("${this.name}", { channels: [Channel.WhatsApp, Channel.${channelName(channel)}] }).`);

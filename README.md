@@ -71,7 +71,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.40.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.41.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1205,16 +1205,16 @@ console.log(result.fallbacks);   // ["Instagram has no list: the 5 choices are q
 or `technas run . --message menu --channel instagram`. The same sentences for an answer you already hold:
 `import { fallbacks } from "technas/channels"`, then `fallbacks(result.wire, Channel.Instagram)`.
 
-| In your `Reply` | WhatsApp | Instagram | Messenger |
-|---|---|---|---|
-| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each |
-| `*bold*`, `_italic_` | shown | marks removed | marks removed |
-| 1 to 3 choices | buttons | buttons | buttons |
-| 4 to 10 choices | a list | quick replies, also written in the text | quick replies |
-| a link | a button | a button | a button |
-| a caption | under the file | a message right after | a message right after |
-| a document | any | PDF; else its address in a text | any |
-| `.quote(message)` | yes | yes | sent without the quote |
+| In your `Reply` | WhatsApp | Instagram | Messenger | Telegram (not open yet) |
+|---|---|---|---| --- |
+| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each | several, 4,096 characters each |
+| `*bold*`, `_italic_` | shown | marks removed | marks removed | shown |
+| 1 to 3 choices | buttons | buttons | buttons | buttons |
+| 4 to 10 choices | a list | quick replies, also written in the text | quick replies | buttons, one a line |
+| a link | a button | a button | a button | a button |
+| a caption | under the file | a message right after | a message right after | under the file up to 1,024 characters |
+| a document | any | PDF; else its address in a text | any | any |
+| `.quote(message)` | yes | yes | sent without the quote | yes |
 
 There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
 `null`. Not available there: voice calls, `bot.onStatus` (refused when the bot has no `Channel.WhatsApp`), referral

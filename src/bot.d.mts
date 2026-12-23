@@ -179,6 +179,8 @@ export declare const Channel: {
   readonly Instagram: "instagram";
   /** The messages of a Facebook page. */
   readonly Messenger: "messenger";
+  /** The private messages of a Telegram bot. Not open yet on Technas: a deploy that declares it is refused until it is. */
+  readonly Telegram: "telegram";
   readonly Call: "call";
 };
 /**
@@ -2368,7 +2370,7 @@ export interface BotOptions {
 }
 
 /** A channel people write on. */
-export type WrittenChannel = "whatsapp" | "instagram" | "messenger";
+export type WrittenChannel = "whatsapp" | "instagram" | "messenger" | "telegram";
 
 /**
  * The people behind the bot: who is told when it hands a conversation over.

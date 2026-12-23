@@ -53,9 +53,9 @@ const EVENT_OPTIONS = (local) => [
   option("--schedule", local ? "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning; alone, the only task of the bot. Nobody is behind it: "
     + "no --sender, no --state, no --profile" : "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning. The next run in production stays where it is",
   { value: "NAME" }),
-  option("--channel", "where the person writes: whatsapp (default), instagram or messenger (a bot that declares them: new Bot(name, { channels: [...] })); "
+  option("--channel", "where the person writes: whatsapp (default), instagram, messenger or telegram (a bot that declares them: new Bot(name, { channels: [...] })); "
     + "what changes there is listed. With --due or --callback, also call (the person is still on the call that asked it: the voice says the answer; "
-    + "technas run only)", { value: "whatsapp|instagram|messenger|call" }),
+    + "technas run only)", { value: "whatsapp|instagram|messenger|telegram|call" }),
 ];
 
 // A request of a web app, played once: the same options for `run` (here) and `invoke` (the version in service).
@@ -345,9 +345,10 @@ const CLASSES = [
   { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. A bot answers on WhatsApp; "
       + "new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }) adds the direct messages of an Instagram account and of a Facebook page: "
       + "the same bot.onMessage, bot.onMedia and bot.onChoice answer them all. Channel.Call is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
-      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Call",
+      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram, Channel.Call",
     members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Instagram", "\"instagram\": the direct messages of an Instagram professional account."),
-      attribute("Messenger", "\"messenger\": the messages of a Facebook page."), attribute("Call", "\"call\": the voice says the answer.")] },
+      attribute("Messenger", "\"messenger\": the messages of a Facebook page."),
+      attribute("Telegram", "\"telegram\": the private messages of a Telegram bot. Not open yet on Technas."), attribute("Call", "\"call\": the voice says the answer.")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
       + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
       + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
@@ -1463,7 +1464,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         + "profil: the same for what the bot keeps of the person, sent only when it changed. "
         + "In the event: channel is always there; media is null without a file (and for a bot without medias: true), and media_refused says why (\"too_large\", \"unavailable\"; null otherwise) "
         + "when a file could not come; text is then the caption; reply_to and location are null when absent. Every type that ends with .message has this shape." },
-      ...["instagram", "messenger"].map((where) => ({
+      ...["instagram", "messenger", "telegram"].map((where) => ({
         event: { type: `${where}.message`, channel: where, text: "42", from: `${where}-1784…`, name: "Awa", country: null, timezone: "UTC" },
         answer: { actions: [{ type: "texte", texte: "…" }] },
         rules: "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same event and the same answer as whatsapp.message; "

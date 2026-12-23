@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.40.0";
+export const VERSION = "0.41.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -44,7 +44,7 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
-export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message"];
+export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
@@ -1324,7 +1324,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   }
   // As Technas does: a message of Instagram or Messenger reaches only a bot that declares the channel.
   if (MESSAGE_EVENTS.indexOf(event.type) > 0 && !(manifest.evenements ?? []).includes(event.type)) {
-    const [where, name] = event.type === "instagram.message" ? ["Instagram", "INSTAGRAM"] : ["Messenger", "MESSENGER"];
+    const channel = event.type.slice(0, -".message".length);
+    const [where, name] = [channel[0].toUpperCase() + channel.slice(1), channel.toUpperCase()];
     throw new TechnasError("invalid_request", `this bot does not receive ${event.type}: add Channel.${where} to new Bot(name, { channels: [...] }) (node) `
       + `or Channel.${name} to Bot(…, channels=[…]) (python)`);
   }
@@ -1630,8 +1631,8 @@ function attemptAndKey(options) {
 
 // Where a reminder or a return address is played: written ("whatsapp", "instagram", "messenger"), or said during the call ("call").
 function onChannel(channel = "whatsapp") {
-  if (!["whatsapp", "instagram", "messenger", "call"].includes(channel)) {
-    throw new TechnasError("invalid_request", `channel is "whatsapp", "instagram", "messenger" or "call", received ${JSON.stringify(channel)}`);
+  if (!["whatsapp", "instagram", "messenger", "telegram", "call"].includes(channel)) {
+    throw new TechnasError("invalid_request", `channel is "whatsapp", "instagram", "messenger", "telegram" or "call", received ${JSON.stringify(channel)}`);
   }
   return channel === "call" ? { channel: "call", call: "essai" } : channel !== "whatsapp" ? { channel } : {};
 }

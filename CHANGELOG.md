@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.41.0
+
+- One sheet per channel. `import { SHEETS } from "technas/channels"` is the file Technas reads when it sends: the size
+  of a text, buttons, lists, captions, quotes, documents, for WhatsApp, Instagram, Messenger and Telegram.
+  `result.fallbacks` is computed from it; its sentences for Instagram and Messenger do not change.
+- `Channel.Telegram`: the private messages of a Telegram bot reach the same `bot.onMessage`, `bot.onMedia` and
+  `bot.onChoice`. `bot.testMessage("menu", { channel: Channel.Telegram })` and `technas run . --message menu --channel
+  telegram` play it here. There: bold and italic are kept, up to 10 choices are buttons under the message, a caption
+  stays under the file up to 1,024 characters, no 24-hour window, no `bot.onStatus`, no calls.
+- Telegram is not open yet on Technas: a deploy that declares it is refused until it is.
+
 ## 0.40.0
 
 - Scheduled tasks: `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name:

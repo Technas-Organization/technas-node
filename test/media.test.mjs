@@ -67,7 +67,7 @@ export const handle = bot.handle;
 // ---- Les objets -----------------------------------------------------------------------------------
 
 test("the constants: a channel, the kinds of file, why a file did not come, and their limits", () => {
-  assert.deepEqual({ ...Channel }, { WhatsApp: "whatsapp", Instagram: "instagram", Messenger: "messenger", Call: "call" });
+  assert.deepEqual({ ...Channel }, { WhatsApp: "whatsapp", Instagram: "instagram", Messenger: "messenger", Telegram: "telegram", Call: "call" });
   assert.deepEqual({ ...MediaKind }, { Image: "image", Audio: "audio", Video: "video", Document: "document", Sticker: "sticker" });
   assert.deepEqual({ ...MediaRefused }, { TooLarge: "too_large", Unavailable: "unavailable" });
   for (const constant of [Channel, MediaKind, MediaRefused]) assert.ok(Object.isFrozen(constant));

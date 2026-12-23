@@ -405,8 +405,8 @@ async function eventOf(flags, json, command) {
   if (flags.expired && kind !== "callback") throw new Usage("--expired goes with --callback: technas run . --callback --expired --data '{\"job\": \"a1\"}'");
   if (flags.channel !== undefined) {
     if (kind !== "message" && kind !== "due" && kind !== "callback") throw new Usage("--channel goes with --message, --due or --callback: --message \"menu\" --channel instagram");
-    if (!["whatsapp", "instagram", "messenger", "call"].includes(flags.channel)) {
-      throw new Usage("--channel is whatsapp (written, the default), instagram, messenger or call (the person is still on the call that asked it)");
+    if (!["whatsapp", "instagram", "messenger", "telegram", "call"].includes(flags.channel)) {
+      throw new Usage("--channel is whatsapp (written, the default), instagram, messenger, telegram or call (the person is still on the call that asked it)");
     }
     if (flags.channel === "call" && kind === "message") throw new Usage("--channel call goes with --due or --callback. A caller speaks with --call-speech \"…\"");
     if (flags.channel === "call" && command === "invoke") {
