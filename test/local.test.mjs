@@ -940,7 +940,10 @@ test("a python bot: its manifest is read with python, and `technas.bot` travels 
     assert.ok(error.defects[0].includes("No module named 'pas_installe'"));
   });
   // Sans le paquet python, et sans python du tout : on dit quoi installer.
-  await withEnv({ PYTHONPATH: join(tmp, "vide") }, async () => {
+  // `-S` : un python sans ses paquets installés, sinon l'essai dépend de ce que ce poste a déjà.
+  const bare = join(tmp, "python-sans-paquets");
+  writeFileSync(bare, '#!/bin/sh\nexec python3 -S "$@"\n', { mode: 0o755 });
+  await withEnv({ TECHNAS_PYTHON: bare, PYTHONPATH: join(tmp, "vide") }, async () => {
     const error = await refused(check(py()), "invalid_function");
     assert.ok(error.defects[0].includes("No module named 'technas") && error.defects[0].includes('pip install "technas>=0.6.0"'), error.defects[0]);
   });
