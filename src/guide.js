@@ -1101,7 +1101,9 @@ export const handle = bot.handle;
         + "(the person picks \"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last message of the person, as on WhatsApp.",
       "One person on several channels: bot.linkAccounts() (two channels at least), then ctx.account.proposeLink() in an answer to a written message. Technas sends the code, "
         + "checks it on the other channel, asks to confirm and tells the first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on "
-        + "every linked channel, a key for your database); ctx.account.unlink() leaves. ctx.account.available false means not opened by Technas, or not readable now, never not "
+        + "every linked channel, a key for your database); ctx.account.manage() shows the screen of Technas (linked channels, link another, unlink each): one line, prefer it. "
+        + "ctx.account.unlink() leaves now; unlink(Channel.Telegram) removes another channel and unlinkAll() all the others, after a confirmation. bot.onAccountChange receives "
+        + "AccountChange (.kind linked, unlinked or cancelled, .channel, .accountId, .sender), once per conversation: update your database, return nothing. ctx.account.available false means not opened by Technas, or not readable now, never not "
         + "linked: say nothing about accounts. Nothing is merged: profile, state and credits stay those of each channel. await bot.testLinking() plays the whole journey here "
         + "(technas/linking, for tests only).",
       "Telegram only allows its own Stars for digital goods: never write a price or a payment link by hand on Channel.Telegram (bot.testMessage refuses the reply, Technas hides the link).",
@@ -1677,6 +1679,13 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: {},
         rules: "Only for a function whose manifest lists channel.connected, when the owner of an account accepted a link of functions.channels.link. Nobody wrote: "
           + "there is no from, and the answer sends nothing ({} or {etat})." },
+      { event: { type: "account.changed", change: "linked | unlinked | cancelled", channel: "telegram", account_id: "acc_0123456789abcdef01234567",
+        account: { id: "acc_0123456789abcdef01234567", linked: true, channels: ["whatsapp", "telegram"] }, from: "telegram-5550001234", language: "fr",
+        timezone: "Africa/Lome", now: 1797000000, state: {} },
+        answer: {},
+        rules: "Only for a function whose manifest has liaison: true and lists account.changed. One call per conversation (from) that joined or left account_id, once more "
+          + "when the code failed; account is what it has now. The answer sends nothing: {} or {etat, profil}. In the answer to a written message, liaison is proposer "
+          + "(send a code), gerer (the screen of Technas), delier (this channel leaves), delier:<channel> or delier_tout (Technas asks to confirm)." },
       { event: { type: "schedule.run", schedule: "morning", run: "morning-1797321600", scheduled: 1797321600, cron: "0 8 * * *", late: 2, retry: 0,
         timezone: "Africa/Lome", language: "fr", now: 1797321602 },
         answer: { envois: [{ a: "22890000001", actions: [{ type: "texte", texte: "Good morning Awa." }] }] },

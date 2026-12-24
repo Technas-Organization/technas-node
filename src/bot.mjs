@@ -109,6 +109,8 @@ const LIMIT = "limit.reached";
 const LIMIT_NEAR = "limit.near";
 // A payment in Telegram Stars (technas/sales), received or given back: bot.onPaid, bot.onRefunded.
 const [SALE_PAID, SALE_REFUNDED] = ["sale.paid", "sale.refunded"];
+// A conversation joined or left an account: bot.onAccountChange receives it.
+const ACCOUNT_CHANGED = "account.changed";
 // How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps (seconds).
 const WINDOW_SECONDS = 24 * 3600 - 15 * 60;
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
@@ -2734,7 +2736,50 @@ const referralOf = new WeakMap();
 // Your code never sees the link code, nor the number or the id of the other channel. `ctx.profile`, `ctx.state` and the
 // credits stay those of each channel: nothing is merged. The whole journey, here: `await bot.testLinking()`.
 
-const LINK_ELSEWHERE = "ctx.account.proposeLink() and ctx.account.unlink() work in an answer to a written message (bot.onMessage, "
+/** What happened to a conversation: `change.kind === AccountChangeKind.Linked`. */
+export const AccountChangeKind = Object.freeze({
+  Linked: "linked",
+  /** Removed by the person, from this channel or from another one of the account. */
+  Unlinked: "unlinked",
+  /** « It wasn't me », on the channel that gave the code. */
+  Cancelled: "cancelled",
+});
+
+/**
+ * ONE conversation joined or left an account: what `bot.onAccountChange` receives. The first link sends two of them, one
+ * per conversation. `ctx.account` is this conversation's account AFTER the change.
+ */
+export class AccountChange {
+  constructor({ kind = AccountChangeKind.Linked, channel = Channel.WhatsApp, accountId = "", sender = "" } = {}) {
+    this.kind = String(kind ?? "");
+    /** The channel of this conversation. */
+    this.channel = String(channel ?? "");
+    /** The account it joined, or the one it left (`"acc_…"`): the key of your own database. */
+    this.accountId = String(accountId ?? "");
+    /** This conversation, as in `message.sender`. Never the others. */
+    this.sender = String(sender ?? "");
+    Object.freeze(this);
+  }
+  /** The change carried by an `account.changed` event. */
+  static fromEvent(event) {
+    return new AccountChange({ kind: event?.change, channel: event?.channel, accountId: event?.account_id, sender: event?.from });
+  }
+}
+
+/** What `bot.testAccountChange` gives back. Nothing is ever sent to the person. */
+export class AccountChangeResult {
+  constructor(change, state, logs, wire, profile = {}) {
+    this.change = change;
+    this.state = state;
+    this.logs = Object.freeze([...logs]);
+    /** The exact answer sent to Technas. */
+    this.wire = wire;
+    this.profile = profile;
+    Object.freeze(this);
+  }
+}
+
+const LINK_ELSEWHERE = "ctx.account.proposeLink(), manage() and unlink() work in an answer to a written message (bot.onMessage, "
   + "bot.onChoice, bot.onMedia): elsewhere the person has not just written.";
 
 /** Account linking used the wrong way: the message says how to write it. */
@@ -2768,10 +2813,13 @@ export class AccountLink {
   get id() { return this.#given?.id ? String(this.#given.id) : null; }
   /** The channels of the account (`["whatsapp", "telegram"]`), empty without an account. */
   get channels() { return Object.freeze((Array.isArray(this.#given?.channels) ? this.#given.channels : []).map(String)); }
-  #ask(what) {
+  #usable() {
     if (!this.#declared) throw new LinkingError("ctx.account needs bot.linkAccounts() first, under new Bot(\"…\", { channels: [...] }).");
     if (this.refused) throw new LinkingError(this.refused);
-    if (!this.available) return false;
+    return this.available;
+  }
+  #ask(what) {
+    if (!this.#usable()) return false;
     this.#asked = what;
     return true;
   }
@@ -2781,10 +2829,28 @@ export class AccountLink {
    */
   proposeLink() { return this.#ask("proposer"); }
   /**
-   * This channel leaves the account, now: the next message says `linked` false. The others keep it. Technas confirms to
-   * the person. False when linking is not open.
+   * Technas shows its own screen, right after your answer: the linked channels, « link another », « unlink » for each. It
+   * fits the buttons of every channel. True when it will; false when linking is not open.
    */
-  unlink() { return this.#ask("delier"); }
+  manage() { return this.#ask("gerer"); }
+  /**
+   * Without argument, THIS channel leaves the account, now: the next message says `linked` false.
+   *
+   * `unlink(Channel.Instagram)`: that one leaves (a lost phone), this one keeps the account. Technas asks the person to
+   * confirm first, and tells the channel that left when it still may write there. False when linking is not open, or when
+   * that channel is not in the account.
+   */
+  unlink(channel) {
+    if (channel === undefined || channel === null) return this.#ask("delier");
+    if (!this.channels.includes(channel)) {
+      if (!WRITTEN.includes(channel)) throw new LinkingError(`ctx.account.unlink(${show(channel)}): a Channel, e.g. ctx.account.unlink(Channel.Telegram).`);
+      this.#usable();
+      return false;
+    }
+    return this.#ask(`delier:${channel}`);
+  }
+  /** Every OTHER channel leaves the account; this one keeps it. Technas asks to confirm first. False when linking is not open. */
+  unlinkAll() { return this.#ask("delier_tout"); }
   /** @internal */
   toWire() { return this.#asked; }
 }
@@ -6762,6 +6828,7 @@ export class Bot {
   #onReferralReward = null;
   #onCallback = null;
   #onChannelConnected = null;
+  #onAccountChange = null;
   #onStatus = null;
   #onEnvelope = null;
   #limitMessage = null;
@@ -6966,7 +7033,7 @@ export class Bot {
    *   const play = await bot.testLinking();
    *   const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
    *   await play.write(code, { on: Channel.Telegram });
-   *   play.confirm({ on: Channel.Telegram });
+   *   await play.confirm({ on: Channel.Telegram });
    *   play.account({ on: Channel.WhatsApp }).linked;      // true
    *
    * @returns {Promise<import("./linking.mjs").LinkingRehearsal>}
@@ -7958,6 +8025,9 @@ export class Bot {
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
     this.#checkLinking();
+    if (this.#onAccountChange && !this.#linksAccounts) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onAccountChange and does not link accounts: add bot.linkAccounts().`);
+    }
     if (this.#linksAccounts && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.linkAccounts() and nothing that answers a written message: add `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")) (linking is proposed in a conversation).");
@@ -8037,7 +8107,7 @@ export class Bot {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked,
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
-        ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
+        ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
         ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
       ...(sales ? { ventes: sales.declared.toWire() } : {}),
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
@@ -8308,6 +8378,71 @@ export class Bot {
     return { status, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
   }
 
+  /**
+   * A conversation joined or left an account. Keep your own database right here:
+   *
+   *   bot.onAccountChange(async (change, ctx) => {
+   *     if (change.kind === AccountChangeKind.Linked) await link(change.accountId, change.sender);
+   *     else await forget(change.accountId, change.sender);
+   *   });
+   *
+   * Called once per conversation, and once more when your code fails: write it so that twice is harmless. Return nothing:
+   * Technas already told the person. `ctx.account` in the next message is always right, even if this call never came. Not
+   * called when Technas erases a person.
+   *
+   * @param {(change: AccountChange, ctx: Context) => void | Promise<void>} handler
+   */
+  onAccountChange(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onAccountChange takes a function (change, ctx) => nothing, received ${show(handler)}.`);
+    if (this.#onAccountChange) throw new BotError("invalid_bot", "bot.onAccountChange is already set: a bot has one. Branch inside it on change.kind.");
+    this.#onAccountChange = handler;
+    return this;
+  }
+
+  /**
+   * Plays one change here: `await bot.testAccountChange(AccountChangeKind.Unlinked, { channel: Channel.Telegram })`.
+   * `account`: what `ctx.account` says after it, as in `testMessage` (by default: linked after Linked, nothing otherwise).
+   * `bot.testLinking()` plays these changes by itself.
+   *
+   * @returns {Promise<AccountChangeResult>}
+   */
+  async testAccountChange(kind = AccountChangeKind.Linked, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testAccountChange: the options are an object, e.g. { channel: Channel.Telegram }, received ${show(options)}.`);
+    const { channel = Channel.WhatsApp, accountId = `acc_${"0".repeat(24)}`, state = {}, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
+    if (!Object.values(AccountChangeKind).includes(kind)) throw new BotError("invalid_event", `testAccountChange(${show(kind)}): AccountChangeKind.Linked, Unlinked or Cancelled.`);
+    if (!this.channels.includes(channel)) throw new BotError("invalid_event", `testAccountChange({ channel: ${show(channel)} }): the bot ${this.name} does not answer there.`);
+    if (!isPlain(state)) throw new StateError(`testAccountChange: \`state\` is a plain object, received ${show(state)}.`);
+    const sender = options.sender ?? (channel === Channel.WhatsApp ? "22890000000" : `${channel}-17841400000001`);
+    const account = localAccount(options.account ?? (kind === AccountChangeKind.Linked ? this.channels : true), "testAccountChange");
+    const logs = [];
+    const kept = (...values) => {
+      logs.push(values.map((value) => (typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
+      return log(...values);
+    };
+    const event = { type: ACCOUNT_CHANGED, change: kind, channel, account_id: accountId, from: sender, account, language: this.language, timezone: this.timezone,
+      now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, profile: testProfile(profile, "testAccountChange") };
+    const answer = await this.#answerAccountChange(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testAccountChange"),
+      deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
+    return new AccountChangeResult(answer.change, answer.state, logs, wire, answer.profiled.profile);
+  }
+
+  async #answerAccountChange(event, raw) {
+    if (!this.#onAccountChange) {
+      throw new BotError("no_handler", `The bot ${this.name} received ${ACCOUNT_CHANGED} and has no onAccountChange handler: add bot.onAccountChange((change, ctx) => { ... }).`);
+    }
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onAccountChange: nobody wrote.";
+    const change = AccountChange.fromEvent(event);
+    const returned = await this.#onAccountChange(change, ctx);
+    if (returned !== undefined && returned !== null) {
+      throw new ReplyError(`The onAccountChange handler returned ${show(returned)}: Technas already told the person, nothing more is sent. Return nothing.`);
+    }
+    return { change, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+  }
+
   // An account was just connected with a link: nobody wrote, nothing leaves but the memory.
   async #answerConnected(event, raw) {
     if (!this.#onChannelConnected) {
@@ -8469,10 +8604,10 @@ export class Bot {
     // A scheduled task has no conversation: its answer carries the messages to send, never a memory or a profile.
     if (event.type === SCHEDULE) return (await this.#answerSchedule(event, raw)).wire;
     if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS || event.type === CHANNEL_CONNECTED
-      || event.type === LIMIT || event.type === LIMIT_NEAR || event.type === SALE_PAID || event.type === SALE_REFUNDED) {
+      || event.type === LIMIT || event.type === LIMIT_NEAR || event.type === SALE_PAID || event.type === SALE_REFUNDED || event.type === ACCOUNT_CHANGED) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
         : event.type === LIMIT || event.type === LIMIT_NEAR ? this.#answerLimit(event, raw)
-        : event.type === SALE_PAID || event.type === SALE_REFUNDED ? this.#answerSale(event, raw)
+        : event.type === ACCOUNT_CHANGED ? this.#answerAccountChange(event, raw) : event.type === SALE_PAID || event.type === SALE_REFUNDED ? this.#answerSale(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
           : event.type === STATUS ? this.#answerStatus(event, raw) : event.type === CHANNEL_CONNECTED ? this.#answerConnected(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
@@ -8480,7 +8615,7 @@ export class Bot {
       if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, CHANNEL_CONNECTED, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR, SALE_PAID, SALE_REFUNDED].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, CHANNEL_CONNECTED, ACCOUNT_CHANGED, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR, SALE_PAID, SALE_REFUNDED].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**

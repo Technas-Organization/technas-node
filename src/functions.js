@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.52.0";
+export const VERSION = "0.53.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -46,7 +46,7 @@ export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "schedule.run", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 /** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
 export const SALE_EVENTS = ["sale.paid", "sale.refunded"];
@@ -65,6 +65,8 @@ export const LIMIT_NEAR_EVENT = "limit.near";
 export const STATUS_EVENT = "whatsapp.status";
 /** An Instagram account or a Facebook page was just connected with a link: what a bot with `bot.onChannelConnected` receives. */
 export const CHANNEL_CONNECTED_EVENT = "channel.connected";
+/** A conversation joined or left an account: what a bot with `bot.onAccountChange` receives. */
+export const ACCOUNT_CHANGED_EVENT = "account.changed";
 /** The channels an account is connected to with a link (`t.functions.channels.link`). */
 export const LINK_CHANNELS = Object.freeze(["instagram", "messenger"]);
 /** How long a connection link may stay valid, in seconds. */
@@ -1334,6 +1336,10 @@ export function responseDefects(eventType, response, offered = null) {
     const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
     return extra ? [`a status answers {} or { etat } (and profil when the profile changed) and nothing else: \`${extra}\` is not sent (nothing goes to the person)`] : [];
   }
+  if (eventType === ACCOUNT_CHANGED_EVENT) {
+    const extra = Object.keys(response).find((key) => key !== "etat" && key !== "profil");
+    return extra ? [`a change of account answers {} or { etat, profil } and nothing else: \`${extra}\` is not sent (Technas already told the person)`] : [];
+  }
   if (eventType === CHANNEL_CONNECTED_EVENT) {
     const extra = Object.keys(response).find((key) => key !== "etat");
     return extra ? [`an account just connected answers {} or { etat } and nothing else: \`${extra}\` is not sent (nobody wrote)`] : [];
@@ -1456,6 +1462,9 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   if (event.type === STATUS_EVENT && !(manifest.evenements ?? []).includes(STATUS_EVENT)) {
     throw new TechnasError("invalid_request", "this bot does not receive whatsapp.status: add bot.onStatus((status, ctx) => …) (node) or @bot.on_status "
       + "(python), then .track(key) on the replies to follow");
+  }
+  if (event.type === ACCOUNT_CHANGED_EVENT && !(manifest.evenements ?? []).includes(ACCOUNT_CHANGED_EVENT)) {
+    throw new TechnasError("invalid_request", "this bot does not receive account.changed: add bot.onAccountChange((change, ctx) => …) (node) or @bot.on_account_change (python)");
   }
   if (event.type === CHANNEL_CONNECTED_EVENT && !(manifest.evenements ?? []).includes(CHANNEL_CONNECTED_EVENT)) {
     throw new TechnasError("invalid_request", "this bot does not receive channel.connected: add bot.onChannelConnected((connected, ctx) => …) (node) or "

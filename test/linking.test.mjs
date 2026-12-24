@@ -4,23 +4,28 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { AccountLink, Bot, BotError, Channel, LinkingError, Reply } from "../src/bot.mjs";
+import { AccountChangeKind, AccountLink, Bot, BotError, Channel, LinkingError, Reply, ReplyError } from "../src/bot.mjs";
 import { LinkAnswer } from "../src/linking.mjs";
 
 const RAW = readFileSync(new URL("./linking_cases.json", import.meta.url));
 const { cases: CASES } = JSON.parse(RAW);
 // The same value is written in technas-python (tests/test_linking.py): change the file there too, then both values.
-const CONTRACT_SHA256 = "e4a6cece2fbd4af0267b073c481dd49c2b1d501aeaa3fb636356d12dee695ec1";
+const CONTRACT_SHA256 = "be6dab4cd1446c1f35e076717e4a9b6dc4dc192ab45f4a3b99e3a9688ade5e92";
 const LINKED = { id: "acc_0123456789abcdef01234567", linked: true, channels: ["whatsapp", "telegram"] };
 const OPEN = { id: null, linked: false, channels: [] };
 
-function makeBot({ declare = true } = {}) {
-  const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Telegram] });
+const FOUR = [Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram];
+
+function makeBot({ declare = true, channels = [Channel.WhatsApp, Channel.Instagram, Channel.Telegram] } = {}) {
+  const bot = new Bot("english_level", { channels });
   if (declare) bot.linkAccounts();
   bot.onMessage((message, ctx) => {
     ctx.profile.messages = (ctx.profile.messages ?? 0) + 1;
     if (message.text === "link") return Reply.text(ctx.account.proposeLink() ? "Here is how:" : "Not yet.");
     if (message.text === "unlink") return Reply.text(String(ctx.account.unlink()));
+    if (message.text === "unlink all") return Reply.text(String(ctx.account.unlinkAll()));
+    if (message.text.startsWith("unlink ")) return Reply.text(String(ctx.account.unlink(message.text.slice(7))));
+    if (message.text === "manage") return Reply.text(String(ctx.account.manage()));
     return Reply.text(`${ctx.account.available} ${ctx.account.linked} ${ctx.account.id}`);
   });
   return bot;
@@ -35,7 +40,9 @@ test("the cases are those of technas-python", () => {
 
 for (const { name, steps } of CASES) {
   test(`the journey: ${name}`, async () => {
-    const [play, codes, ids] = [await makeBot().testLinking(), {}, {}];
+    const [bot, heard] = [makeBot({ channels: FOUR }), []];
+    bot.onAccountChange((change, ctx) => { heard.push([change, ctx.account.id, ctx.account.linked]); });
+    const [play, codes, ids] = [await bot.testLinking(), {}, {}];
     for (const [index, one] of steps.entries()) {
       const who = { on: one.on, person: one.person ?? "me" };
       const where = `step ${index + 1}: ${JSON.stringify(one)}`;
@@ -56,8 +63,9 @@ for (const { name, steps } of CASES) {
         assert.equal(got.answer, null, where);
         continue;
       }
-      if (one.do === "propose" || one.do === "unlink") {
-        got = await play.write(one.do === "propose" ? "link" : "unlink", who);
+      heard.length = 0;
+      if (["propose", "manage", "unlink"].includes(one.do)) {
+        got = await play.write(one.do === "propose" ? "link" : one.do === "unlink" ? `unlink ${one.channel ?? ""}`.trim() : one.do, who);
         assert.ok(got.turn, where);
       } else if (one.do === "code") {
         const text = one.text ?? codes[one.code];
@@ -65,10 +73,18 @@ for (const { name, steps } of CASES) {
         got = await play.write(written, who);
         assert.equal(got.turn, null, where);                 // the bot never sees a code
       } else {
-        got = { confirm: () => play.confirm(who), refuse: () => play.refuse(who), not_me: () => play.notMe(who) }[one.do]();
+        got = await { confirm: () => play.confirm(who), refuse: () => play.refuse(who), not_me: () => play.notMe(who), link_another: () => play.linkAnother(who),
+          remove: () => play.unlink(one.channel, who), remove_all: () => play.unlinkAll(who) }[one.do]();
       }
       assert.ok(Object.values(LinkAnswer).includes(one.expect), where);
       assert.equal(got.answer, one.expect, where);
+      assert.deepEqual(heard.map(([change]) => change), [...got.changes], where);      // the bot hears each change, once
+      for (const [change, account, linked] of heard) {                                 // and reads the account after it
+        assert.ok(change.accountId && change.sender, where);
+        assert.deepEqual([account, linked], change.kind === AccountChangeKind.Linked ? [change.accountId, true] : [null, false], where);
+      }
+      if (one.changes) assert.deepEqual(got.changes.map((change) => [change.kind, change.channel]), one.changes, where);
+      if (one.shown) assert.deepEqual([...got.channels], one.shown, where);
       if (one.keep) codes[one.keep] = got.code;
     }
   });
@@ -79,7 +95,7 @@ test("nothing is merged: each channel keeps its profile", async () => {
   await play.write("hi", { on: Channel.WhatsApp });
   const { code } = await play.write("link", { on: Channel.WhatsApp });
   await play.write(code, { on: Channel.Telegram });
-  play.confirm({ on: Channel.Telegram });
+  await play.confirm({ on: Channel.Telegram });
   assert.deepEqual((await play.write("hi", { on: Channel.Telegram })).turn.profile, { messages: 1 });
   assert.deepEqual((await play.write("hi", { on: Channel.WhatsApp })).turn.profile, { messages: 3 });
 });
@@ -151,4 +167,63 @@ test("one turn in a test, and a file answered with a proposal", async () => {
 test("a link never shows the other side", async () => {
   assert.deepEqual(Object.keys(new AccountLink(LINKED, true)), []);
   assert.equal(new AccountLink({ ...LINKED, phone: "22890000001" }, true).phone, undefined);
+});
+
+test("what it asks to manage every channel", async () => {
+  const bot = makeBot();
+  const asked = [];
+  for (const text of ["manage", "unlink all", "unlink whatsapp", "unlink telegram", "unlink instagram"]) asked.push(await bot.handle(event(text, { account: LINKED })));
+  assert.deepEqual(asked.map((wire) => wire.liaison), ["gerer", "delier_tout", "delier:whatsapp", "delier:telegram", undefined]);
+  assert.equal(said(asked[4]), "false");                     // not in the account: nothing to ask
+  assert.equal("liaison" in await bot.handle(event("manage")), false);
+  assert.equal("liaison" in await bot.handle(event("unlink whatsapp")), false);
+  await assert.rejects(() => bot.handle(event("unlink fax", { account: LINKED })), /Channel\.Telegram/);
+  // A channel this version does not know yet, but that Technas lists: it leaves like the others.
+  assert.equal((await bot.handle(event("unlink pigeon", { account: { ...LINKED, channels: ["whatsapp", "pigeon"] } }))).liaison, "delier:pigeon");
+});
+
+test("the bot hears that an account changed", async () => {
+  const [bot, seen] = [makeBot(), []];
+  assert.equal(bot.manifest().evenements.includes("account.changed"), false);
+  bot.onAccountChange((change, ctx) => {
+    seen.push([{ ...change }, ctx.account.linked]);
+    ctx.profile.account = change.kind === AccountChangeKind.Linked ? change.accountId : null;
+  });
+  assert.equal(bot.manifest().evenements.includes("account.changed"), true);
+  assert.deepEqual(await bot.handle({ type: "account.changed", change: "linked", channel: "telegram", account_id: LINKED.id, account: LINKED,
+    from: "telegram-5550001234", profile: {}, state: {} }), { profil: { account: LINKED.id } });
+  assert.deepEqual(seen, [[{ kind: "linked", channel: "telegram", accountId: LINKED.id, sender: "telegram-5550001234" }, true]]);
+  const turn = await bot.testAccountChange(AccountChangeKind.Unlinked, { channel: Channel.Telegram, profile: { account: "x" } });
+  assert.equal(turn.profile.account, null);
+  assert.equal(seen[1][1], false);
+  assert.throws(() => bot.onAccountChange(() => {}), /a bot has one/);
+  await assert.rejects(() => bot.testAccountChange("gone"), BotError);
+  await assert.rejects(() => bot.testAccountChange("linked", { channel: Channel.Messenger }), BotError);
+});
+
+test("the change answers nobody and needs the declaration", async () => {
+  const [talks, asks, alone] = [makeBot(), makeBot(), makeBot({ declare: false })];
+  talks.onAccountChange(() => Reply.text("hello"));
+  await assert.rejects(() => talks.testAccountChange(), ReplyError);
+  asks.onAccountChange((change, ctx) => { ctx.account.manage(); });
+  await assert.rejects(() => asks.testAccountChange(), /written message/);
+  alone.onAccountChange(() => {});
+  assert.throws(() => alone.manifest(), /linkAccounts/);
+  await assert.rejects(() => makeBot().handle({ type: "account.changed", change: "linked", channel: "telegram", from: "telegram-5550001234" }), /onAccountChange/);
+});
+
+test("the journey keeps what the change wrote", async () => {
+  const bot = makeBot();
+  bot.onAccountChange((change, ctx) => { ctx.profile.account = change.accountId; });
+  const play = await bot.testLinking();
+  await play.write("hi", { on: Channel.WhatsApp });
+  await play.write((await play.write("link", { on: Channel.WhatsApp })).code, { on: Channel.Telegram });
+  const account = (await play.confirm({ on: Channel.Telegram })).changes[0].accountId;
+  assert.deepEqual({ ...(await play.write("hi", { on: Channel.WhatsApp })).turn.profile }, { messages: 3, account });
+  assert.deepEqual({ ...(await play.write("hi", { on: Channel.Telegram })).turn.profile }, { messages: 1, account });
+});
+
+test("no channel is written in the journey", () => {
+  const code = readFileSync(new URL("../src/linking.mjs", import.meta.url), "utf8").split("class LinkingRehearsal")[1];
+  for (const name of ["instagram", "messenger", "telegram"]) assert.equal(code.includes(`"${name}"`), false, name);
 });

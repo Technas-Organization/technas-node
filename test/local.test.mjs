@@ -675,7 +675,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && !MESSAGE_EVENTS.slice(1).includes(event)),
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && event !== "account.changed" && !MESSAGE_EVENTS.slice(1).includes(event)),
     "every event of a bot but a scheduled task; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 

@@ -22,7 +22,7 @@ export declare const RUNTIMES: readonly ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export declare const MESSAGE_EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
 export declare const EVENTS: readonly ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "schedule.run", "web.request"];
+  "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export declare const DUE_EVENT: "task.due";
 /** A return address asked with `ctx.callback` was called, or expired: what a bot with `bot.onCallback` receives. */
@@ -300,6 +300,17 @@ export interface CallbackEvent extends EventCommon {
  * nothing is sent to the person. `read` may never come (read receipts off): never wait for it.
  */
 /** An Instagram account or a Facebook page was just connected with a link. Nobody wrote. */
+export interface AccountChangedEvent {
+  type: "account.changed";
+  change: "linked" | "unlinked" | "cancelled";
+  channel: string;
+  account_id: string;
+  /** What this conversation has now. */
+  account?: { id: string | null; linked: boolean; channels: string[] };
+  from: string;
+  state?: Record<string, unknown>;
+  profile?: Record<string, unknown> | null;
+}
 export interface ChannelConnectedEvent {
   type: "channel.connected";
   channel: "instagram" | "messenger";
@@ -394,7 +405,7 @@ export interface ScheduleEvent {
 }
 
 export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
-  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent;
+  | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent | AccountChangedEvent;
 
 type MemoryKey = {
   /** Replaces the memory of the conversation. `null` forgets it; absent leaves it. */
@@ -892,6 +903,7 @@ export declare function callbackEvent(body?: unknown, options?: TryOptions & { d
  * default. `at`: seconds since 1970 (now when left out). `error`: with "failed" only. `read` may never come: never wait for it.
  */
 export declare const CHANNEL_CONNECTED_EVENT: "channel.connected";
+export declare const ACCOUNT_CHANGED_EVENT: "account.changed";
 export declare const LINK_CHANNELS: readonly ["instagram", "messenger"];
 export declare const MIN_LINK_SECONDS: 300;
 export declare const MAX_LINK_SECONDS: 86400;

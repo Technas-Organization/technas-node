@@ -77,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.52.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.53.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1492,9 +1492,27 @@ import { LinkAnswer } from "technas/linking";
 const play = await bot.testLinking();
 const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
 (await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
-play.confirm({ on: Channel.Telegram }).answer === LinkAnswer.Linked;
+(await play.confirm({ on: Channel.Telegram })).answer === LinkAnswer.Linked;
 play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
 ```
+
+**Tout gérer en une ligne** (0.53.0). `ctx.account.manage()` ouvre l'écran de Technas : les messageries reliées, « Relier une autre », « Délier »
+pour chacune, dans les limites de boutons de chaque messagerie.
+
+```js
+import { AccountChangeKind } from "technas/bot";
+
+bot.onChoice("accounts", (message, ctx) => Reply.text(ctx.account.manage() ? "Your accounts:" : "Not open yet."));
+
+bot.onAccountChange((change, ctx) => {
+  ctx.profile.account = change.kind === AccountChangeKind.Linked ? change.accountId : null;
+});
+```
+
+`ctx.account.unlink(Channel.Telegram)` retire une autre messagerie (un téléphone perdu), `ctx.account.unlinkAll()` toutes les autres : Technas demande
+une confirmation, puis prévient celle qui part si elle peut encore recevoir un message gratuit. Celle où la personne écrit garde le compte.
+`bot.onAccountChange` reçoit chaque conversation qui rejoint ou quitte un compte, une fois, et une seconde fois si votre code échoue. Rien
+n'est envoyé. Dans l'essai : `play.unlink(Channel.Telegram, { on })`, puis `(await play.confirm({ on })).changes`.
 
 **Connecter un compte par un lien** (0.42.0). Le titulaire du compte Instagram ou de la page Facebook ouvre un lien,
 accepte sur la page de Meta, puis arrive sur votre page. Technas l'ouvre compte par compte (`channel_link_unavailable`

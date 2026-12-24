@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.52.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.53.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1487,9 +1487,27 @@ import { LinkAnswer } from "technas/linking";
 const play = await bot.testLinking();
 const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
 (await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
-play.confirm({ on: Channel.Telegram }).answer === LinkAnswer.Linked;
+(await play.confirm({ on: Channel.Telegram })).answer === LinkAnswer.Linked;
 play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
 ```
+
+**Manage everything in one line** (0.53.0). `ctx.account.manage()` opens the screen of Technas: the linked channels, « link another »,
+« unlink » for each, within the buttons each channel allows.
+
+```js
+import { AccountChangeKind } from "technas/bot";
+
+bot.onChoice("accounts", (message, ctx) => Reply.text(ctx.account.manage() ? "Your accounts:" : "Not open yet."));
+
+bot.onAccountChange((change, ctx) => {
+  ctx.profile.account = change.kind === AccountChangeKind.Linked ? change.accountId : null;
+});
+```
+
+`ctx.account.unlink(Channel.Telegram)` removes another channel (a lost phone), `ctx.account.unlinkAll()` all the others: Technas asks to confirm,
+then tells the channel that left when a free message may still reach it. The channel where the person writes keeps the account.
+`bot.onAccountChange` receives each conversation that joined or left an account, once, and a second time when your code fails. Nothing is
+sent. In a test: `play.unlink(Channel.Telegram, { on })`, then `(await play.confirm({ on })).changes`.
 
 **Connect an account with a link** (0.42.0). The owner of the Instagram account or of the Facebook page opens a link,
 accepts on the page of Meta, and lands on your page. Technas opens this account by account

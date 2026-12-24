@@ -8,17 +8,17 @@
 //   const play = await bot.testLinking();
 //   const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
 //   (await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
-//   play.confirm({ on: Channel.Telegram }).answer === LinkAnswer.Linked;
+//   (await play.confirm({ on: Channel.Telegram })).answer === LinkAnswer.Linked;
 //   play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
 
 import { randomBytes, randomInt } from "node:crypto";
 
-import { AccountLink, LinkingError } from "./bot.mjs";
+import { AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError } from "./bot.mjs";
 
 /** What Technas said to the person at this step. */
 export const LinkAnswer = Object.freeze({
   CodeSent: "code_sent",
-  /** The code was right: Technas asks to confirm, here. */
+  /** Technas asks to confirm, here: the code was right, or another channel is about to leave. */
   Asked: "asked",
   Linked: "linked",
   Refused: "refused",
@@ -35,6 +35,8 @@ export const LinkAnswer = Object.freeze({
   Unlinked: "unlinked",
   NotLinked: "not_linked",
   Cancelled: "cancelled",
+  /** The screen of `ctx.account.manage()`: `step.channels` are those it lists. */
+  Menu: "menu",
 });
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -43,9 +45,10 @@ const CODE_SECONDS = 600;
 const CANCEL_SECONDS = 86_400;
 const TRIES_SECONDS = 3_600;
 const TRIES = 5;
-const ORDER = ["whatsapp", "instagram", "messenger", "telegram"];
+const ORDER = Object.values(Channel).filter((one) => one !== Channel.Call);
 const mixed = (code) => /[0-9]/.test(code) && /[A-Z]/.test(code);
-const step = ({ turn = null, answer = null, code = null }) => Object.freeze({ turn, answer, code });
+const step = ({ turn = null, answer = null, code = null, changes = [], channels = [] }) =>
+  Object.freeze({ turn, answer, code, changes: Object.freeze([...changes]), channels: Object.freeze([...channels]) });
 
 /** What `await bot.testLinking()` gives. `person: "someone else"` on any method is another person. */
 export class LinkingRehearsal {
@@ -55,6 +58,7 @@ export class LinkingRehearsal {
   #memory = new Map();
   #codes = new Map();
   #waiting = new Map();
+  #leaving = new Map();
   #accountOf = new Map();
   #undo = new Map();
   #tries = new Map();
@@ -79,12 +83,34 @@ export class LinkingRehearsal {
     this.#memory.set(who.key, { state: turn.state, profile: turn.profile });
     const asked = turn.wire?.liaison;
     if (asked === "proposer") return step({ turn, answer: LinkAnswer.CodeSent, code: this.#newCode(who) });
-    return step({ turn, answer: asked === "delier" ? (this.#accountOf.delete(who.key) ? LinkAnswer.Unlinked : LinkAnswer.NotLinked) : null });
+    if (asked === "gerer") return step({ turn, answer: LinkAnswer.Menu, channels: this.#wire(who).channels });
+    if (asked === "delier_tout") return this.#askToLeave(who, null, turn);
+    if (asked?.startsWith("delier")) {
+      const channel = asked.split(":")[1] ?? who.channel;
+      return channel === who.channel ? this.#leave(who, turn) : this.#askToLeave(who, channel, turn);
+    }
+    return step({ turn });
   }
 
-  /** The person accepts, on the channel where they wrote the code. */
-  confirm({ on, person = "me" }) {
+  /** « Link another », in the screen of `ctx.account.manage()`. */
+  async linkAnother({ on, person = "me" }) {
+    return step({ answer: LinkAnswer.CodeSent, code: this.#newCode(this.#who(person, on)) });
+  }
+
+  /** « Unlink » in front of `channel`, in the screen: Technas asks to confirm, even for the channel you are on. */
+  async unlink(channel, { on, person = "me" }) {
+    return this.#askToLeave(this.#who(person, on), channel);
+  }
+
+  /** « Unlink all », in the screen: every other channel. */
+  async unlinkAll({ on, person = "me" }) {
+    return this.#askToLeave(this.#who(person, on), null);
+  }
+
+  /** The person accepts what Technas just asked on this channel: to link, or to unlink. */
+  async confirm({ on, person = "me" }) {
     const who = this.#who(person, on);
+    if (this.#leaving.has(who.key)) return this.#letGo(who);
     const waiting = this.#take(this.#waiting, who.key);
     if (!waiting) return step({ answer: LinkAnswer.Expired });
     const { first } = waiting;
@@ -93,23 +119,25 @@ export class LinkingRehearsal {
     const account = a ?? b ?? `acc_${randomBytes(12).toString("hex")}`;
     const joining = a || !b ? who : first;
     if (this.#channelsOf(account).includes(joining.channel)) return step({ answer: LinkAnswer.ChannelTaken });
+    const joined = [first, who].filter((one) => !this.#accountOf.has(one.key));
     this.#accountOf.set(first.key, account);
     this.#accountOf.set(who.key, account);
     this.#undo.set(first.key, { joining, account, until: this.#now + CANCEL_SECONDS });
-    return step({ answer: LinkAnswer.Linked });
+    return step({ answer: LinkAnswer.Linked, changes: await this.#tell(AccountChangeKind.Linked, account, joined) });
   }
 
-  /** The person refuses, on the channel where they wrote the code: it no longer works. */
-  refuse({ on, person = "me" }) {
-    return step({ answer: this.#take(this.#waiting, this.#who(person, on).key) ? LinkAnswer.Refused : LinkAnswer.Expired });
+  /** The person refuses what Technas just asked on this channel: nothing changes, a code no longer works. */
+  async refuse({ on, person = "me" }) {
+    const { key } = this.#who(person, on);
+    return step({ answer: this.#take(this.#leaving.has(key) ? this.#leaving : this.#waiting, key) ? LinkAnswer.Refused : LinkAnswer.Expired });
   }
 
   /** « It wasn't me », on the channel that gave the code: the link is undone, for 24 hours after it was made. */
-  notMe({ on, person = "me" }) {
+  async notMe({ on, person = "me" }) {
     const undo = this.#take(this.#undo, this.#who(person, on).key);
     if (!undo || this.#accountOf.get(undo.joining.key) !== undo.account) return step({ answer: LinkAnswer.Expired });
     this.#accountOf.delete(undo.joining.key);
-    return step({ answer: LinkAnswer.Cancelled });
+    return step({ answer: LinkAnswer.Cancelled, changes: await this.#tell(AccountChangeKind.Cancelled, undo.account, [undo.joining]) });
   }
 
   /** Time passes, in seconds: a code lives 600, the tries are counted for 3,600, a link can be undone for 86,400. */
@@ -154,6 +182,46 @@ export class LinkingRehearsal {
     return { id, linked: channels.length > 1, channels };
   }
 
+  async #leave(who, turn = null) {
+    const account = this.#accountOf.get(who.key);
+    if (!this.#accountOf.delete(who.key)) return step({ turn, answer: LinkAnswer.NotLinked });
+    return step({ turn, answer: LinkAnswer.Unlinked, changes: await this.#tell(AccountChangeKind.Unlinked, account, [who]) });
+  }
+
+  #askToLeave(who, channel, turn = null) {
+    const there = this.#wire(who);
+    const channels = there.channels.filter((one) => (channel === null ? one !== who.channel : one === channel));
+    if (!channels.length) return step({ turn, answer: LinkAnswer.NotLinked });
+    this.#waiting.delete(who.key);
+    this.#leaving.set(who.key, { account: there.id, channels, until: this.#now + CODE_SECONDS });
+    return step({ turn, answer: LinkAnswer.Asked, channels });
+  }
+
+  async #letGo(who) {
+    const asked = this.#take(this.#leaving, who.key);
+    if (!asked) return step({ answer: LinkAnswer.Expired });
+    if (asked.channels.length === 1 && asked.channels[0] === who.channel) return this.#leave(who);
+    const people = [...this.#accountOf].filter(([, its]) => its === asked.account).map(([key]) => key);
+    const gone = asked.channels.flatMap((channel) => people.map((key) => [key, JSON.parse(key)]).filter(([, [, its]]) => its === channel)
+      .map(([key, [person]]) => ({ person, channel, key })));
+    if (this.#accountOf.get(who.key) !== asked.account || !gone.length) return step({ answer: LinkAnswer.NotLinked });      // it changed since the question
+    for (const one of gone) this.#accountOf.delete(one.key);
+    return step({ answer: LinkAnswer.Unlinked, changes: await this.#tell(AccountChangeKind.Unlinked, asked.account, gone) });
+  }
+
+  // Each conversation that joined or left, given to the bot when it has bot.onAccountChange, with its own memory.
+  async #tell(kind, account, people) {
+    const changes = people.map((who) => new AccountChange({ kind, channel: who.channel, accountId: account, sender: this.#sender(who) }));
+    if (this.#bot.manifest().evenements.includes("account.changed")) {
+      for (const [index, who] of people.entries()) {
+        const { state, profile } = this.#memory.get(who.key) ?? {};
+        const turn = await this.#bot.testAccountChange(kind, { channel: who.channel, accountId: account, sender: changes[index].sender, account: this.#wire(who), state, profile });
+        this.#memory.set(who.key, { state: turn.state, profile: turn.profile });
+      }
+    }
+    return changes;
+  }
+
   #newCode(who) {
     for (const [code, kept] of this.#codes) if (kept.first.key === who.key) this.#codes.delete(code);      // the previous one is dead
     let code = "";
@@ -173,6 +241,7 @@ export class LinkingRehearsal {
     if (kept.first.channel === who.channel) return LinkAnswer.InvalidCode;
     this.#codes.delete(code);
     this.#tries.delete(who.key);
+    this.#leaving.delete(who.key);                              // one question at a time
     this.#waiting.set(who.key, { first: kept.first, until: this.#now + CODE_SECONDS });
     return LinkAnswer.Asked;
   }

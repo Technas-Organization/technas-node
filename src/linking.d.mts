@@ -1,10 +1,10 @@
 // technas/linking: account linking, the whole journey played on your machine (`await bot.testLinking()`).
-import type { AccountLink, ChannelName, MessageResult } from "./bot.mjs";
+import type { AccountChange, AccountLink, ChannelName, MessageResult } from "./bot.mjs";
 
 /** What Technas said to the person at this step. */
 export declare const LinkAnswer: {
   readonly CodeSent: "code_sent";
-  /** The code was right: Technas asks to confirm, here. */
+  /** Technas asks to confirm, here: the code was right, or another channel is about to leave. */
   readonly Asked: "asked";
   readonly Linked: "linked";
   readonly Refused: "refused";
@@ -21,6 +21,8 @@ export declare const LinkAnswer: {
   readonly Unlinked: "unlinked";
   readonly NotLinked: "not_linked";
   readonly Cancelled: "cancelled";
+  /** The screen of `ctx.account.manage()`: `step.channels` are those it lists. */
+  readonly Menu: "menu";
 };
 export type LinkAnswer = (typeof LinkAnswer)[keyof typeof LinkAnswer];
 
@@ -32,6 +34,10 @@ export interface LinkingStep {
   readonly answer: LinkAnswer | null;
   /** The code Technas gave (`"K7F2-9QXM"`), to write on the other channel. */
   readonly code: string | null;
+  /** Who joined or left, one per conversation, each already given to your `bot.onAccountChange`. */
+  readonly changes: readonly AccountChange[];
+  /** The channels the screen lists, or those about to leave when Technas asks to confirm. */
+  readonly channels: readonly ChannelName[];
 }
 
 /** Who writes, and where. `person: "someone else"` is another person (default: `"me"`). */
@@ -44,12 +50,18 @@ export interface LinkingWho {
 export declare class LinkingRehearsal {
   /** The person writes. A link code is read by Technas; anything else goes to your bot. */
   write(text: string, who?: Partial<LinkingWho>): Promise<LinkingStep>;
-  /** The person accepts, on the channel where they wrote the code. */
-  confirm(who: LinkingWho): LinkingStep;
-  /** The person refuses, on the channel where they wrote the code: it no longer works. */
-  refuse(who: LinkingWho): LinkingStep;
+  /** « Link another », in the screen of `ctx.account.manage()`. */
+  linkAnother(who: LinkingWho): Promise<LinkingStep>;
+  /** « Unlink » in front of `channel`, in the screen: Technas asks to confirm, even for the channel you are on. */
+  unlink(channel: ChannelName, who: LinkingWho): Promise<LinkingStep>;
+  /** « Unlink all », in the screen: every other channel. */
+  unlinkAll(who: LinkingWho): Promise<LinkingStep>;
+  /** The person accepts what Technas just asked on this channel: to link, or to unlink. */
+  confirm(who: LinkingWho): Promise<LinkingStep>;
+  /** The person refuses what Technas just asked on this channel: nothing changes, a code no longer works. */
+  refuse(who: LinkingWho): Promise<LinkingStep>;
   /** « It wasn't me », on the channel that gave the code: the link is undone, for 24 hours after it was made. */
-  notMe(who: LinkingWho): LinkingStep;
+  notMe(who: LinkingWho): Promise<LinkingStep>;
   /** Time passes, in seconds: a code lives 600, the tries are counted for 3,600, a link can be undone for 86,400. */
   wait(seconds: number): void;
   /** What `ctx.account` says to your bot at the next message of this person on this channel. */

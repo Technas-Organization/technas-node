@@ -3070,8 +3070,38 @@ export declare class AccountLink {
    * linking is not open. Only in an answer to a written message (`LinkingError` elsewhere).
    */
   proposeLink(): boolean;
-  /** This channel leaves the account, now; the others keep it. Technas confirms to the person. False when not open. */
-  unlink(): boolean;
+  /** Technas shows its own screen, right after your answer: the linked channels, « link another », « unlink » for each. */
+  manage(): boolean;
+  /**
+   * Without argument, THIS channel leaves the account, now. `unlink(Channel.Instagram)`: that one leaves, this one keeps the
+   * account; Technas asks to confirm first. False when linking is not open, or when that channel is not in the account.
+   */
+  unlink(channel?: ChannelName): boolean;
+  /** Every OTHER channel leaves the account, after a confirmation; this one keeps it. */
+  unlinkAll(): boolean;
+}
+/** What happened to a conversation: `change.kind === AccountChangeKind.Linked`. */
+export declare const AccountChangeKind: { readonly Linked: "linked"; readonly Unlinked: "unlinked"; readonly Cancelled: "cancelled" };
+export type AccountChangeKind = (typeof AccountChangeKind)[keyof typeof AccountChangeKind];
+/** ONE conversation joined or left an account: what `bot.onAccountChange` receives. `ctx.account` is its account AFTER the change. */
+export declare class AccountChange {
+  constructor(fields?: { kind?: AccountChangeKind; channel?: ChannelName; accountId?: string; sender?: string });
+  static fromEvent(event: unknown): AccountChange;
+  readonly kind: AccountChangeKind;
+  /** The channel of this conversation. */
+  readonly channel: ChannelName;
+  /** The account it joined, or the one it left: the key of your own database. */
+  readonly accountId: string;
+  /** This conversation, as in `message.sender`. Never the others. */
+  readonly sender: string;
+}
+/** What `bot.testAccountChange` gives back. Nothing is ever sent to the person. */
+export declare class AccountChangeResult {
+  readonly change: AccountChange;
+  readonly state: State;
+  readonly logs: readonly string[];
+  readonly wire: Record<string, unknown>;
+  readonly profile: State;
 }
 /** `ctx.referral`: this person's own link and code, and the milestone this turn reaches. */
 export declare class ReferralLink {
@@ -3725,6 +3755,12 @@ export declare class Bot {
    * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`).
    * The handler returns nothing: nobody wrote. Needs `Channel.Instagram` or `Channel.Messenger` in `channels`. One per bot.
    */
+  /** A conversation joined or left an account (`bot.linkAccounts()`): update your database here, return nothing. */
+  onAccountChange(handler: (change: AccountChange, ctx: Context) => void | Promise<void>): this;
+  /** Play one change here. `account`: what `ctx.account` says after it, as in `testMessage`. */
+  testAccountChange(kind?: AccountChangeKind, options?: { channel?: ChannelName; accountId?: string; account?: true | readonly ChannelName[] | object; sender?: string;
+    state?: State; profile?: Record<string, unknown>; secrets?: Record<string, string>; now?: Date; log?: (...values: unknown[]) => void; technas?: object;
+    settings?: Record<string, unknown> }): Promise<AccountChangeResult>;
   onChannelConnected(handler: (connected: ChannelConnected, ctx: Context) => void | Promise<void>): this;
   /** Plays an account that was just connected with a link, here. Nothing is connected, nothing is sent. */
   testChannelConnected(channel?: "instagram" | "messenger", options?: { accountId?: string; accountName?: string; state?: State;
