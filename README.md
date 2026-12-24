@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.55.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.56.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1466,8 +1466,8 @@ await t.functions.sales.refund("tutor", page.items[0].reference);    // bot.onRe
 **One person, one account on every channel: `bot.linkAccounts`, `ctx.account`** (0.51.0)
 
 A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your bot
-proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; the first
-channel is told and can cancel for 24 hours. Your code never sees the link code.
+proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; every
+channel of the account is told and can cancel for 24 hours. Your code never sees the link code.
 
 ```js
 import { Bot, Channel, Reply } from "technas/bot";
@@ -1489,6 +1489,9 @@ bot.onMessage((message, ctx) => {
 bot: until then `ctx.account.available` is `false` and `proposeLink()` answers `false`. That is not the same as « not linked ».
 
 The code works once, for 10 minutes, on another channel, five tries an hour. A channel belongs to one account at a time.
+A channel linked less than 24 hours ago can only remove itself. « It wasn't me » also removes what came in through the channel it
+cancels. After 90 days without a word from a channel, its link sleeps until a new code. What you keep under `ctx.account.id` is
+shared with every channel of the account, the newest one included: keep nothing sensitive there during the first 24 hours.
 The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
 other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
 

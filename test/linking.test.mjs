@@ -10,7 +10,7 @@ import { LinkAnswer } from "../src/linking.mjs";
 const RAW = readFileSync(new URL("./linking_cases.json", import.meta.url));
 const { cases: CASES } = JSON.parse(RAW);
 // The same value is written in technas-python (tests/test_linking.py): change the file there too, then both values.
-const CONTRACT_SHA256 = "be6dab4cd1446c1f35e076717e4a9b6dc4dc192ab45f4a3b99e3a9688ade5e92";
+const CONTRACT_SHA256 = "fb6c2e5f23d0030f58ce9e85710c68742e2b44d97c6d79ae1cda58553170b794";
 const LINKED = { id: "acc_0123456789abcdef01234567", linked: true, channels: ["whatsapp", "telegram"] };
 const OPEN = { id: null, linked: false, channels: [] };
 
@@ -69,11 +69,11 @@ for (const { name, steps } of CASES) {
         assert.ok(got.turn, where);
       } else if (one.do === "code") {
         const text = one.text ?? codes[one.code];
-        const written = { nodash: text.replace("-", ""), lower: text.toLowerCase(), bold: ` *${text}* ` }[one.written] ?? text;
+        const written = { nodash: text.replace("-", ""), lower: text.toLowerCase(), bold: ` *${text}* `, sentence: `My code: ${text}` }[one.written] ?? text;
         got = await play.write(written, who);
         assert.equal(got.turn, null, where);                 // the bot never sees a code
       } else {
-        got = await { confirm: () => play.confirm(who), refuse: () => play.refuse(who), not_me: () => play.notMe(who), link_another: () => play.linkAnother(who),
+        got = await { confirm: () => play.confirm(who), refuse: () => play.refuse(who), not_me: () => play.notMe({ ...who, joined: one.channel ?? null }), link_another: () => play.linkAnother(who),
           remove: () => play.unlink(one.channel, who), remove_all: () => play.unlinkAll(who) }[one.do]();
       }
       assert.ok(Object.values(LinkAnswer).includes(one.expect), where);
@@ -81,7 +81,7 @@ for (const { name, steps } of CASES) {
       assert.deepEqual(heard.map(([change]) => change), [...got.changes], where);      // the bot hears each change, once
       for (const [change, account, linked] of heard) {                                 // and reads the account after it
         assert.ok(change.accountId && change.sender, where);
-        assert.deepEqual([account, linked], change.kind === AccountChangeKind.Linked ? [change.accountId, true] : [null, false], where);
+        assert.deepEqual([account, linked], change.kind === AccountChangeKind.Linked ? [change.accountId, play.account({ on: change.channel, person: who.person }).linked] : [null, false], where);
       }
       if (one.changes) assert.deepEqual(got.changes.map((change) => [change.kind, change.channel]), one.changes, where);
       if (one.shown) assert.deepEqual([...got.channels], one.shown, where);

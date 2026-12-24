@@ -20,6 +20,8 @@ export declare const LinkAnswer: {
   readonly Expired: "expired";
   readonly Unlinked: "unlinked";
   readonly NotLinked: "not_linked";
+  /** This channel joined the account less than 24 hours ago: until then it can only remove itself. */
+  readonly TooRecent: "too_recent";
   readonly Cancelled: "cancelled";
   /** The screen of `ctx.account.manage()`: `step.channels` are those it lists. */
   readonly Menu: "menu";
@@ -60,8 +62,11 @@ export declare class LinkingRehearsal {
   confirm(who: LinkingWho): Promise<LinkingStep>;
   /** The person refuses what Technas just asked on this channel: nothing changes, a code no longer works. */
   refuse(who: LinkingWho): Promise<LinkingStep>;
-  /** « It wasn't me », on the channel that gave the code: the link is undone, for 24 hours after it was made. */
-  notMe(who: LinkingWho): Promise<LinkingStep>;
+  /**
+   * « It wasn't me », on a channel Technas told: the link is undone, for 24 hours after it was made, with everything that came
+   * in through it. `joined`: the channel that joined (each one has its own button), else the last one.
+   */
+  notMe(who: LinkingWho & { joined?: ChannelName }): Promise<LinkingStep>;
   /** Time passes, in seconds: a code lives 600, the tries are counted for 3,600, a link can be undone for 86,400. */
   wait(seconds: number): void;
   /** What `ctx.account` says to your bot at the next message of this person on this channel. */
