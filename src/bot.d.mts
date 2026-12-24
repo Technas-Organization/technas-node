@@ -1766,6 +1766,8 @@ export declare class Context {
   readonly limits: Limits;
   /** This person's referral link (`ctx.referral.link()`) and the milestone of this turn (`ctx.referral.reach(...)`). */
   get referral(): ReferralLink;
+  /** The account that gathers the channels this person linked themselves. Declare it first: `bot.linkAccounts()`. */
+  get account(): AccountLink;
   /**
    * Technas Identity for the person who wrote: `await ctx.identity.start("Kossi Agbeko")` gives the link to send,
    * `await ctx.identity.status()` says `verified`, the name read on the document and since when. Opened account by
@@ -3037,6 +3039,36 @@ export declare class ReferralReward<R = unknown> {
   /** False outside WhatsApp's 24 hours: give the reward anyway, only the message waits. */
   readonly canReply: boolean;
 }
+/** Account linking used the wrong way: the message says how to write it. */
+export declare class LinkingError extends Error {}
+/**
+ * `ctx.account`: the account that gathers the channels this person linked themselves. `ctx.profile`, `ctx.state` and the
+ * credits stay those of each channel: nothing is merged.
+ */
+export declare class AccountLink {
+  constructor(given?: unknown, declared?: boolean);
+  /**
+   * True when Technas opened linking for this bot and knows about this person. False does NOT mean « not linked »: linking
+   * is closed, or could not be read just now. Say nothing about accounts.
+   */
+  readonly available: boolean;
+  /** True when this person linked this channel with at least one other. */
+  readonly linked: boolean;
+  /**
+   * The account (`"acc_…"`), the same on every linked channel and stable: a key for your own database. null before the
+   * first link. It can stay when `linked` is false: the other channel left, this one kept the account.
+   */
+  readonly id: string | null;
+  /** The channels of the account, empty without an account. Never the number or the id of the other one. */
+  readonly channels: readonly ChannelName[];
+  /**
+   * Technas sends this person a code to write on another channel, right after your answer. True when it will; false when
+   * linking is not open. Only in an answer to a written message (`LinkingError` elsewhere).
+   */
+  proposeLink(): boolean;
+  /** This channel leaves the account, now; the others keep it. Technas confirms to the person. False when not open. */
+  unlink(): boolean;
+}
 /** `ctx.referral`: this person's own link and code, and the milestone this turn reaches. */
 export declare class ReferralLink {
   /** This person's code (`K7F2`), or null (no person, e.g. a web request). */
@@ -3270,6 +3302,11 @@ export interface TestMessageOptions {
    * True, or the tokens of the person's pages: offers `ctx.preuves`, as on an account where Technas opened public card pages.
    * Read what was claimed in `result.wire.preuves` and `result.wire.preuves_retirees`.
    */
+  /**
+   * What `ctx.account` says, when the bot has `bot.linkAccounts()`: true (linking is open, this person linked nothing) or
+   * the channels they linked, `[Channel.WhatsApp, Channel.Telegram]`. Left out: linking is not open.
+   */
+  account?: true | readonly ChannelName[] | Record<string, unknown>;
   proofs?: boolean | string[];
   /** The place the person shares: read in `message.location`. */
   location?: { latitude: number; longitude: number };
@@ -3601,6 +3638,14 @@ export declare class Bot {
   onDue(handler: DueHandler): this;
   /** Declare the referral programme of this bot (one per bot): each person gets a link, the milestone rewards both. */
   referral(programme: Referral): Referral;
+  /**
+   * Let a person link the channels they write on into one account: your code proposes it (`ctx.account.proposeLink()`) and
+   * recognises the person everywhere (`ctx.account.id`). Technas writes the messages and checks the code. Needs two
+   * channels and `onMessage`. Opened bot by bot: until then `ctx.account.available` is false.
+   */
+  linkAccounts(): this;
+  /** People who link their channels, played here with no network: `const play = await bot.testLinking()`. */
+  testLinking(): Promise<import("./linking.mjs").LinkingRehearsal>;
   /**
    * Declare the credits of this bot (`technas/credits`): what each activity costs, the packs sold, the free uses. Each
    * turn then reads `ctx.credits`. Declares the setting of the prices (`credits_prix`). Once per bot.

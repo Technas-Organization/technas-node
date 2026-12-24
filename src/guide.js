@@ -1099,6 +1099,11 @@ export const handle = bot.handle;
         + "technas run . --message menu --channel instagram list what changes for one reply.",
       "Not on Instagram nor Messenger: voice calls, bot.onStatus, referral links, and the limits by country "
         + "(the person picks \"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last message of the person, as on WhatsApp.",
+      "One person on several channels: bot.linkAccounts() (two channels at least), then ctx.account.proposeLink() in an answer to a written message. Technas sends the code, "
+        + "checks it on the other channel, asks to confirm and tells the first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on "
+        + "every linked channel, a key for your database); ctx.account.unlink() leaves. ctx.account.available false means not opened by Technas, or not readable now, never not "
+        + "linked: say nothing about accounts. Nothing is merged: profile, state and credits stay those of each channel. await bot.testLinking() plays the whole journey here "
+        + "(technas/linking, for tests only).",
       "Telegram forbids selling: it only allows its own Stars for digital goods. On Channel.Telegram, send no price and no payment link: bot.testMessage refuses the reply, "
         + "Technas hides the link, ctx.credits.packs() is empty and checkout rejects.",
     ],

@@ -46,6 +46,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Hosted bot code only | `import { createTechnasFunctions } from "technas/functions"`; the bot itself is written with `import { Bot, Reply, t } from "technas/bot"` |
 | A hosted JSON backend | `import { App, Json, Origin, Status } from "technas/web"`: a request comes in, JSON goes out. See [A web app](#a-web-app-a-request-comes-in-json-goes-out) |
 | A menu with sub-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"`: declared once, for writing (buttons, lists) and for calls (keys) |
+| One person, one account on every channel, in a test | `import { LinkAnswer } from "technas/linking"`: `await bot.testLinking()` plays the code, the confirmation and the refusals |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
 | Credits a bot sells to its users | `import { Credits, Free, Pack } from "technas/credits"`: a balance per person, prices per activity, free uses, packs paid by mobile money or card. See [Selling credits](#selling-credits-ctxcredits) |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
@@ -74,7 +75,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.50.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.51.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1378,6 +1379,47 @@ links and limits by country. `technas handback` and `technas profile` take that 
 leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
 Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
 `whatsapp.message`: the bot treats every type that ends in `.message` as a message.
+
+**One person, one account on every channel: `bot.linkAccounts`, `ctx.account`** (0.51.0)
+
+A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your bot
+proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; the first
+channel is told and can cancel for 24 hours. Your code never sees the link code.
+
+```js
+import { Bot, Channel, Reply } from "technas/bot";
+
+export const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Telegram] });
+bot.linkAccounts();
+
+bot.onMessage((message, ctx) => {
+  if (message.text === "link my accounts" && ctx.account.proposeLink()) {
+    return Reply.text("Here is how:");             // Technas sends the code right after
+  }
+  if (message.text === "unlink" && ctx.account.unlink()) return Reply.text("Done.");
+  if (ctx.account.linked) return Reply.text(`Same account everywhere: ${ctx.account.id}`);
+  return Reply.text("Hello!");
+});
+```
+
+`ctx.account.id` (`acc_…`) is the same on every linked channel: use it as a key in your own database. Technas opens linking bot by
+bot: until then `ctx.account.available` is `false` and `proposeLink()` answers `false`. That is not the same as « not linked ».
+
+The code works once, for 10 minutes, on another channel, five tries an hour. A channel belongs to one account at a time.
+The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
+other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
+
+Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each channel. The whole journey, on your machine:
+
+```js
+import { LinkAnswer } from "technas/linking";
+
+const play = await bot.testLinking();
+const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
+(await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
+play.confirm({ on: Channel.Telegram }).answer === LinkAnswer.Linked;
+play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
+```
 
 **Connect an account with a link** (0.42.0). The owner of the Instagram account or of the Facebook page opens a link,
 accepts on the page of Meta, and lands on your page. Technas opens this account by account

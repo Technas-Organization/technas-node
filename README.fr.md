@@ -47,6 +47,7 @@ code, plusieurs découpes :
 | Le code du bot hébergé seul | `import { createTechnasFunctions } from "technas/functions"` ; le bot lui-même s'écrit avec `import { Bot, Reply, t } from "technas/bot"` |
 | Un backend JSON hébergé | `import { App, Json, Origin, Status } from "technas/web"` : une requête arrive, du JSON repart. Voir [Une appli web](#une-appli-web--une-requête-arrive-du-json-repart) |
 | Un menu avec des sous-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"` : déclaré une seule fois, pour l'écrit (boutons, listes) et pour l'appel (touches) |
+| Une personne, un seul compte sur ses messageries, dans un test | `import { LinkAnswer } from "technas/linking"` : `await bot.testLinking()` joue le code, la confirmation et les refus |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
 | Les crédits qu'un bot vend à ses utilisateurs | `import { Credits, Free, Pack } from "technas/credits"` : un solde par personne, un prix par activité, des gratuités, des paquets payés par mobile money ou par carte. Voir [Vendre des crédits](#vendre-des-crédits--ctxcredits) |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
@@ -75,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.50.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.51.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1381,6 +1382,49 @@ parrainage et les limites par pays. `technas handback` et `technas profile` pren
 rien ne part après les 24 heures qui suivent le dernier message de la personne. Dans le manifeste, un message
 d'Instagram ou de Messenger vient sous son propre type (`instagram.message`, `messenger.message`), de la même forme
 que `whatsapp.message` : le bot traite comme un message tout type qui finit par `.message`.
+
+**Une personne, un seul compte partout : `bot.linkAccounts`, `ctx.account`** (0.51.0)
+
+Une personne qui écrit sur WhatsApp et sur Telegram est deux personnes pour votre code, tant qu'elle n'a pas relié les deux
+elle-même. Votre bot le propose, Technas fait le reste : un code ici, à écrire au même bot sur l'autre messagerie, à
+confirmer là-bas ; la première messagerie est prévenue et peut annuler pendant 24 heures. Votre code ne voit jamais ce code.
+
+```js
+import { Bot, Channel, Reply } from "technas/bot";
+
+export const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Telegram] });
+bot.linkAccounts();
+
+bot.onMessage((message, ctx) => {
+  if (message.text === "link my accounts" && ctx.account.proposeLink()) {
+    return Reply.text("Here is how:");             // Technas sends the code right after
+  }
+  if (message.text === "unlink" && ctx.account.unlink()) return Reply.text("Done.");
+  if (ctx.account.linked) return Reply.text(`Same account everywhere: ${ctx.account.id}`);
+  return Reply.text("Hello!");
+});
+```
+
+`ctx.account.id` (`acc_…`) est le même sur toutes les messageries reliées : c'est une clé pour votre base. Technas ouvre la liaison
+bot par bot : d'ici là, `ctx.account.available` vaut `false` et `proposeLink()` rend `false`. Ce n'est pas la même chose que « pas relié ».
+
+Le code sert une fois, pendant 10 minutes, sur une autre messagerie, avec cinq essais par heure. Une messagerie n'appartient
+qu'à un compte à la fois. Le lien est à vous seul : le bot d'un autre client voit un autre identifiant. Technas ne donne
+jamais à votre bot le numéro ou l'identifiant de l'autre messagerie ; si vous rangez `ctx.account.id` à côté de chaque expéditeur,
+vous pouvez les rapprocher vous-même : dites-le à la personne.
+
+Rien n'est fusionné : `ctx.profile`, `ctx.state` et les crédits restent ceux de chaque messagerie. Le parcours entier, sur votre
+machine :
+
+```js
+import { LinkAnswer } from "technas/linking";
+
+const play = await bot.testLinking();
+const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
+(await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
+play.confirm({ on: Channel.Telegram }).answer === LinkAnswer.Linked;
+play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
+```
 
 **Connecter un compte par un lien** (0.42.0). Le titulaire du compte Instagram ou de la page Facebook ouvre un lien,
 accepte sur la page de Meta, puis arrive sur votre page. Technas l'ouvre compte par compte (`channel_link_unavailable`

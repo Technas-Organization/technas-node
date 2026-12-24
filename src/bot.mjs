@@ -2725,6 +2725,81 @@ export const Parrainage = Referral;
 
 const referralOf = new WeakMap();
 
+// ── One person, one account, on every channel (technas.linking in Python) ──
+//
+// A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your
+// bot proposes it; Technas sends the code, checks it, asks to confirm on the other channel and tells the first one.
+// Your code never sees the link code, nor the number or the id of the other channel. `ctx.profile`, `ctx.state` and the
+// credits stay those of each channel: nothing is merged. The whole journey, here: `await bot.testLinking()`.
+
+const LINK_ELSEWHERE = "ctx.account.proposeLink() and ctx.account.unlink() work in an answer to a written message (bot.onMessage, "
+  + "bot.onChoice, bot.onMedia): elsewhere the person has not just written.";
+
+/** Account linking used the wrong way: the message says how to write it. */
+export class LinkingError extends Error {
+  constructor(message) { super(message); this.name = "LinkingError"; }
+}
+
+/** `ctx.account`: the account that gathers the channels this person linked themselves. */
+export class AccountLink {
+  #given;
+  #declared;
+  #asked = null;
+  /** @internal */
+  refused = LINK_ELSEWHERE;
+  constructor(given = null, declared = false) {
+    this.#given = declared && isObject(given) && typeof given.linked === "boolean" ? given : null;
+    this.#declared = declared;
+    Object.defineProperty(this, "refused", { enumerable: false });
+  }
+  /**
+   * True when Technas opened linking for this bot and knows about this person. False: say nothing about accounts, it
+   * does NOT mean « not linked » (linking is closed, or could not be read just now).
+   */
+  get available() { return this.#given !== null; }
+  /** True when this person linked this channel with at least one other. */
+  get linked() { return this.#given?.linked === true; }
+  /**
+   * The account (`"acc_…"`), the same on every linked channel and stable: a key for your own database. null before the
+   * first link. It can stay when `linked` is false: the other channel left, this one kept the account.
+   */
+  get id() { return this.#given?.id ? String(this.#given.id) : null; }
+  /** The channels of the account (`["whatsapp", "telegram"]`), empty without an account. */
+  get channels() { return Object.freeze((Array.isArray(this.#given?.channels) ? this.#given.channels : []).map(String)); }
+  #ask(what) {
+    if (!this.#declared) throw new LinkingError("ctx.account needs bot.linkAccounts() first, under new Bot(\"…\", { channels: [...] }).");
+    if (this.refused) throw new LinkingError(this.refused);
+    if (!this.available) return false;
+    this.#asked = what;
+    return true;
+  }
+  /**
+   * Technas sends this person a code to write on another channel, right after your answer. True when it will; false when
+   * linking is not open: answer something else. Also works to add a third channel.
+   */
+  proposeLink() { return this.#ask("proposer"); }
+  /**
+   * This channel leaves the account, now: the next message says `linked` false. The others keep it. Technas confirms to
+   * the person. False when linking is not open.
+   */
+  unlink() { return this.#ask("delier"); }
+  /** @internal */
+  toWire() { return this.#asked; }
+}
+
+// `account` of a test, as Technas writes it in an event: true, the linked channels, or that very object.
+function localAccount(account, method) {
+  if (isObject(account) && !Array.isArray(account)) return account;
+  const channels = account === true ? [] : Array.isArray(account) ? [...new Set(account.map(String))] : null;
+  if (channels === null || (account !== true && (channels.length < 2 || !channels.every((one) => WRITTEN.includes(one))))) {
+    throw new BotError("invalid_event", `${method}: \`account\` is true (linking is open, this person linked nothing) or the channels they linked, `
+      + `two at least: { account: [Channel.WhatsApp, Channel.Telegram] }, received ${show(account)}.`);
+  }
+  return { id: channels.length ? `acc_${"0".repeat(24)}` : null, linked: channels.length > 0, channels: WRITTEN.filter((one) => channels.includes(one)) };
+}
+
+const accountOf = new WeakMap();
+
 const profileOf = new WeakMap();
 
 // A number written the way people read it (1,234): the messages of the profile say sizes so.
@@ -3200,7 +3275,7 @@ export class Context {
    *   profile: what the event says in `profile`, an object, or null when it has no person (nothing is then kept)
    */
   constructor(raw = {}, { timezone = "UTC", language = "fr", now, state = {}, technas = null, connect = null, callbacks, replyWindowUntil = null, settings = null,
-    profile = null, user = null, referral = null, proofs = null, usage = null, persona = null, preloaded = null } = {}) {
+    profile = null, user = null, referral = null, account = null, proofs = null, usage = null, persona = null, preloaded = null } = {}) {
     /** The person who wrote: `ctx.user.phone`, `ctx.user.country` (`Country.TG`); null when nobody wrote (a web request). */
     this.user = user instanceof User ? user : null;
     /** The name of the bot. */
@@ -3239,6 +3314,7 @@ export class Context {
     this.#credits = raw.credits?.[CREDITS_MARK] === true ? raw.credits : null;
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
+    accountOf.set(this, new AccountLink(account?.given, account?.declared === true));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
     sendOf.set(this, { asked: [], refused: SEND_ELSEWHERE });
@@ -3535,6 +3611,16 @@ export class Context {
    */
   get referral() {
     return referralOf.get(this);
+  }
+
+  /**
+   * The account that gathers the channels this person linked themselves. Declare it first: `bot.linkAccounts()`.
+   * `ctx.account.linked`, `ctx.account.id` (the same on every linked channel), `ctx.account.proposeLink()`,
+   * `ctx.account.unlink()`.
+   * @returns {AccountLink}
+   */
+  get account() {
+    return accountOf.get(this);
   }
 
   /**
@@ -6630,6 +6716,7 @@ export class Bot {
   #onMedia = null;
   #onDue = null;
   #referral = null;
+  #linksAccounts = false;
   #listing = null;
   #credits = null;
   #tree = null;                    // bot.menu(…): the navigation of technas/menus
@@ -6817,6 +6904,47 @@ export class Bot {
     if (this.#referral) throw new ReferralError(`The bot ${this.name} already has a referral programme: one per bot.`);
     this.#referral = programme;
     return programme;
+  }
+
+  /**
+   * Let a person link the channels they write on into one account.
+   *
+   *   const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Telegram] });
+   *   bot.linkAccounts();
+   *
+   * Your code then proposes it (`ctx.account.proposeLink()`) and recognises the person everywhere (`ctx.account.id`).
+   * Technas writes the messages and checks the code. Opened bot by bot: until then `ctx.account.available` is false.
+   * Play it here with `await bot.testLinking()`.
+   */
+  linkAccounts() {
+    this.#linksAccounts = true;
+    return this;
+  }
+
+  /**
+   * People who link their channels, played here with no network (`technas/linking`, `LinkingRehearsal`):
+   *
+   *   const play = await bot.testLinking();
+   *   const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
+   *   await play.write(code, { on: Channel.Telegram });
+   *   play.confirm({ on: Channel.Telegram });
+   *   play.account({ on: Channel.WhatsApp }).linked;      // true
+   *
+   * @returns {Promise<import("./linking.mjs").LinkingRehearsal>}
+   */
+  async testLinking() {
+    this.#checkLinking();
+    if (!this.#linksAccounts) throw new BotError("invalid_bot", `The bot ${this.name} does not link accounts: add bot.linkAccounts().`);
+    // Loaded here only: this file travels ALONE in a deployed bot, where testLinking is never played.
+    const { LinkingRehearsal } = await import("./linking.mjs");
+    return new LinkingRehearsal(this);
+  }
+
+  #checkLinking() {
+    if (this.#linksAccounts && this.channels.length < 2) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.linkAccounts() and one channel: there is nothing to link. `
+        + `Declare another one, new Bot("${this.name}", { channels: [Channel.WhatsApp, Channel.Telegram] }).`);
+    }
   }
 
   /**
@@ -7670,6 +7798,11 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has channels: [...] and nothing that answers a written message: add `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
+    this.#checkLinking();
+    if (this.#linksAccounts && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.linkAccounts() and nothing that answers a written message: add `
+        + "bot.onMessage((message, ctx) => Reply.text(\"...\")) (linking is proposed in a conversation).");
+    }
     if ((this.#referral || this.#onReferralReward) && (!this.#referral || !this.#onReferralReward || !hears)) {
       throw new BotError("invalid_bot", `The bot ${this.name} needs the three of a referral programme: bot.referral(new Referral(...)), `
         + "bot.onReferralReward (it gives the reward) and bot.onMessage (the conversation where the milestone is reached).");
@@ -7739,6 +7872,7 @@ export class Bot {
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
+      ...(this.#linksAccounts ? { liaison: true } : {}),
       // What a store shows of the bot, born a draft.
       ...(this.#listing ? { fiche: this.#listing.toWire() } : {}),
       ...(this.#onEnvelope ? { enveloppe: { seuils: this.#onEnvelope.thresholds.map((t) => t.toWire()) } } : {}),
@@ -7800,7 +7934,7 @@ export class Bot {
     const message = this.#message(event, event.language ?? this.language);
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, proofs: event.proofs, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const own = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || null;
@@ -7818,12 +7952,14 @@ export class Bot {
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = this.#cancelRefused();
+    accountOf.get(ctx).refused = null;       // this person has just written: the code may leave after the answer
     const returned = await handler(message, ctx);
     const reply = Reply.from(this.#tree ? await this.#tree.writtenReply(returned, ctx) : returned, where);
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire() }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    const asked = accountOf.get(ctx).toWire();         // link or unlink this channel
+    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire(), ...(asked ? { liaison: asked } : {}) }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -7860,7 +7996,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     if (near) {
       const alert = new LimitNear(event);
       const returned = await handler(alert, ctx);
@@ -7895,7 +8031,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -7915,7 +8051,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
-        referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null : "ctx.later(...) needs bot.onDue.";
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -7937,7 +8073,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
@@ -7990,7 +8126,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
@@ -8025,7 +8161,7 @@ export class Bot {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
-      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
@@ -8061,7 +8197,7 @@ export class Bot {
     const language = event.language ?? this.language;
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
-        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, ...(await this.#sdk(raw)) });
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
     const usage = CallUsage.fromEvent(event.usage);
@@ -8223,7 +8359,9 @@ export class Bot {
    * @param {{ state?: Record<string, unknown>, choice?: string, sender?: string, name?: string, country?: string,
    *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, id?: string | null, replyTo?: string,
    *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string,
-   *   after?: MessageResult, proofs?: boolean | string[] }} [options]
+   *   after?: MessageResult, proofs?: boolean | string[], account?: true | string[] }} [options]
+   *   account: what `ctx.account` says, when the bot has `bot.linkAccounts()`: true (linking is open, this person linked
+   *   nothing) or the channels they linked, `[Channel.WhatsApp, Channel.Telegram]`; left out, linking is not open
    *   proofs: true (or the tokens of the person's pages) offers `ctx.preuves`, as on an account where Technas opened public
    *   card pages; read what was claimed in `result.wire.preuves`
    * @returns {Promise<MessageResult>}
@@ -8239,7 +8377,7 @@ export class Bot {
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile, proofs = false } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile, proofs = false, account = null } = options;
     let { sender = "22890000000" } = options;
     if (channel !== Channel.WhatsApp && WRITTEN.includes(channel)) {
       if (!this.channels.includes(channel)) {
@@ -8264,9 +8402,12 @@ export class Bot {
     if (typeof proofs !== "boolean" && !(Array.isArray(proofs) && proofs.every((token) => typeof token === "string"))) {
       throw new BotError("invalid_event", `testMessage: \`proofs\` is true, or the tokens of the person's pages, received ${show(proofs)}.`);
     }
+    if (account !== null && !this.#linksAccounts) {
+      throw new BotError("invalid_bot", `testMessage: \`account\`: the bot ${this.name} does not link accounts, add bot.linkAccounts().`);
+    }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
-    const event = { type: `${channel}${MESSAGE_SUFFIX}`, channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),

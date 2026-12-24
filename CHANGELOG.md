@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.51.0
+
+- One person, one account on every channel. `bot.linkAccounts()`, then `ctx.account.proposeLink()` in an answer: Technas
+  sends a code, the person writes it to the same bot on another channel and confirms there; the first channel can cancel for
+  24 hours. `ctx.account.linked`, `ctx.account.id` (the same everywhere, a key for your database), `ctx.account.channels`,
+  `ctx.account.unlink()`. Your code never sees the link code, nor the number or the id of the other channel.
+- Technas opens it bot by bot: until then `ctx.account.available` is false and `proposeLink()` answers false.
+- Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each channel.
+- `await bot.testLinking()` plays the whole journey on your machine, refusals included (`technas/linking`), and
+  `testMessage(…, { account })` plays one turn. The same cases as technas-python 0.68.0.
+
 ## 0.50.0
 
 - Nothing is sold on Telegram, which only allows its own Stars for digital goods and closes a bot that takes another

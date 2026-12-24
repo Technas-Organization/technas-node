@@ -49,7 +49,7 @@ test("the module imports the two modules that travel with it and nothing else: t
   for (const name of ["db", "files"]) assert.equal(readFileSync(new URL(`../src/${name}.mjs`, import.meta.url), "utf8").match(/^\s*import\s[^(]/gm), null, name);
   // Trois portes, demandées : un fichier du poste (essai local, Media.fromFile) lu avec les modules de Node, { sdk: true } qui charge le SDK posé à côté,
   // et la règle du choix tapé, lue par testMessage(…, { after }) seulement (un essai sur le poste, jamais dans l'archive).
-  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")', 'import("./typed_choice.js")', 'import("./channels.js")']);
+  assert.deepEqual([...new Set(source.match(/\bimport\([^)]*\)/g))], ['import("node:fs/promises")', 'import("node:path")', 'import("node:url")', 'import("node:crypto")', 'import("./index.js")', 'import("./linking.mjs")', 'import("./typed_choice.js")', 'import("./channels.js")']);
   assert.ok(!/\bprocess\.|\bBuffer\b/.test(source), "nothing of Node either");
 });
 
@@ -1024,7 +1024,7 @@ test("technas/bot still travels without the SDK: two imports, the modules next t
   const source = readFileSync(new URL("../src/bot.mjs", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^[ \t]*import\s[^(].*$/gm), ['import { Database, Document, MemoryDatabase, databaseFromContext } from "./db.mjs";',
     'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";'], "two static imports: ./db.mjs and ./files.mjs");
-  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"', '"./typed_choice.js"', '"./channels.js"'],
+  assert.deepEqual([...new Set([...source.matchAll(/import\(([^)]+)\)/g)].map(([, what]) => what))], ['"node:fs/promises"', '"node:path"', '"node:url"', '"node:crypto"', '"./index.js"', '"./linking.mjs"', '"./typed_choice.js"', '"./channels.js"'],
     "a file of this machine and the SDK, only when asked for");
   assert.ok(source.includes("Lome") && source.includes("Buenos_Aires") && !source.includes("supportedValuesOf"), "nothing is read when it runs");
 });
