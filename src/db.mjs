@@ -1371,6 +1371,11 @@ export class MemoryDatabase extends Database {
     store.sqlite = null;
   }
 
+  /** @internal The database of a run on this machine, over what the last one left (`local_db.mjs`). */
+  static _over(store, person) {
+    return new MemoryDatabase({ [STORE]: store, person });
+  }
+
   /** @internal The same documents, seen by the turn of one person (`forgetPerson` forgets hers). */
   _for(person) {
     return new MemoryDatabase({ [STORE]: this.#store, person });
@@ -1508,7 +1513,7 @@ export class MemoryDatabase extends Database {
         throw new DatabaseNotAvailable(`bot.testDb.sql runs on the SQLite of Node, in memory: it needs Node 22.13 or later (this is Node ${globalThis.process?.versions?.node ?? "?"}; `
           + "from 22.5, start node with --experimental-sqlite). Once deployed, ctx.db.sql works on every Node.");
       }
-      this.#store.sqlite = new found.DatabaseSync(":memory:");
+      this.#store.sqlite = new found.DatabaseSync(this.#store.file?.() ?? ":memory:");
     }
     return this.#store.sqlite;
   }

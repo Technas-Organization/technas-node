@@ -621,8 +621,15 @@ try {
     const ctx = { function: input.function, version: 0, secrets: { ...input.secrets }, deadline: Date.now() + input.timeout * 1000,
       log: (...parts) => console.log(...parts) };
     Object.defineProperty(ctx, "secrets", { enumerable: false });
+    const { localDatabase } = await import(input.localDb);
+    const database = localDatabase(input.database, String(input.event.from ?? input.event.schedule ?? ""));
+    ctx.db = database.view;
     const start = performance.now();
-    out.response = (await handle(input.event, ctx)) ?? {};
+    try {
+      out.response = (await handle(input.event, ctx)) ?? {};
+    } finally {
+      database.keep();
+    }
     out.ms = Math.round(performance.now() - start);
   }
 } catch (error) {
@@ -665,11 +672,22 @@ try:
                 print(*parts, flush=True)
             def __repr__(self):
                 return "Context(function=%r, version=0, secrets=<hidden>)" % self.function
+        context, database = Context(), None
+        try:
+            from technas._local_db import LocalDatabase
+            database = LocalDatabase(payload["database"], str(payload["event"].get("from") or payload["event"].get("schedule") or ""))
+            context.documents = database.view
+        except ImportError:
+            pass
         start = time.perf_counter()
-        response = handle(payload["event"], Context())
-        if inspect.isawaitable(response):
-            import asyncio
-            response = asyncio.run(response)
+        try:
+            response = handle(payload["event"], context)
+            if inspect.isawaitable(response):
+                import asyncio
+                response = asyncio.run(response)
+        finally:
+            if database is not None:
+                database.keep()
         out["response"] = response or {}
         out["ms"] = round((time.perf_counter() - start) * 1000)
 except BaseException as error:
@@ -712,7 +730,7 @@ async function play(root, manifest, mode, more = {}) {
   const result = path.join(box, "result.json");
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
-      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, menus: new URL("./menus.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href,
+      pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, menus: new URL("./menus.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href, localDb: new URL("./local_db.mjs", import.meta.url).href,
       files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, sales: new URL("./sales.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
@@ -1522,7 +1540,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   // A local trial moves no money: the Stars are open here, whatever the switch of the bot says.
   if (isObject(manifest.ventes) && MESSAGE_EVENTS.includes(played.type)) played.sales = isObject(event.sales) ? event.sales : { stars: "open" };
   const timeout = manifest.delai_s ?? 3;
-  const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
+  const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout,
+    database: path.resolve(String(directory), LOCAL_DIRECTORY, "db.json") });
   const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
   let logs = hide.reduce((text, value) => text.split(value).join("***"), output);
   // `calls` is for the command only ("ia" when our AI leads the calls of this bot): never listed, never written as JSON.

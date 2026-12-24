@@ -1201,3 +1201,44 @@ test("the archive REALLY answers a call and the AI steps where no SDK is install
     { decision: "refuser", raison: "Une personne s'en charge." });
   assert.deepEqual(hosted(archive, { type: "call.end", call: "c1", reason: "silence", duration: 30, turns: 0, transcript: [], from: "22890000000", state: {} }).answer, {});
 });
+
+// ---- ctx.db sur cette machine --------------------------------------------------------------------
+
+const NOTES = `import { Bot } from "technas/bot";
+import { Where } from "technas/db";
+const bot = new Bot("notes", { fallback: "Un instant." });
+bot.onMessage(async (message, ctx) => {
+  const notes = ctx.db.collection("notes");
+  if (message.text === "oublie") return String(await ctx.db.forgetPerson());
+  if (message.text === "tout") {
+    await ctx.db.cache.set("vu", { n: 1 });
+    await ctx.db.graph.mergeEdge(["Eleve", "awa"], "SUIT", ["Cours", "b1"]);
+    return "ok";
+  }
+  if (message.text === "relis") return JSON.stringify([await ctx.db.cache.get("vu"), (await ctx.db.graph.neighbors(["Eleve", "awa"])).map((n) => n.key)]);
+  const kept = await notes.insert({ text: message.text });
+  if (message.text === "boum") throw new Error("tombé");
+  return (await notes.count()) + " " + kept.id.slice(8).replace(/^0+/, "");
+});
+export const handle = bot.handle;
+`;
+const said = (result) => (assert.ok(result.ok, result.logs), result.response.actions[0].texte);
+
+test("ctx.db works in a local run and is kept for the next one", async () => {
+  const root = folder({ "bot.mjs": NOTES });
+  assert.equal(said(await run(root, messageEvent("un"))), "1 1");
+  assert.equal((await run(root, messageEvent("boum"))).ok, false);        // what was kept before the crash stays, as on Technas
+  assert.equal(said(await run(root, messageEvent("trois"))), "3 3");      // and the ids keep growing
+  assert.equal(said(await run(root, messageEvent("quatre", { from: "33600000000" }))), "4 4");
+  assert.equal(said(await run(root, messageEvent("oublie"))), "3");       // only the documents of this person
+  assert.equal(readFileSync(join(root, ".technas", ".gitignore"), "utf8"), "*\n");
+  assert.equal(existsSync(join(root, ".technas", "db.sqlite")), false);
+});
+
+test("the cache and the graph are kept too, and a broken file starts empty", async () => {
+  const root = folder({ "bot.mjs": NOTES });
+  assert.equal(said(await run(root, messageEvent("tout"))), "ok");
+  assert.equal(said(await run(root, messageEvent("relis"))), '[{"n":1},["b1"]]');
+  writeFileSync(join(root, ".technas", "db.json"), "{");
+  assert.equal(said(await run(root, messageEvent("un"))), "1 1");
+});

@@ -116,7 +116,11 @@ function checked(options) {
   if (!Array.isArray(options) || options.some((option) => !(option instanceof Option))) {
     throw fail("The options of a MenuTree are a list of Option: new MenuTree(\"…\", [new Option(\"Nos horaires\", openingHours)]).");
   }
-  if (options.length < 1 || options.length > MAX_OPTIONS) {
+  if (!options.length) {
+    throw fail("A MenuTree needs at least one option, and this one has none. When options: (ctx) => [...] finds nothing to offer, return one Option that "
+      + "says so, e.g. [new Option(\"Tell me when\", notify)].");
+  }
+  if (options.length > MAX_OPTIONS) {
     throw fail(`A MenuTree has 1 to ${MAX_OPTIONS} options (the keys of a phone); this one has ${options.length}. Put some of them in a sub-menu.`);
   }
   for (const name of ["id", "key"]) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `ctx.db` works in `technas run` and `technas chat`: a database of this machine, kept in `.technas/` from one run to the next
+  (`rm .technas/db.*` starts over). Before, a bot that used it crashed there. technas-python shares the same files.
+- A `MenuTree` whose `options` function returns nothing now says what to return.
+
 ## 0.53.0
 
 - Account linking, all of it. `ctx.account.manage()` opens the screen of Technas in one line: the linked channels, link another, unlink each.

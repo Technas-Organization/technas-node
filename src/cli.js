@@ -990,6 +990,14 @@ const CLOSING = [
   "Live. If it misbehaves: technas rollback, and nobody saw a thing.",
 ];
 
+/** The files of `ctx.db` on this machine, as they are now: compared before and after a run ("" when there is none). */
+async function databaseMarks(directory) {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  return ["db.json", "db.sqlite"].map((name) => fs.statSync(path.join(directory, LOCAL_DIRECTORY, name), { throwIfNoEntry: false }))
+    .map((found) => (found ? `${found.mtimeMs}:${found.size}` : "")).join("|").replace(/^\|$/, "");
+}
+
 /** The memory `run` keeps for local conversations: forget the one of this number. */
 async function forget(directory, sender) {
   const fs = await import("node:fs");
@@ -1020,6 +1028,7 @@ async function chat(flags, [directory = "."], out, io) {
   const write = (lines) => io.stdout.write(`${out.clean(lines.join("\n"))}\n`);
   write([tui.state(paint.bold("Technas chat"), paint.bold(manifest.nom), "on this machine, nothing is sent"),
     paint.dim(`Write a message and press enter. ${CHAT.Media} FILE sends a file, ${CHAT.Reset} forgets the memory, Ctrl-C leaves.`),
+    ...(await databaseMarks(directory) ? [paint.dim(`ctx.db starts with what the last tries left (start over: rm ${directory}/${LOCAL_DIRECTORY}/db.*).`)] : []),
     ...((manifest.evenements ?? []).includes("call.keys") ? [paint.dim(`${CHAT.Keys} 1234 plays keys pressed during a call (then timeout or max to end them otherwise than by #).`)] : []),
     ...((manifest.evenements ?? []).includes(DUE_EVENT) ? [paint.dim(`A reminder (ctx.later) plays after its delay; ${CHAT.Due} plays it now.`)] : []),
     ...((manifest.evenements ?? []).includes(CALLBACK_EVENT) ? [paint.dim(`A return address (ctx.callback) is on example.com: ${CHAT.Callback} BODY_JSON plays the call `
@@ -1263,12 +1272,18 @@ const LOCAL_COMMANDS = {
     // What the bot keeps of this person: given with --profile (and kept), else the one of the last run.
     const profile = await profileFor(directory, event, profileFlag(flags));
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
+    const before = await databaseMarks(directory);
     const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined, settings, profile });
     if (event.type === WEB_EVENT) {
       return showRequest(result, "local", out, { event, raw: flags.raw,
         more: result.ok || out.asJson ? [] : [`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`] });
     }
     const more = [];
+    if (await databaseMarks(directory) !== before) {
+      const path = await import("node:path");
+      const kept = path.join(directory, LOCAL_DIRECTORY);
+      more.push(out.paint.dim(`database kept in ${path.join(kept, "db.json")} for the next run (start over: rm ${kept}/db.*)`));
+    }
     if (result.ok && event.type !== "connector.tool" && result.response && "etat" in result.response) {
       const path = await import("node:path");
       more.push(out.paint.dim(result.response.etat && Object.keys(result.response.etat).length

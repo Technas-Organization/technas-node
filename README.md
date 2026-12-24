@@ -1045,7 +1045,8 @@ bot.onMessage(async (message, ctx) => {
   documents. Every document written during the turn of a person is tied to them: `await ctx.db.forgetPerson()`
   deletes everything they left in the bot, in one call. Removing the bot removes its documents.
 
-Try it with no network: every `bot.test…` shares `bot.testDb`, a database in memory with the same rules
+`technas run` and `technas chat` give the bot a database of this machine, kept from one run to the next in
+`.technas/` (`rm .technas/db.*` starts over). In your tests: every `bot.test…` shares `bot.testDb`, a database in memory with the same rules
 (`await bot.testDb.collection("sessions").count()`, `bot.testDb.clear()`, `bot.testDb.now` moves its clock). The
 module travels with the bot in the archive, like `technas/bot`. A bot deployed before 0.38.0 must be deployed again
 to use `ctx.db`.

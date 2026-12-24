@@ -182,7 +182,7 @@ test("the language is the one of the person, and the options may be theirs", asy
 test("a mistake in the tree is told when the file loads", () => {
   const leaf = (title = "A", more) => new Option(title, () => "a", more);
   assert.throws(() => new Option("A", "texte"), /leads to a function/);
-  assert.throws(() => new MenuTree("?", []), /1 to 9 options/);
+  assert.throws(() => new MenuTree("?", []), /at least one option/);
   assert.throws(() => new MenuTree("?", [leaf(), leaf()]), /give each its own/);
   assert.throws(() => new MenuTree("?", [leaf("A", { afterSilence: 4 }), leaf("B", { afterSilence: 4 })]), /One option at most/);
   assert.throws(() => leaf("A", { afterSilence: 2 }), /3 to 120/);

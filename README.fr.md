@@ -1042,7 +1042,8 @@ bot.onMessage(async (message, ctx) => {
   documents. Chaque document écrit pendant le tour d'une personne lui est rattaché : `await ctx.db.forgetPerson()`
   efface tout ce qu'elle a laissé dans le bot, en un appel. Retirer le bot retire ses documents.
 
-Essai sans réseau : tous les `bot.test…` partagent `bot.testDb`, une base en mémoire aux mêmes règles
+`technas run` et `technas chat` donnent au bot une base sur cette machine, gardée d'un essai à l'autre dans
+`.technas/` (`rm .technas/db.*` repart de zéro). Dans vos tests : tous les `bot.test…` partagent `bot.testDb`, une base en mémoire aux mêmes règles
 (`await bot.testDb.collection("seances").count()`, `bot.testDb.clear()`, `bot.testDb.now` avance son horloge). Le
 module voyage avec le bot dans l'archive, comme `technas/bot`. Un bot déployé avant 0.38.0 se redéploie pour se
 servir de `ctx.db`.
