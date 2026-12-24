@@ -2431,6 +2431,8 @@ export interface MenuPhrasesGiven {
   /** What the menu before is called, on a call and on a button (`MenuTree`). */
   back?: string | null;
   backTitle?: string | null;
+  /** How one choice is read with `Menu({ sayLabels: true })`: "Dites « {label} », ou faites le {key}." */
+  sayOption?: string | null;
 }
 
 /** The sentences the voice says around a `Menu`. One left out keeps the ready one (French, English, German, Spanish). */
@@ -2444,6 +2446,7 @@ export declare class MenuPhrases {
   readonly goodbye: string | null;
   readonly back: string | null;
   readonly backTitle: string | null;
+  readonly sayOption: string | null;
 }
 
 /** One choice of a `Menu`: a key (0-9 or *), what it is called, and the words the caller may say for it. */
@@ -2466,6 +2469,8 @@ export interface MenuOptions {
   audio?: string | null;
   /** true: a short word that is no choice is heard a second time, in the language of the menu. */
   secondListen?: boolean;
+  /** true: the menu invites the caller to SAY the name of a choice; keys and numbers are accepted as before. Default: false. */
+  sayLabels?: boolean;
   /** Seconds without an answer, from the end of the last reading (3 to 120): then `default`, or `goodbye` and the end of the call. */
   silence?: number | null;
   /** The key of the choice made when nobody answers: `entry.silent` is then true. */
@@ -2486,6 +2491,7 @@ export declare class Menu {
   readonly voice: boolean;
   readonly audio: string | null;
   readonly secondListen: boolean;
+  readonly sayLabels: boolean;
   readonly silence: number | null;
   readonly default: string | null;
   readonly goodbye: string | null;

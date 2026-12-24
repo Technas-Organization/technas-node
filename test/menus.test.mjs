@@ -309,3 +309,27 @@ for (const name of ["AGENTS.md", "README.md", "README.fr.md"]) {
     assert.ok((await handle({ type: "call.keys", keys: "2", end: "max", from, state: sub.etat })).dire.startsWith("Elle est livrée."));
   });
 }
+
+test("a menu invites the caller to say the name of a choice only when told, and the wire does not change", () => {
+  const choices = [new MenuChoice("1", "le test"), new MenuChoice("2", "le bilan")];
+  const off = new Menu("Bienvenue.", choices, { repeat: "9" });
+  const on = new Menu("Bienvenue.", choices, { repeat: "9", sayLabels: true });
+  assert.equal(off.sentence, "Bienvenue. Pour le test, faites le 1. Pour le bilan, faites le 2. Pour réécouter, faites le 9.");
+  assert.equal(on.sentence, "Bienvenue. Dites « le test », ou faites le 1. Dites « le bilan », ou faites le 2. Pour réécouter, faites le 9.");
+  assert.deepEqual(on.toWire(), off.toWire());
+  for (const [language, said] of [["en", "Say \"the test\", or press 1."], ["de", "Sagen Sie „the test“ oder drücken Sie die 1."], ["es", "Diga «the test» o pulse 1."]]) {
+    assert.equal(new Menu("", [new MenuChoice("1", "the test")], { language, sayLabels: true }).sentence, said);
+  }
+  const phrases = new MenuPhrases({ sayOption: "Dis « {label} », ou tape {key}." });
+  assert.equal(new Menu("", [new MenuChoice("*", "le test")], { phrases, sayLabels: true }).sentence, "Dis « le test », ou tape étoile.");
+  assert.throws(() => new MenuPhrases({ sayOption: "Dis « {label} »." }), /sayOption/);
+  assert.throws(() => new Menu("", choices, { sayLabels: "yes" }), /sayLabels/);
+  assert.throws(() => new Menu("", choices, { sayLabels: true, voice: false }), /sayLabels/);
+});
+
+test("a tree invites too, and only with spoken", async () => {
+  const said = await shop({ calls: new CallSettings({ spoken: true, sayLabels: true }) }).testCallStart().then((r) => r.say.sentence);
+  assert.match(said, /Dites « nos horaires d'ouverture », ou faites le 1\./);
+  assert.doesNotMatch(await shop({ calls: new CallSettings({ spoken: true }) }).testCallStart().then((r) => r.say.sentence), /Dites «/);
+  assert.throws(() => new CallSettings({ sayLabels: true }), /add spoken/);
+});

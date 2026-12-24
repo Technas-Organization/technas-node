@@ -91,6 +91,8 @@ export interface CallSettingsOptions {
   spoken?: boolean;
   /** With `spoken`: a short word that is no choice is heard a second time. Default: false. */
   secondListen?: boolean;
+  /** With `spoken`: the menu invites the caller to say the NAME of an option. Keys and numbers are accepted as before. Default: false. */
+  sayLabels?: boolean;
   /** Seconds without an answer before a goodbye and the end of the call, 3 to 120. Default: 20. null: never. */
   silence?: number | null;
   /** A menu is read this many times at most, 1 to 10. Default: 3. null: no limit. */
@@ -113,6 +115,7 @@ export declare class CallSettings {
   constructor(given?: CallSettingsOptions);
   readonly spoken: boolean;
   readonly secondListen: boolean;
+  readonly sayLabels: boolean;
   readonly silence: number | null;
   readonly readings: number | null;
   readonly repeat: string | null;

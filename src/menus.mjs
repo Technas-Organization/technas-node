@@ -247,22 +247,23 @@ export class Recordings {
   }
 }
 
-const SETTINGS = ["spoken", "secondListen", "silence", "readings", "repeat", "back", "phrases", "recordings", "sounds", "voiceLine"];
+const SETTINGS = ["spoken", "secondListen", "sayLabels", "silence", "readings", "repeat", "back", "phrases", "recordings", "sounds", "voiceLine"];
 
 /** How the menu behaves on a call. Every field has a value that suits most bots: `calls: true` is `new CallSettings()`. */
 export class CallSettings {
   /**
-   * @param {{ spoken?: boolean, secondListen?: boolean, silence?: number | null, readings?: number | null, repeat?: string | null,
+   * @param {{ spoken?: boolean, secondListen?: boolean, sayLabels?: boolean, silence?: number | null, readings?: number | null, repeat?: string | null,
    *   back?: string | null, phrases?: MenuPhrases | Record<string, MenuPhrases> | null, recordings?: Recordings, sounds?: boolean, voiceLine?: boolean }} [given]
    */
   constructor(given = {}) {
     only(given, SETTINGS, "new CallSettings(...)");
-    const { spoken = false, secondListen = false, silence = 20, readings = 3, repeat = "*", back = "0", phrases = null,
+    const { spoken = false, secondListen = false, sayLabels = false, silence = 20, readings = 3, repeat = "*", back = "0", phrases = null,
       recordings = new Recordings(), sounds = true, voiceLine = true } = given;
-    for (const [name, value] of Object.entries({ spoken, secondListen, sounds, voiceLine })) {
+    for (const [name, value] of Object.entries({ spoken, secondListen, sayLabels, sounds, voiceLine })) {
       if (typeof value !== "boolean") throw fail(`CallSettings({ ${name} }) is true or false.`);
     }
     if (secondListen && !spoken) throw fail("CallSettings({ secondListen: true }) listens again to a choice SAID: add spoken: true.");
+    if (sayLabels && !spoken) throw fail("CallSettings({ sayLabels: true }) invites the caller to SAY an option: add spoken: true.");
     for (const [name, value] of [["repeat", repeat], ["back", back]]) {
       if (value !== null && value !== "0" && value !== "*") throw fail(`CallSettings({ ${name} }) is "0", "*" or null: 1 to 9 are the options.`);
     }
@@ -276,6 +277,8 @@ export class CallSettings {
     this.spoken = spoken;
     /** With `spoken`: a short word that is no choice is heard a second time, in the language of the menu. */
     this.secondListen = secondListen;
+    /** With `spoken`: the menu invites the caller to say the NAME of an option (« Dites « mes commandes », ou faites le 2. »). */
+    this.sayLabels = sayLabels;
     /** Seconds without an answer before a goodbye and the end of the call (3 to 120). null: never. */
     this.silence = silence;
     /** A menu is read this many times at most, then goodbye (1 to 10). null: no limit. */
@@ -479,8 +482,8 @@ class Navigation {
   }
 
   #ending(language, silence, chosen) {
-    const { readings, repeat, spoken, secondListen } = this.settings;
-    return { silence, default: chosen, maxReadings: readings, repeat, language, phrases: this.settings.phrasesIn(language), voice: spoken, secondListen };
+    const { readings, repeat, spoken, secondListen, sayLabels } = this.settings;
+    return { silence, default: chosen, maxReadings: readings, repeat, language, phrases: this.settings.phrasesIn(language), voice: spoken, secondListen, sayLabels };
   }
 
   // The `Menu` of a call for this place: its options on 1 to 9, the way back on 0.

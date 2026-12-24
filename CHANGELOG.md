@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.54.0
 
+- `new Menu(…, { sayLabels: true })` and `new CallSettings({ spoken: true, sayLabels: true })`: the menu of a call invites the caller to SAY the name of
+  a choice (« Dites « le bilan », ou faites le 2. »). On the phone "un" is often misheard, a name rarely is. Off by default; the keys and the
+  numbers are accepted as before. `new MenuPhrases({ sayOption: … })` writes the invitation your way; ready in French, English, German and Spanish.
+- `words` of a choice: « les deux » for the choice 3 no longer collides with the number 2 (corrected by Technas, no redeploy).
 - `ctx.db` works in `technas run` and `technas chat`: a database of this machine, kept in `.technas/` from one run to the next
   (`rm .technas/db.*` starts over). Before, a bot that used it crashed there. technas-python shares the same files.
 - A `MenuTree` whose `options` function returns nothing now says what to return.

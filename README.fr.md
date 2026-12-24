@@ -77,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.53.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.54.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -528,6 +528,18 @@ dire son choix (`spoken`) est éteint tant que vous ne le demandez pas. Textes p
 (`new MenuTree("…", (ctx) => [...])`), vos propres fonctions à côté. `technas menus record . --voice marin --base-url
 https://media.example.com/menus` enregistre les menus une fois, réécoute chaque fichier et écrit `menus.json` pour
 `Recordings.load(…)` : aucune IA dépensée pour les lire. Pour un appel seul, sans arbre : `Menu` et `MenuChoice`, dans `technas/bot`.
+
+**Inviter à dire le nom du choix** (0.54.0). `new CallSettings({ spoken: true, sayLabels: true })`, ou
+`new Menu(…, { sayLabels: true })`, lit « Dites « le bilan », ou faites le 2. » au lieu de « Pour le bilan, faites le 2. ».
+Au téléphone, un mot d'une syllabe (« un ») s'entend souvent mal ; un nom, rarement. Les touches et les numéros restent
+acceptés. Mettez dans `words` ce que la personne dit vraiment, jamais le même mot pour deux choix :
+
+```js
+new Option("Le test", start, { said: "le test à l'oreille", words: ["à l'oreille"] })
+new Option("Les deux", both, { said: "les deux", words: ["les deux ensemble"] })
+```
+
+`new MenuPhrases({ sayOption: "Dis « {label} », ou tape {key}." })` écrit l'invitation à votre façon. Éteint par défaut.
 
 #### Le clavier pendant un appel
 

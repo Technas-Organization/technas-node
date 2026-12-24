@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.53.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.54.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -538,6 +538,18 @@ Every rule is a setting: `calls: new CallSettings({ spoken: true, silence: 15, r
 (`new MenuTree("…", (ctx) => [...])`), your own handlers beside it. `technas menus record . --voice marin --base-url
 https://media.example.com/menus` records the menus once, listens to each file again, and writes `menus.json` for
 `Recordings.load(…)`: no AI is spent to read them. For a call alone, without a tree: `Menu` and `MenuChoice`, in `technas/bot`.
+
+**Invite the caller to say the name of a choice** (0.54.0). `new CallSettings({ spoken: true, sayLabels: true })`, or
+`new Menu(…, { sayLabels: true })`, reads « Dites « le bilan », ou faites le 2. » instead of « Pour le bilan, faites le 2. ».
+On the phone a word of one syllable ("un") is often misheard; a name rarely is. Keys and numbers are accepted as before. Put in
+`words` what a caller really says, never the same word for two choices:
+
+```js
+new Option("Le test", start, { said: "le test à l'oreille", words: ["à l'oreille"] })
+new Option("Les deux", both, { said: "les deux", words: ["les deux ensemble"] })
+```
+
+`new MenuPhrases({ sayOption: "Dis « {label} », ou tape {key}." })` writes the invitation your way. Off by default.
 
 #### Keys pressed during a call
 

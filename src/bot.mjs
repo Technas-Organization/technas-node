@@ -5348,7 +5348,7 @@ export class Say {
 const MENU_KEYS = Object.freeze([..."0123456789*"]);
 // How the star is said in a sentence.
 const STAR = Object.freeze({ fr: "étoile", en: "star", de: "Sterntaste", es: "asterisco" });
-const MENU_PHRASES = Object.freeze(["option", "announce", "wait", "unknown", "repeat", "goodbye", "back", "backTitle"]);
+const MENU_PHRASES = Object.freeze(["option", "announce", "wait", "unknown", "repeat", "goodbye", "back", "backTitle", "sayOption"]);
 const squeezed = (text) => text.split(/\s+/).filter(Boolean).join(" ");
 
 /**
@@ -5358,17 +5358,17 @@ const squeezed = (text) => text.split(/\s+/).filter(Boolean).join(" ");
  *     new MenuPhrases({ option: "Pour {label}, tape {key}.", unknown: "Je n'ai pas compris ton choix." })
  */
 export class MenuPhrases {
-  /** @param {{ option?: string, announce?: string, wait?: string, unknown?: string, repeat?: string, goodbye?: string, back?: string, backTitle?: string }} [given] */
+  /** @param {{ option?: string, announce?: string, wait?: string, unknown?: string, repeat?: string, goodbye?: string, back?: string, backTitle?: string, sayOption?: string }} [given] */
   constructor(given = {}) {
     if (!isPlain(given)) throw new ReplyError(`new MenuPhrases({ option: "Pour {label}, tape {key}." }) takes an object, received ${show(given)}.`);
     const unknown = Object.keys(given).find((name) => !MENU_PHRASES.includes(name));
     if (unknown) throw new ReplyError(`MenuPhrases does not know \`${unknown}\`: it takes ${MENU_PHRASES.join(", ")}.`);
     for (const name of MENU_PHRASES) {
       if (given[name] !== undefined && given[name] !== null) textOf(ReplyError, `MenuPhrases({ ${name} })`, given[name], LIMITS.menuPhrase);
-      /** `option`: how one choice is read. `announce`: said at once when a choice is made. `wait`: when your code is still working. */
+      /** `option`: how one choice is read (`sayOption`: with `Menu({ sayLabels: true })`). `announce`: said at once when a choice is made. `wait`: when your code is still working. */
       this[name] = given[name] ?? null;
     }
-    for (const [name, needed] of [["option", ["{label}", "{key}"]], ["announce", ["{label}"]], ["repeat", ["{key}"]]]) {
+    for (const [name, needed] of [["option", ["{label}", "{key}"]], ["sayOption", ["{label}", "{key}"]], ["announce", ["{label}"]], ["repeat", ["{key}"]]]) {
       if (this[name] !== null && !needed.every((mark) => this[name].includes(mark))) {
         throw new ReplyError(`MenuPhrases({ ${name} }) says the choice: write ${needed.join(" and ")} in it, e.g. "Pour {label}, tape {key}."`);
       }
@@ -5377,18 +5377,22 @@ export class MenuPhrases {
   }
 }
 
-const phrases = (option, announce, wait, unknown, repeat, goodbye, back, backTitle) =>
-  new MenuPhrases({ option, announce, wait, unknown, repeat, goodbye, back, backTitle });
+const phrases = (option, announce, wait, unknown, repeat, goodbye, back, backTitle, sayOption) =>
+  new MenuPhrases({ option, announce, wait, unknown, repeat, goodbye, back, backTitle, sayOption });
 /** @internal The ready sentences, by language. */
 export const READY_PHRASES = Object.freeze({
   fr: phrases("Pour {label}, faites le {key}.", "Choix {key} : {label}.", "Un instant.", "Je n'ai pas compris votre choix.",
-    "Pour réécouter, faites le {key}.", "Je n'ai pas eu de réponse. À bientôt.", "le menu précédent", "Menu précédent"),
+    "Pour réécouter, faites le {key}.", "Je n'ai pas eu de réponse. À bientôt.", "le menu précédent", "Menu précédent",
+    "Dites « {label} », ou faites le {key}."),
   en: phrases("For {label}, press {key}.", "Choice {key}: {label}.", "One moment.", "I did not get your choice.",
-    "To hear this again, press {key}.", "I did not get an answer. Goodbye.", "the previous menu", "Previous menu"),
+    "To hear this again, press {key}.", "I did not get an answer. Goodbye.", "the previous menu", "Previous menu",
+    "Say \"{label}\", or press {key}."),
   de: phrases("Für {label} drücken Sie die {key}.", "Auswahl {key}: {label}.", "Einen Moment.", "Ich habe Ihre Auswahl nicht verstanden.",
-    "Zum Wiederholen drücken Sie die {key}.", "Ich habe keine Antwort erhalten. Auf Wiederhören.", "das vorherige Menü", "Vorheriges Menü"),
+    "Zum Wiederholen drücken Sie die {key}.", "Ich habe keine Antwort erhalten. Auf Wiederhören.", "das vorherige Menü", "Vorheriges Menü",
+    "Sagen Sie „{label}“ oder drücken Sie die {key}."),
   es: phrases("Para {label}, pulse {key}.", "Opción {key}: {label}.", "Un momento.", "No he entendido su opción.",
-    "Para volver a escuchar, pulse {key}.", "No he recibido respuesta. Hasta pronto.", "el menú anterior", "Menú anterior"),
+    "Para volver a escuchar, pulse {key}.", "No he recibido respuesta. Hasta pronto.", "el menú anterior", "Menú anterior",
+    "Diga «{label}» o pulse {key}."),
 });
 
 function menuKey(key, what) {
@@ -5427,7 +5431,7 @@ export class MenuChoice {
   }
 }
 
-const MENU_OPTIONS = ["repeat", "language", "phrases", "voice", "audio", "secondListen", "silence", "default", "goodbye", "maxReadings"];
+const MENU_OPTIONS = ["repeat", "language", "phrases", "voice", "audio", "secondListen", "silence", "default", "goodbye", "maxReadings", "sayLabels"];
 
 /**
  * The menu of a call: choices the caller picks with ONE key, or by SAYING the choice.
@@ -5443,6 +5447,10 @@ const MENU_OPTIONS = ["repeat", "language", "phrases", "voice", "audio", "second
  * When nobody answers, counted from the END of the last reading: `silence: 20` says `goodbye` and hangs up;
  * `silence: 4, default: "1"` makes the choice 1 (`entry.silent` is true); `maxReadings: 3` caps the readings.
  *
+ * `sayLabels: true`: the menu invites the caller to SAY the name of a choice (« Dites « la révision », ou faites le 2. »).
+ * On the phone a short word such as "un" is often misheard, a name rarely is. The keys and the numbers are accepted as
+ * before. Put in `words` the short ways to say it: `{ words: ["réviser"] }`. Off by default.
+ *
  * Menus with sub-menus, declared once for calls and for writing: `MenuTree`, in `technas/menus`.
  */
 export class Menu {
@@ -5450,7 +5458,7 @@ export class Menu {
    * @param {string} intro the sentence said before the choices ("" for none)
    * @param {MenuChoice[]} choices 1 to 12
    * @param {{ repeat?: string | null, language?: string, phrases?: MenuPhrases | null, voice?: boolean, audio?: string | null, secondListen?: boolean,
-   *   silence?: number | null, default?: string | null, goodbye?: string | null, maxReadings?: number | null }} [options]
+   *   silence?: number | null, default?: string | null, goodbye?: string | null, maxReadings?: number | null, sayLabels?: boolean }} [options]
    */
   constructor(intro, choices, options = {}) {
     if (typeof intro !== "string") throw new ReplyError(`new Menu(intro, choices): the intro is the sentence said before the choices, received ${show(intro)}.`);
@@ -5461,7 +5469,7 @@ export class Menu {
     const stranger = Object.keys(options).find((name) => !MENU_OPTIONS.includes(name));
     if (stranger) throw new ReplyError(`Menu does not know \`${stranger}\`: it takes ${MENU_OPTIONS.join(", ")}.`);
     if (choices.length < 1 || choices.length > LIMITS.menuChoices) throw new ReplyError(`A Menu has 1 to ${LIMITS.menuChoices} choices; this one has ${choices.length}.`);
-    const { language = Language.Fr, phrases: given = null, voice = true, audio = null, secondListen = false, silence = null, goodbye = null, maxReadings = null } = options;
+    const { language = Language.Fr, phrases: given = null, voice = true, audio = null, secondListen = false, silence = null, goodbye = null, maxReadings = null, sayLabels = false } = options;
     const keys = choices.map((choice) => choice.key);
     const twice = keys.find((key, i) => keys.indexOf(key) !== i);
     if (twice !== undefined) throw new ReplyError(`Two choices of this Menu have the key "${twice}": one key, one choice.`);
@@ -5470,6 +5478,8 @@ export class Menu {
     if (typeof language !== "string" || language.length < 2 || language.length > 8) throw new ReplyError("Menu({ language }) is a Language, e.g. Language.Fr.");
     if (given !== null && !(given instanceof MenuPhrases)) throw new ReplyError("Menu({ phrases }) is a MenuPhrases: new MenuPhrases({ option: \"Pour {label}, tape {key}.\" }).");
     if (typeof voice !== "boolean" || typeof secondListen !== "boolean") throw new ReplyError("Menu({ voice, secondListen }) are true or false.");
+    if (typeof sayLabels !== "boolean") throw new ReplyError("Menu({ sayLabels }) is true (the menu invites the caller to say the name of a choice) or false.");
+    if (sayLabels && !voice) throw new ReplyError("Menu({ sayLabels: true }) invites the caller to SAY a choice: leave voice: false out.");
     if (silence !== null && !(Number.isInteger(silence) && silence >= LIMITS.menuSilenceMin && silence <= LIMITS.menuSilenceMax)) {
       throw new ReplyError(`Menu({ silence }) is a whole number of seconds without an answer, ${LIMITS.menuSilenceMin} to ${LIMITS.menuSilenceMax}, received ${show(silence)}.`);
     }
@@ -5482,7 +5492,7 @@ export class Menu {
     if (goodbye !== null) textOf(ReplyError, "Menu({ goodbye })", goodbye, LIMITS.menuPhrase);
     const ready = READY_PHRASES[language.slice(0, 2).toLowerCase()] ?? null;
     const leaves = maxReadings !== null || (silence !== null && chosen === null);
-    const needed = ["option", "announce", "wait", "unknown", ...(repeat === null ? [] : ["repeat"]), ...(leaves && goodbye === null ? ["goodbye"] : [])];
+    const needed = [sayLabels ? "sayOption" : "option", "announce", "wait", "unknown", ...(repeat === null ? [] : ["repeat"]), ...(leaves && goodbye === null ? ["goodbye"] : [])];
     const missing = needed.filter((name) => !ready && !given?.[name]);
     if (missing.length) {
       throw new ReplyError(`Menu({ language: "${language}" }): the ready sentences exist in fr, en, de and es. For this language, write them: `
@@ -5495,6 +5505,7 @@ export class Menu {
     this.phrases = new MenuPhrases(Object.fromEntries(MENU_PHRASES.map((name) => [name, given?.[name] ?? ready?.[name] ?? null])));
     this.voice = voice;
     this.secondListen = secondListen;
+    this.sayLabels = sayLabels;
     this.silence = silence;
     this.default = chosen;
     this.maxReadings = maxReadings;
@@ -5519,7 +5530,8 @@ export class Menu {
 
   /** The menu as the voice reads it: the intro, each choice, then the key that reads it again. */
   get sentence() {
-    return [this.intro, ...this.choices.map((choice) => this.#fill(this.phrases.option, choice.key, choice.label)),
+    const option = this.sayLabels ? this.phrases.sayOption : this.phrases.option;
+    return [this.intro, ...this.choices.map((choice) => this.#fill(option, choice.key, choice.label)),
       ...(this.repeat === null ? [] : [this.#fill(this.phrases.repeat, this.repeat)])].filter(Boolean).join(" ");
   }
 
