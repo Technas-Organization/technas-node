@@ -176,6 +176,9 @@ export const LIMITS = Object.freeze({
   wait: 900,
   /** The longest instructions of `say.live(...)`: what the voice follows while it leads a part of a call. */
   liveInstructions: 4000,
+  /** Seconds of `say.live(..., { maxSeconds })`: the shortest and the longest live part. */
+  liveSecondsMin: 15,
+  liveSecondsMax: 3600,
   /** Seconds of one played file: Technas cuts it there. */
   playSeconds: 180,
   /** Bytes of one played file: a bigger one is not played (the call goes on). */
@@ -5006,7 +5009,18 @@ function liveOf(instructions, options = {}) {
     }
     if (tools.length > LIMITS.tools) throw new ReplyError(`say.live(instructions, { tools }) gives ${LIMITS.tools} tools at most; this is ${tools.length}.`);
   }
-  return Object.freeze({ instructions, tools: tools && Object.freeze(tools) });
+  const maxSeconds = options?.maxSeconds ?? null;
+  if (maxSeconds !== null && (!Number.isInteger(maxSeconds) || maxSeconds < LIMITS.liveSecondsMin || maxSeconds > LIMITS.liveSecondsMax)) {
+    throw new ReplyError(`say.live(instructions, { maxSeconds }) is a whole number of seconds from ${LIMITS.liveSecondsMin} to ${LIMITS.liveSecondsMax}, `
+      + "counted from the start of the live part, e.g. { maxSeconds: 120 }.");
+  }
+  const goodbye = options?.goodbye ?? null;
+  if (goodbye !== null) {
+    if (maxSeconds === null) throw new ReplyError("say.live(instructions, { goodbye }) is said when maxSeconds is reached: give maxSeconds too, e.g. { maxSeconds: 120 }.");
+    if (typeof goodbye !== "string" || !goodbye.trim()) throw new ReplyError("say.live(instructions, { goodbye }) is what the voice says before it hangs up: write it, or leave goodbye out.");
+    spokenOf("say.live(instructions, { goodbye })", goodbye, LIMITS.sayLength);
+  }
+  return Object.freeze({ instructions, tools: tools && Object.freeze(tools), maxSeconds, goodbye });
 }
 
 export class Say {
@@ -5199,6 +5213,9 @@ export class Say {
    *
    * @param {string} instructions the role, the language and the subject of this part of the call
    * @param {{ tools?: string[] }} [options]
+   *
+   * `maxSeconds` (15 to 3600, from the start of the live part) is the longest it lasts: the voice then says `goodbye`
+   * if you give one, and hangs up BY ITSELF, without asking your code. Another `.live(...)` or `.endLive()` cancels it.
    */
   live(instructions, options) {
     if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): .live(...) keeps the call going.`);
@@ -5338,7 +5355,8 @@ export class Say {
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
       ...(this.#plays.length ? { jouer: this.#plays.map(({ url, after }) => (after ? { url, apres: after } : { url })) } : {}),
       ...(this.direct === false ? { direct: false }
-        : this.direct ? { direct: { consignes: this.direct.instructions, ...(this.direct.tools ? { outils: [...this.direct.tools] } : {}) } } : {}),
+        : this.direct ? { direct: { consignes: this.direct.instructions, ...(this.direct.tools ? { outils: [...this.direct.tools] } : {}),
+          ...(this.direct.maxSeconds === null ? {} : { max_s: this.direct.maxSeconds }), ...(this.direct.goodbye === null ? {} : { fin_dite: this.direct.goodbye }) } } : {}),
     };
   }
 }

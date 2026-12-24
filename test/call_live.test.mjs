@@ -33,6 +33,12 @@ test("endLive puts direct: false on the wire, and both survive the chain", () =>
 test("a live of the wrong shape is refused", () => {
   for (const make of [
     () => new Say("Go.").live(""),
+    () => new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 14 }),
+    () => new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 3601 }),
+    () => new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 60.5 }),
+    () => new Say("Go.").live(INSTRUCTIONS, { goodbye: "Au revoir." }),
+    () => new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 60, goodbye: " " }),
+    () => new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 60, goodbye: "x".repeat(601) }),
     () => new Say("Go.").live("x".repeat(LIMITS.liveInstructions + 1)),
     () => new Say("Go.").live(INSTRUCTIONS, { tools: "topics" }),
     () => new Say("Go.").live(INSTRUCTIONS, { tools: [3] }),
@@ -63,4 +69,10 @@ test("live in the greeting is refused", async () => {
   bot.onCallStart(() => new Say("Bonjour.").live(INSTRUCTIONS));
   bot.onCallSpeech(() => new Say("Oui."));
   await assert.rejects(bot.testCallStart(), /onCallKeys/);
+});
+
+test("maxSeconds and goodbye travel with the live part, and nothing without them", () => {
+  assert.deepEqual(new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 120, goodbye: "Ton temps est fini." }).toWire().direct,
+    { consignes: INSTRUCTIONS, max_s: 120, fin_dite: "Ton temps est fini." });
+  assert.deepEqual(new Say("Go.").live(INSTRUCTIONS, { maxSeconds: 15 }).toWire().direct, { consignes: INSTRUCTIONS, max_s: 15 });
 });

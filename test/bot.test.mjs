@@ -577,7 +577,7 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 test("the limits are those of Technas", () => {
   assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 10, buttons: 3, choicesTextLength: 1000, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, settings: 20, settingChoices: 20, settingText: 500, settingDescription: 200, emailLength: 254, hosts: 20, stateBytes: 4096, profile: 4096,
-    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, plays: 3, wait: 900, liveInstructions: 4000, playSeconds: 180, playBytes: 10485760, playUrlLength: 2048,
+    responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, plays: 3, wait: 900, liveInstructions: 4000, liveSecondsMin: 15, liveSecondsMax: 3600, playSeconds: 180, playBytes: 10485760, playUrlLength: 2048,
     menuChoices: 12, menuLabel: 120, menuWord: 60, menuWords: 7, menuPhrase: 200, menuSilenceMin: 3, menuSilenceMax: 120, menuReadings: 10, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3,
     laterMin: 5, laterMax: 86400, laterDataBytes: 4096, laterPerReply: 3, laterChain: 100, laterChainTime: 86400,
     laterIntervals: [[10, 5], [30, 30], [100, 60]], laterPerPerson: 3, laterPerAccount: 20, key: 64, cancelKeys: 20, retries: 2, retryDelays: [30, 120],

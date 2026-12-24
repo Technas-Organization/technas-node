@@ -2584,13 +2584,14 @@ export declare class Say {
    * From this turn on, the voice leads the call on its own (a real-time conversation): `bot.onCallSpeech` is not
    * called meanwhile. `instructions` (4,000 characters at most) are added to the rules of Technas; `tools`: the names
    * of the tools of the bot the voice may call (all of them when left out). The keypad still reaches `bot.onCallKeys`.
-   * Not in `bot.onCallStart`.
+   * Not in `bot.onCallStart`. `maxSeconds` (15 to 3600, from the start of the live part): the voice then says `goodbye`
+   * if you give one, and hangs up by itself, without asking your code; another `.live(...)` or `.endLive()` cancels it.
    */
-  live(instructions: string, options?: { tools?: string[] }): Say;
+  live(instructions: string, options?: { tools?: string[]; maxSeconds?: number; goodbye?: string }): Say;
   /** After `.live(...)`: the voice says the sentence and your code leads the call again. */
   endLive(): Say;
   /** null (nothing changes), what the voice follows after `.live(...)`, or false after `.endLive()`. */
-  readonly direct: { readonly instructions: string; readonly tools: ReadonlyArray<string> | null } | false | null;
+  readonly direct: { readonly instructions: string; readonly tools: ReadonlyArray<string> | null; readonly maxSeconds: number | null; readonly goodbye: string | null } | false | null;
   hangup(): Say;
   /**
    * The voice says the sentence, the call ends, and what a written hand-off does happens (see `Reply.handoff`):

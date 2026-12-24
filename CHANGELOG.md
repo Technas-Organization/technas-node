@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.57.0
+
+- `say.live(instructions, { maxSeconds: 120, goodbye: "…" })`: the longest a live part of a call lasts. The voice counts from the start of the live
+  part (15 to 3600 seconds), says `goodbye` if you give one, then hangs up by itself, without asking your code. Another `.live(...)` or `.endLive()`
+  cancels the count. technas-python 0.74.0 does the same.
+- `say.hangup()` returned from `bot.onDue` ends a live part that already used all its tool calls (corrected by Technas, no redeploy).
+
 ## 0.56.0
 
 - Account linking, the new rules of Technas, played the same by `bot.testLinking()`: every channel of the account hears that another one joined; a
