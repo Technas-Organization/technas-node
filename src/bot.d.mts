@@ -1060,6 +1060,10 @@ export declare const Model: {
   readonly BALANCED: "technas-balanced";
   /** Hard reasoning and long, careful work. The most credits. */
   readonly EXPERT: "technas-expert";
+  /** One exact model, served by Technas: this one answers, or the error `model_unavailable`, never another one. */
+  readonly CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5";
+  readonly CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6";
+  readonly CLAUDE_OPUS_4_7: "technas/claude-opus-4-7";
 };
 
 /** The voices of Technas, for `new Persona(id, name, { voice: Voice.CEDAR })`. The same names as `Voice` of the `technas` package. */
@@ -1729,6 +1733,8 @@ export declare class Context {
    * and count as calls of your account: same quotas, same credits.
    */
   readonly technas: import("./index.js").Technas;
+  /** The AI model of this run: the one of the bot, or the value its `Setting` has now. Null: the bot names none (`Model.FAST`). */
+  readonly model: string | null;
   /** The name of the bot. */
   readonly function: string;
   /** The version in service (0 in a local run). */
@@ -2796,6 +2802,13 @@ export interface BotOptions {
    * Nothing else changes in the code; `result.fallbacks` says what a channel renders differently.
    */
   channels?: WrittenChannel[];
+  /**
+   * The AI model of every `ctx.technas.llm.chat` and `stream` of this bot: `Model.CLAUDE_SONNET_4_6`. A `model` on one call
+   * wins. To change it without deploying, a `Setting`: `new Setting("model", { default: Model.FAST, choices: [Model.FAST,
+   * Model.CLAUDE_SONNET_4_6] })`. Needs `sdk: true`. The AI that calls your tools and the voice of the calls stay the
+   * ones of Technas. A larger model is slower: give it time with `timeout`. Default: `Model.FAST`.
+   */
+  model?: import("./names.js").ModelName | Setting | null;
 }
 
 /** A channel people write on. */
@@ -3670,6 +3683,8 @@ export declare class Bot {
   readonly calls: CallsMode | null;
   /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
   readonly settings: readonly Setting[];
+  /** The AI model of the bot: its name, the `Setting` that holds it, or null. */
+  readonly model: string | Setting | null;
   /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WhatsApp]` unless you say otherwise. */
   readonly channels: readonly WrittenChannel[];
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */

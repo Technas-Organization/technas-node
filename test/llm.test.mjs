@@ -195,7 +195,8 @@ test("technas.llm shares the secret and the base URL of the full client", async 
 
 test("Model: the names of Technas, never a provider's identifier, and frozen", () => {
   assert.equal(Model, SameModel);
-  assert.deepEqual({ ...Model }, { FAST: "technas-fast", BALANCED: "technas-balanced", EXPERT: "technas-expert" });
+  assert.deepEqual({ ...Model }, { FAST: "technas-fast", BALANCED: "technas-balanced", EXPERT: "technas-expert",
+    CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5", CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6", CLAUDE_OPUS_4_7: "technas/claude-opus-4-7" });
   assert.ok(Object.isFrozen(Model) && Object.isFrozen(Voice));
   assert.throws(() => { "use strict"; Model.FAST = "claude-haiku-4-5"; }, TypeError);
 });

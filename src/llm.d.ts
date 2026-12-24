@@ -22,7 +22,10 @@ export interface LlmMessage {
 export type LlmResponseFormat = "text" | "json_object";
 
 export interface LlmChatRequest {
-  /** `Model.FAST`, `Model.BALANCED` or `Model.EXPERT`. Left out: Technas uses its default (`Model.FAST`). */
+  /**
+   * `Model.FAST`, `Model.BALANCED`, `Model.EXPERT`, or one exact model: `Model.CLAUDE_SONNET_4_6`. Left out: the one of
+   * `new Bot(name, { model })` or `createTechnas({ model })`, else `Model.FAST`.
+   */
   model?: ModelName;
   /** 1 to 100 messages. */
   messages: LlmMessage[];
@@ -101,6 +104,8 @@ export interface TechnasLlmOptions {
   secret?: string;
   baseUrl?: string;
   fetch?: typeof fetch;
+  /** The model of every `chat` and `stream` that names none. Left out: `Model.FAST`. */
+  model?: ModelName;
 }
 
 export interface TechnasLlm {
@@ -113,6 +118,7 @@ export interface TechnasLlm {
   /**
    * One answer. Throws TechnasError `invalid_request` (status 0) before any call when the
    * request is wrong, and `insufficient_credits` (402) when the balance is too low: nothing is charged.
+   * `model_unavailable` (503): the exact model you named does not answer; nothing is charged, no other one answers for it.
    */
   chat(request: LlmChatRequest): Promise<LlmChatResult>;
   /**

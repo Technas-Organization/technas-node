@@ -77,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.57.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.58.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -2069,15 +2069,43 @@ const { balance } = await t.llm.balance();                     // en crédits IA
 const { models } = await t.llm.models();                      // [{ id, creditsPer1kInput, creditsPer1kOutput }]
 ```
 
-Les modèles et les voix portent des noms Technas, en constantes : `import { Model, Voice } from "technas"`.
-Vous n'écrivez jamais l'identifiant d'un fournisseur : Technas résout le nom, et le modèle derrière peut
-changer sans toucher à votre code.
+Les modèles et les voix portent des noms Technas, en constantes: `import { Model, Voice } from "technas"`. Tout appel passe par Technas et se paie
+avec vos crédits IA : vous n'avez jamais besoin de la clé d'un fournisseur. Deux sortes de noms pour un modèle :
+
+- **votre besoin** : `Model.FAST`, `Model.BALANCED`, `Model.EXPERT`. Technas choisit le modèle et peut le remplacer par
+  un meilleur, sans toucher à votre code.
+- **un modèle précis** : `Model.CLAUDE_SONNET_4_6`. Il répond, ou vous recevez l'erreur `model_unavailable` (rien n'est
+  débité). Technas ne met jamais un autre modèle à sa place sans vous le dire.
 
 | Constante | Nom | Pour |
 |---|---|---|
 | `Model.FAST` (défaut) | `technas-fast` | réponses courtes, tri, extraction |
 | `Model.BALANCED` | `technas-balanced` | rédaction, résumés, conversations qui demandent du jugement |
 | `Model.EXPERT` | `technas-expert` | raisonnement difficile, travail long et soigné |
+| `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, et aucun autre |
+| `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, et aucun autre |
+| `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, et aucun autre |
+
+**Le modèle de tout un bot.** Un mot, et tous les `ctx.technas.llm.chat` et `stream` du bot l'utilisent. Un `model`
+sur un appel l'emporte. Sans lui : `Model.FAST`. Hors d'un bot : `createTechnas({ model })`.
+
+```js
+import { Bot, Model } from "technas/bot";
+
+const bot = new Bot("conseil", { sdk: true, timeout: 15, model: Model.CLAUDE_SONNET_4_6 });
+```
+
+Pour le changer depuis la Console, sans redéployer, donnez plutôt un `Setting` :
+
+```js
+import { Bot, Model, Setting } from "technas/bot";
+
+const bot = new Bot("conseil", { sdk: true, timeout: 15,
+  model: new Setting("modele", { default: Model.FAST, choices: [Model.FAST, Model.CLAUDE_SONNET_4_6] }) });
+```
+
+C'est le modèle que VOTRE code appelle. L'IA qui appelle vos outils et la voix des appels restent celles de Technas. Un
+bot a 3 secondes pour répondre par défaut, et un modèle plus grand est plus lent : donnez-lui du temps avec `timeout`.
 
 Le prix en crédits est attaché au nom, pas au modèle derrière : `t.llm.models()` le donne, pour 1 000
 jetons lus et pour 1 000 jetons écrits (`await t.llm.catalog()` : la liste seule). Sans `model`, Technas prend `Model.FAST`.

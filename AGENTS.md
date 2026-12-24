@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.57.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.58.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -1356,7 +1356,7 @@ reste se lit dans l'objet.
 L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA) ; les crédits s'obtiennent auprès de Technas. Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
 
 1. **Côté serveur seulement.** Placez l'appel dans une route ou une action serveur de l'app. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : la clé y serait lisible et n'importe qui dépenserait les crédits IA. L'interface appelle le serveur de l'app, qui appelle Technas.
-2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), importées de `technas` ou `technas/llm`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
+2. Pour `model`, écrivez une constante, importée de `technas`, `technas/llm` ou `technas/bot`. Par besoin : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement), `Model.EXPERT` (raisonnement difficile) ; Technas choisit le modèle. Si l'utilisateur nomme un modèle précis : `Model.CLAUDE_HAIKU_4_5`, `Model.CLAUDE_SONNET_4_6`, `Model.CLAUDE_OPUS_4_7` ; ce modèle répond, ou l'erreur `model_unavailable`, jamais un remplaçant. **Tout passe par Technas** : ne demandez jamais la clé d'un fournisseur et n'écrivez pas son identifiant nu (`claude-…`, `gpt-…`), il serait refusé (`unknown_model`). Pour tout un bot : `new Bot(nom, { sdk: true, model: Model.CLAUDE_SONNET_4_6 })` ; un `model` sur un appel l'emporte ; un `Setting` à la place du nom se change depuis la Console. Un modèle plus grand est plus lent que les 3 secondes d'un bot : ajoutez `timeout: 15`.
 3. `chat` rend une réponse entière ; pour la recevoir au fil de l'eau, `technas.llm.stream(…)` (section Voix).
 4. **Dites à quoi sert chaque appel** : `label: "correction d'une réponse"` dans la demande de `chat` / `stream`. La Console le montre sur chaque mouvement de crédits IA (sinon « IA par l'API ») ; dans un bot, le bot, la personne et le message sont ajoutés seuls et les débits d'un même message sont regroupés. Jamais de donnée sensible dans un libellé.
 
@@ -1369,7 +1369,7 @@ export async function POST(request) {
   const { texte } = await request.json();
   try {
     const { content } = await technas.llm.chat({
-      model: Model.FAST,                         // ou Model.BALANCED, Model.EXPERT
+      model: Model.FAST,                         // ou Model.BALANCED, Model.EXPERT, Model.CLAUDE_SONNET_4_6
       messages: [
         { role: "system", content: "Résume le texte en deux phrases, en français." },
         { role: "user", content: texte },
@@ -1396,7 +1396,8 @@ Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1
 | `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur (crédits IA à recharger auprès de Technas). **Ne jamais réessayer en boucle** : `retryable` vaut `false` |
 | `invalid_request` | 0 | Levée AVANT tout appel : corriger le champ de `error.errors[0].field` |
 | `invalid_request` | 422 | Corriger les champs de `error.errors` |
-| `unknown_model` | 422 | Écrire `Model.FAST`, `Model.BALANCED` ou `Model.EXPERT` |
+| `unknown_model` | 422 | Écrire une constante `Model` |
+| `model_unavailable` | 503 | Le modèle précis demandé ne répond pas, rien n'est débité : refaire l'appel un peu plus tard, ou proposer `Model.FAST` à l'utilisateur |
 | `ai_not_available` | 404 | La clé n'est rattachée à aucune app : demander à l'utilisateur de vérifier sa clé |
 | `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demander à l'utilisateur d'en vérifier la valeur dans la console |
 | `rate_limited` | 429 | Ralentir, réessayer |

@@ -1,6 +1,7 @@
 /**
- * The text models of `technas/llm`, by their Technas name. Never a provider's identifier: Technas
- * resolves the name, and the price in AI credits belongs to the name (`llm.models()` gives it).
+ * The text models of `technas/llm`, by their Technas name: every call goes through Technas, without a provider's key.
+ * `FAST`, `BALANCED` and `EXPERT` say what you need; `CLAUDE_SONNET_4_6` names one exact model. The price in AI
+ * credits belongs to the name (`llm.models()` gives it).
  */
 export declare const Model: {
   /** Short answers, classification, extraction: the quickest and the cheapest. The default. */
@@ -9,8 +10,12 @@ export declare const Model: {
   readonly BALANCED: "technas-balanced";
   /** Hard reasoning and long, careful work. The most credits. */
   readonly EXPERT: "technas-expert";
+  /** One exact model, served by Technas: this one answers, or the error `model_unavailable`, never another one. */
+  readonly CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5";
+  readonly CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6";
+  readonly CLAUDE_OPUS_4_7: "technas/claude-opus-4-7";
 };
-/** `Model.FAST | Model.BALANCED | Model.EXPERT`, or an id from `llm.models()`. */
+/** A `Model` constant, or an id from `llm.models()`. */
 export type ModelName = (typeof Model)[keyof typeof Model] | (string & {});
 
 /** The voices of `technas/speech` (`synthesize` and voice to voice). `ALBA` is the default. */

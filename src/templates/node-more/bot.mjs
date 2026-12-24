@@ -246,7 +246,7 @@ bot.onMessage(async (message, ctx) => {
     // … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).
     if (word.startsWith(Word.Question)) {
       const { content } = await ctx.technas.llm.chat({
-        model: Model.FAST,                                  // Model.FAST, Model.BALANCED or Model.EXPERT
+        model: Model.FAST,                                  // one exact model: Model.CLAUDE_SONNET_4_6; for the whole bot: new Bot(name, { model })
         messages: [
           { role: "system", content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
           { role: "user", content: text.slice(Word.Question.length) },

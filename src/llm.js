@@ -7,8 +7,9 @@
 //   console.log(out.content, out.creditsCharged);
 //   for await (const chunk of llm.stream({ model: Model.BALANCED, messages })) process.stdout.write(chunk.content);
 //
-// `Model.FAST`, `Model.BALANCED`, `Model.EXPERT` sont des noms Technas : le modèle derrière peut changer,
-// votre code non. Le prix en crédits est attaché au nom : `llm.models()`.
+// `Model.FAST`, `Model.BALANCED`, `Model.EXPERT` disent votre besoin : le modèle derrière peut changer, votre code non.
+// `Model.CLAUDE_SONNET_4_6` nomme un modèle précis : il répond, ou TechnasError `model_unavailable` (503, rien n'est
+// débité), jamais un autre à sa place. Le prix en crédits est attaché au nom : `llm.models()`.
 //
 // Côté serveur seulement : le secret ne va jamais dans un navigateur ni dans une app mobile.
 // Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
@@ -38,8 +39,14 @@ function refuse(field, message) {
   return new TechnasError("invalid_request", `${field}: ${message}`, 0, [{ field, message }]);
 }
 
+function checkModel(model) {
+  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
+    throw refuse("model", "is a Model (Model.FAST, Model.CLAUDE_SONNET_4_6…) or an id from llm.models()");
+  }
+}
+
 // Tout est vérifié ici, avant l'appel : une requête fausse ne coûte ni réseau ni crédits.
-function chatBody(request) {
+function chatBody(request, defaultModel) {
   if (request === null || typeof request !== "object" || Array.isArray(request)) {
     throw refuse("request", "is an object: { messages, model?, maxTokens?, temperature?, responseFormat? }");
   }
@@ -48,10 +55,8 @@ function chatBody(request) {
       throw refuse(key, key === "stream" ? "use llm.stream(request) to stream" : "unknown field");
     }
   }
-  const { model, messages, maxTokens, temperature, responseFormat } = request;
-  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
-    throw refuse("model", "is a Model (Model.FAST, Model.BALANCED, Model.EXPERT) or an id from llm.models()");
-  }
+  const { model = defaultModel, messages, maxTokens, temperature, responseFormat } = request;
+  checkModel(model);
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > MAX_MESSAGES) {
     throw refuse("messages", `is an array of 1 to ${MAX_MESSAGES} messages`);
   }
@@ -94,9 +99,11 @@ function labelHeaders(label) {
 const count = (n) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
 
 /**
- * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch }} [options]
+ * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, model?: string }} [options]
+ *   model: the model of every `chat` and `stream` that names none. Left out: `Model.FAST`
  */
 export function createTechnasLlm(options = {}) {
+  checkModel(options.model);
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   let parsed;
   // Le secret est lu au premier appel : importer sans variable d'environnement ne casse rien.
@@ -231,13 +238,13 @@ export function createTechnasLlm(options = {}) {
      * status 0). Too few credits: TechnasError `insufficient_credits` (402), nothing is called nor charged.
      */
     async chat(request) {
-      const body = chatBody(request);
+      const body = chatBody(request, options.model);
       const d = await call("POST", "/v1/llm/chat/completions", { body, label: request.label });
       const choice = d?.choices?.[0];
       const usage = d?.usage ?? {};
       return {
         id: d?.id ?? null,
-        model: d?.model ?? request.model ?? null,
+        model: d?.model ?? body.model ?? null,
         content: typeof choice?.message?.content === "string" ? choice.message.content : "",
         finishReason: choice?.finish_reason ?? null,
         usage: { promptTokens: count(usage.prompt_tokens), completionTokens: count(usage.completion_tokens),
@@ -252,7 +259,7 @@ export function createTechnasLlm(options = {}) {
      * you start iterating. Credits are charged at the end: the LAST chunk has `usage` and `creditsCharged`.
      */
     stream(request) {
-      const body = chatBody(request);
+      const body = chatBody(request, options.model);
       return technasStream(body, request.label);
     },
   };

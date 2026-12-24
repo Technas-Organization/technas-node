@@ -28,12 +28,13 @@ import { createTechnasSocial } from "./social.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.57.0";
+export const VERSION = "0.58.0";
 export { ImageProvider, Model, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 
 /**
- * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, WebSocket?: any }} [options]
+ * @param {{ secret?: string, baseUrl?: string, fetch?: typeof fetch, WebSocket?: any, model?: string }} [options]
+ *   model: the `Model` of every `t.llm.chat` and `t.llm.stream` that names none. Left out: `Model.FAST`
  */
 export function createTechnas(options = {}) {
   let pay;
@@ -46,7 +47,8 @@ export function createTechnas(options = {}) {
   let identity;
   let social;
   // Each product is created the first time you touch it, with the same secret.
-  const shared = () => ({ ...options, secret: resolveSecret(options.secret) });
+  const { model, ...common } = options;
+  const shared = () => ({ ...common, secret: resolveSecret(options.secret) });
   return {
     get pay() {
       return (pay ??= createPay(shared()));
@@ -61,7 +63,7 @@ export function createTechnas(options = {}) {
       return (functions ??= createTechnasFunctions(shared()));
     },
     get llm() {
-      return (llm ??= createTechnasLlm(shared()));
+      return (llm ??= createTechnasLlm({ ...shared(), model }));
     },
     get speech() {
       return (speech ??= createTechnasSpeech(shared()));

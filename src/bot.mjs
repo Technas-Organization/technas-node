@@ -1198,6 +1198,10 @@ export const Model = Object.freeze({
   BALANCED: "technas-balanced",
   /** Hard reasoning and long, careful work. The most credits. */
   EXPERT: "technas-expert",
+  /** One exact model, served by Technas: this one answers, or the error `model_unavailable`, never another one. */
+  CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5",
+  CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6",
+  CLAUDE_OPUS_4_7: "technas/claude-opus-4-7",
 });
 
 /** The voices of Technas, for `new Persona(id, name, { voice: Voice.CEDAR })`. The same names as `Voice` of the `technas` package. */
@@ -3337,6 +3341,7 @@ export class Context {
   #persona;
   #preloaded;
   #track;
+  #model;
 
   /**
    * Built by the bot for each event. You never build one: `bot.testMessage` and `bot.testTool` do.
@@ -3357,6 +3362,7 @@ export class Context {
     /** The version in service (0 in a local run). */
     this.version = raw.version ?? 0;
     this.#track = trackOf(raw);
+    this.#model = raw.model ?? null;
     /** When the run must be over: milliseconds since 1970, like Date.now(). See `remaining()`. */
     this.deadline = typeof raw.deadline === "number" ? raw.deadline : Date.now() + 3000;
     /** The time zone of the conversation (IANA). */
@@ -3610,6 +3616,14 @@ export class Context {
 
   set bubbles(value) { this.#bubbles = value === null || value === undefined ? null : bubblesOf(value, "ctx.bubbles"); }
 
+  /**
+   * The AI model of this run: the one of `new Bot(name, { model })`, or the value its `Setting` has now. Every
+   * `ctx.technas.llm.chat` and `stream` without `model` uses it. Null: the bot names none (`Model.FAST`).
+   */
+  get model() {
+    return this.#model instanceof Setting ? this.#settings.get(this.#model.name, this.#model.default) : this.#model;
+  }
+
   get technas() {
     if (this.#client) return this.#client;
     if (!this.#connect) {
@@ -3618,6 +3632,7 @@ export class Context {
     const left = () => AbortSignal.timeout(Math.max(1, Math.floor(this.remaining() * 1000)));
     this.#client = this.#connect({
       secret: this.secret(SDK_SECRET),
+      ...(this.model === null ? {} : { model: this.model }),
       // Never longer than the run itself: past the deadline the person has received the fallback.
       fetch: (url, init = {}) => fetch(url, { ...init, headers: withCallLabel(init.headers, this.#callLabel),
         signal: init.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([init.signal, left()]) : left() }),
@@ -6891,7 +6906,7 @@ export class Bot {
    *   the people who write never see it. Changing it then deploying creates ANOTHER bot: the old one stays in
    *   service, with its secrets and its memory.
    * @param {{ fallback?: string, timeout?: number, timezone?: string, language?: string, network?: string[], sdk?: boolean,
-   *   media?: boolean, team?: Team, calls?: string, settings?: Setting[], channels?: string[] }} [options]
+   *   media?: boolean, team?: Team, calls?: string, settings?: Setting[], channels?: string[], model?: string | Setting }} [options]
    *   timeout: how long one answer may take, in seconds: you choose, from 1 to 30 (6 at most for a bot with a tool);
    *   timezone: a `Timezone` constant; language: a `Language` constant;
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
@@ -6900,14 +6915,17 @@ export class Bot {
    *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`);
    *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`;
    *   channels: where people write to this bot, e.g. `[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]`. Without
-   *   it, WhatsApp only. Nothing else changes in the code (see `Channel`); `result.fallbacks` says what a channel renders differently
+   *   it, WhatsApp only. Nothing else changes in the code (see `Channel`); `result.fallbacks` says what a channel renders differently;
+   *   model: a `Model`, the AI model of every `ctx.technas.llm.chat` and `stream` that names none (`Model.FAST` without it), or a
+   *   `Setting` that holds it, to change it without deploying. Needs `sdk: true`. The AI that calls your tools and the
+   *   voice of the calls stay the ones of Technas. A larger model is slower: give it time with `timeout`
    */
   constructor(name, options = {}) {
     if (typeof name !== "string" || !NAME_RE.test(name)) {
       throw new BotError("invalid_bot", `The name of a bot is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores, e.g. "suivi_commande", received ${show(name)}.`);
     }
     if (!isObject(options)) throw new BotError("invalid_bot", `The options of a bot are an object, e.g. new Bot("${name}", { fallback: "...", timeout: 3 }).`);
-    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles", "channels"];
+    const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles", "channels", "model"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
     const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
@@ -6943,6 +6961,8 @@ export class Bot {
       if (this.#settings.has(setting.name)) throw new SettingError(`The bot ${name} declares the setting "${setting.name}" twice.`);
       this.#settings.set(setting.name, setting);
     }
+    const model = options.model ?? null;
+    if (model !== null) this.#checkModel(model, withSdk);
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
@@ -6971,7 +6991,9 @@ export class Bot {
     /** Who answers a voice call: `Calls.AI`, `Calls.Code`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
     this.calls = calls ?? null;
     /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
-    this.settings = Object.freeze([...settings]);
+    this.settings = Object.freeze(model instanceof Setting && !settings.includes(model) ? [...settings, model] : [...settings]);
+    /** The AI model of the bot: its name, the `Setting` that holds it, or null (`Model.FAST`). */
+    this.model = model;
     /**
      * The function Technas calls for each event. Already bound: export it as is.
      *
@@ -6982,6 +7004,26 @@ export class Bot {
     this.handle = (event, ctx) => this.#handle(event, ctx);
     Object.defineProperty(this.handle, "bot", { value: this });
     Object.freeze(this);
+  }
+
+  // The model of the bot. A Setting joins the settings of the bot, unless it is already there.
+  #checkModel(model, withSdk) {
+    if (!withSdk) throw new BotError("invalid_bot", "`model` is the AI model of ctx.technas.llm: write { sdk: true, model: ... }.");
+    if (!(model instanceof Setting)) {
+      if (typeof model !== "string" || model.trim() === "") {
+        throw new BotError("invalid_bot", `\`model\` is a Model, e.g. model: Model.CLAUDE_SONNET_4_6, or a Setting, received ${show(model)}.`);
+      }
+      return;
+    }
+    if (model.type !== "string" || [model.default, ...(model.choices ?? [])].some((name) => name.trim() === "")) {
+      throw new SettingError(`The setting "${model.name}" holds the model of the bot: its default and its choices are Models, `
+        + 'e.g. new Setting("model", { default: Model.FAST, choices: [Model.FAST, Model.CLAUDE_SONNET_4_6] }).');
+    }
+    const declared = this.#settings.get(model.name);
+    if (declared === model) return;
+    if (declared) throw new SettingError(`Two settings are named "${model.name}".`);
+    if (this.#settings.size >= LIMITS.settings) throw new SettingError(`The bot declares ${this.#settings.size + 1} settings: ${LIMITS.settings} at most.`);
+    this.#settings.set(model.name, model);
   }
 
   /**
@@ -7207,7 +7249,7 @@ export class Bot {
     const sales = this.#sales();
     const handler = paid ? this.#onPaid : this.#onRefunded;
     if (!sales) throw new BotError("no_handler", `The bot ${this.name} received a payment and sells nothing: add bot.sell([new Product(…)], { support, terms }) and bot.onPaid.`);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     const sale = new sales.kit.Sale(event);
@@ -8203,7 +8245,7 @@ export class Bot {
 
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
@@ -8265,7 +8307,7 @@ export class Bot {
         : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
     }
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     if (near) {
@@ -8300,7 +8342,7 @@ export class Bot {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
@@ -8319,7 +8361,7 @@ export class Bot {
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
   async #answerReward(event, raw) {
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
@@ -8342,7 +8384,7 @@ export class Bot {
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
@@ -8369,7 +8411,7 @@ export class Bot {
       throw new BotError("no_handler", `The bot ${this.name} received the scheduled task ${show(run.name)} and declares ${[...this.#schedules.keys()].sort().join(", ") || "none"}: `
         + "deploy again (technas deploy) after renaming a task.");
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { timezone: event.timezone ? run.timezone : this.timezone, language, now: event.now, state: {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     sendOf.get(ctx).refused = null;
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a scheduled task: nobody wrote.";
@@ -8395,7 +8437,7 @@ export class Bot {
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
@@ -8461,7 +8503,7 @@ export class Bot {
     if (!this.#onAccountChange) {
       throw new BotError("no_handler", `The bot ${this.name} received ${ACCOUNT_CHANGED} and has no onAccountChange handler: add bot.onAccountChange((change, ctx) => { ... }).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onAccountChange: nobody wrote.";
@@ -8478,7 +8520,7 @@ export class Bot {
     if (!this.#onChannelConnected) {
       throw new BotError("no_handler", `The bot ${this.name} received ${CHANNEL_CONNECTED} and has no onChannelConnected handler: add bot.onChannelConnected((connected, ctx) => { ... }).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onChannelConnected: nobody wrote.";
@@ -8496,7 +8538,7 @@ export class Bot {
     if (!tool) {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
@@ -8531,7 +8573,7 @@ export class Bot {
     }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;

@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.57.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.58.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -2038,15 +2038,43 @@ const { balance } = await t.llm.balance();                     // in AI credits,
 const { models } = await t.llm.models();                      // [{ id, creditsPer1kInput, creditsPer1kOutput }]
 ```
 
-Models and voices have Technas names, as constants: `import { Model, Voice } from "technas"`. You never
-write a provider's identifier: Technas resolves the name, so the model behind it can change without a
-change in your code.
+Models and voices have Technas names, as constants: `import { Model, Voice } from "technas"`. Every call goes through Technas and is
+paid with your AI credits: you never need a provider's key. Two kinds of names for a model:
+
+- **what you need**: `Model.FAST`, `Model.BALANCED`, `Model.EXPERT`. Technas picks the model and may change it for a
+  better one, without a change in your code.
+- **one exact model**: `Model.CLAUDE_SONNET_4_6`. It answers, or you get the error `model_unavailable` (nothing is
+  charged). Technas never puts another model in its place without telling you.
 
 | Constant | Name | For |
 |---|---|---|
 | `Model.FAST` (default) | `technas-fast` | short answers, classification, extraction |
 | `Model.BALANCED` | `technas-balanced` | writing, summaries, conversations that need judgement |
 | `Model.EXPERT` | `technas-expert` | hard reasoning, long and careful work |
+| `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, and no other |
+| `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, and no other |
+| `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, and no other |
+
+**The model of a whole bot.** One word, and every `ctx.technas.llm.chat` and `stream` of the bot uses it. A `model` on
+one call wins. Without it: `Model.FAST`. Outside a bot: `createTechnas({ model })`.
+
+```js
+import { Bot, Model } from "technas/bot";
+
+const bot = new Bot("conseil", { sdk: true, timeout: 15, model: Model.CLAUDE_SONNET_4_6 });
+```
+
+To change it from the Console, without deploying, give a `Setting` instead:
+
+```js
+import { Bot, Model, Setting } from "technas/bot";
+
+const bot = new Bot("conseil", { sdk: true, timeout: 15,
+  model: new Setting("modele", { default: Model.FAST, choices: [Model.FAST, Model.CLAUDE_SONNET_4_6] }) });
+```
+
+It is the model YOUR code calls. The AI that calls your tools and the voice of the calls stay the ones of Technas. A bot
+has 3 seconds to answer by default, and a larger model is slower: give it time with `timeout`.
 
 The price in credits belongs to the name, not to the model behind it: `t.llm.models()` gives it, per
 1,000 tokens read and per 1,000 tokens written (`await t.llm.catalog()`: the list alone). Leave `model` out and Technas uses `Model.FAST`.

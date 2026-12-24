@@ -1,11 +1,12 @@
-// Les noms que Technas donne à ses modèles et à ses voix. Écrivez ceux-ci, jamais l'identifiant d'un fournisseur.
+// Les noms que Technas donne à ses modèles et à ses voix. Tout appel passe par Technas : jamais de clé d'un fournisseur.
 //
 //   import { createTechnas, Model, Voice } from "technas";
 //   await t.llm.chat({ model: Model.BALANCED, messages });
 //   await t.speech.synthesize({ text: "Bonjour", voice: Voice.NINA });
 //
-// Un nom est résolu par Technas : le modèle derrière peut changer sans toucher à votre code, et le prix en
-// crédits IA est attaché au nom (`llm.models()` le donne). Sans `model` ni `voice`, Technas prend son défaut
+// Deux sortes de noms : `FAST`, `BALANCED`, `EXPERT` disent votre besoin, et Technas peut changer le modèle derrière ;
+// `CLAUDE_SONNET_4_6` nomme UN modèle : il répond, ou vous recevez l'erreur `model_unavailable`, jamais un remplaçant.
+// Le prix en crédits IA est attaché au nom (`llm.models()` le donne). Sans `model` ni `voice`, Technas prend son défaut
 // (`Model.FAST`, `Voice.ALBA`).
 
 /** The text models of `technas/llm`. */
@@ -16,6 +17,10 @@ export const Model = Object.freeze({
   BALANCED: "technas-balanced",
   /** Hard reasoning and long, careful work. The most credits. */
   EXPERT: "technas-expert",
+  /** One exact model, served by Technas: this one answers, or the error `model_unavailable`, never another one. */
+  CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5",
+  CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6",
+  CLAUDE_OPUS_4_7: "technas/claude-opus-4-7",
 });
 
 /** The image providers of `technas/images`. Only FLUX today (on Technas' own graphics card, open by default);

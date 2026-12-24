@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.58.0
+
+- One exact AI model by its name: `Model.CLAUDE_HAIKU_4_5`, `Model.CLAUDE_SONNET_4_6`, `Model.CLAUDE_OPUS_4_7`. It goes through Technas like the
+  others, without a provider's key. This model answers, or TechnasError `model_unavailable` (nothing is charged): never another one in its place.
+- `new Bot(name, { sdk: true, model: Model.CLAUDE_SONNET_4_6 })`: the model of every `ctx.technas.llm.chat` and `stream` of the bot; `model` on one call
+  wins. Give a `Setting` instead of a name to change it from the Console, without deploying. `ctx.model` reads it. Outside a bot:
+  `createTechnas({ model })`. technas-python 0.75.0 does the same.
+- `Model.FAST` (still the default), `Model.BALANCED` and `Model.EXPERT` do not change, nor do their prices.
+
 ## 0.57.0
 
 - `say.live(instructions, { maxSeconds: 120, goodbye: "…" })`: the longest a live part of a call lasts. The voice counts from the start of the live

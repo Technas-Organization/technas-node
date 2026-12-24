@@ -19,6 +19,8 @@ export interface TechnasOptions {
   secret?: string;
   baseUrl?: string;
   fetch?: typeof fetch;
+  /** The `Model` of every `t.llm.chat` and `t.llm.stream` that names none. Left out: `Model.FAST`. */
+  model?: import("./names.js").ModelName;
   /** For `speech.realtime()` before Node 22: the WebSocket class of the `ws` package. */
   WebSocket?: unknown;
 }
