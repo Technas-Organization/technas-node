@@ -21,7 +21,7 @@ const TREE = new MenuTree("Que voulez-vous faire ?", [
 ], { welcome: "Bienvenue." });
 
 const shop = (options = { calls: true }, tree = TREE) => new Bot("boutique").menu(tree, options);
-const press = (bot, keys, state, more = {}) => bot.testCallKeys(keys, { end: KeysEnd.Max, state, ...more });
+const press = (bot, keys, state, more = {}) => bot.testCallKeys(keys, { end: KeysEnd.MAX, state, ...more });
 const choicesOf = (turn) => turn.reply.actions.at(-1).choices;
 const titles = (turn) => choicesOf(turn).map((choice) => choice.title);
 const tap = (bot, turn, title) => {
@@ -94,8 +94,8 @@ test("the menu shares the bot with your handlers", async () => {
   assert.deepEqual([after.reply.actions[0].text, after.reply.actions[1].text], ["Test fini.", "Que voulez-vous faire ?"]);
   assert.deepEqual((await bot.testMessage("oui", { choice: "oui" })).reply.texts, ["Oui !"]);
   assert.deepEqual((await shop({}).onChoice("oui", () => "Oui !").testMessage("oui", { choice: "oui" })).reply.texts, ["Oui !"]);
-  const instagram = new Bot("boutique", { channels: [Channel.WhatsApp, Channel.Instagram] }).menu(TREE);
-  assert.equal(titles(await instagram.testMessage("a", { channel: Channel.Instagram })).length, 3);
+  const instagram = new Bot("boutique", { channels: [Channel.WHATSAPP, Channel.INSTAGRAM] }).menu(TREE);
+  assert.equal(titles(await instagram.testMessage("a", { channel: Channel.INSTAGRAM })).length, 3);
 });
 
 test("on a call, the same tree: keys, way back, silence, goodbye", async () => {

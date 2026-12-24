@@ -27,7 +27,7 @@
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, StatusKind, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, StatusKind, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -50,10 +50,6 @@ export const Secret = Object.freeze({ OrdersApiKey: "CLE_API" });
 export const Tool = Object.freeze({ OrderState: "etat_commande", DeliveryFees: "frais_livraison" });
 /** How much one tool tells. */
 export const Detail = Object.freeze({ Short: "court", Full: "complet" });
-/** Why a voice call ended: what call.reason holds in bot.onCallEnd. */
-export const CallReason = Object.freeze({ Hangup: "hangup", Silence: "silence", Bot: "bot", Handoff: "handoff", Limit: "limit", Error: "error" });
-/** Why our AI has no answer: what message.reason holds in bot.onUnknown. */
-export const NoAnswer = Object.freeze({ Unknown: "unknown", Unavailable: "unavailable", NoCredits: "no_credits", Off: "off" });
 /** The keys of the phone menu, said at the start of a call: what turn.keys holds in bot.onCallKeys. */
 export const Key = Object.freeze({ Order: "1" });
 /** The most parcels our AI may quote alone; above, a person of the team writes the quote. */
@@ -97,7 +93,7 @@ export const bot = new Bot("__NAME__", {
   // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
   // what they wrote. Put the address your team reads here. Without this line the owner of the
   // account is told instead, and `technas check` says so. Add whatsapp: "+228…" to tell the team on
-  // WhatsApp too (when its 24 h window is open), and notify: Notify.First (import Notify) for
+  // WhatsApp too (when its 24 h window is open), and notify: Notify.FIRST (import Notify) for
   // WhatsApp first, else the e-mail. See who is with your team:   technas handoffs
   team: new Team({ email: "equipe@example.com" }),
 
@@ -112,10 +108,10 @@ export const bot = new Bot("__NAME__", {
 
   // timezone: where your customers are, to tell them the right time (ctx.now()). Prefer a city: it
   // follows daylight saving time. Timezone.offset(1) is a fixed offset from universal time: it does not.
-  timezone: Timezone.AfricaLome,
+  timezone: Timezone.AFRICA_LOME,
 
   // language: the language the bot writes dates and times in.
-  language: Language.Fr,
+  language: Language.FR,
 
   // network: the addresses this code calls on the internet (your own API, for example). Names only.
   network: ["api.example.com"],
@@ -158,7 +154,7 @@ bot.onMessage(async (message, ctx) => {
   // The person sent a file that did not reach the bot: there is no file to read, message.mediaRefused
   // says why (the MediaRefused names). A file that did come arrives in bot.onMedia, below.
   if (message.mediaRefused) {
-    return message.mediaRefused === MediaRefused.TooLarge ? "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
+    return message.mediaRefused === MediaRefused.TOO_LARGE ? "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
       : "Je n'ai pas pu lire ce fichier. Pouvez-vous l'envoyer à nouveau ?";
   }
 
@@ -248,8 +244,8 @@ bot.onMessage(async (message, ctx) => {
       const { content } = await ctx.technas.llm.chat({
         model: Model.FAST,                                  // one exact model: Model.CLAUDE_SONNET_4_6; for the whole bot: new Bot(name, { model })
         messages: [
-          { role: "system", content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
-          { role: "user", content: text.slice(Word.Question.length) },
+          { role: Role.SYSTEM, content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
+          { role: Role.USER, content: text.slice(Word.Question.length) },
         ],
       });
       return content;
@@ -285,14 +281,14 @@ bot.onMedia(async (message, ctx) => {
   const data = await media.download();
   ctx.log("file", media.kind, media.mime, data.length, "bytes");
 
-  // media.kind says what it is: MediaKind.Image, Audio, Video, Document or Sticker.
+  // media.kind says what it is: MediaKind.IMAGE, AUDIO, VIDEO, DOCUMENT or STICKER.
   // .quote(message) shows the answer as a reply to THAT message: the person sees which one is meant.
 
   // A voice note: our AI writes down what was said (ctx.technas.speech, paid with your AI credits),
   // and the bot answers what it reads, as if the person had written it.
-  if (media.kind === MediaKind.Audio) {
+  if (media.kind === MediaKind.AUDIO) {
     try {
-      const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.Fr });
+      const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.FR });
       const said = heard.text.trim();
       if (said.toLowerCase().includes(Word.Hours)) return Reply.text(HOURS).quote(message);
       return Reply.text(said ? `J'ai bien entendu : « ${said} ». ${MENU}` : "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?").quote(message);
@@ -304,7 +300,7 @@ bot.onMedia(async (message, ctx) => {
 
   // A photo of a receipt (« reçu » in its caption): kept in YOUR storage (your API, below), then acknowledged.
   // Technas erases the file after 24 hours: what you want to keep, you keep yourself.
-  if (media.kind === MediaKind.Image && message.text.toLowerCase().includes(Word.Receipt)) {
+  if (media.kind === MediaKind.IMAGE && message.text.toLowerCase().includes(Word.Receipt)) {
     try {
       const receipt = await keepReceipt(data, media, message.sender, ctx);
       ctx.state.receipt = receipt.id;                      // remembered for the rest of the conversation
@@ -521,13 +517,13 @@ bot.onCallSpeech((turn, ctx) => {
 
 // The caller pressed keys on the phone instead of speaking (a menu, a number): this function gives what
 // the voice answers. turn.keys is what was pressed ("1", "42"), without the # that ends it; turn.digits
-// is the same without * and #; turn.end says how it ended (KeysEnd.Terminator: the caller pressed #,
-// KeysEnd.Timeout: 3 seconds without a key, KeysEnd.Max: 32 keys). A key is never written in the journal:
+// is the same without * and #; turn.end says how it ended (KeysEnd.TERMINATOR: the caller pressed #,
+// KeysEnd.TIMEOUT: 3 seconds without a key, KeysEnd.MAX: 32 keys). A key is never written in the journal:
 // it may be a code. Play it here:   technas run . --call-keys 42
 bot.onCallKeys((turn, ctx) => {
   // The menu the voice reads: for an order, 1; or the order number, then #.
   if (turn.keys === Key.Order) return new Say("Votre numéro de commande, puis dièse.");
-  if (turn.end === KeysEnd.Terminator && turn.digits) {
+  if (turn.end === KeysEnd.TERMINATOR && turn.digits) {
     // Here the check takes a few seconds at your server: the person stays on the line meanwhile.
     // ctx.later asks Technas to call the bot back in CHECK_TAKES seconds (see orderChecked, above).
     ctx.later({ after: CHECK_TAKES, data: { [Kept.Checking]: turn.digits } });
@@ -538,12 +534,12 @@ bot.onCallKeys((turn, ctx) => {
 });
 
 // The call is over: this function may write to the caller on WhatsApp (up to 3 texts and links), or
-// give back nothing to send nothing. call.reason says why it ended (the CallReason names above);
+// give back nothing to send nothing. call.reason says why it ended (the CallEndReason names of the SDK);
 // call.duration is in seconds. A long silence does not arrive during the call: it ends it, and
-// arrives here as CallReason.Silence.
+// arrives here as CallEndReason.SILENCE.
 bot.onCallEnd((call, ctx) => {
-  if (call.reason === CallReason.Silence) return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
-  if (call.reason === CallReason.Handoff) return undefined; // the team already knows: nothing more to send
+  if (call.reason === CallEndReason.SILENCE) return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
+  if (call.reason === CallEndReason.HANDOFF) return undefined; // the team already knows: nothing more to send
   const order = ctx.state.order ? ` Votre commande ${ctx.state.order} est suivie ici.` : "";
   return Reply.text(`Merci pour votre appel (${call.duration} s).${order}`);
 });
@@ -590,11 +586,11 @@ bot.afterReply((reply, ctx) => {
   return `${reply.text}\n\nUne question sur cette commande ? Écrivez « ${Word.Adviser} ».`;
 });
 
-// Our AI has no answer (message.reason says why: the NoAnswer names above). This function may take
+// Our AI has no answer (message.reason says why: the UnknownReason names of the SDK). This function may take
 // over with a Reply. Give back nothing: Technas hands the conversation to your team with its own sentence
 // (your team is told and the bot goes silent for this person, as after Reply.handoff).
 bot.onUnknown((message, ctx) => {
-  if (message.reason !== NoAnswer.Unknown) return undefined; // the AI is off or out of credits: Technas hands over
+  if (message.reason !== UnknownReason.UNKNOWN) return undefined; // the AI is off or out of credits: Technas hands over
   return Reply.text("Je n'ai pas la réponse à cette question.").handoff("Un conseiller vous répond ici.");
 });
 

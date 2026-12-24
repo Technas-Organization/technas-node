@@ -5,7 +5,7 @@
 //   class Booking { static fields = { service: Field.text(), day: Field.text(), phone: Field.text() }; }
 //   const app = new App("garage_api", { origins: [new Origin("https://example.com")] });
 //   app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
-//   app.post(Path.Bookings, { body: Booking }, (request, ctx) => new Json({ number: request.id }, { status: Status.Created }));
+//   app.post(Path.Bookings, { body: Booking }, (request, ctx) => new Json({ number: request.id }, { status: Status.CREATED }));
 //   export const handle = app.handle;
 //
 // JSON only: no page, no cookie, no session. A function is either a bot (technas/bot) or a web app.
@@ -45,24 +45,66 @@ export declare class WebError extends BotError {
   constructor(code: string, message: string, fields?: string[]);
 }
 
-/** The method of a request: `request.method === Method.Post`. */
-export declare const Method: Readonly<{ Get: "GET"; Post: "POST"; Put: "PUT"; Patch: "PATCH"; Delete: "DELETE" }>;
+/** The method of a request: `request.method === Method.POST`. */
+export declare const Method: Readonly<{
+  GET: "GET";
+  POST: "POST";
+  PUT: "PUT";
+  PATCH: "PATCH";
+  DELETE: "DELETE";
+  /** The same as `GET`, the name of before 0.59.0. */
+  Get: "GET";
+  /** The same as `POST`, the name of before 0.59.0. */
+  Post: "POST";
+  /** The same as `PUT`, the name of before 0.59.0. */
+  Put: "PUT";
+  /** The same as `PATCH`, the name of before 0.59.0. */
+  Patch: "PATCH";
+  /** The same as `DELETE`, the name of before 0.59.0. */
+  Delete: "DELETE";
+}>;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
-/** The status of an answer: `new Json(value, { status: Status.Created })`, `Json.error(Status.NotFound, "…")`. */
+/** The status of an answer: `new Json(value, { status: Status.CREATED })`, `Json.error(Status.NOT_FOUND, "…")`. */
 export declare const Status: Readonly<{
+  OK: 200;
+  CREATED: 201;
+  ACCEPTED: 202;
+  BAD_REQUEST: 400;
+  UNAUTHORIZED: 401;
+  FORBIDDEN: 403;
+  NOT_FOUND: 404;
+  CONFLICT: 409;
+  GONE: 410;
+  UNPROCESSABLE: 422;
+  TOO_MANY_REQUESTS: 429;
+  SERVER_ERROR: 500;
+  UNAVAILABLE: 503;
+  /** The same as `OK`, the name of before 0.59.0. */
   Ok: 200;
+  /** The same as `CREATED`, the name of before 0.59.0. */
   Created: 201;
+  /** The same as `ACCEPTED`, the name of before 0.59.0. */
   Accepted: 202;
+  /** The same as `BAD_REQUEST`, the name of before 0.59.0. */
   BadRequest: 400;
+  /** The same as `UNAUTHORIZED`, the name of before 0.59.0. */
   Unauthorized: 401;
+  /** The same as `FORBIDDEN`, the name of before 0.59.0. */
   Forbidden: 403;
+  /** The same as `NOT_FOUND`, the name of before 0.59.0. */
   NotFound: 404;
+  /** The same as `CONFLICT`, the name of before 0.59.0. */
   Conflict: 409;
+  /** The same as `GONE`, the name of before 0.59.0. */
   Gone: 410;
+  /** The same as `UNPROCESSABLE`, the name of before 0.59.0. */
   Unprocessable: 422;
+  /** The same as `TOO_MANY_REQUESTS`, the name of before 0.59.0. */
   TooManyRequests: 429;
+  /** The same as `SERVER_ERROR`, the name of before 0.59.0. */
   ServerError: 500;
+  /** The same as `UNAVAILABLE`, the name of before 0.59.0. */
   Unavailable: 503;
 }>;
 export type StatusCode = (typeof Status)[keyof typeof Status];
@@ -163,12 +205,12 @@ export declare class Json {
    *   object with `toJSON` what it gives, a `Money` `{ amount, currency }` (the `Plain` type of technas/bot: one
    *   rule for a Json and for a tool result). The wire stays JSON: a function, a symbol, a bigint or an object
    *   that contains itself is refused here, with a `WebError` "invalid_json" that names the place
-   * @param options status: a `Status` constant (default `Status.Ok`)
+   * @param options status: a `Status` constant (default `Status.OK`)
    */
   constructor(value: unknown, options?: { status?: StatusCode });
   /** An error, said the same way everywhere: `{ "error": "not_found", "message": "unknown service" }`. */
   static error(status: ErrorStatus, message: string): Json;
-  /** What a handler returned, as a Json: plain data is answered with `Status.Ok`. */
+  /** What a handler returned, as a Json: plain data is answered with `Status.OK`. */
   static from(value: unknown, where?: string): Json;
   /** The answer as it travels to Technas. */
   toWire(): { status: StatusCode; json: unknown };

@@ -477,7 +477,7 @@ test("guide: the text names every class, command, limit and error, and reads wit
     "the tool is NOT called", "\"dire\"", "\"passer\"", "\"decision\"", "testCallSpeech", "testToolCall",
     // 0.8.0 : les fichiers, la citation, la position, le canal.
     "7. FILES, QUOTES, PLACES AND CHANNELS", "bot.onMedia(", "media.download()", ".quote(message)", "Reply.image(", ".document(", "Reply.audio(", "Reply.video(", "message.location",
-    "message.replyTo", "message.channel", "Channel.WhatsApp", "MediaKind.Image", "MediaRefused.TooLarge", "{ media: true }", "testMedia(", "--media", "--reply-to", "--location",
+    "message.replyTo", "message.channel", "Channel.WHATSAPP", "MediaKind.IMAGE", "MediaRefused.TOO_LARGE", "{ media: true }", "testMedia(", "--media", "--reply-to", "--location",
     "/media FILE", "kept 24 hours", "lives 15 minutes", "16 MB", "[image photo.jpg · 120.4 KB]", "[location 6.13, 1.22]", "replying to <id>", "MediaError", "media_expired",
     "\"citer\"", "\"genre\"", "\"medias\"", "\"reply_to\"", "put it online first"]) assert.ok(r.out.includes(word), word);
   // Le format du fil n'apparaît que dans sa section : avant elle, le guide ne montre que des objets.
@@ -690,7 +690,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
     "call.deny(", "call.replace(", "call.allow()", "bot.afterReply(", "reply.tools", "bot.onUnknown(", "message.reason", "They never replace them",
     "opened", "The voice is a model",
     // 0.8.0 : un fichier reçu et lu, la réponse à ce message, une image et un document envoyés, une position, un message cité.
-    "bot.onMedia(", "message.media", "message.mediaRefused", "MediaRefused.TooLarge", "MediaKind.Audio", ".download()", ".quote(message)", "Reply.image(", ".document(",
+    "bot.onMedia(", "message.media", "message.mediaRefused", "MediaRefused.TOO_LARGE", "MediaKind.AUDIO", ".download()", ".quote(message)", "Reply.image(", ".document(",
     "message.location", "message.replyTo",
     // 0.15.0 : ce qu'est devenu un message envoyé, sans jamais attendre « read ».
     ".track(", "bot.onStatus(", "StatusKind.READ", "status.errorCode", "never wait for it"]) {

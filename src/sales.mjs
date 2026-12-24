@@ -3,7 +3,7 @@
 //   import { Bot, Channel, Reply } from "technas/bot";
 //   import { Kind, Product } from "technas/sales";
 //
-//   const bot = new Bot("tutor", { channels: [Channel.WhatsApp, Channel.Telegram] });
+//   const bot = new Bot("tutor", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
 //   bot.sell([
 //     new Product("exam", "Mock exam", { description: "A full exam, corrected.", stars: 77 }),      // digital: Telegram Stars
 //     new Product("book", "Workbook", { description: "Printed, sent home.", kind: Kind.OBJECT }),    // an object: Technas Pay
@@ -26,7 +26,7 @@
 // - Technas Pay needs the page your code created: request("book", { payment: await pay.payments.create({ … }) }). Its
 //   result reaches you as any Technas Pay payment (webhook, or getByReference), not bot.onPaid.
 // - Selling in Stars is off until you turn it on for the bot: t.functions.sales.open("tutor").
-// - Try it without money: bot.testMessage("buy", { channel: Channel.Telegram }), then bot.testPaid("exam").
+// - Try it without money: bot.testMessage("buy", { channel: Channel.TELEGRAM }), then bot.testPaid("exam").
 //
 // This file travels with your code (next to `technas/bot`), which it imports; nothing else.
 

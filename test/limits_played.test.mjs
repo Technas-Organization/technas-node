@@ -102,13 +102,13 @@ test("a refused call is played here", async () => {
   assert.ok(turn instanceof LimitTurn && turn.sent);
   assert.deepEqual(turn.reply.texts, ["Limite de 3 atteinte, 10 minutes offertes."]);
   assert.deepEqual(turn.granted, [{ de: WHO, minutes_d_appel: 10 }]);
-  assert.deepEqual(turn.state.seen, [Channel.Call, "user", 3, null, null]);
+  assert.deepEqual(turn.state.seen, [Channel.CALL, "user", 3, null, null]);
   const again = await bot.testCallLimit({ first: false });
   assert.deepEqual([again.sent, again.wire.actions, again.granted], [false, [], []]);
   const month = await bot.testCallLimit({ callMinutes: true, per: Period.MONTH });
-  assert.deepEqual(month.state.seen, [Channel.Call, "user", null, 60, null]);
+  assert.deepEqual(month.state.seen, [Channel.CALL, "user", null, 60, null]);
   const whole = await bot.testCallLimit({ per: Period.MONTH, scope: LimitScope.BOT });
-  assert.deepEqual(whole.state.seen, [Channel.Call, "bot", null, 2000, null]);
+  assert.deepEqual(whole.state.seen, [Channel.CALL, "bot", null, 2000, null]);
   const closed = await bot.testCallLimit({ window: false });       // a call does not open the 24 hours: nothing is written
   assert.ok(!closed.sent && closed.reply !== null);
   await assert.rejects(bot.testCallLimit({ per: Period.DAY, scope: LimitScope.BOT }), /no such limit/);

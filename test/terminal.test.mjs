@@ -28,7 +28,7 @@ function folder(files, name = `bot_${++count}`) {
 }
 
 const BOT = `import { Bot, Choice, Language, Reply, Timezone, t } from "technas/bot";
-const bot = new Bot("suivi_commande", { fallback: "Un instant.", timeout: 2, timezone: Timezone.AfricaLome, language: Language.Fr });
+const bot = new Bot("suivi_commande", { fallback: "Un instant.", timeout: 2, timezone: Timezone.AFRICA_LOME, language: Language.FR });
 bot.onMessage((message, ctx) => {
   ctx.log("message", message.text);
   if (message.text === "boum") throw new RangeError("le code est tombé");
@@ -196,20 +196,20 @@ test("check refuses an unknown time zone or language with the closest constant, 
     assert.deepEqual([r.code, r.out], [1, ""]);
     return r.err;
   };
-  let err = await check("Timezone.AfricaLome", '"Africa/Lomé"');
-  assert.ok(err.startsWith("error: invalid_function:") && err.includes('received "Africa/Lomé". Did you mean Timezone.AfricaLome? Write timezone: Timezone.AfricaLome.'), err);
-  err = await check("Timezone.AfricaLome", '"Paris"');
-  assert.ok(err.includes("Did you mean Timezone.EuropeParis?"), err);
-  err = await check("Language.Fr", '"FR"');
-  assert.ok(err.includes('received "FR". Did you mean Language.Fr? Write language: Language.Fr.'), err);
+  let err = await check("Timezone.AFRICA_LOME", '"Africa/Lomé"');
+  assert.ok(err.startsWith("error: invalid_function:") && err.includes('received "Africa/Lomé". Did you mean Timezone.AFRICA_LOME? Write timezone: Timezone.AFRICA_LOME.'), err);
+  err = await check("Timezone.AFRICA_LOME", '"Paris"');
+  assert.ok(err.includes("Did you mean Timezone.EUROPE_PARIS?"), err);
+  err = await check("Language.FR", '"FR"');
+  assert.ok(err.includes('received "FR". Did you mean Language.FR? Write language: Language.FR.'), err);
   err = await check("timeout: 2", "timeout: 10");
   assert.ok(err.includes("A bot with tools has 6 seconds at most, for the whole bot, messages included") && err.includes("build it with { timeout: 6 }"), err);
   err = await check("timeout: 2", "timeout: 45");
   assert.ok(err.includes("you choose, from 1 to 30, received 45. Write timeout: 30."), err);
   // Une chaîne connue reste acceptée, comme en 0.6.0 ; un décalage fixe part sur le fil avec le signe de la norme.
-  let r = await technas(["check", folder({ "bot.mjs": BOT.replace("Timezone.AfricaLome", '"Europe/Paris"').replace("Language.Fr", '"en"') }), "--json"]);
+  let r = await technas(["check", folder({ "bot.mjs": BOT.replace("Timezone.AFRICA_LOME", '"Europe/Paris"').replace("Language.FR", '"en"') }), "--json"]);
   assert.deepEqual([JSON.parse(r.out).manifest.fuseau, JSON.parse(r.out).manifest.langue], ["Europe/Paris", "en"]);
-  r = await technas(["check", folder({ "bot.mjs": BOT.replace("Timezone.AfricaLome", "Timezone.offset(1)").replace("Language.Fr", "Language.FrFR") }), "--json"]);
+  r = await technas(["check", folder({ "bot.mjs": BOT.replace("Timezone.AFRICA_LOME", "Timezone.offset(1)").replace("Language.FR", "Language.FR_FR") }), "--json"]);
   assert.deepEqual([JSON.parse(r.out).manifest.fuseau, JSON.parse(r.out).manifest.langue], ["Etc/GMT-1", "fr-FR"]);
 });
 
@@ -412,7 +412,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
     assert.equal(source.split(once).length - 1, 1, `${once} is written once, in its constant`);
   }
   assert.ok(!/"[A-Z][a-z]+\/[A-Z]/.test(source) && !/language: "/.test(source), "no time zone and no language as a string");
-  for (const word of ["timezone: Timezone.AfricaLome", "language: Language.Fr", "model: Model.FAST", "new Choice(Pick.Yes,", "bot.onChoice(Pick.Yes,", "Step.WaitingNumber", "ctx.secret(Secret.OrdersApiKey)",
+  for (const word of ["timezone: Timezone.AFRICA_LOME", "language: Language.FR", "model: Model.FAST", "new Choice(Pick.Yes,", "bot.onChoice(Pick.Yes,", "Step.WaitingNumber", "ctx.secret(Secret.OrdersApiKey)",
     "bot.tool(Tool.OrderState,", "t.enum(Object.values(Detail),", 'from "./boutique/livraison.mjs"']) assert.ok(source.includes(word), word);
   const options = source.slice(source.indexOf("export const bot = new Bot("), source.indexOf("});", source.indexOf("export const bot = new Bot(")));
   for (const option of ["fallback", "timeout", "timezone", "language", "network", "sdk"]) {
@@ -427,12 +427,12 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.58.0");
+  assert.equal(version, "0.59.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {
     assert.ok(!text.includes("mon_bot_more") && !text.includes("my_bot_more"), name);
-    for (const word of ["mon_bot_exhaustif", "Timezone.AfricaLome", "Timezone.offset(1)", "Etc/GMT-1", "Language.Fr", "technas chat", "--follow", "--raw", "--no-color", "NO_COLOR", "FORCE_COLOR",
+    for (const word of ["mon_bot_exhaustif", "Timezone.AFRICA_LOME", "Timezone.offset(1)", "Etc/GMT-1", "Language.FR", "technas chat", "--follow", "--raw", "--no-color", "NO_COLOR", "FORCE_COLOR",
       "TECHNAS_PLAIN", "livraison.mjs"]) assert.ok(text.includes(word), `${name}: ${word}`);
     assert.ok(!/timezone: "|timezone = "|new Bot\([^)]*language: "/.test(text), `${name}: a time zone or a language of a bot written as a string`);
     assert.ok(/ANOTHER bot|UN AUTRE bot/.test(text), `${name}: what changing the name does`);
@@ -444,6 +444,6 @@ test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its 
 test("the sources of this version: no dash that must not be there, no name of what runs behind", () => {
   for (const name of ["src/tui.js", "src/cli.js", "src/guide.js", "src/bot.mjs", "src/bot.d.mts", "src/update.js", "src/functions.js", "src/templates/node-more/bot.mjs",
     "src/templates/node-more/boutique/livraison.mjs", "src/templates/node-more/bot.test.mjs", "src/templates/node/bot.mjs"]) {
-    assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => read(name).includes(word)), [], name);
+    assert.deepEqual([/\bAWS\b/, /Lambda/, /Amazon/, /—/].filter((word) => word.test(read(name))), [], name);
   }
 });

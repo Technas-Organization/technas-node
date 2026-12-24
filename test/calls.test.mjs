@@ -1,4 +1,4 @@
-// 0.12.0: voice calls led by our AI, with the tools of the bot. `Calls.AI` and `Calls.Code`, the option `calls` of a
+// 0.12.0: voice calls led by our AI, with the tools of the bot. `Calls.AI` and `Calls.CODE`, the option `calls` of a
 // Bot, what is refused where it is written, the key `appels` of the manifest, the row `calls` of check and deploy, what
 // run, chat and invoke say of it, the docs and the model. No network: Technas is a stand-in.
 import assert from "node:assert/strict";
@@ -52,20 +52,20 @@ test("Calls: two frozen constants, the same in the code and in the types, and th
   assert.ok(read("src/functions.d.ts").includes('calls?: "ia";'));
 });
 
-test("a bot without `calls`, or with Calls.Code, is what it was: the manifest is the same, byte for byte", () => {
+test("a bot without `calls`, or with Calls.CODE, is what it was: the manifest is the same, byte for byte", () => {
   const build = (options) => new Bot("accueil", { timeout: 5, ...options }).tool("etat_commande", TOOL, state).onMessage(() => "Bonjour")
     .onCallStart(() => new Say("Bonjour, je vous écoute.")).onCallSpeech(() => new Say("Elle part demain.")).onCallEnd(() => undefined);
   const before = '{"nom":"accueil","evenements":["whatsapp.message","connector.tool","call.start","call.speech","call.end"],"outils":[{"nom":"etat_commande",'
     + '"description":"L\'état d\'une commande, par son numéro.","parametres":{"type":"object","properties":{"numero":{"type":"string","description":"Le numéro de la commande"}},'
     + '"required":["numero"]}}],"delai_s":5,"fuseau":"Africa/Lome","langue":"fr","reseau":[]}';
   assert.equal(JSON.stringify(build({}).manifest()), before);
-  assert.equal(JSON.stringify(build({ calls: Calls.Code }).manifest()), before);
+  assert.equal(JSON.stringify(build({ calls: Calls.CODE }).manifest()), before);
   assert.equal(JSON.stringify(build({ calls: null }).manifest()), before);
-  assert.deepEqual([build({}).calls, build({ calls: Calls.Code }).calls, byAi().calls], [null, "code", "ia"]);
+  assert.deepEqual([build({}).calls, build({ calls: Calls.CODE }).calls, byAi().calls], [null, "code", "ia"]);
   // Code mode keeps its own rule: a greeting needs the handler that answers.
-  refused(() => new Bot("accueil", { calls: Calls.Code }).onCallStart(() => "Bonjour, ici la boutique.").manifest(), BotError, "has bot.onCallStart but no bot.onCallSpeech");
+  refused(() => new Bot("accueil", { calls: Calls.CODE }).onCallStart(() => "Bonjour, ici la boutique.").manifest(), BotError, "has bot.onCallStart but no bot.onCallSpeech");
   refused(() => new Bot("accueil", { calls: "ai" }), BotError, "`calls` is a Calls constant: Calls.AI (our AI answers the phone with the tools and the instructions of this bot) "
-    + "or Calls.Code (your code answers each turn, with bot.onCallSpeech), received \"ai\".");
+    + "or Calls.CODE (your code answers each turn, with bot.onCallSpeech), received \"ai\".");
   refused(() => new Bot("accueil", { calls: true }), BotError, "`calls` is a Calls constant");
 });
 
@@ -94,7 +94,7 @@ test("Calls.AI: the manifest says `appels: { mode: \"ia\" }`, without call.speec
 
 test("Calls.AI: what Technas would refuse is refused where it is written, with what to do", async () => {
   refused(() => byAi().onCallSpeech(() => "Bonjour"), BotError, "bot.onCallSpeech does not go with calls: Calls.AI: our AI answers the caller, so your code is never asked what to say. "
-    + "Remove bot.onCallSpeech, or build the bot with calls: Calls.Code.");
+    + "Remove bot.onCallSpeech, or build the bot with calls: Calls.CODE.");
   refused(() => byAi().onMessage(() => "Bonjour").manifest(), BotError, "The bot accueil is built with calls: Calls.AI but has neither a tool nor instructions: "
     + "our AI would have nothing to say on the phone. Add bot.tool(...) or bot.instructions(\"...\").");
   refused(() => byAi().manifest(), BotError, "neither a tool nor instructions");
@@ -166,7 +166,7 @@ test("check: the row `calls` says who answers the phone, and is absent for a bot
   assert.deepEqual(rowOf(r.out), ["  calls        our AI answers the phone with your instructions"]);
   r = await technas(["check", folder({ "bot.mjs": CODE_BOT })]);
   assert.deepEqual(rowOf(r.out), ["  calls     your code answers each turn (onCallSpeech)"]);
-  r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.Code")}bot.onCallSpeech((turn, ctx) => new Say("Elle part demain."));\n${END}` })]);
+  r = await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.CODE")}bot.onCallSpeech((turn, ctx) => new Say("Elle part demain."));\n${END}` })]);
   assert.deepEqual(rowOf(r.out), ["  calls     your code answers each turn (onCallSpeech)"]);
   r = await technas(["check", folder({ "bot.mjs": PLAIN_BOT })]);
   assert.deepEqual(rowOf(r.out), []);
@@ -184,7 +184,7 @@ test("--json of a bot without `calls` is what it was; with Calls.AI the manifest
   const plain = JSON.parse((await technas(["check", folder({ "bot.mjs": PLAIN_BOT }), "--json"])).out);
   assert.deepEqual(Object.keys(plain), ["ok", "manifest", "archive", "bot", "sdk", "files", "bytes", "unpackedBytes", "warnings"]);
   assert.deepEqual(Object.keys(plain.manifest), ["runtime", "entree", "nom", "evenements", "outils", "delai_s", "fuseau", "langue", "reseau"]);
-  const code = JSON.parse((await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.Code")}${tools(1)}${END}` }), "--json"])).out);
+  const code = JSON.parse((await technas(["check", folder({ "bot.mjs": `${head(", calls: Calls.CODE")}${tools(1)}${END}` }), "--json"])).out);
   assert.deepEqual(code.manifest, plain.manifest);
   const led = JSON.parse((await technas(["check", folder({ "bot.mjs": AI_BOT }), "--json"])).out);
   assert.deepEqual(Object.keys(led), Object.keys(plain));
@@ -252,7 +252,7 @@ test("invoke: a call turn Technas refuses says what is played instead; a turn th
 test("the docs, the guide and the model: the two modes, when to choose which, the limits, instructions ADDED, tools declared once", () => {
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
     const text = read(name);
-    for (const word of ["Calls.AI", "Calls.Code", "calls: Calls.AI", "bot.instructions", "bot.onToolCall", "onCallSpeech", "technas run . --tool", "40"]) assert.ok(text.includes(word), `${name}: ${word}`);
+    for (const word of ["Calls.AI", "Calls.CODE", "calls: Calls.AI", "bot.instructions", "bot.onToolCall", "onCallSpeech", "technas run . --tool", "40"]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
     for (const word of english ? ["Choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas", "8 tools at most", "40 tool calls per call",
       "The voice itself is not simulated", "hands the caller to your team by itself", "leaves on WhatsApp during the call", "`call.text` is what the caller said"]
@@ -262,11 +262,11 @@ test("the docs, the guide and the model: the two modes, when to choose which, th
     assert.deepEqual(["AWS", "Lambda", "Amazon", "—"].filter((word) => text.includes(word)), [], name);
   }
   const { modes } = GUIDE.calls;
-  assert.deepEqual(modes.choose.map((one) => one.mode), ["Calls.Code", "Calls.AI"]);
+  assert.deepEqual(modes.choose.map((one) => one.mode), ["Calls.CODE", "Calls.AI"]);
   assert.ok(modes.example.includes("calls: Calls.AI") && modes.rules.length === 11);
   const text = guideText();
   for (const word of ["Your code, or our AI with your tools", "Calls.AI: choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas",
-    "8 tools at most", "40 tool calls per call", "The voice itself is not simulated", "Calls: Calls.AI, Calls.Code"]) assert.ok(text.replace(/\n\s+/g, " ").includes(word), word);
+    "8 tools at most", "40 tool calls per call", "The voice itself is not simulated", "Calls: Calls.AI, Calls.CODE"]) assert.ok(text.replace(/\n\s+/g, " ").includes(word), word);
   assert.deepEqual(GUIDE.limits.filter((limit) => limit.name.startsWith("call_tool")).map((limit) => [limit.name, limit.value]), [["call_tools", 8], ["call_tool_calls", 40]]);
   // The model: one line, commented out. Uncommented as it says, the model is refused for its onCallSpeech, with the sentence that says so.
   const model = read("src/templates/node-more/bot.mjs");

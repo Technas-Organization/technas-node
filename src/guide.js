@@ -244,17 +244,17 @@ const CLASSES = [
       attribute("timeout", `How long one answer may take, in seconds: you choose, from ${LIMITS.timeoutMin} to ${LIMITS.timeoutMax}. Past it, the person gets the fallback. `
         + `If this bot has at least one tool called by our AI (bot.tool), the most you can choose is ${LIMITS.toolsTimeoutMax}, for the whole bot (messages included): `
         + "the AI is waiting for the tool during a live conversation."),
-      attribute("timezone", "The time zone ctx.now() reads in: a Timezone constant. Prefer a city (Timezone.EuropeParis): it follows daylight saving time; "
+      attribute("timezone", "The time zone ctx.now() reads in: a Timezone constant. Prefer a city (Timezone.EUROPE_PARIS): it follows daylight saving time; "
         + "a fixed offset (Timezone.offset(1)) does not."),
-      attribute("language", "The language of the bot: a Language constant (Language.Fr, Language.FrFR)."),
+      attribute("language", "The language of the bot: a Language constant (Language.FR, Language.FR_FR)."),
       attribute("network", "The hosts your code calls, names only."),
       attribute("sdk", "True when the whole SDK travels with the code (`ctx.technas`)."),
       attribute("media", "True when the bot was built with { media: true }: the files people send then reach onMessage, in `message.media`."),
       attribute("receivesMedia", "True when files reach this bot: it has onMedia, or it was built with { media: true }. No other bot receives a file, and Technas keeps none for it."),
       attribute("team", "Who is told when the bot hands a conversation over: a `Team`, given as new Bot(name, { team: new Team({ email, whatsapp }) }). "
         + "Null: the owner of the account is told by e-mail (`technas check` says so, and `technas handoffs` lists who waits)."),
-      attribute("channels", "Where people write to this bot: [Channel.WhatsApp] unless it was built with "
-        + "new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }). Nothing else changes in the code."),
+      attribute("channels", "Where people write to this bot: [Channel.WHATSAPP] unless it was built with "
+        + "new Bot(name, { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] }). Nothing else changes in the code."),
       attribute("tools", "The names of the tools declared with `bot.tool`, in order."),
       attribute("settings", "The `Setting`s the bot declares: values the owner changes WITHOUT deploying (`technas settings set`), read with `ctx.settings`."),
       attribute("hasInstructions", "True when `bot.instructions(…)` was called."),
@@ -266,7 +266,7 @@ const CLASSES = [
         + "It answers like onMessage, or returns nothing to send nothing; it may call ctx.later and ctx.cancel again. One per bot; needs onMessage. Asked during a call and the "
         + "person is still on the line (`due.onCall`): the voice says the texts returned, links, files and choices leave by message."),
       method("onSchedule", "onSchedule(schedule, { name }, (run, ctx) => nothing)", "Run this function on a schedule, with nobody behind it: "
-        + "`bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: \"morning\" }, async (run, ctx) => { … })`. It receives a "
+        + "`bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }), { name: \"morning\" }, async (run, ctx) => { … })`. It receives a "
         + "`ScheduledRun` and returns nothing; ctx.db, ctx.settings and the secrets work, ctx.state does not; `ctx.send(number, reply)` writes to people whose 24 hours "
         + `of WhatsApp are open. \`name\`: 1 to ${LIMITS.scheduleName} of a-z 0-9 _, the name of the function when it has one. ${LIMITS.schedules} tasks per bot, `
         + `each ${LIMITS.scheduleGapMinutes} minutes apart at least. May be async.`),
@@ -285,7 +285,7 @@ const CLASSES = [
       method("personaQuestion", "personaQuestion(text)", "A written question with one button per persona, a list beyond 3: `return bot.personaQuestion(\"Who should talk with you?\")`. "
         + "Keep the pick with `ctx.choosePersona(message.choice)`."),
       method("personaMenu", "personaMenu(intro, { language })", "The same choice on a call: a `Menu` with one key per persona, `return bot.personaMenu(\"Who should talk with you?\", "
-        + "{ language: Language.En }).say()`. The options are those of a Menu; its ready sentences are French by default."),
+        + "{ language: Language.EN }).say()`. The options are those of a Menu; its ready sentences are French by default."),
       method("personaForKey", "personaForKey(entry.keys)", "The persona of the key typed on a call after personaMenu (1, 2, 3…), or null."),
       method("personaOf", "personaOf(ctx)", "The `Persona` of the person: their pick, else the default; null without personas."),
       method("preload", "preload(new Preload(\"memory\", { by: \"student\" }), …)", "Technas reads the caller's documents while the call opens (1 to 3 collections of ctx.db; `by` is the "
@@ -318,7 +318,7 @@ const CLASSES = [
       method("handle", "handle(event, ctx)", "What Technas calls for each event. Already bound: `export const handle = bot.handle;`."),
       method("testMessage", "await testMessage(text, { choice, state, profile, sender, name, secrets, now, log, technas, id, replyTo, … })",
         "Play one message as the channel would, here. `after`: the result this message answers; a text that names one of its buttons arrives as the pick (`message.choiceTyped`), as on WhatsApp. `replyTo`: the id of the message the person answers; `location`: { latitude, longitude }; `id`: the id of this message, "
-        + "what `.quote(message)` quotes; `channel`: Channel.Instagram or Channel.Messenger, when the bot declares it. Returns a `MessageResult`: `.reply`, `.state`, `.profile`, `.fallbacks`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
+        + "what `.quote(message)` quotes; `channel`: Channel.INSTAGRAM or Channel.MESSENGER, when the bot declares it. Returns a `MessageResult`: `.reply`, `.state`, `.profile`, `.fallbacks`. Every test… takes `{ profile }` (what ctx.profile holds, {} by "
         + "default) and its result has `.profile`, the profile after the handler: give it to the next test."),
       method("testMedia", "await testMedia(path, { caption, kind, mime, fileName, id, replyTo, state, sender, … })",
         "Play a message that carries a file of this machine: `bot.testMedia(\"./photo.jpg\", { caption: \"Ma facture\" })`. Nothing is downloaded: `media.download()` reads the file itself. "
@@ -328,10 +328,10 @@ const CLASSES = [
       method("testCallStart", "await testCallStart({ state, sender, country, secrets, now, log, technas })", "Play the start of a call, here. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallSpeech", "await testCallSpeech(text, { turn, elapsed, state, sender, … })", "Play one turn of a call: the caller says `text`. Returns a `Spoken`: `.say`, `.state`."),
       method("testCallKeys", "await testCallKeys(keys, { end, turn, elapsed, state, sender, … })", "Play keys pressed during a call: "
-        + "`bot.testCallKeys(\"1234\", { end: KeysEnd.Terminator })`. Returns a `Spoken`: `.say`, `.state`."),
+        + "`bot.testCallKeys(\"1234\", { end: KeysEnd.TERMINATOR })`. Returns a `Spoken`: `.say`, `.state`."),
       method("testDue", "await testDue(data, { attempt, key, retry, canReply, blocked, late, origin, state, sender, … })", "Play a reminder asked with ctx.later, without waiting: "
         + "`bot.testDue({ job: \"a1\" }, { attempt: 2, key: \"report\", retry: 1, canReply: false })`. Returns a `DueResult`: `.reply` (or null), `.sent`, `.state`, `.later`, `.cancelled`. "
-        + "`{ channel: Channel.Call }` plays it during the call: `.say` is what the voice says."),
+        + "`{ channel: Channel.CALL }` plays it during the call: `.say` is what the voice says."),
       method("testCallback", "await testCallback(body, { data, key, retry, expired, attempt, canReply, blocked, origin, state, sender, … })", "Play a return address "
         + "called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: \"a1\" } })`, or `bot.testCallback(null, { expired: true })`. "
         + "Returns a `CallbackTurn`: `.reply` (or null), `.sent`, `.state`, `.later`, `.callbacks`, `.cancelled`."),
@@ -369,7 +369,7 @@ const CLASSES = [
     constructor: "new Team({ email, whatsapp, notify, silence })",
     members: [attribute("email", "ONE e-mail address, 254 characters at most, or null. For several people: the address of a group or of a shared mailbox.", "string | null"),
       attribute("whatsapp", "The number of the team, digits only (8 to 15; a + given is taken off), or null.", "string | null"),
-      attribute("notify", "Notify.Both (the default: both ways) or Notify.First (WhatsApp first, else the e-mail).", "string"),
+      attribute("notify", "Notify.BOTH (the default: both ways) or Notify.FIRST (WhatsApp first, else the e-mail).", "string"),
       attribute("silence", "How long the bot stays silent after a hand-off: a Duration from 0 to 24 hours, to the minute (Duration.minutes(30)), "
         + "or null: the default of Technas, 2 hours. Duration.ZERO: the team is told, the bot is never silent. Sent as equipe.silence_min.", "Duration | null"),
       method("toWire", "toWire()")] },
@@ -378,37 +378,37 @@ const CLASSES = [
     constructor: "Duration.seconds(n), Duration.minutes(n), Duration.hours(n), Duration.ZERO",
     members: [attribute("seconds", "The whole seconds of the duration.", "number"), attribute("minutes", "The minutes of the duration.", "number"),
       method("toString", "toString()", "`30 min`, `2 h`, `90 s`.")] },
-  { name: "Notify", summary: "How a team with two contacts is told at a hand-off, as a constant: `new Team({ email, whatsapp, notify: Notify.First })`.",
-    constructor: "Notify.Both, Notify.First",
+  { name: "Notify", summary: "How a team with two contacts is told at a hand-off, as a constant: `new Team({ email, whatsapp, notify: Notify.FIRST })`.",
+    constructor: "Notify.BOTH, Notify.FIRST",
     members: [attribute("Both", "\"les_deux\": a WhatsApp message (when its 24 h window is open) and an e-mail. The default."),
       attribute("First", "\"le_premier\": the first that works, WhatsApp first, else the e-mail.")] },
   { name: "Timezone", summary: "The time zones, as constants: the editor completes them and a typo is refused. Each one is the IANA name of the zone. "
       + "A string is still read (as in 0.6.0); an unknown one is refused by `technas check`, with the closest constant.",
-    constructor: "Timezone.AfricaLome, Timezone.EuropeParis, Timezone.AmericaNewYork, Timezone.UTC…",
-    members: [attribute("AfricaLome", "\"Africa/Lome\". One constant per city of the IANA list: the name without its separators (Timezone.AmericaArgentinaBuenosAires)."),
+    constructor: "Timezone.AFRICA_LOME, Timezone.EUROPE_PARIS, Timezone.AMERICA_NEW_YORK, Timezone.UTC…",
+    members: [attribute("AfricaLome", "\"Africa/Lome\". One constant per city of the IANA list: the name without its separators (Timezone.AMERICA_ARGENTINA_BUENOS_AIRES)."),
       attribute("UTC", "Universal time."),
       method("offset", "Timezone.offset(hours)", "A fixed offset, in whole hours from -12 to 14: Timezone.offset(1) is one hour AHEAD of universal time. On the wire it is "
         + "\"Etc/GMT-1\": the norm writes the sign backwards, and the constant hides it. It does not follow daylight saving time: prefer a city.")] },
-  { name: "Language", summary: "The languages, as constants: Language.Fr is \"fr\", Language.FrFR is \"fr-FR\" (the country, when dates and numbers differ).",
-    constructor: "Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.EnUS…",
+  { name: "Language", summary: "The languages, as constants: Language.FR is \"fr\", Language.FR_FR is \"fr-FR\" (the country, when dates and numbers differ).",
+    constructor: "Language.FR, Language.EN, Language.PT, Language.EE, Language.FR_FR, Language.EN_US…",
     members: [attribute("Fr", "\"fr\"."), attribute("FrFR", "\"fr-FR\".")] },
-  { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WhatsApp`. A bot answers on WhatsApp; "
-      + "new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }) adds the direct messages of an Instagram account and of a Facebook page: "
-      + "the same bot.onMessage, bot.onMedia and bot.onChoice answer them all. Channel.Call is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
-      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram, Channel.Call",
+  { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WHATSAPP`. A bot answers on WhatsApp; "
+      + "new Bot(name, { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] }) adds the direct messages of an Instagram account and of a Facebook page: "
+      + "the same bot.onMessage, bot.onMedia and bot.onChoice answer them all. Channel.CALL is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
+      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.CALL",
     members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Instagram", "\"instagram\": the direct messages of an Instagram professional account."),
       attribute("Messenger", "\"messenger\": the messages of a Facebook page."),
       attribute("Telegram", "\"telegram\": the private messages of a Telegram bot. Not open yet on Technas."), attribute("Call", "\"call\": the voice says the answer.")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
       + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
-      + "Calls.Code: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.Code",
+      + "Calls.CODE: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.CODE",
     members: [attribute("AI", "\"ia\": our AI answers the phone with your tools and your instructions."), attribute("Code", "\"code\": your code answers each turn (onCallSpeech).")] },
-  { name: "KeysEnd", summary: "How the keys a caller pressed came to an end, as a constant: `turn.end === KeysEnd.Terminator` in bot.onCallKeys.",
-    constructor: "KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max",
+  { name: "KeysEnd", summary: "How the keys a caller pressed came to an end, as a constant: `turn.end === KeysEnd.TERMINATOR` in bot.onCallKeys.",
+    constructor: "KeysEnd.TERMINATOR, KeysEnd.TIMEOUT, KeysEnd.MAX",
     members: [attribute("Terminator", "\"terminator\": the caller pressed #. The # itself is not in turn.keys."),
       attribute("Timeout", `"timeout": ${LIMITS.callKeysSilence} seconds without a key.`), attribute("Max", `"max": ${LIMITS.callKeys} keys, the most.`)] },
-  { name: "KeySound", summary: "The short sound the caller hears as soon as a key is pressed, before your code is called: `new Keypad({ maxKeys: 1, sound: KeySound.Soft })`.",
-    constructor: "KeySound.Click, KeySound.Soft, KeySound.Rising, KeySound.None",
+  { name: "KeySound", summary: "The short sound the caller hears as soon as a key is pressed, before your code is called: `new Keypad({ maxKeys: 1, sound: KeySound.SOFT })`.",
+    constructor: "KeySound.CLICK, KeySound.SOFT, KeySound.RISING, KeySound.NONE",
     members: [attribute("Click", "\"touche\": a short, clear click. The default."), attribute("Soft", "\"touche_douce\": a softer, rounder note."),
       attribute("Rising", "\"touche_montante\": two rising notes."), attribute("None", "\"\": no sound.")] },
   { name: "Keypad", summary: "How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1 }))`. In French, `bot.clavier(new Clavier({ touchesMax: 1, son }))`.",
@@ -428,12 +428,12 @@ const CLASSES = [
   { name: "Preload", summary: "A collection of ctx.db that Technas reads as soon as it answers a call, for the caller. See `bot.preload`.",
     constructor: "new Preload(collection, { by })",
     members: [attribute("collection", "The name of the collection."), attribute("by", "The field of your documents that holds the phone of the person."), method("toWire", "toWire()")] },
-  { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image, an audio, a video, a document or a sticker.",
-    constructor: "MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker",
+  { name: "MediaKind", summary: "The kinds of file, as constants: `media.kind === MediaKind.IMAGE`. A person may send any of them; a bot sends an image, an audio, a video, a document or a sticker.",
+    constructor: "MediaKind.IMAGE, MediaKind.AUDIO, MediaKind.VIDEO, MediaKind.DOCUMENT, MediaKind.STICKER",
     members: [attribute("Image", "\"image\"."), attribute("Audio", "\"audio\": a voice note, a sound."), attribute("Video", "\"video\"."), attribute("Document", "\"document\": a PDF, any other file."),
       attribute("Sticker", "\"sticker\": a WebP file, sent with `Reply.sticker`.")] },
   { name: "MediaRefused", summary: "Why a file a person sent did not reach the bot, as constants: what `message.mediaRefused` holds.",
-    constructor: "MediaRefused.TooLarge, MediaRefused.Unavailable",
+    constructor: "MediaRefused.TOO_LARGE, MediaRefused.UNAVAILABLE",
     members: [attribute("TooLarge", "\"too_large\": more than 16 MB."), attribute("Unavailable", "\"unavailable\": the file could not be read or stored.")] },
   { name: "Message", summary: "What a person sent to the bot.", constructor: "(given to your handlers)",
     members: [attribute("text", "What the person wrote. With a file: its caption, or \"\".", "string"), attribute("sender", "", "string"), attribute("name", "", "string"), attribute("choice", "", "string | null"),
@@ -547,7 +547,7 @@ const CLASSES = [
       method("sticker", "Reply.sticker(url) or reply.sticker(url)", "Send a sticker, by its https address: a WebP file of 512 × 512, 100 KB at most, 500 KB when it moves. "
         + "It has no caption. Opened account by account. An image on Instagram and Messenger."),
       method("card", "Reply.card(model, { family, name, big, language, … }) or reply.card(…)", "Send a share card, an image Technas draws: "
-        + "`Reply.card(\"kente-vertical\", { family: \"niveau\", name: \"Awa\", big: \"B2\", language: \"Anglais\" })`. Counts among the 3 files. Not after a call. Opened account by account."),
+        + "`Reply.card(CardModel.KENTE_VERTICAL, { family: CardFamily.LEVEL, name: \"Awa\", big: \"B2\", language: \"Anglais\" })`. Counts among the 3 files. Not after a call. Opened account by account."),
       method("quote", "Reply.quote(messageOrId) or reply.quote(messageOrId)", "Show the reply as the answer to one message in particular: its first message quotes that one. "
         + "Give the message itself, or an id (`message.id`, `message.replyTo.id`). Once per reply."),
       method("from", "Reply.from(value)", "What a handler may return: a `Reply`, or a string (the same as `Reply.text(string)`)."),
@@ -634,7 +634,7 @@ const CLASSES = [
     members: [attribute("reply", "", "Reply"), attribute("state", "", "object"), PROFILE_AFTER, attribute("later", "The reminders asked with ctx.later, in order.", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean"),
-      attribute("channel", "The channel the message was played on: Channel.WhatsApp unless testMessage(…, { channel }) says otherwise.", "string"),
+      attribute("channel", "The channel the message was played on: Channel.WHATSAPP unless testMessage(…, { channel }) says otherwise.", "string"),
       attribute("fallbacks", "What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a caption that becomes a message… "
         + "Empty when it leaves as written, and always on WhatsApp.", "string[]")] },
   { name: "Later", summary: "A reminder asked with `ctx.later({ after, data })`: Technas calls bot.onDue back after `after` seconds, with `data`.", constructor: "(returned by ctx.later)",
@@ -648,16 +648,16 @@ const CLASSES = [
       attribute("blocked", "A Blocked constant, or null.", "string | null"), attribute("replyWindow", "Seconds the bot may still write to this person.", "number"),
       attribute("late", "Seconds after its moment.", "number"), attribute("origin", "The message that started the chain, or null.", "Quoted | null"),
       attribute("sender", "", "string"), attribute("name", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
-      attribute("channel", "Channel.Call while the person is still on the call that asked it, else Channel.WhatsApp.", "string"),
+      attribute("channel", "Channel.CALL while the person is still on the call that asked it, else Channel.WHATSAPP.", "string"),
       attribute("callId", "The call that asked it, while it goes on, else null.", "string | null"),
       attribute("onCall", "True while the person is still on the call: the voice says the texts returned, links and files leave by message.", "boolean")] },
-  { name: "Blocked", summary: "Why nothing a reminder returns can be sent, as a constant: `due.blocked === Blocked.WindowClosed`.",
-    constructor: "Blocked.WindowClosed, Blocked.HandedOver",
+  { name: "Blocked", summary: "Why nothing a reminder returns can be sent, as a constant: `due.blocked === Blocked.WINDOW_CLOSED`.",
+    constructor: "Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER",
     members: [attribute("WindowClosed", "\"window_closed\": WhatsApp's 24 hours since the last message of the person are over."),
       attribute("HandedOver", "\"handed_over\": your team has the conversation.")] },
   { name: "DueResult", summary: "What `bot.testDue` returns.", constructor: "(returned by bot.testDue)",
     members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
-      attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
+      attribute("say", "What the voice says, with channel: Channel.CALL, else null.", "Say | null"),
       attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked again.", "Later[]"), attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
@@ -678,12 +678,12 @@ const CLASSES = [
       attribute("blocked", "A Blocked constant, or null.", "string | null"), attribute("replyWindow", "Seconds the bot may still write to this person.", "number"),
       attribute("origin", "The message that started the chain, or null.", "Quoted | null"), attribute("sender", "", "string"), attribute("name", "", "string"),
       attribute("country", "", "string | null"), attribute("language", "", "string | null"),
-      attribute("channel", "Channel.Call while the person is still on the call that asked it, else Channel.WhatsApp.", "string"),
+      attribute("channel", "Channel.CALL while the person is still on the call that asked it, else Channel.WHATSAPP.", "string"),
       attribute("callId", "The call that asked it, while it goes on, else null.", "string | null"),
       attribute("onCall", "True while the person is still on the call: the voice says the texts returned.", "boolean")] },
   { name: "CallbackTurn", summary: "What `bot.testCallback` returns.", constructor: "(returned by bot.testCallback)",
     members: [attribute("reply", "What is written (during the call: the links, files and choices sent by message).", "Reply | null"),
-      attribute("say", "What the voice says, with channel: Channel.Call, else null.", "Say | null"),
+      attribute("say", "What the voice says, with channel: Channel.CALL, else null.", "Say | null"),
       attribute("sent", "True when the person would receive it.", "boolean"), attribute("state", "", "object"), PROFILE_AFTER,
       attribute("later", "The reminders asked with ctx.later.", "Later[]"), attribute("callbacks", "The return addresses asked again.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
@@ -714,7 +714,7 @@ const CLASSES = [
   { name: "Spoken", summary: "What `bot.testCallStart`, `bot.testCallSpeech` and `bot.testCallKeys` return.",
     constructor: "(returned by bot.testCallStart, bot.testCallSpeech, bot.testCallKeys)",
     members: [attribute("say", "", "Say"), attribute("state", "", "object"), PROFILE_AFTER,
-      attribute("later", "The reminders asked with ctx.later: play one on the call with testDue(data, { channel: Channel.Call }).", "Later[]"),
+      attribute("later", "The reminders asked with ctx.later: play one on the call with testDue(data, { channel: Channel.CALL }).", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
   { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
@@ -882,8 +882,8 @@ const Tool = Object.freeze({ OrderState: "etat_commande" });
 const bot = new Bot("suivi_commande", {
   fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails
   timeout: 3,                                               // seconds for one answer: 1 to 30 (6 with a tool)
-  timezone: Timezone.AfricaLome,                            // a city: it follows daylight saving time
-  language: Language.Fr,
+  timezone: Timezone.AFRICA_LOME,                            // a city: it follows daylight saving time
+  language: Language.FR,
 });
 
 bot.onMessage((message, ctx) => {
@@ -987,10 +987,10 @@ export const handle = bot.handle;
       "The timeout of the bot is 6 seconds at most.",
     ],
     modes: {
-      summary: "Two ways to answer the phone. new Bot(name, { calls: Calls.Code }), or nothing: your code answers each turn, with bot.onCallSpeech. "
+      summary: "Two ways to answer the phone. new Bot(name, { calls: Calls.CODE }), or nothing: your code answers each turn, with bot.onCallSpeech. "
         + "new Bot(name, { calls: Calls.AI }): our AI leads the call with the tools of the bot (bot.tool) and its instructions (bot.instructions).",
       choose: [
-        { mode: "Calls.Code", when: "every sentence must be yours: a script, a menu, a fixed path" },
+        { mode: "Calls.CODE", when: "every sentence must be yours: a script, a menu, a fixed path" },
         { mode: "Calls.AI", when: "the caller asks freely and the answer is in your tools: an order, a price, a slot" },
       ],
       example: `import { Bot, Calls, t } from "technas/bot";
@@ -1088,26 +1088,26 @@ export const handle = bot.handle;
         + "For any other bot nothing changes, and Technas keeps no file.",
       "A received file is kept 24 hours by Technas, then erased; its link (media.url) lives 15 minutes. Download it as soon as the message arrives, and keep "
         + "what you need in your own storage. These two durations may change.",
-      "A received file weighs 16 MB at most. A heavier one does not come: message.media is null and message.mediaRefused is MediaRefused.TooLarge.",
+      "A received file weighs 16 MB at most. A heavier one does not come: message.media is null and message.mediaRefused is MediaRefused.TOO_LARGE.",
       "A bot sends a file by its https address: Technas sends what the address gives. A file made by the code itself (bytes) cannot be sent in this version: put it online first.",
       "A sticker is received, never sent. An audio has no caption.",
-      "A bot answers on WhatsApp. Instagram and Messenger: new Bot(name, { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] }), and nothing else changes: "
+      "A bot answers on WhatsApp. Instagram and Messenger: new Bot(name, { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] }), and nothing else changes: "
         + "the same bot.onMessage, bot.onMedia and bot.onChoice, the same Reply. Technas opens these two channels account by account: until then, technas deploy refuses "
         + "instagram.message in evenements. message.channel says where the person wrote; message.sender is then an id (instagram-…, messenger-…), never a phone number, "
         + "and message.country is null.",
       "What the channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its own, *bold* plain text, a long text several "
-        + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.Instagram })).fallbacks and "
+        + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.INSTAGRAM })).fallbacks and "
         + "technas run . --message menu --channel instagram list what changes for one reply.",
       "Not on Instagram nor Messenger: voice calls, bot.onStatus, referral links, and the limits by country "
         + "(the person picks \"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last message of the person, as on WhatsApp.",
       "One person on several channels: bot.linkAccounts() (two channels at least), then ctx.account.proposeLink() in an answer to a written message. Technas sends the code, "
         + "checks it on the other channel, asks to confirm and tells the first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on "
         + "every linked channel, a key for your database); ctx.account.manage() shows the screen of Technas (linked channels, link another, unlink each): one line, prefer it. "
-        + "ctx.account.unlink() leaves now; unlink(Channel.Telegram) removes another channel and unlinkAll() all the others, after a confirmation. bot.onAccountChange receives "
+        + "ctx.account.unlink() leaves now; unlink(Channel.TELEGRAM) removes another channel and unlinkAll() all the others, after a confirmation. bot.onAccountChange receives "
         + "AccountChange (.kind linked, unlinked or cancelled, .channel, .accountId, .sender), once per conversation: update your database, return nothing. ctx.account.available false means not opened by Technas, or not readable now, never not "
         + "linked: say nothing about accounts. Nothing is merged: profile, state and credits stay those of each channel. await bot.testLinking() plays the whole journey here "
         + "(technas/linking, for tests only).",
-      "Telegram only allows its own Stars for digital goods: never write a price or a payment link by hand on Channel.Telegram (bot.testMessage refuses the reply, Technas hides the link).",
+      "Telegram only allows its own Stars for digital goods: never write a price or a payment link by hand on Channel.TELEGRAM (bot.testMessage refuses the reply, Technas hides the link).",
       "Take a payment (technas/sales): bot.sell([new Product(\"exam\", \"Mock exam\", { stars: 77 }), new Product(\"book\", \"Workbook\", { kind: Kind.OBJECT })], { support, terms }), "
         + "then return ctx.sales.request(\"exam\", { data }).reply. Digital: Telegram Stars on Telegram, refused on WhatsApp, Instagram and Messenger. Object or appointment: Technas Pay "
         + "everywhere, with { payment: await ctx.technas.pay.payments.create({ … }) }. .ok false: .reason is a RefusalReason and .reply a sentence without a price; never work around it "
@@ -1172,7 +1172,7 @@ export const handle = bot.handle;
           + "the shortest delay grows with it: 5 seconds up to the 10th, 30 seconds up to the 30th, 60 seconds after (Technas pushes a shorter one back). "
           + "To give up, count the time: keep when the job started in data, and stop after a duration you choose.",
         "During a voice call too: ctx.later in onCallStart, onCallSpeech or onCallKeys keeps the person on the line while your server works. If the call is still "
-          + "going on when the reminder is due, due.onCall is true (due.channel is Channel.Call, due.callId the call): the voice says the texts returned (a Say works "
+          + "going on when the reminder is due, due.onCall is true (due.channel is Channel.CALL, due.callId the call): the voice says the texts returned (a Say works "
           + "too, with .hangup() or .handoff()), the links, files and choices leave by message. The call is over, or the voice cannot say it: the same answer is "
           + "written, if WhatsApp's 24 hours are open, else nothing leaves. The code is called once either way (unless it fails).",
         "The voice does not tell the person to wait: say it yourself, e.g. new Say(\"Je regarde, restez en ligne.\").",
@@ -1210,7 +1210,7 @@ export const handle = bot.handle;
         "bot.onDue needs bot.onMessage (or onMedia, onChoice): a reminder follows a written conversation.",
         "The answer of onDue is that of a message: texts, links, files, choices, a hand-off, a quote (.quote(due.origin)).",
         "In technas chat a reminder plays after its delay; /due plays it now.",
-        "Asked during a call: technas run . --due '{\"job\": \"a1\"}' --channel call, or bot.testDue(data, { channel: Channel.Call }): .say is what the voice says, "
+        "Asked during a call: technas run . --due '{\"job\": \"a1\"}' --channel call, or bot.testDue(data, { channel: Channel.CALL }): .say is what the voice says, "
           + ".reply what leaves by message.",
       ],
       fallbacks: [
@@ -1223,8 +1223,8 @@ export const handle = bot.handle;
     // On a schedule (bot.onSchedule, ctx.send): drawn after "callback", with the same shape.
     schedule: {
       summary: "A task that runs on a schedule, with nobody behind it (a report, cleaning ctx.db, a message to the people who wrote today): "
-        + "bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: \"morning\" }, async (run, ctx) => { … }). Other schedules: "
-        + "Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) }), Schedule.monthly(1, { at: TimeOfDay.at(7) }), Schedule.hourly({ minute: 30 }), "
+        + "bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }), { name: \"morning\" }, async (run, ctx) => { … }). Other schedules: "
+        + "Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) }), Schedule.monthly(1, { at: TimeOfDay.at(7) }), Schedule.hourly({ minute: 30 }), "
         + "Schedule.cron(\"0 8 * * 1-5\", { timezone }) (five fields, numbers only, 0 or 7 = Sunday). No timezone: the one of the bot. Something to do after a message "
         + "of one person? ctx.later.",
       honest: [
@@ -1240,7 +1240,7 @@ export const handle = bot.handle;
       ],
       example: `import { Bot, Reply, Schedule, TimeOfDay, Timezone } from "technas/bot";
 
-  const bot = new Bot("mot_du_jour", { timezone: Timezone.AfricaLome });
+  const bot = new Bot("mot_du_jour", { timezone: Timezone.AFRICA_LOME });
 
   bot.onMessage(async (message, ctx) => {
     await ctx.db.collection("students").insert({ number: message.sender });
@@ -1342,7 +1342,7 @@ export const handle = bot.handle;
     what_happens: [
       "The person receives the sentence of the hand-off.",
       "Your team is told by e-mail and/or WhatsApp, at the contacts the bot declares: new Bot(name, { team: new Team({ email: \"equipe@example.com\", whatsapp: \"+22890000000\", "
-        + "notify: Notify.Both }) }) (one contact at least; Notify.Both, the default, both ways; Notify.First, WhatsApp first, else the e-mail). The notice gives the first name, "
+        + "notify: Notify.BOTH }) }) (one contact at least; Notify.BOTH, the default, both ways; Notify.FIRST, WhatsApp first, else the e-mail). The notice gives the first name, "
         + "the number, what the person wrote, a link to answer on WhatsApp, and how to give the conversation back. 30 e-mails an hour per account at most. "
         + "WhatsApp only goes out when the 24 h window is open between the number of the team and the line of the bot, else the notice goes by e-mail; each day the bot "
         + "sends that number a summary of the hand-offs and asks for an answer (one word is enough) to keep the window open. Your team answers the e-mail of the notice, "
@@ -1370,7 +1370,7 @@ const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
   team: new Team({ email: "equipe@example.com",            // who is told at each hand-off
                    whatsapp: "+22890000000",                // on WhatsApp when its 24 h window is open
-                   notify: Notify.Both,                     // or Notify.First: WhatsApp first, else the e-mail
+                   notify: Notify.BOTH,                     // or Notify.FIRST: WhatsApp first, else the e-mail
                    silence: Duration.minutes(30) }),        // silent 30 min after a hand-off (Duration.ZERO: never)
 });
 
@@ -1394,7 +1394,7 @@ export const handle = bot.handle;
 const functions = createTechnasFunctions();                 // reads TECHNAS_SECRET
 const { handoffs, pauseS, team } = await functions.handoffs();
 for (const handoff of handoffs) {                           // one per person, most recent first
-  if (!handoff.waiting || handoff.by !== HandoffBy.Bot) continue;
+  if (!handoff.waiting || handoff.by !== HandoffBy.BOT) continue;
   console.log(handoff.number, handoff.at, handoff.said, handoff.silentFor);
 }
 await functions.handBack("+22890000001");                   // true: the bot answers again; false: it already did
@@ -1404,7 +1404,7 @@ await functions.handBackAll();                              // how many people t
         "functions.handoffs(): { handoffs, pauseS, team, toWire() }. handoffs: Handoff objects; pauseS: how long the silence lasts, in seconds; team: true when an address is declared.",
         "Handoff: .number (digits), .at (a Date), .by (a HandoffBy constant), .said, .silentFor (seconds; 0: the bot answers), .waiting (true while the bot is silent), "
           + ".since (what the person wrote since: objects with .at and .said).",
-        "HandoffBy.Bot (your code), HandoffBy.AI (the Technas AI had no answer), HandoffBy.Call (a voice call), HandoffBy.Failure (the code failed: the team is told, the bot keeps answering).",
+        "HandoffBy.BOT (your code), HandoffBy.AI (the Technas AI had no answer), HandoffBy.CALL (a voice call), HandoffBy.FAILURE (the code failed: the team is told, the bot keeps answering).",
         "functions.handBack(number): true or false. functions.handBackAll(): a number. A malformed number is refused before any call (invalid_request).",
       ],
     },
@@ -1426,19 +1426,19 @@ const app = new App("garage_api", { origins: [new Origin("https://example.com")]
 app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
 
 app.get(Path.Price, (request, ctx) =>
-  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NOT_FOUND, "unknown service"));
 
 app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;            // a Booking
   ctx.log("booking", booking.service, booking.day);
-  return new Json({ number: request.id }, { status: Status.Created });
+  return new Json({ number: request.id }, { status: Status.CREATED });
 });
 
 export const handle = app.handle;          // Technas calls handle(event, ctx): keep this line
 `,
     classes: [
       { name: "App", summary: "The code of a web app, hosted by Technas.",
-        constructor: "new App(name, { origins = [], timeout = 3, timezone = Timezone.AfricaLome, language, network, sdk })",
+        constructor: "new App(name, { origins = [], timeout = 3, timezone = Timezone.AFRICA_LOME, language, network, sdk })",
         members: [
           attribute("name", "The identifier of the app on your account: the name of `technas deploy/invoke/logs/remove <name>`. Visitors never see it: the public address is random. "
             + "Changing it then deploying creates ANOTHER app, at another address."),
@@ -1446,7 +1446,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
             + "None: no page of another site reads the answers (a call from a server always passes)."),
           attribute("timeout", `How long one answer may take, in seconds: ${WEB.timeoutMin} to ${WEB.timeoutMax}. Past it the visitor receives 502.`),
           method("get", "get(path, handler)", "What the app answers to GET on this path. `path`: \"/api/tarifs\", or with a parameter \"/api/tarifs/{code}\" (request.params.code). "
-            + "The handler: (request, ctx) => new Json(…); plain data returned as it is gets Status.Ok."),
+            + "The handler: (request, ctx) => new Json(…); plain data returned as it is gets Status.OK."),
           method("post", "post(path, { body: Type }, handler)", "The same for POST. `body`: a class that lists its fields (static fields = { service: Field.text() }); "
             + "the handler then reads request.body as an object of that class, and a body that does not fit is answered 422 before the code. Without it: post(path, handler), the JSON as it came."),
           method("put", "put(path, { body: Type }, handler)", "The same for PUT."),
@@ -1470,18 +1470,18 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { name: "Json", summary: "The answer: a value written as JSON, and a status. An object of your own class is written with its own fields, by the same rule as a ToolResult "
           + "of technas/bot (nested objects and lists, a Date as its ISO text, a Money as { amount, currency }, toJSON when the object has one). The wire stays JSON, and the object "
           + "costs nothing you could measure. A function, a symbol, a bigint or an object that contains itself is refused when the Json is built.",
-        constructor: "new Json(value, { status = Status.Ok })",
+        constructor: "new Json(value, { status = Status.OK })",
         members: [attribute("status", "A Status constant."), attribute("value", "The value as plain data: an object, a list, a text, a number, true, false or null."),
           attribute("ok", "True under 400."),
-          method("error", "error(status, message)", "Json.error(Status.NotFound, \"…\"): an error said the same way everywhere: { \"error\": \"not_found\", \"message\": \"…\" }. \"error\" is the name of the status, in lowercase.")] },
+          method("error", "error(status, message)", "Json.error(Status.NOT_FOUND, \"…\"): an error said the same way everywhere: { \"error\": \"not_found\", \"message\": \"…\" }. \"error\" is the name of the status, in lowercase.")] },
       { name: "Origin", summary: "A site whose pages may read the answers from a browser.", constructor: "new Origin(\"https://example.com\")",
         members: [attribute("address", "The origin as a browser sends it."), attribute("Any", "Origin.Any: every site, for a public API. Alone in `origins`."),
           method("local", "local(port)", "Origin.local(port): a page served by your machine, for a try: Origin.local(5173) is http://localhost:5173.")] },
       { name: "Field", summary: "One field of a typed body or of a typed query.", constructor: "Field.text(), Field.number(), Field.integer(), Field.boolean()",
         members: [method("optional", "optional()", "The request may leave the field out: the code then reads undefined.")] },
       { name: "Status", summary: "The status of an answer, as constants: Ok (200), Created (201), Accepted (202), BadRequest (400), Unauthorized (401), Forbidden (403), NotFound (404), "
-        + "Conflict (409), Gone (410), Unprocessable (422), TooManyRequests (429), ServerError (500), Unavailable (503).", constructor: "Status.Created", members: [] },
-      { name: "Method", summary: "The method of a request, as constants: Get, Post, Put, Patch, Delete.", constructor: "Method.Post", members: [] },
+        + "Conflict (409), Gone (410), Unprocessable (422), TooManyRequests (429), ServerError (500), Unavailable (503).", constructor: "Status.CREATED", members: [] },
+      { name: "Method", summary: "The method of a request, as constants: GET, POST, PUT, PATCH, DELETE.", constructor: "Method.POST", members: [] },
     ],
     context: "ctx is the Context of a bot (ctx.log, ctx.secret(name), ctx.now(), ctx.remaining(), ctx.technas with { sdk: true }) without the memory of a conversation: "
       + "reading or setting ctx.state throws WebError (\"no_state\"). Nothing is kept between two requests: keep what must last in your own database, behind your own API.",
@@ -1539,7 +1539,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       + "Which currency applies, in this order: the one written (new Money(5000, Currency.XOF), or the option currency); "
       + "otherwise the country of the customer when it is in the CFA franc zone (Country.TG gives XOF, Country.CM "
       + "gives XAF); otherwise the payer chooses their country on the payment page (Money.cfa(5000) with no "
-      + "country, which is what a bare number does). By card (method: PaymentMethod.Card) the currency is always "
+      + "country, which is what a bare number does). By card (method: PaymentMethod.CARD) the currency is always "
       + "written. The amount is in the main unit, never multiplied by 100: 5000 is 5 000 CFA francs, 12.5 is "
       + "12.50 euros; a whole number in CFA francs and for every mobile money payment, the decimals of the "
       + "currency by card (Currency.EUR.decimals is 2). XOF and XAF: the same amount in both. Money and Customer "

@@ -122,6 +122,21 @@ export declare function replyWithFunction(name: string | { readonly name: string
 /** `{ type: "ia", fonctions: [names] }`: the AI answers and may call the tools of these hosted functions. */
 export declare function aiWithFunctions(...names: Array<string | { readonly name: string } | Array<string | { readonly name: string }>>): AiAction;
 
+/** What a step of a WhatsApp flow does (`type`). */
+export declare const ActionType: {
+  readonly TEXT: "texte";
+  /** Buttons or a list. */
+  readonly CHOICE: "choix";
+  readonly MEDIA: "media";
+  readonly LINK: "lien";
+  readonly PAYMENT: "paiement";
+  /** A person of your team takes over. */
+  readonly HUMAN: "humain";
+  /** The Technas AI answers. */
+  readonly AI: "ia";
+};
+export type ActionType = (typeof ActionType)[keyof typeof ActionType];
+
 export type FlowAction = TextAction | ChoiceAction | MediaAction | LinkAction | PaymentAction | HumanAction | AiAction;
 
 export interface FlowStep {

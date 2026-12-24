@@ -236,6 +236,14 @@ export declare class Path extends Array<Node> {
 }
 /** A node, by its label and its key, or the `Node` itself. */
 export type NodeRef = Node | [label: string, key: string | number];
+/** Which links to follow in a graph (`direction`). */
+export declare const Direction: {
+  /** From the node. The default. */
+  readonly OUT: "out";
+  /** To the node. */
+  readonly IN: "in";
+  readonly BOTH: "both";
+};
 export type Direction = "out" | "in" | "both";
 export interface Edge {
   from: [string, string];

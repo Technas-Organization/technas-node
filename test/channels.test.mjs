@@ -11,8 +11,8 @@ import { MAX_BUTTON_BODY, MAX_INSTAGRAM_BYTES, MAX_MESSENGER_TEXT, SHEETS, fallb
 import { EVENTS, MESSAGE_EVENTS, TechnasError, callbackEvent, check, dueEvent, messageEvent, readManifest, responseDefects, run } from "../src/functions.js";
 import { technas } from "./helpers.mjs";
 
-const ALL = [Channel.WhatsApp, Channel.Instagram, Channel.Messenger];
-const NEW = [Channel.Instagram, Channel.Messenger];
+const ALL = [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER];
+const NEW = [Channel.INSTAGRAM, Channel.MESSENGER];
 const NAMES = { instagram: "Instagram", messenger: "Messenger" };
 
 const tmp = mkdtempSync(join(tmpdir(), "technas-channels-"));
@@ -51,11 +51,11 @@ const five = () => Reply.choices("Quoi ?", ...[0, 1, 2, 3, 4].map((i) => new Cho
 test("without channels nothing changes", async () => {
   const bot = new Bot("accueil");
   bot.onMessage(() => "ok");
-  assert.deepEqual(bot.channels, [Channel.WhatsApp]);
+  assert.deepEqual(bot.channels, [Channel.WHATSAPP]);
   assert.ok(Object.isFrozen(bot.channels));
   assert.deepEqual(bot.manifest().evenements, ["whatsapp.message"]);
   const result = await bot.testMessage("a");
-  assert.deepEqual([result.channel, result.fallbacks], [Channel.WhatsApp, []]);
+  assert.deepEqual([result.channel, result.fallbacks], [Channel.WHATSAPP, []]);
   // A list on WhatsApp is a list: nothing is replaced there, whatever the reply.
   const menu = new Bot("accueil");
   menu.onMessage(() => five());
@@ -64,7 +64,7 @@ test("without channels nothing changes", async () => {
 });
 
 test("the constants of the channels, and the limits of each", () => {
-  assert.deepEqual([Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Call], ["whatsapp", "instagram", "messenger", "call"]);
+  assert.deepEqual([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.CALL], ["whatsapp", "instagram", "messenger", "call"]);
   assert.deepEqual(MESSAGE_EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"]);
   assert.deepEqual(EVENTS.slice(0, 5), [...MESSAGE_EVENTS, "connector.tool"]);
   assert.deepEqual([MAX_BUTTON_BODY, MAX_INSTAGRAM_BYTES, MAX_MESSENGER_TEXT], [640, 1000, 2000]);
@@ -73,33 +73,33 @@ test("the constants of the channels, and the limits of each", () => {
 test("the manifest lists one event per channel and is accepted", async () => {
   const manifest = botOf().manifest();
   assert.deepEqual(manifest.evenements, ["whatsapp.message", "instagram.message", "messenger.message"]);
-  assert.deepEqual(botOf([Channel.Messenger, "whatsapp"]).manifest().evenements, ["whatsapp.message", "messenger.message"]);
-  assert.deepEqual(botOf([Channel.Instagram]).manifest().evenements, ["instagram.message"]);
-  assert.deepEqual(botOf([Channel.Instagram]).channels, [Channel.Instagram]);
+  assert.deepEqual(botOf([Channel.MESSENGER, "whatsapp"]).manifest().evenements, ["whatsapp.message", "messenger.message"]);
+  assert.deepEqual(botOf([Channel.INSTAGRAM]).manifest().evenements, ["instagram.message"]);
+  assert.deepEqual(botOf([Channel.INSTAGRAM]).channels, [Channel.INSTAGRAM]);
   assert.ok(manifest.evenements.every((event) => EVENTS.includes(event)));
-  const root = folder({ "bot.mjs": CODE.replace("[Channel.WhatsApp, Channel.Instagram]", "[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]") });
+  const root = folder({ "bot.mjs": CODE.replace("[Channel.WHATSAPP, Channel.INSTAGRAM]", "[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]") });
   assert.deepEqual((await check(root)).manifest.evenements, ["whatsapp.message", "instagram.message", "messenger.message"]);
 });
 
-for (const [channels, said] of [[[], "at least one"], [Channel.Instagram, "a list"], ["instagram", "a list"], [["signal"], "\"signal\""],
-  [[Channel.Call], "onCallSpeech"], [[Channel.Instagram, "instagram"], "each once"], [null, "a list"]]) {
+for (const [channels, said] of [[[], "at least one"], [Channel.INSTAGRAM, "a list"], ["instagram", "a list"], [["signal"], "\"signal\""],
+  [[Channel.CALL], "onCallSpeech"], [[Channel.INSTAGRAM, "instagram"], "each once"], [null, "a list"]]) {
   test(`wrong channels are refused with what to write: ${JSON.stringify(channels)}`, () => {
     refused(() => new Bot("accueil", { channels }), BotError, said, "channels");
   });
 }
 
 test("an unknown channel names the ones a person writes on", () => {
-  const error = refused(() => new Bot("accueil", { channels: ["signal"] }), BotError, "Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram.");
+  const error = refused(() => new Bot("accueil", { channels: ["signal"] }), BotError, "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM.");
   assert.ok(!error.message.includes("onCallSpeech"), error.message);
 });
 
 test("channels without a message handler, or a status without WhatsApp", () => {
-  const alone = new Bot("accueil", { channels: [Channel.Instagram] });
+  const alone = new Bot("accueil", { channels: [Channel.INSTAGRAM] });
   alone.tool("etat", { description: "Etat d'une commande.", params: { numero: t.string("Le numéro") } }, ({ numero }) => numero);
   refused(() => alone.manifest(), BotError, "onMessage", "channels");
-  const bot = botOf([Channel.Instagram]);
+  const bot = botOf([Channel.INSTAGRAM]);
   bot.onStatus([StatusKind.READ], () => {});
-  refused(() => bot.manifest(), BotError, "no status", "Channel.WhatsApp");
+  refused(() => bot.manifest(), BotError, "no status", "Channel.WHATSAPP");
   // With WhatsApp among the channels, a status is fine.
   const both = botOf();
   both.onStatus([StatusKind.READ], () => {});
@@ -107,13 +107,13 @@ test("channels without a message handler, or a status without WhatsApp", () => {
 });
 
 test("a reminder goes with a bot of Instagram alone", async () => {
-  const bot = botOf([Channel.Instagram]);
+  const bot = botOf([Channel.INSTAGRAM]);
   bot.onDue((due) => Reply.text(due.channel));
   assert.deepEqual(bot.manifest().evenements, ["instagram.message", "task.due"]);
-  assert.deepEqual((await bot.testDue(null, { channel: Channel.Instagram })).reply.texts, ["instagram"]);
-  assert.deepEqual((await bot.testDue(null, { channel: Channel.Messenger })).reply.texts, ["messenger"]);
+  assert.deepEqual((await bot.testDue(null, { channel: Channel.INSTAGRAM })).reply.texts, ["instagram"]);
+  assert.deepEqual((await bot.testDue(null, { channel: Channel.MESSENGER })).reply.texts, ["messenger"]);
   await assert.rejects(() => bot.testDue(null, { channel: "signal" }), (error) => error instanceof BotError
-    && error.message.includes("Channel.Instagram, Channel.Messenger, Channel.Telegram or Channel.Call"));
+    && error.message.includes("Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL"));
   // As the manifest is read from a folder: a reminder, or a return address, needs a written channel, whichever.
   const plain = { "bot.mjs": "export const handle = async () => ({ actions: [] });\n" };
   const written = (evenements) => ({ nom: "accueil", runtime: "node", entree: "bot.mjs", evenements });
@@ -153,8 +153,8 @@ for (const channel of NEW) {
   });
 
   test(`a test on a channel the bot does not declare says what to add: ${channel}`, async () => {
-    await assert.rejects(() => botOf([Channel.WhatsApp]).testMessage("42", { channel }), (error) => error instanceof BotError
-      && error.message.includes(`Channel.${NAMES[channel]}`) && error.message.includes(`does not answer on ${NAMES[channel]}`));
+    await assert.rejects(() => botOf([Channel.WHATSAPP]).testMessage("42", { channel }), (error) => error instanceof BotError
+      && error.message.includes(`Channel.${channel.toUpperCase()}`) && error.message.includes(`does not answer on ${NAMES[channel]}`));
   });
 }
 
@@ -190,7 +190,7 @@ for (const channel of NEW) {
       const told = await said(reply(), channel);
       assert.ok(told.includes(sentence), told);
       assert.ok(told.startsWith(NAMES[channel]), told);
-      assert.equal(await said(reply(), Channel.WhatsApp), "");
+      assert.equal(await said(reply(), Channel.WHATSAPP), "");
     });
   }
 
@@ -210,13 +210,13 @@ test("the exact sentences, one per replacement, each said once", () => {
   const wire = { actions: [{ type: "texte", texte: "C'est *prêt*." }, { type: "texte", texte: "Et _ici_ aussi." },
     { type: "media", genre: "image", url: "https://a.example.com/a.jpg", legende: "La coupe" },
     { type: "choix", texte: "Quoi ?", options: [1, 2, 3, 4].map((i) => ({ id: `c${i}`, titre: `Choix ${i}` })) }], citer: "m-1", suivre: "q1" };
-  assert.deepEqual(fallbacks(wire, Channel.Instagram), [
+  assert.deepEqual(fallbacks(wire, Channel.INSTAGRAM), [
     "Instagram has no bold or italic: the marks *, _ and ~ are removed.",
     "Instagram has no caption: it is a message of its own, right after the file.",
     "Instagram has no list: the 4 choices are quick replies, also written in the text (Instagram on a computer does not show quick replies).",
     "Instagram sends no status: bot.onStatus is not called for this reply.",
   ]);
-  assert.deepEqual(fallbacks(wire, Channel.Messenger), [
+  assert.deepEqual(fallbacks(wire, Channel.MESSENGER), [
     "Messenger has no bold or italic: the marks *, _ and ~ are removed.",
     "Messenger has no caption: it is a message of its own, right after the file.",
     "Messenger has no list: the 4 choices are quick replies.",
@@ -233,7 +233,7 @@ test("the exact sentences, one per replacement, each said once", () => {
     ["Instagram takes 640 characters above a link button: the start of the text leaves before, in a message of its own."]);
   assert.deepEqual(fallbacks({ actions: [{ type: "media", genre: "document", url: "https://a.example.com/a.xlsx" }] }, "instagram"),
     ["Instagram only takes PDF documents: the address of the file is written in a text."]);
-  for (const channel of [Channel.WhatsApp, Channel.Call, "signal", "toString", undefined]) assert.deepEqual(fallbacks(wire, channel), []);
+  for (const channel of [Channel.WHATSAPP, Channel.CALL, "signal", "toString", undefined]) assert.deepEqual(fallbacks(wire, channel), []);
   for (const nothing of [{}, { actions: null }, null, { actions: ["texte", null] }]) assert.deepEqual(fallbacks(nothing, "instagram"), []);
   assert.ok(Object.isFrozen(fallbacks(wire, "instagram")));
 });
@@ -270,15 +270,15 @@ test("a mark is a mark only around words: bold, italic, struck, never a sign ins
 test("what only one of the two does", async () => {
   const sheet = () => Reply.document("https://a.example.com/a.xlsx", { name: "a.xlsx" });
   const quote = () => Reply.text("Oui").quote("m-1");
-  assert.ok((await said(sheet(), Channel.Instagram)).includes("PDF"));
-  assert.equal(await said(sheet(), Channel.Messenger), "");
-  assert.equal(await said(quote(), Channel.Instagram), "");
-  assert.ok((await said(quote(), Channel.Messenger)).includes("cannot quote"));
-  assert.ok((await said(five(), Channel.Instagram)).includes("computer"));
-  assert.ok(!(await said(five(), Channel.Messenger)).includes("computer"));
+  assert.ok((await said(sheet(), Channel.INSTAGRAM)).includes("PDF"));
+  assert.equal(await said(sheet(), Channel.MESSENGER), "");
+  assert.equal(await said(quote(), Channel.INSTAGRAM), "");
+  assert.ok((await said(quote(), Channel.MESSENGER)).includes("cannot quote"));
+  assert.ok((await said(five(), Channel.INSTAGRAM)).includes("computer"));
+  assert.ok(!(await said(five(), Channel.MESSENGER)).includes("computer"));
   // 600 accented letters: 1,200 bytes for Instagram, 600 characters for Messenger.
-  assert.ok((await said(Reply.text("é".repeat(600)), Channel.Instagram)).includes("bytes"));
-  assert.equal(await said(Reply.text("é".repeat(600)), Channel.Messenger), "");
+  assert.ok((await said(Reply.text("é".repeat(600)), Channel.INSTAGRAM)).includes("bytes"));
+  assert.equal(await said(Reply.text("é".repeat(600)), Channel.MESSENGER), "");
   // A PDF in capitals, with a query, is still a PDF; an image is not a document.
   assert.deepEqual(fallbacks({ actions: [{ type: "media", genre: "document", url: "https://a.example.com/A.PDF?s=1" }] }, "instagram"), []);
   assert.deepEqual(fallbacks({ actions: [{ type: "media", genre: "image", url: "https://a.example.com/a.png" }] }, "instagram"), []);
@@ -292,7 +292,7 @@ test("a card has its caption after", () => {
 
 const CODE = `import { Bot, Channel, Choice, Reply } from "technas/bot";
 
-const bot = new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram] });
+const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.INSTAGRAM] });
 
 bot.onMessage((message) => Reply.choices(\`\${message.channel} \${message.sender}\`, ...[0, 1, 2, 3, 4].map((i) => new Choice(\`c\${i}\`, \`Choix \${i}\`))));
 
@@ -310,7 +310,7 @@ test("run plays it on Instagram and says what changes", async () => {
   assert.ok(r.out.includes("whatsapp 22890000000") && !r.out.includes("has no list"), r.out);
   r = await technas(["run", root, "--message", "menu", "--channel", "messenger", "--state", "{}"], { env });
   assert.equal(r.code, 1, r.out + r.err);
-  assert.ok((r.out + r.err).includes("Channel.Messenger") && (r.out + r.err).includes("does not receive messenger.message"), r.out + r.err);
+  assert.ok((r.out + r.err).includes("Channel.MESSENGER") && (r.out + r.err).includes("does not receive messenger.message"), r.out + r.err);
   r = await technas(["run", root, "--message", "menu", "--channel", "call"]);
   assert.ok(r.code === 2 && r.err.includes("--channel call goes with --due or --callback"), r.err);
   r = await technas(["run", root, "--message", "menu", "--channel", "signal"]);
@@ -337,7 +337,7 @@ test("invoke plays the version in service on the channel asked, and says what ch
 
 test("the events to play by hand", async () => {
   const root = folder({ "bot.mjs": CODE });
-  const event = messageEvent("menu", { channel: Channel.Instagram });
+  const event = messageEvent("menu", { channel: Channel.INSTAGRAM });
   assert.deepEqual([event.type, event.from], ["instagram.message", "instagram-17840000000000"]);
   assert.deepEqual(messageEvent("menu", { channel: "messenger", from: "messenger-9" }).from, "messenger-9");
   assert.deepEqual(messageEvent("menu"), { type: "whatsapp.message", text: "menu", from: "22890000000", name: "Test" });
@@ -345,7 +345,7 @@ test("the events to play by hand", async () => {
   assert.ok(played.ok, JSON.stringify(played));
   assert.ok(played.response.actions[0].texte.startsWith("instagram instagram-1784"), played.response.actions[0].texte);
   await assert.rejects(() => run(root, messageEvent("menu", { channel: "messenger" }), { remember: false }),
-    (error) => error instanceof TechnasError && error.message.includes("Channel.Messenger") && error.message.includes("Channel.MESSENGER"));
+    (error) => error instanceof TechnasError && error.message.includes("Channel.MESSENGER") && error.message.includes("Channel.MESSENGER"));
   assert.equal(dueEvent(null, { channel: "messenger" }).channel, "messenger");
   assert.equal(callbackEvent(null, { channel: "messenger" }).channel, "messenger");
   assert.equal(dueEvent(null, { channel: "instagram" }).channel, "instagram");
@@ -361,7 +361,7 @@ test("a photo of Instagram reaches onMedia", async () => {
   writeFileSync(photo, "jpeg");
   const bot = botOf();
   bot.onMedia((message) => Reply.text(`${message.media.kind} ${message.channel} ${message.sender}`));
-  assert.deepEqual((await bot.testMedia(photo, { channel: Channel.Instagram })).reply.texts, [`${MediaKind.Image} instagram instagram-17840000000000`]);
+  assert.deepEqual((await bot.testMedia(photo, { channel: Channel.INSTAGRAM })).reply.texts, [`${MediaKind.IMAGE} instagram instagram-17840000000000`]);
 });
 
 test("a person without a phone number is listed as they are among the hand-offs", async () => {
@@ -387,13 +387,13 @@ test("the channel sheets are the file Technas reads", async () => {
 });
 
 test("a bot declares Telegram like the others", async () => {
-  const bot = new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Telegram] });
+  const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
   bot.onMessage((message) => Reply.text(`${message.channel} ${message.text}`));
-  const result = await bot.testMessage("menu", { channel: Channel.Telegram });
+  const result = await bot.testMessage("menu", { channel: Channel.TELEGRAM });
   assert.deepEqual([result.reply.texts, result.fallbacks], [["telegram menu"], []]);
   const other = new Bot("accueil");
   other.onMessage(() => Reply.text("ok"));
-  await assert.rejects(() => other.testMessage("menu", { channel: Channel.Telegram }), (error) => error.message.includes("Channel.Telegram"));
+  await assert.rejects(() => other.testMessage("menu", { channel: Channel.TELEGRAM }), (error) => error.message.includes("Channel.TELEGRAM"));
   assert.ok(messageEvent("menu", { channel: "telegram" }).from.startsWith("telegram-"));
 });
 
@@ -410,7 +410,7 @@ for (const [actions, plus, said] of [
   [[{ type: "texte", texte: "ok" }], { citer: "m-1" }, []],
   [[{ type: "texte", texte: "ok" }], { suivre: "k" }, ["Telegram sends no status: bot.onStatus is not called for this reply."]]]) {
   test(`what Telegram replaces: ${actions[0].type} ${said.length}`, () => {
-    assert.deepEqual(fallbacks({ actions, ...plus }, Channel.Telegram), said);
+    assert.deepEqual(fallbacks({ actions, ...plus }, Channel.TELEGRAM), said);
   });
 }
 
@@ -418,7 +418,7 @@ for (const [actions, plus, said] of [
 
 const PAY_PAGE = "https://pay-api.technas.fr/checkout/0b1c-2d3e?lang=fr";
 const seller = (reply) => {
-  const bot = new Bot("seller", { channels: [Channel.WhatsApp, Channel.Telegram] });
+  const bot = new Bot("seller", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
   bot.onMessage(() => reply);
   return bot;
 };
@@ -426,7 +426,7 @@ const seller = (reply) => {
 for (const reply of [Reply.text(`Paie ici : ${PAY_PAGE}`), Reply.text("100 crédits").link("Régler", { button: "Payer", url: PAY_PAGE }),
   Reply.text("https://buy.stripe.com/x"), Reply.image("https://x.example.com/a.jpg", { caption: "paypal.me/awa" })]) {
   test(`a payment link is refused on Telegram only: ${JSON.stringify(reply.toWire().actions).slice(0, 60)}`, async () => {
-    await assert.rejects(() => seller(reply).testMessage("acheter", { channel: Channel.Telegram }),
+    await assert.rejects(() => seller(reply).testMessage("acheter", { channel: Channel.TELEGRAM }),
       (error) => error instanceof BotError && error.message.includes("Telegram only allows its own Stars"));
     assert.ok((await seller(reply).testMessage("acheter")).reply);
   });
@@ -434,5 +434,5 @@ for (const reply of [Reply.text(`Paie ici : ${PAY_PAGE}`), Reply.text("100 créd
 
 test("another link, and a price in a lesson, leave on Telegram", async () => {
   const reply = Reply.text("This shirt costs $20.").link("La leçon", { button: "Ouvrir", url: "https://technas.fr/lecon" });
-  assert.equal((await seller(reply).testMessage("x", { channel: Channel.Telegram })).reply.links.length, 1);
+  assert.equal((await seller(reply).testMessage("x", { channel: Channel.TELEGRAM })).reply.links.length, 1);
 });

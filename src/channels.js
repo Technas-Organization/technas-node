@@ -1,7 +1,7 @@
 // What changes when the same reply leaves on Instagram, Messenger or Telegram instead of WhatsApp.
 //
 // The bot is written once. Technas renders each reply for the channel of the person; what the channel does not have
-// is replaced, never dropped in silence. `result.fallbacks` (after `bot.testMessage(…, { channel: Channel.Instagram })`)
+// is replaced, never dropped in silence. `result.fallbacks` (after `bot.testMessage(…, { channel: Channel.INSTAGRAM })`)
 // and `technas run . --message "…" --channel instagram` list these replacements before anyone sees them.
 //
 //   import { fallbacks } from "technas/channels";

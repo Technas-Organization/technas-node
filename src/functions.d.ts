@@ -669,15 +669,120 @@ export interface Invocation {
   logs: string;
 }
 
-/** Who handed a conversation over. `handoff.by === HandoffBy.Bot`. */
+/** How one run of your code ended (`log.outcome`). */
+export declare const FunctionOutcome: {
+  readonly OK: "ok";
+  readonly CRASH: "crash";
+  /** Slower than its `timeout`. */
+  readonly TIMEOUT: "timeout";
+  readonly MEMORY: "memory";
+  readonly INVALID_RESPONSE: "invalid_response";
+  readonly SUSPENDED: "suspended";
+  readonly UNAVAILABLE: "unavailable";
+};
+
+/** The language of a hosted code (`runtime`). */
+export declare const Runtime: {
+  readonly PYTHON: "python";
+  readonly NODE: "node";
+};
+export type Runtime = (typeof Runtime)[keyof typeof Runtime];
+
+/** The type of a setting (`setting.type`). */
+export declare const SettingType: {
+  readonly STRING: "string";
+  readonly NUMBER: "number";
+  readonly BOOLEAN: "boolean";
+};
+export type SettingType = (typeof SettingType)[keyof typeof SettingType];
+
+/** Where a sale in Telegram Stars stands (`sale.status`). */
+export declare const StarSaleStatus: {
+  readonly PAID: "paid";
+  readonly DELIVERED: "delivered";
+  readonly COMPLETED: "completed";
+  readonly REFUNDED: "refunded";
+};
+export type StarSaleStatus = (typeof StarSaleStatus)[keyof typeof StarSaleStatus];
+
+/** On whose Telegram bot the Stars are (`sale.heldBy`). */
+export declare const StarSaleHolder: {
+  /** Yours. */
+  readonly CLIENT: "client";
+  /** The shared bot. */
+  readonly TECHNAS: "technas";
+};
+export type StarSaleHolder = (typeof StarSaleHolder)[keyof typeof StarSaleHolder];
+
+/** Who wrote the listing last (`state.source`). */
+export declare const ListingSource: {
+  /** A deploy, or `listing.put`. */
+  readonly SDK: "sdk";
+  readonly CONSOLE: "console";
+};
+export type ListingSource = (typeof ListingSource)[keyof typeof ListingSource];
+
+/** Where an alert of the envelope was asked (`alert.source`). */
+export declare const AlertSource: {
+  readonly CONSOLE: "console";
+  readonly BOT: "bot";
+  readonly TOP_UP: "top_up";
+};
+export type AlertSource = (typeof AlertSource)[keyof typeof AlertSource];
+
+/** What a hosted code receives (`function.events`, `log.event`). */
+export declare const EventType: {
+  readonly WHATSAPP_MESSAGE: "whatsapp.message";
+  readonly INSTAGRAM_MESSAGE: "instagram.message";
+  readonly MESSENGER_MESSAGE: "messenger.message";
+  readonly TELEGRAM_MESSAGE: "telegram.message";
+  readonly CONNECTOR_TOOL: "connector.tool";
+  readonly CALL_START: "call.start";
+  readonly CALL_SPEECH: "call.speech";
+  readonly CALL_KEYS: "call.keys";
+  readonly CALL_END: "call.end";
+  readonly AI_BEFORE_REPLY: "ai.before_reply";
+  readonly AI_TOOL_CALL: "ai.tool_call";
+  readonly AI_AFTER_REPLY: "ai.after_reply";
+  readonly AI_UNKNOWN: "ai.unknown";
+  readonly TASK_DUE: "task.due";
+  readonly TASK_CALLBACK: "task.callback";
+  readonly WHATSAPP_STATUS: "whatsapp.status";
+  readonly CHANNEL_CONNECTED: "channel.connected";
+  readonly LIMIT_REACHED: "limit.reached";
+  readonly SCHEDULE_RUN: "schedule.run";
+  readonly ENVELOPE_THRESHOLD: "envelope.threshold";
+  readonly LIMIT_NEAR: "limit.near";
+  readonly SALE_PAID: "sale.paid";
+  readonly SALE_REFUNDED: "sale.refunded";
+  readonly ACCOUNT_CHANGED: "account.changed";
+  readonly WEB_REQUEST: "web.request";
+};
+export type EventType = (typeof EventType)[keyof typeof EventType];
+
+/** The category of a WhatsApp message, as Meta prices it. A bot answering a person sends `SERVICE`. */
+export declare const MessageCategory: {
+  readonly SERVICE: "service";
+  readonly MARKETING: "marketing";
+  readonly UTILITY: "utility";
+  readonly AUTHENTICATION: "authentication";
+};
+
+/** Who handed a conversation over. `handoff.by === HandoffBy.BOT`. */
 export declare const HandoffBy: {
   /** Your code: `Reply.handoff`. */
-  readonly Bot: "bot";
+  readonly BOT: "bot";
   /** The Technas AI, which had no answer. */
   readonly AI: "ai";
   /** A voice call: `say.handoff()`. */
-  readonly Call: "call";
+  readonly CALL: "call";
   /** Your code crashed or was too slow: the team is told, the bot keeps answering. */
+  readonly FAILURE: "failure";
+  /** The same as `BOT`, the name of before 0.59.0. */
+  readonly Bot: "bot";
+  /** The same as `CALL`, the name of before 0.59.0. */
+  readonly Call: "call";
+  /** The same as `FAILURE`, the name of before 0.59.0. */
   readonly Failure: "failure";
 };
 export type HandoffByName = (typeof HandoffBy)[keyof typeof HandoffBy];
@@ -909,11 +1014,23 @@ export declare const MIN_LINK_SECONDS: 300;
 export declare const MAX_LINK_SECONDS: 86400;
 /** How a connection with a link ended: what your return page reads in `?result=…`. */
 export declare const ChannelLinkResult: {
+  readonly CONNECTED: "connected";
+  readonly REFUSED: "refused";
+  readonly MISSING_PERMISSION: "missing_permission";
+  readonly CHOOSE_ONE_PAGE: "choose_one_page";
+  readonly TAKEN: "taken";
+  readonly ERROR: "error";
+  /** The same as `CONNECTED`, the name of before 0.59.0. */
   readonly Connected: "connected";
+  /** The same as `REFUSED`, the name of before 0.59.0. */
   readonly Refused: "refused";
+  /** The same as `MISSING_PERMISSION`, the name of before 0.59.0. */
   readonly MissingPermission: "missing_permission";
+  /** The same as `CHOOSE_ONE_PAGE`, the name of before 0.59.0. */
   readonly ChooseOnePage: "choose_one_page";
+  /** The same as `TAKEN`, the name of before 0.59.0. */
   readonly Taken: "taken";
+  /** The same as `ERROR`, the name of before 0.59.0. */
   readonly Error: "error";
 };
 export type ChannelLinkResultValue = (typeof ChannelLinkResult)[keyof typeof ChannelLinkResult];
@@ -1118,7 +1235,7 @@ export interface TechnasFunctions {
   /** The automatic top-up of your credits, or null to stop it. */
   setAutoTopUp(topUp: AutoTopUp | null): Promise<Envelope>;
   /** What ONE message costs, by the country of the person or their number. `category`: "service" by default. */
-  messagePrice(request: { country: string; number?: undefined; category?: MessageCategory }
+  messagePrice(request: { country: string | CountryCode; number?: undefined; category?: MessageCategory }
     | { number: string; country?: undefined; category?: MessageCategory }): Promise<MessagePrice>;
   /** The price of one message for every country. */
   messagePrices(): Promise<RateCard>;

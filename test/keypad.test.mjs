@@ -29,7 +29,7 @@ test("one key is the whole entry, in the manifest", () => {
 
 test("in French", () => {
   assert.deepEqual(sample().clavier(new Clavier({ touchesMax: 4 })).manifest().clavier, { saisie_max: 4 });
-  assert.deepEqual(new Clavier({ touchesMax: 1, son: KeySound.Rising }).toWire(), { saisie_max: 1, son: "touche_montante" });
+  assert.deepEqual(new Clavier({ touchesMax: 1, son: KeySound.RISING }).toWire(), { saisie_max: 1, son: "touche_montante" });
   assert.deepEqual(new Clavier().toWire(), { saisie_max: 32 });
 });
 
@@ -47,12 +47,12 @@ test("an object, never a bare number, and once", () => {
 });
 
 test("the sound of a key", () => {
-  for (const [sound, son] of [[KeySound.Click, "touche"], [KeySound.Soft, "touche_douce"], [KeySound.Rising, "touche_montante"], [KeySound.None, ""]]) {
+  for (const [sound, son] of [[KeySound.CLICK, "touche"], [KeySound.SOFT, "touche_douce"], [KeySound.RISING, "touche_montante"], [KeySound.NONE, ""]]) {
     assert.deepEqual(new Keypad({ sound }).toWire(), { saisie_max: 32, son });
   }
   assert.deepEqual(new Keypad({ maxKeys: 1 }).toWire(), { saisie_max: 1 });
   for (const sound of ["bip", true, 1]) assert.throws(() => new Keypad({ sound }), /KeySound/, String(sound));
-  assert.deepEqual(sample().keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft })).manifest().clavier, { saisie_max: 1, son: "touche_douce" });
+  assert.deepEqual(sample().keypad(new Keypad({ maxKeys: 1, sound: KeySound.SOFT })).manifest().clavier, { saisie_max: 1, son: "touche_douce" });
 });
 
 test("check accepts the keypad of a folder", async (t) => {

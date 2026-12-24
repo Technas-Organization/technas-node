@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.59.0
+
+- A constant for every closed list of the SDK, with the same name in technas-python 0.76.0. New ones: `ResponseFormat`, `Role`, `FinishReason`,
+  `AudioFormat`, `ErrorCode` (`technas`); `CallEndReason`, `UnknownReason`, `Speaker`, `DecisionKind`, `CardModel`, `CardStyle`, `CardFormat`,
+  `CardFamily` (`technas/bot`); `EventType`, `FunctionOutcome`, `Runtime`, `SettingType`, `MessageCategory`, `StarSaleStatus`, `StarSaleHolder`,
+  `ListingSource`, `AlertSource` (`technas/functions`); `PaymentStatus` (`technas/pay`); `ActionType` (`technas/whatsapp`); `Direction` (`technas/db`).
+- The constants written `Channel.WhatsApp` until now are also `Channel.WHATSAPP`, as in Python: `Language.FR`, `Timezone.AFRICA_LOME`,
+  `Status.NOT_FOUND`, `KeysEnd.MAX`… The former names keep working, and `Object.keys` still lists each constant once.
+- Complete lists: every `Language` of Python (ISO 639-1, and the countries), the fixed offsets by name (`Timezone.UTC_PLUS_1`), and the five
+  `Limit` that were missing (`ACCOUNT_MESSAGES_PER_DAY`…).
+- Nothing breaks: a constant is its text, the strings of today are still accepted, and a value this version does not know stays a text.
+- Fixed: `identity.start` and `ctx.identity.start` take `Country.TG`, not only "TG". In a test, `message.country` is a text whatever you gave.
+- The guide, the examples and `technas init` write the constants.
+
 ## 0.58.0
 
 - One exact AI model by its name: `Model.CLAUDE_HAIKU_4_5`, `Model.CLAUDE_SONNET_4_6`, `Model.CLAUDE_OPUS_4_7`. It goes through Technas like the

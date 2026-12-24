@@ -18,13 +18,13 @@ test("Country.fromPhone reads the calling code, as the hub does", () => {
 });
 
 test("a country has its names, its time zones and its calling code", () => {
-  assert.equal(Country.BR.nameIn(Language.Fr), "Brésil");
-  assert.equal(Country.DE.nameIn(Language.De), "Deutschland");
-  assert.equal(Country.US.nameIn(Language.Fr), "États-Unis");
-  assert.equal(Country.BR.nameIn(Language.Ja), "Brazil");
-  assert.equal(Pays.TG.nomEn(Language.Fr), "Togo");
-  assert.deepEqual([...Country.TG.timezones], [Timezone.AfricaLome]);
-  assert.ok(Country.US.timezones.includes(Timezone.AmericaNewYork));
+  assert.equal(Country.BR.nameIn(Language.FR), "Brésil");
+  assert.equal(Country.DE.nameIn(Language.DE), "Deutschland");
+  assert.equal(Country.US.nameIn(Language.FR), "États-Unis");
+  assert.equal(Country.BR.nameIn(Language.JA), "Brazil");
+  assert.equal(Pays.TG.nomEn(Language.FR), "Togo");
+  assert.deepEqual([...Country.TG.timezones], [Timezone.AFRICA_LOME]);
+  assert.ok(Country.US.timezones.includes(Timezone.AMERICA_NEW_YORK));
   assert.equal(Country.TG.callingCode, "228");
   assert.equal(Pays.TG.indicatif, "228");
   assert.equal(`${Country.TG}`, "TG");

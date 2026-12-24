@@ -1,7 +1,7 @@
 // `technas/bot`: write the code of your bot with objects. No JSON, no magic string.
 //
 //   import { Bot, Language, Reply, Team, Timezone, t } from "technas/bot";
-//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", team: new Team({ email: "equipe@example.com" }), timezone: Timezone.AfricaLome, language: Language.Fr });
+//   const bot = new Bot("suivi_commande", { fallback: "Un conseiller vous répond dans un instant.", team: new Team({ email: "equipe@example.com" }), timezone: Timezone.AFRICA_LOME, language: Language.FR });
 //   bot.onMessage((message, ctx) => Reply.text(`Commande ${message.text} : en préparation.`));
 //   export const handle = bot.handle;
 //
@@ -100,9 +100,9 @@ export declare const LIMITS: Readonly<{
   callTools: number;
   /** Tool calls our AI makes during one call led by it, keys pressed included: 40. */
   callToolCalls: number;
-  /** Keys the caller presses in one go, at most: 32 (`KeysEnd.Max`). */
+  /** Keys the caller presses in one go, at most: 32 (`KeysEnd.MAX`). */
   callKeys: number;
-  /** Seconds without a key that end what the caller presses: 3 (`KeysEnd.Timeout`). */
+  /** Seconds without a key that end what the caller presses: 3 (`KeysEnd.TIMEOUT`). */
   callKeysSilence: number;
   /** Seconds `ctx.later({ after })` waits: 5 at least. */
   laterMin: number;
@@ -182,26 +182,194 @@ export declare const MEDIA_USER_AGENT: "technas-bot";
 export declare const Track: { readonly INTERNAL: "internal"; readonly EXTERNAL: "external"; readonly PRODUCTION: "production" };
 export type TrackName = (typeof Track)[keyof typeof Track];
 
+export { ErrorCode, FinishReason, ResponseFormat, Role } from "./names.js";
+
+/** Why a call ended (`call.reason`). */
+export declare const CallEndReason: {
+  /** The caller hung up. */
+  readonly HANGUP: "hangup";
+  /** Nobody spoke for a long time. */
+  readonly SILENCE: "silence";
+  /** Your code hung up. */
+  readonly BOT: "bot";
+  /** Your code handed the call over. */
+  readonly HANDOFF: "handoff";
+  /** The longest call allowed was reached. */
+  readonly LIMIT: "limit";
+  /** A failure. */
+  readonly ERROR: "error";
+};
+
+/** Why the Technas AI did not answer (`message.reason`). */
+export declare const UnknownReason: {
+  /** It does not know. */
+  readonly UNKNOWN: "unknown";
+  /** It could not be reached. */
+  readonly UNAVAILABLE: "unavailable";
+  /** The account has no AI credit left. */
+  readonly NO_CREDITS: "no_credits";
+  /** The AI is switched off for the account. */
+  readonly OFF: "off";
+};
+
+/** Who said a line of a call (`line.who`). */
+export declare const Speaker: {
+  /** The person. */
+  readonly CALLER: "caller";
+  /** Your bot. */
+  readonly BOT: "bot";
+};
+export type Speaker = (typeof Speaker)[keyof typeof Speaker];
+
+/** What your code decided about a tool the AI wants to call (`decision.kind`). */
+export declare const DecisionKind: {
+  readonly ALLOW: "allow";
+  readonly DENY: "deny";
+  /** Allowed, with other arguments. */
+  readonly REPLACE: "replace";
+};
+export type DecisionKind = (typeof DecisionKind)[keyof typeof DecisionKind];
+
+/** What a share card is about (`family`): its title. */
+export declare const CardFamily: {
+  /** An estimated level. */
+  readonly LEVEL: "niveau";
+  /** Days in a row. */
+  readonly STREAK: "serie";
+  readonly PROGRESS: "progression";
+  readonly EXAM: "examen";
+  readonly TOPIC: "theme";
+  /** A result, with its own overline, footer and note. */
+  readonly RESULT: "resultat";
+};
+
+/** The shape of a share card. */
+export declare const CardFormat: {
+  /** 1080 x 1920, a WhatsApp status. */
+  readonly VERTICAL: "vertical";
+  /** 1080 x 1080. */
+  readonly SQUARE: "carre";
+};
+export type CardFormat = (typeof CardFormat)[keyof typeof CardFormat];
+
+/** The look of a card or a report. The last eight are the premium ones. */
+export declare const CardStyle: {
+  readonly WHITE: "blanc";
+  readonly BLACK: "noir";
+  readonly MIDNIGHT_BLUE: "bleu-nuit";
+  readonly SAND: "sable";
+  readonly PEARL_GREY: "gris-perle";
+  readonly LINE: "ligne";
+  readonly KENTE: "kente";
+  readonly BOGOLAN: "bogolan";
+  readonly INDIGO: "indigo";
+  readonly WAX: "wax";
+  readonly SAVANNA: "savane";
+  readonly NIGHT: "nuit";
+  readonly EMERALD: "emeraude";
+  readonly TERRACOTTA: "terracotta";
+  readonly TICKET: "billet";
+  readonly SPORT: "sport";
+  readonly SAHEL: "sahel";
+  readonly LAGOON: "lagune";
+  readonly GOLD: "or";
+  readonly SILVER: "argent";
+  readonly HOLO: "holo";
+  readonly NEON: "neon";
+  readonly MEDAL: "medaille";
+  readonly TROPHY: "trophee";
+  readonly ROYAL_KENTE: "kente-royal";
+  readonly AURORA: "aurore";
+};
+export type CardStyle = (typeof CardStyle)[keyof typeof CardStyle];
+
+/** What `Reply.card` draws: a style, then a format. `VERTICAL` is a WhatsApp status, `SQUARE` a square. */
+export declare const CardModel: {
+  readonly WHITE_VERTICAL: "blanc-vertical";
+  readonly WHITE_SQUARE: "blanc-carre";
+  readonly BLACK_VERTICAL: "noir-vertical";
+  readonly BLACK_SQUARE: "noir-carre";
+  readonly MIDNIGHT_BLUE_VERTICAL: "bleu-nuit-vertical";
+  readonly MIDNIGHT_BLUE_SQUARE: "bleu-nuit-carre";
+  readonly SAND_VERTICAL: "sable-vertical";
+  readonly SAND_SQUARE: "sable-carre";
+  readonly PEARL_GREY_VERTICAL: "gris-perle-vertical";
+  readonly PEARL_GREY_SQUARE: "gris-perle-carre";
+  readonly LINE_VERTICAL: "ligne-vertical";
+  readonly LINE_SQUARE: "ligne-carre";
+  readonly KENTE_VERTICAL: "kente-vertical";
+  readonly KENTE_SQUARE: "kente-carre";
+  readonly BOGOLAN_VERTICAL: "bogolan-vertical";
+  readonly BOGOLAN_SQUARE: "bogolan-carre";
+  readonly INDIGO_VERTICAL: "indigo-vertical";
+  readonly INDIGO_SQUARE: "indigo-carre";
+  readonly WAX_VERTICAL: "wax-vertical";
+  readonly WAX_SQUARE: "wax-carre";
+  readonly SAVANNA_VERTICAL: "savane-vertical";
+  readonly SAVANNA_SQUARE: "savane-carre";
+  readonly NIGHT_VERTICAL: "nuit-vertical";
+  readonly NIGHT_SQUARE: "nuit-carre";
+  readonly EMERALD_VERTICAL: "emeraude-vertical";
+  readonly EMERALD_SQUARE: "emeraude-carre";
+  readonly TERRACOTTA_VERTICAL: "terracotta-vertical";
+  readonly TERRACOTTA_SQUARE: "terracotta-carre";
+  readonly TICKET_VERTICAL: "billet-vertical";
+  readonly TICKET_SQUARE: "billet-carre";
+  readonly SPORT_VERTICAL: "sport-vertical";
+  readonly SPORT_SQUARE: "sport-carre";
+  readonly SAHEL_VERTICAL: "sahel-vertical";
+  readonly SAHEL_SQUARE: "sahel-carre";
+  readonly LAGOON_VERTICAL: "lagune-vertical";
+  readonly LAGOON_SQUARE: "lagune-carre";
+  readonly GOLD_VERTICAL: "or-vertical";
+  readonly GOLD_SQUARE: "or-carre";
+  readonly SILVER_VERTICAL: "argent-vertical";
+  readonly SILVER_SQUARE: "argent-carre";
+  readonly HOLO_VERTICAL: "holo-vertical";
+  readonly HOLO_SQUARE: "holo-carre";
+  readonly NEON_VERTICAL: "neon-vertical";
+  readonly NEON_SQUARE: "neon-carre";
+  readonly MEDAL_VERTICAL: "medaille-vertical";
+  readonly MEDAL_SQUARE: "medaille-carre";
+  readonly TROPHY_VERTICAL: "trophee-vertical";
+  readonly TROPHY_SQUARE: "trophee-carre";
+  readonly ROYAL_KENTE_VERTICAL: "kente-royal-vertical";
+  readonly ROYAL_KENTE_SQUARE: "kente-royal-carre";
+  readonly AURORA_VERTICAL: "aurore-vertical";
+  readonly AURORA_SQUARE: "aurore-carre";
+};
+export type CardModel = (typeof CardModel)[keyof typeof CardModel];
+
 /**
- * Where a message comes from. `message.channel === Channel.WhatsApp`.
+ * Where a message comes from. `message.channel === Channel.WHATSAPP`.
  *
- * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] })`
+ * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] })`
  * adds the direct messages of an Instagram account and of a Facebook page: they reach the same `bot.onMessage`,
  * `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Technas opens these two channels account by
  * account. `message.sender` is then an id (`"instagram-1784…"`), never a phone number, and `message.country` is null.
  * No calls, no `bot.onStatus`, no referral link there.
  *
- * `Channel.Call` is the channel of a reminder (`due.channel`) or a return address (`result.channel`) played while the
+ * `Channel.CALL` is the channel of a reminder (`due.channel`) or a return address (`result.channel`) played while the
  * person is still on the call that asked it: the voice says the answer. Never the channel of a message.
  */
 export declare const Channel: {
-  readonly WhatsApp: "whatsapp";
+  readonly WHATSAPP: "whatsapp";
   /** The direct messages of an Instagram professional account. */
-  readonly Instagram: "instagram";
+  readonly INSTAGRAM: "instagram";
   /** The messages of a Facebook page. */
-  readonly Messenger: "messenger";
+  readonly MESSENGER: "messenger";
   /** The private messages of a Telegram bot. Not open yet on Technas: a deploy that declares it is refused until it is. */
+  readonly TELEGRAM: "telegram";
+  readonly CALL: "call";
+  /** The same as `WHATSAPP`, the name of before 0.59.0. */
+  readonly WhatsApp: "whatsapp";
+  /** The same as `INSTAGRAM`, the name of before 0.59.0. */
+  readonly Instagram: "instagram";
+  /** The same as `MESSENGER`, the name of before 0.59.0. */
+  readonly Messenger: "messenger";
+  /** The same as `TELEGRAM`, the name of before 0.59.0. */
   readonly Telegram: "telegram";
+  /** The same as `CALL`, the name of before 0.59.0. */
   readonly Call: "call";
 };
 /**
@@ -209,11 +377,15 @@ export declare const Channel: {
  * buttons or link that follows (`Joined`: one bubble billed by Meta instead of two, same words).
  */
 export declare const Bubbles: {
+  readonly SEPARATE: "separees";
+  readonly JOINED: "jointes";
+  /** The same as `SEPARATE`, the name of before 0.59.0. */
   readonly Separate: "separees";
+  /** The same as `JOINED`, the name of before 0.59.0. */
   readonly Joined: "jointes";
 };
 export type BubblesMode = (typeof Bubbles)[keyof typeof Bubbles];
-/** The body of a bubble that takes the texts with `Bubbles.Joined`. */
+/** The body of a bubble that takes the texts with `Bubbles.JOINED`. */
 export declare const MAX_JOINED_BODY: 1000;
 /** The bubbles an answer (`result.wire`) makes on WhatsApp, the way Technas sends it. */
 export declare function bubblesSent(wire: Record<string, unknown>): number;
@@ -221,23 +393,31 @@ export declare function bubblesSent(wire: Record<string, unknown>): number;
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
  * `Calls.AI`: our AI leads the call with the tools of the bot (`bot.tool`, declared once for writing and for
  * voice), behind the same guard (`bot.onToolCall`), with `bot.instructions` ADDED to the instructions of
- * Technas; 8 tools at most, no `bot.onCallSpeech` (`bot.onCallKeys` stays possible). `Calls.Code`: your code
+ * Technas; 8 tools at most, no `bot.onCallSpeech` (`bot.onCallKeys` stays possible). `Calls.CODE`: your code
  * answers each turn (`bot.onCallSpeech`), which is also what happens when `calls` is left out.
  */
 export declare const Calls: {
   readonly AI: "ia";
+  readonly CODE: "code";
+  /** The same as `CODE`, the name of before 0.59.0. */
   readonly Code: "code";
 };
 /** A `Calls` constant. */
 export type CallsMode = (typeof Calls)[keyof typeof Calls];
 
 /**
- * How the keys a caller pressed came to an end: `turn.end === KeysEnd.Terminator`. `Terminator`: the caller
- * pressed # (not in `turn.keys`). `Timeout`: 3 seconds without a key. `Max`: 32 keys.
+ * How the keys a caller pressed came to an end: `turn.end === KeysEnd.TERMINATOR`. `TERMINATOR`: the caller
+ * pressed # (not in `turn.keys`). `TIMEOUT`: 3 seconds without a key. `MAX`: 32 keys.
  */
 export declare const KeysEnd: {
+  readonly TERMINATOR: "terminator";
+  readonly TIMEOUT: "timeout";
+  readonly MAX: "max";
+  /** The same as `TERMINATOR`, the name of before 0.59.0. */
   readonly Terminator: "terminator";
+  /** The same as `TIMEOUT`, the name of before 0.59.0. */
   readonly Timeout: "timeout";
+  /** The same as `MAX`, the name of before 0.59.0. */
   readonly Max: "max";
 };
 /** A `KeysEnd` constant. */
@@ -245,16 +425,24 @@ export type KeysEndName = (typeof KeysEnd)[keyof typeof KeysEnd];
 
 /** The short sound the caller hears as soon as a key is pressed. `Click` is the default, `None` is no sound. */
 export declare const KeySound: {
+  readonly CLICK: "touche";
+  readonly SOFT: "touche_douce";
+  readonly RISING: "touche_montante";
+  readonly NONE: "";
+  /** The same as `CLICK`, the name of before 0.59.0. */
   readonly Click: "touche";
+  /** The same as `SOFT`, the name of before 0.59.0. */
   readonly Soft: "touche_douce";
+  /** The same as `RISING`, the name of before 0.59.0. */
   readonly Rising: "touche_montante";
+  /** The same as `NONE`, the name of before 0.59.0. */
   readonly None: "";
 };
 /** A `KeySound` constant. */
 export type KeySoundName = (typeof KeySound)[keyof typeof KeySound];
 
 /**
- * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }))`.
+ * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.SOFT }))`.
  * `maxKeys` (1 to 32): the entry reaches `bot.onCallKeys` as soon as this many keys are typed, without waiting 3 seconds or #.
  */
 export declare class Keypad {
@@ -264,18 +452,22 @@ export declare class Keypad {
   readonly sound: KeySoundName | null;
   toWire(): { saisie_max: number; son?: string };
 }
-/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.Soft }))`. */
+/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.SOFT }))`. */
 export declare class Clavier extends Keypad {
   constructor(options?: { touchesMax?: number; son?: KeySoundName | null });
 }
 
 /**
- * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WindowClosed`. Null when it can.
+ * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WINDOW_CLOSED`. Null when it can.
  * `WindowClosed`: WhatsApp's 24 hours since the last message of the person are over. `HandedOver`: your team has
  * the conversation. The memory is kept either way.
  */
 export declare const Blocked: {
+  readonly WINDOW_CLOSED: "window_closed";
+  readonly HANDED_OVER: "handed_over";
+  /** The same as `WINDOW_CLOSED`, the name of before 0.59.0. */
   readonly WindowClosed: "window_closed";
+  /** The same as `HANDED_OVER`, the name of before 0.59.0. */
   readonly HandedOver: "handed_over";
 };
 /** A `Blocked` constant. */
@@ -323,7 +515,7 @@ export declare class Status {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  /** `Channel.WhatsApp`. */
+  /** `Channel.WHATSAPP`. */
   readonly channel: string;
   /** True when the person read it. It may never come. */
   get read(): boolean;
@@ -365,7 +557,7 @@ export declare class Due {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
+  /** Where the answer goes: `Channel.CALL` while the person is still on the call that asked it (the voice says it), else `Channel.WHATSAPP`. */
   readonly channel: string;
   /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
   readonly callId: string | null;
@@ -489,7 +681,7 @@ export declare class CallbackResult {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
+  /** Where the answer goes: `Channel.CALL` while the person is still on the call that asked it (the voice says it), else `Channel.WHATSAPP`. */
   readonly channel: string;
   /** The call that asked it, while it is still going on, else null. */
   readonly callId: string | null;
@@ -503,12 +695,22 @@ export declare class CallbackResult {
 /** A channel known today, or one added since this version. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel] | (string & {});
 
-/** The kinds of file. `media.kind === MediaKind.Image`. A sticker is sent with `Reply.sticker(url)`. */
+/** The kinds of file. `media.kind === MediaKind.IMAGE`. A sticker is sent with `Reply.sticker(url)`. */
 export declare const MediaKind: {
+  readonly IMAGE: "image";
+  readonly AUDIO: "audio";
+  readonly VIDEO: "video";
+  readonly DOCUMENT: "document";
+  readonly STICKER: "sticker";
+  /** The same as `IMAGE`, the name of before 0.59.0. */
   readonly Image: "image";
+  /** The same as `AUDIO`, the name of before 0.59.0. */
   readonly Audio: "audio";
+  /** The same as `VIDEO`, the name of before 0.59.0. */
   readonly Video: "video";
+  /** The same as `DOCUMENT`, the name of before 0.59.0. */
   readonly Document: "document";
+  /** The same as `STICKER`, the name of before 0.59.0. */
   readonly Sticker: "sticker";
 };
 export type MediaKindName = (typeof MediaKind)[keyof typeof MediaKind];
@@ -518,8 +720,12 @@ export type AttachmentKind = MediaKindName;
 /** Why a file a person sent did not reach the bot: what `message.mediaRefused` holds. */
 export declare const MediaRefused: {
   /** More than 16 MB. */
-  readonly TooLarge: "too_large";
+  readonly TOO_LARGE: "too_large";
   /** The file could not be read or stored. */
+  readonly UNAVAILABLE: "unavailable";
+  /** The same as `TOO_LARGE`, the name of before 0.59.0. */
+  readonly TooLarge: "too_large";
+  /** The same as `UNAVAILABLE`, the name of before 0.59.0. */
   readonly Unavailable: "unavailable";
 };
 export type MediaRefusedReason = (typeof MediaRefused)[keyof typeof MediaRefused];
@@ -530,11 +736,455 @@ export type MediaRefusedReason = (typeof MediaRefused)[keyof typeof MediaRefused
 export type FixedOffset = `Etc/GMT${"+" | "-"}${number}`;
 
 /**
- * The time zones a bot may read its clock in: `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`.
+ * The time zones a bot may read its clock in: `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS`, `Timezone.UTC`.
  * Each constant is the IANA name of the zone. Prefer a city: it follows daylight saving time; a fixed
  * offset does not.
  */
 export declare const Timezone: {
+  readonly AFRICA_ABIDJAN: "Africa/Abidjan";
+  readonly AFRICA_ACCRA: "Africa/Accra";
+  readonly AFRICA_ADDIS_ABABA: "Africa/Addis_Ababa";
+  readonly AFRICA_ALGIERS: "Africa/Algiers";
+  readonly AFRICA_ASMARA: "Africa/Asmara";
+  readonly AFRICA_BAMAKO: "Africa/Bamako";
+  readonly AFRICA_BANGUI: "Africa/Bangui";
+  readonly AFRICA_BANJUL: "Africa/Banjul";
+  readonly AFRICA_BISSAU: "Africa/Bissau";
+  readonly AFRICA_BLANTYRE: "Africa/Blantyre";
+  readonly AFRICA_BRAZZAVILLE: "Africa/Brazzaville";
+  readonly AFRICA_BUJUMBURA: "Africa/Bujumbura";
+  readonly AFRICA_CAIRO: "Africa/Cairo";
+  readonly AFRICA_CASABLANCA: "Africa/Casablanca";
+  readonly AFRICA_CEUTA: "Africa/Ceuta";
+  readonly AFRICA_CONAKRY: "Africa/Conakry";
+  readonly AFRICA_DAKAR: "Africa/Dakar";
+  readonly AFRICA_DAR_ES_SALAAM: "Africa/Dar_es_Salaam";
+  readonly AFRICA_DJIBOUTI: "Africa/Djibouti";
+  readonly AFRICA_DOUALA: "Africa/Douala";
+  readonly AFRICA_EL_AAIUN: "Africa/El_Aaiun";
+  readonly AFRICA_FREETOWN: "Africa/Freetown";
+  readonly AFRICA_GABORONE: "Africa/Gaborone";
+  readonly AFRICA_HARARE: "Africa/Harare";
+  readonly AFRICA_JOHANNESBURG: "Africa/Johannesburg";
+  readonly AFRICA_JUBA: "Africa/Juba";
+  readonly AFRICA_KAMPALA: "Africa/Kampala";
+  readonly AFRICA_KHARTOUM: "Africa/Khartoum";
+  readonly AFRICA_KIGALI: "Africa/Kigali";
+  readonly AFRICA_KINSHASA: "Africa/Kinshasa";
+  readonly AFRICA_LAGOS: "Africa/Lagos";
+  readonly AFRICA_LIBREVILLE: "Africa/Libreville";
+  readonly AFRICA_LOME: "Africa/Lome";
+  readonly AFRICA_LUANDA: "Africa/Luanda";
+  readonly AFRICA_LUBUMBASHI: "Africa/Lubumbashi";
+  readonly AFRICA_LUSAKA: "Africa/Lusaka";
+  readonly AFRICA_MALABO: "Africa/Malabo";
+  readonly AFRICA_MAPUTO: "Africa/Maputo";
+  readonly AFRICA_MASERU: "Africa/Maseru";
+  readonly AFRICA_MBABANE: "Africa/Mbabane";
+  readonly AFRICA_MOGADISHU: "Africa/Mogadishu";
+  readonly AFRICA_MONROVIA: "Africa/Monrovia";
+  readonly AFRICA_NAIROBI: "Africa/Nairobi";
+  readonly AFRICA_NDJAMENA: "Africa/Ndjamena";
+  readonly AFRICA_NIAMEY: "Africa/Niamey";
+  readonly AFRICA_NOUAKCHOTT: "Africa/Nouakchott";
+  readonly AFRICA_OUAGADOUGOU: "Africa/Ouagadougou";
+  readonly AFRICA_PORTO_NOVO: "Africa/Porto-Novo";
+  readonly AFRICA_SAO_TOME: "Africa/Sao_Tome";
+  readonly AFRICA_TRIPOLI: "Africa/Tripoli";
+  readonly AFRICA_TUNIS: "Africa/Tunis";
+  readonly AFRICA_WINDHOEK: "Africa/Windhoek";
+  readonly AMERICA_ADAK: "America/Adak";
+  readonly AMERICA_ANCHORAGE: "America/Anchorage";
+  readonly AMERICA_ANGUILLA: "America/Anguilla";
+  readonly AMERICA_ANTIGUA: "America/Antigua";
+  readonly AMERICA_ARAGUAINA: "America/Araguaina";
+  readonly AMERICA_ARGENTINA_BUENOS_AIRES: "America/Argentina/Buenos_Aires";
+  readonly AMERICA_ARGENTINA_CATAMARCA: "America/Argentina/Catamarca";
+  readonly AMERICA_ARGENTINA_CORDOBA: "America/Argentina/Cordoba";
+  readonly AMERICA_ARGENTINA_JUJUY: "America/Argentina/Jujuy";
+  readonly AMERICA_ARGENTINA_LA_RIOJA: "America/Argentina/La_Rioja";
+  readonly AMERICA_ARGENTINA_MENDOZA: "America/Argentina/Mendoza";
+  readonly AMERICA_ARGENTINA_RIO_GALLEGOS: "America/Argentina/Rio_Gallegos";
+  readonly AMERICA_ARGENTINA_SALTA: "America/Argentina/Salta";
+  readonly AMERICA_ARGENTINA_SAN_JUAN: "America/Argentina/San_Juan";
+  readonly AMERICA_ARGENTINA_SAN_LUIS: "America/Argentina/San_Luis";
+  readonly AMERICA_ARGENTINA_TUCUMAN: "America/Argentina/Tucuman";
+  readonly AMERICA_ARGENTINA_USHUAIA: "America/Argentina/Ushuaia";
+  readonly AMERICA_ARUBA: "America/Aruba";
+  readonly AMERICA_ASUNCION: "America/Asuncion";
+  readonly AMERICA_ATIKOKAN: "America/Atikokan";
+  readonly AMERICA_BAHIA: "America/Bahia";
+  readonly AMERICA_BAHIA_BANDERAS: "America/Bahia_Banderas";
+  readonly AMERICA_BARBADOS: "America/Barbados";
+  readonly AMERICA_BELEM: "America/Belem";
+  readonly AMERICA_BELIZE: "America/Belize";
+  readonly AMERICA_BLANC_SABLON: "America/Blanc-Sablon";
+  readonly AMERICA_BOA_VISTA: "America/Boa_Vista";
+  readonly AMERICA_BOGOTA: "America/Bogota";
+  readonly AMERICA_BOISE: "America/Boise";
+  readonly AMERICA_CAMBRIDGE_BAY: "America/Cambridge_Bay";
+  readonly AMERICA_CAMPO_GRANDE: "America/Campo_Grande";
+  readonly AMERICA_CANCUN: "America/Cancun";
+  readonly AMERICA_CARACAS: "America/Caracas";
+  readonly AMERICA_CAYENNE: "America/Cayenne";
+  readonly AMERICA_CAYMAN: "America/Cayman";
+  readonly AMERICA_CHICAGO: "America/Chicago";
+  readonly AMERICA_CHIHUAHUA: "America/Chihuahua";
+  readonly AMERICA_CIUDAD_JUAREZ: "America/Ciudad_Juarez";
+  readonly AMERICA_COSTA_RICA: "America/Costa_Rica";
+  readonly AMERICA_CRESTON: "America/Creston";
+  readonly AMERICA_CUIABA: "America/Cuiaba";
+  readonly AMERICA_CURACAO: "America/Curacao";
+  readonly AMERICA_DANMARKSHAVN: "America/Danmarkshavn";
+  readonly AMERICA_DAWSON: "America/Dawson";
+  readonly AMERICA_DAWSON_CREEK: "America/Dawson_Creek";
+  readonly AMERICA_DENVER: "America/Denver";
+  readonly AMERICA_DETROIT: "America/Detroit";
+  readonly AMERICA_DOMINICA: "America/Dominica";
+  readonly AMERICA_EDMONTON: "America/Edmonton";
+  readonly AMERICA_EIRUNEPE: "America/Eirunepe";
+  readonly AMERICA_EL_SALVADOR: "America/El_Salvador";
+  readonly AMERICA_FORT_NELSON: "America/Fort_Nelson";
+  readonly AMERICA_FORTALEZA: "America/Fortaleza";
+  readonly AMERICA_GLACE_BAY: "America/Glace_Bay";
+  readonly AMERICA_GOOSE_BAY: "America/Goose_Bay";
+  readonly AMERICA_GRAND_TURK: "America/Grand_Turk";
+  readonly AMERICA_GRENADA: "America/Grenada";
+  readonly AMERICA_GUADELOUPE: "America/Guadeloupe";
+  readonly AMERICA_GUATEMALA: "America/Guatemala";
+  readonly AMERICA_GUAYAQUIL: "America/Guayaquil";
+  readonly AMERICA_GUYANA: "America/Guyana";
+  readonly AMERICA_HALIFAX: "America/Halifax";
+  readonly AMERICA_HAVANA: "America/Havana";
+  readonly AMERICA_HERMOSILLO: "America/Hermosillo";
+  readonly AMERICA_INDIANA_INDIANAPOLIS: "America/Indiana/Indianapolis";
+  readonly AMERICA_INDIANA_KNOX: "America/Indiana/Knox";
+  readonly AMERICA_INDIANA_MARENGO: "America/Indiana/Marengo";
+  readonly AMERICA_INDIANA_PETERSBURG: "America/Indiana/Petersburg";
+  readonly AMERICA_INDIANA_TELL_CITY: "America/Indiana/Tell_City";
+  readonly AMERICA_INDIANA_VEVAY: "America/Indiana/Vevay";
+  readonly AMERICA_INDIANA_VINCENNES: "America/Indiana/Vincennes";
+  readonly AMERICA_INDIANA_WINAMAC: "America/Indiana/Winamac";
+  readonly AMERICA_INUVIK: "America/Inuvik";
+  readonly AMERICA_IQALUIT: "America/Iqaluit";
+  readonly AMERICA_JAMAICA: "America/Jamaica";
+  readonly AMERICA_JUNEAU: "America/Juneau";
+  readonly AMERICA_KENTUCKY_LOUISVILLE: "America/Kentucky/Louisville";
+  readonly AMERICA_KENTUCKY_MONTICELLO: "America/Kentucky/Monticello";
+  readonly AMERICA_KRALENDIJK: "America/Kralendijk";
+  readonly AMERICA_LA_PAZ: "America/La_Paz";
+  readonly AMERICA_LIMA: "America/Lima";
+  readonly AMERICA_LOS_ANGELES: "America/Los_Angeles";
+  readonly AMERICA_LOWER_PRINCES: "America/Lower_Princes";
+  readonly AMERICA_MACEIO: "America/Maceio";
+  readonly AMERICA_MANAGUA: "America/Managua";
+  readonly AMERICA_MANAUS: "America/Manaus";
+  readonly AMERICA_MARIGOT: "America/Marigot";
+  readonly AMERICA_MARTINIQUE: "America/Martinique";
+  readonly AMERICA_MATAMOROS: "America/Matamoros";
+  readonly AMERICA_MAZATLAN: "America/Mazatlan";
+  readonly AMERICA_MENOMINEE: "America/Menominee";
+  readonly AMERICA_MERIDA: "America/Merida";
+  readonly AMERICA_METLAKATLA: "America/Metlakatla";
+  readonly AMERICA_MEXICO_CITY: "America/Mexico_City";
+  readonly AMERICA_MIQUELON: "America/Miquelon";
+  readonly AMERICA_MONCTON: "America/Moncton";
+  readonly AMERICA_MONTERREY: "America/Monterrey";
+  readonly AMERICA_MONTEVIDEO: "America/Montevideo";
+  readonly AMERICA_MONTSERRAT: "America/Montserrat";
+  readonly AMERICA_NASSAU: "America/Nassau";
+  readonly AMERICA_NEW_YORK: "America/New_York";
+  readonly AMERICA_NOME: "America/Nome";
+  readonly AMERICA_NORONHA: "America/Noronha";
+  readonly AMERICA_NORTH_DAKOTA_BEULAH: "America/North_Dakota/Beulah";
+  readonly AMERICA_NORTH_DAKOTA_CENTER: "America/North_Dakota/Center";
+  readonly AMERICA_NORTH_DAKOTA_NEW_SALEM: "America/North_Dakota/New_Salem";
+  readonly AMERICA_NUUK: "America/Nuuk";
+  readonly AMERICA_OJINAGA: "America/Ojinaga";
+  readonly AMERICA_PANAMA: "America/Panama";
+  readonly AMERICA_PARAMARIBO: "America/Paramaribo";
+  readonly AMERICA_PHOENIX: "America/Phoenix";
+  readonly AMERICA_PORT_AU_PRINCE: "America/Port-au-Prince";
+  readonly AMERICA_PORT_OF_SPAIN: "America/Port_of_Spain";
+  readonly AMERICA_PORTO_VELHO: "America/Porto_Velho";
+  readonly AMERICA_PUERTO_RICO: "America/Puerto_Rico";
+  readonly AMERICA_PUNTA_ARENAS: "America/Punta_Arenas";
+  readonly AMERICA_RANKIN_INLET: "America/Rankin_Inlet";
+  readonly AMERICA_RECIFE: "America/Recife";
+  readonly AMERICA_REGINA: "America/Regina";
+  readonly AMERICA_RESOLUTE: "America/Resolute";
+  readonly AMERICA_RIO_BRANCO: "America/Rio_Branco";
+  readonly AMERICA_SANTAREM: "America/Santarem";
+  readonly AMERICA_SANTIAGO: "America/Santiago";
+  readonly AMERICA_SANTO_DOMINGO: "America/Santo_Domingo";
+  readonly AMERICA_SAO_PAULO: "America/Sao_Paulo";
+  readonly AMERICA_SCORESBYSUND: "America/Scoresbysund";
+  readonly AMERICA_SITKA: "America/Sitka";
+  readonly AMERICA_ST_BARTHELEMY: "America/St_Barthelemy";
+  readonly AMERICA_ST_JOHNS: "America/St_Johns";
+  readonly AMERICA_ST_KITTS: "America/St_Kitts";
+  readonly AMERICA_ST_LUCIA: "America/St_Lucia";
+  readonly AMERICA_ST_THOMAS: "America/St_Thomas";
+  readonly AMERICA_ST_VINCENT: "America/St_Vincent";
+  readonly AMERICA_SWIFT_CURRENT: "America/Swift_Current";
+  readonly AMERICA_TEGUCIGALPA: "America/Tegucigalpa";
+  readonly AMERICA_THULE: "America/Thule";
+  readonly AMERICA_TIJUANA: "America/Tijuana";
+  readonly AMERICA_TORONTO: "America/Toronto";
+  readonly AMERICA_TORTOLA: "America/Tortola";
+  readonly AMERICA_VANCOUVER: "America/Vancouver";
+  readonly AMERICA_WHITEHORSE: "America/Whitehorse";
+  readonly AMERICA_WINNIPEG: "America/Winnipeg";
+  readonly AMERICA_YAKUTAT: "America/Yakutat";
+  readonly ANTARCTICA_CASEY: "Antarctica/Casey";
+  readonly ANTARCTICA_DAVIS: "Antarctica/Davis";
+  readonly ANTARCTICA_DUMONTDURVILLE: "Antarctica/DumontDUrville";
+  readonly ANTARCTICA_MACQUARIE: "Antarctica/Macquarie";
+  readonly ANTARCTICA_MAWSON: "Antarctica/Mawson";
+  readonly ANTARCTICA_MCMURDO: "Antarctica/McMurdo";
+  readonly ANTARCTICA_PALMER: "Antarctica/Palmer";
+  readonly ANTARCTICA_ROTHERA: "Antarctica/Rothera";
+  readonly ANTARCTICA_SYOWA: "Antarctica/Syowa";
+  readonly ANTARCTICA_TROLL: "Antarctica/Troll";
+  readonly ANTARCTICA_VOSTOK: "Antarctica/Vostok";
+  readonly ARCTIC_LONGYEARBYEN: "Arctic/Longyearbyen";
+  readonly ASIA_ADEN: "Asia/Aden";
+  readonly ASIA_ALMATY: "Asia/Almaty";
+  readonly ASIA_AMMAN: "Asia/Amman";
+  readonly ASIA_ANADYR: "Asia/Anadyr";
+  readonly ASIA_AQTAU: "Asia/Aqtau";
+  readonly ASIA_AQTOBE: "Asia/Aqtobe";
+  readonly ASIA_ASHGABAT: "Asia/Ashgabat";
+  readonly ASIA_ATYRAU: "Asia/Atyrau";
+  readonly ASIA_BAGHDAD: "Asia/Baghdad";
+  readonly ASIA_BAHRAIN: "Asia/Bahrain";
+  readonly ASIA_BAKU: "Asia/Baku";
+  readonly ASIA_BANGKOK: "Asia/Bangkok";
+  readonly ASIA_BARNAUL: "Asia/Barnaul";
+  readonly ASIA_BEIRUT: "Asia/Beirut";
+  readonly ASIA_BISHKEK: "Asia/Bishkek";
+  readonly ASIA_BRUNEI: "Asia/Brunei";
+  readonly ASIA_CHITA: "Asia/Chita";
+  readonly ASIA_COLOMBO: "Asia/Colombo";
+  readonly ASIA_DAMASCUS: "Asia/Damascus";
+  readonly ASIA_DHAKA: "Asia/Dhaka";
+  readonly ASIA_DILI: "Asia/Dili";
+  readonly ASIA_DUBAI: "Asia/Dubai";
+  readonly ASIA_DUSHANBE: "Asia/Dushanbe";
+  readonly ASIA_FAMAGUSTA: "Asia/Famagusta";
+  readonly ASIA_GAZA: "Asia/Gaza";
+  readonly ASIA_HEBRON: "Asia/Hebron";
+  readonly ASIA_HO_CHI_MINH: "Asia/Ho_Chi_Minh";
+  readonly ASIA_HONG_KONG: "Asia/Hong_Kong";
+  readonly ASIA_HOVD: "Asia/Hovd";
+  readonly ASIA_IRKUTSK: "Asia/Irkutsk";
+  readonly ASIA_JAKARTA: "Asia/Jakarta";
+  readonly ASIA_JAYAPURA: "Asia/Jayapura";
+  readonly ASIA_JERUSALEM: "Asia/Jerusalem";
+  readonly ASIA_KABUL: "Asia/Kabul";
+  readonly ASIA_KAMCHATKA: "Asia/Kamchatka";
+  readonly ASIA_KARACHI: "Asia/Karachi";
+  readonly ASIA_KATHMANDU: "Asia/Kathmandu";
+  readonly ASIA_KHANDYGA: "Asia/Khandyga";
+  readonly ASIA_KOLKATA: "Asia/Kolkata";
+  readonly ASIA_KRASNOYARSK: "Asia/Krasnoyarsk";
+  readonly ASIA_KUALA_LUMPUR: "Asia/Kuala_Lumpur";
+  readonly ASIA_KUCHING: "Asia/Kuching";
+  readonly ASIA_KUWAIT: "Asia/Kuwait";
+  readonly ASIA_MACAU: "Asia/Macau";
+  readonly ASIA_MAGADAN: "Asia/Magadan";
+  readonly ASIA_MAKASSAR: "Asia/Makassar";
+  readonly ASIA_MANILA: "Asia/Manila";
+  readonly ASIA_MUSCAT: "Asia/Muscat";
+  readonly ASIA_NICOSIA: "Asia/Nicosia";
+  readonly ASIA_NOVOKUZNETSK: "Asia/Novokuznetsk";
+  readonly ASIA_NOVOSIBIRSK: "Asia/Novosibirsk";
+  readonly ASIA_OMSK: "Asia/Omsk";
+  readonly ASIA_ORAL: "Asia/Oral";
+  readonly ASIA_PHNOM_PENH: "Asia/Phnom_Penh";
+  readonly ASIA_PONTIANAK: "Asia/Pontianak";
+  readonly ASIA_PYONGYANG: "Asia/Pyongyang";
+  readonly ASIA_QATAR: "Asia/Qatar";
+  readonly ASIA_QOSTANAY: "Asia/Qostanay";
+  readonly ASIA_QYZYLORDA: "Asia/Qyzylorda";
+  readonly ASIA_RIYADH: "Asia/Riyadh";
+  readonly ASIA_SAKHALIN: "Asia/Sakhalin";
+  readonly ASIA_SAMARKAND: "Asia/Samarkand";
+  readonly ASIA_SEOUL: "Asia/Seoul";
+  readonly ASIA_SHANGHAI: "Asia/Shanghai";
+  readonly ASIA_SINGAPORE: "Asia/Singapore";
+  readonly ASIA_SREDNEKOLYMSK: "Asia/Srednekolymsk";
+  readonly ASIA_TAIPEI: "Asia/Taipei";
+  readonly ASIA_TASHKENT: "Asia/Tashkent";
+  readonly ASIA_TBILISI: "Asia/Tbilisi";
+  readonly ASIA_TEHRAN: "Asia/Tehran";
+  readonly ASIA_THIMPHU: "Asia/Thimphu";
+  readonly ASIA_TOKYO: "Asia/Tokyo";
+  readonly ASIA_TOMSK: "Asia/Tomsk";
+  readonly ASIA_ULAANBAATAR: "Asia/Ulaanbaatar";
+  readonly ASIA_URUMQI: "Asia/Urumqi";
+  readonly ASIA_UST_NERA: "Asia/Ust-Nera";
+  readonly ASIA_VIENTIANE: "Asia/Vientiane";
+  readonly ASIA_VLADIVOSTOK: "Asia/Vladivostok";
+  readonly ASIA_YAKUTSK: "Asia/Yakutsk";
+  readonly ASIA_YANGON: "Asia/Yangon";
+  readonly ASIA_YEKATERINBURG: "Asia/Yekaterinburg";
+  readonly ASIA_YEREVAN: "Asia/Yerevan";
+  readonly ATLANTIC_AZORES: "Atlantic/Azores";
+  readonly ATLANTIC_BERMUDA: "Atlantic/Bermuda";
+  readonly ATLANTIC_CANARY: "Atlantic/Canary";
+  readonly ATLANTIC_CAPE_VERDE: "Atlantic/Cape_Verde";
+  readonly ATLANTIC_FAROE: "Atlantic/Faroe";
+  readonly ATLANTIC_MADEIRA: "Atlantic/Madeira";
+  readonly ATLANTIC_REYKJAVIK: "Atlantic/Reykjavik";
+  readonly ATLANTIC_SOUTH_GEORGIA: "Atlantic/South_Georgia";
+  readonly ATLANTIC_ST_HELENA: "Atlantic/St_Helena";
+  readonly ATLANTIC_STANLEY: "Atlantic/Stanley";
+  readonly AUSTRALIA_ADELAIDE: "Australia/Adelaide";
+  readonly AUSTRALIA_BRISBANE: "Australia/Brisbane";
+  readonly AUSTRALIA_BROKEN_HILL: "Australia/Broken_Hill";
+  readonly AUSTRALIA_DARWIN: "Australia/Darwin";
+  readonly AUSTRALIA_EUCLA: "Australia/Eucla";
+  readonly AUSTRALIA_HOBART: "Australia/Hobart";
+  readonly AUSTRALIA_LINDEMAN: "Australia/Lindeman";
+  readonly AUSTRALIA_LORD_HOWE: "Australia/Lord_Howe";
+  readonly AUSTRALIA_MELBOURNE: "Australia/Melbourne";
+  readonly AUSTRALIA_PERTH: "Australia/Perth";
+  readonly AUSTRALIA_SYDNEY: "Australia/Sydney";
+  readonly EUROPE_AMSTERDAM: "Europe/Amsterdam";
+  readonly EUROPE_ANDORRA: "Europe/Andorra";
+  readonly EUROPE_ASTRAKHAN: "Europe/Astrakhan";
+  readonly EUROPE_ATHENS: "Europe/Athens";
+  readonly EUROPE_BELGRADE: "Europe/Belgrade";
+  readonly EUROPE_BERLIN: "Europe/Berlin";
+  readonly EUROPE_BRATISLAVA: "Europe/Bratislava";
+  readonly EUROPE_BRUSSELS: "Europe/Brussels";
+  readonly EUROPE_BUCHAREST: "Europe/Bucharest";
+  readonly EUROPE_BUDAPEST: "Europe/Budapest";
+  readonly EUROPE_BUSINGEN: "Europe/Busingen";
+  readonly EUROPE_CHISINAU: "Europe/Chisinau";
+  readonly EUROPE_COPENHAGEN: "Europe/Copenhagen";
+  readonly EUROPE_DUBLIN: "Europe/Dublin";
+  readonly EUROPE_GIBRALTAR: "Europe/Gibraltar";
+  readonly EUROPE_GUERNSEY: "Europe/Guernsey";
+  readonly EUROPE_HELSINKI: "Europe/Helsinki";
+  readonly EUROPE_ISLE_OF_MAN: "Europe/Isle_of_Man";
+  readonly EUROPE_ISTANBUL: "Europe/Istanbul";
+  readonly EUROPE_JERSEY: "Europe/Jersey";
+  readonly EUROPE_KALININGRAD: "Europe/Kaliningrad";
+  readonly EUROPE_KIROV: "Europe/Kirov";
+  readonly EUROPE_KYIV: "Europe/Kyiv";
+  readonly EUROPE_LISBON: "Europe/Lisbon";
+  readonly EUROPE_LJUBLJANA: "Europe/Ljubljana";
+  readonly EUROPE_LONDON: "Europe/London";
+  readonly EUROPE_LUXEMBOURG: "Europe/Luxembourg";
+  readonly EUROPE_MADRID: "Europe/Madrid";
+  readonly EUROPE_MALTA: "Europe/Malta";
+  readonly EUROPE_MARIEHAMN: "Europe/Mariehamn";
+  readonly EUROPE_MINSK: "Europe/Minsk";
+  readonly EUROPE_MONACO: "Europe/Monaco";
+  readonly EUROPE_MOSCOW: "Europe/Moscow";
+  readonly EUROPE_OSLO: "Europe/Oslo";
+  readonly EUROPE_PARIS: "Europe/Paris";
+  readonly EUROPE_PODGORICA: "Europe/Podgorica";
+  readonly EUROPE_PRAGUE: "Europe/Prague";
+  readonly EUROPE_RIGA: "Europe/Riga";
+  readonly EUROPE_ROME: "Europe/Rome";
+  readonly EUROPE_SAMARA: "Europe/Samara";
+  readonly EUROPE_SAN_MARINO: "Europe/San_Marino";
+  readonly EUROPE_SARAJEVO: "Europe/Sarajevo";
+  readonly EUROPE_SARATOV: "Europe/Saratov";
+  readonly EUROPE_SIMFEROPOL: "Europe/Simferopol";
+  readonly EUROPE_SKOPJE: "Europe/Skopje";
+  readonly EUROPE_SOFIA: "Europe/Sofia";
+  readonly EUROPE_STOCKHOLM: "Europe/Stockholm";
+  readonly EUROPE_TALLINN: "Europe/Tallinn";
+  readonly EUROPE_TIRANE: "Europe/Tirane";
+  readonly EUROPE_ULYANOVSK: "Europe/Ulyanovsk";
+  readonly EUROPE_VADUZ: "Europe/Vaduz";
+  readonly EUROPE_VATICAN: "Europe/Vatican";
+  readonly EUROPE_VIENNA: "Europe/Vienna";
+  readonly EUROPE_VILNIUS: "Europe/Vilnius";
+  readonly EUROPE_VOLGOGRAD: "Europe/Volgograd";
+  readonly EUROPE_WARSAW: "Europe/Warsaw";
+  readonly EUROPE_ZAGREB: "Europe/Zagreb";
+  readonly EUROPE_ZURICH: "Europe/Zurich";
+  readonly INDIAN_ANTANANARIVO: "Indian/Antananarivo";
+  readonly INDIAN_CHAGOS: "Indian/Chagos";
+  readonly INDIAN_CHRISTMAS: "Indian/Christmas";
+  readonly INDIAN_COCOS: "Indian/Cocos";
+  readonly INDIAN_COMORO: "Indian/Comoro";
+  readonly INDIAN_KERGUELEN: "Indian/Kerguelen";
+  readonly INDIAN_MAHE: "Indian/Mahe";
+  readonly INDIAN_MALDIVES: "Indian/Maldives";
+  readonly INDIAN_MAURITIUS: "Indian/Mauritius";
+  readonly INDIAN_MAYOTTE: "Indian/Mayotte";
+  readonly INDIAN_REUNION: "Indian/Reunion";
+  readonly PACIFIC_APIA: "Pacific/Apia";
+  readonly PACIFIC_AUCKLAND: "Pacific/Auckland";
+  readonly PACIFIC_BOUGAINVILLE: "Pacific/Bougainville";
+  readonly PACIFIC_CHATHAM: "Pacific/Chatham";
+  readonly PACIFIC_CHUUK: "Pacific/Chuuk";
+  readonly PACIFIC_EASTER: "Pacific/Easter";
+  readonly PACIFIC_EFATE: "Pacific/Efate";
+  readonly PACIFIC_FAKAOFO: "Pacific/Fakaofo";
+  readonly PACIFIC_FIJI: "Pacific/Fiji";
+  readonly PACIFIC_FUNAFUTI: "Pacific/Funafuti";
+  readonly PACIFIC_GALAPAGOS: "Pacific/Galapagos";
+  readonly PACIFIC_GAMBIER: "Pacific/Gambier";
+  readonly PACIFIC_GUADALCANAL: "Pacific/Guadalcanal";
+  readonly PACIFIC_GUAM: "Pacific/Guam";
+  readonly PACIFIC_HONOLULU: "Pacific/Honolulu";
+  readonly PACIFIC_KANTON: "Pacific/Kanton";
+  readonly PACIFIC_KIRITIMATI: "Pacific/Kiritimati";
+  readonly PACIFIC_KOSRAE: "Pacific/Kosrae";
+  readonly PACIFIC_KWAJALEIN: "Pacific/Kwajalein";
+  readonly PACIFIC_MAJURO: "Pacific/Majuro";
+  readonly PACIFIC_MARQUESAS: "Pacific/Marquesas";
+  readonly PACIFIC_MIDWAY: "Pacific/Midway";
+  readonly PACIFIC_NAURU: "Pacific/Nauru";
+  readonly PACIFIC_NIUE: "Pacific/Niue";
+  readonly PACIFIC_NORFOLK: "Pacific/Norfolk";
+  readonly PACIFIC_NOUMEA: "Pacific/Noumea";
+  readonly PACIFIC_PAGO_PAGO: "Pacific/Pago_Pago";
+  readonly PACIFIC_PALAU: "Pacific/Palau";
+  readonly PACIFIC_PITCAIRN: "Pacific/Pitcairn";
+  readonly PACIFIC_POHNPEI: "Pacific/Pohnpei";
+  readonly PACIFIC_PORT_MORESBY: "Pacific/Port_Moresby";
+  readonly PACIFIC_RAROTONGA: "Pacific/Rarotonga";
+  readonly PACIFIC_SAIPAN: "Pacific/Saipan";
+  readonly PACIFIC_TAHITI: "Pacific/Tahiti";
+  readonly PACIFIC_TARAWA: "Pacific/Tarawa";
+  readonly PACIFIC_TONGATAPU: "Pacific/Tongatapu";
+  readonly PACIFIC_WAKE: "Pacific/Wake";
+  readonly PACIFIC_WALLIS: "Pacific/Wallis";
+  readonly UTC_MINUS_12: "Etc/GMT+12";
+  readonly UTC_MINUS_11: "Etc/GMT+11";
+  readonly UTC_MINUS_10: "Etc/GMT+10";
+  readonly UTC_MINUS_9: "Etc/GMT+9";
+  readonly UTC_MINUS_8: "Etc/GMT+8";
+  readonly UTC_MINUS_7: "Etc/GMT+7";
+  readonly UTC_MINUS_6: "Etc/GMT+6";
+  readonly UTC_MINUS_5: "Etc/GMT+5";
+  readonly UTC_MINUS_4: "Etc/GMT+4";
+  readonly UTC_MINUS_3: "Etc/GMT+3";
+  readonly UTC_MINUS_2: "Etc/GMT+2";
+  readonly UTC_MINUS_1: "Etc/GMT+1";
+  readonly UTC_PLUS_1: "Etc/GMT-1";
+  readonly UTC_PLUS_2: "Etc/GMT-2";
+  readonly UTC_PLUS_3: "Etc/GMT-3";
+  readonly UTC_PLUS_4: "Etc/GMT-4";
+  readonly UTC_PLUS_5: "Etc/GMT-5";
+  readonly UTC_PLUS_6: "Etc/GMT-6";
+  readonly UTC_PLUS_7: "Etc/GMT-7";
+  readonly UTC_PLUS_8: "Etc/GMT-8";
+  readonly UTC_PLUS_9: "Etc/GMT-9";
+  readonly UTC_PLUS_10: "Etc/GMT-10";
+  readonly UTC_PLUS_11: "Etc/GMT-11";
+  readonly UTC_PLUS_12: "Etc/GMT-12";
+  readonly UTC_PLUS_13: "Etc/GMT-13";
+  readonly UTC_PLUS_14: "Etc/GMT-14";
+  // The same, under their names of before 0.59.0.
   readonly AfricaAbidjan: "Africa/Abidjan";
   readonly AfricaAccra: "Africa/Accra";
   readonly AfricaAddisAbaba: "Africa/Addis_Ababa";
@@ -966,10 +1616,244 @@ export declare const Timezone: {
 export type TimezoneName = (typeof Timezone)[Exclude<keyof typeof Timezone, "offset">] | FixedOffset;
 
 /**
- * The languages a bot may speak: `Language.Fr`, `Language.En`, `Language.FrFR`… Each constant is the code of
+ * The languages a bot may speak: `Language.FR`, `Language.EN`, `Language.FR_FR`… Each constant is the code of
  * the language, with the country when dates and numbers differ.
  */
 export declare const Language: {
+  readonly FR: "fr";
+  readonly EN: "en";
+  readonly PT: "pt";
+  readonly ES: "es";
+  readonly AR: "ar";
+  readonly DE: "de";
+  readonly IT: "it";
+  readonly NL: "nl";
+  readonly TR: "tr";
+  readonly RU: "ru";
+  readonly ZH: "zh";
+  readonly HI: "hi";
+  readonly JA: "ja";
+  readonly KO: "ko";
+  readonly ID: "id";
+  readonly VI: "vi";
+  readonly PL: "pl";
+  readonly UK: "uk";
+  readonly RO: "ro";
+  readonly EL: "el";
+  readonly HE: "he";
+  readonly FA: "fa";
+  readonly UR: "ur";
+  readonly BN: "bn";
+  readonly TH: "th";
+  readonly MS: "ms";
+  readonly EE: "ee";
+  readonly YO: "yo";
+  readonly HA: "ha";
+  readonly IG: "ig";
+  readonly SW: "sw";
+  readonly WO: "wo";
+  readonly BM: "bm";
+  readonly FF: "ff";
+  readonly LN: "ln";
+  readonly AM: "am";
+  readonly SO: "so";
+  readonly RW: "rw";
+  readonly MG: "mg";
+  readonly ZU: "zu";
+  readonly XH: "xh";
+  readonly AF: "af";
+  readonly TW: "tw";
+  readonly KG: "kg";
+  readonly SN: "sn";
+  readonly FR_FR: "fr-FR";
+  readonly FR_TG: "fr-TG";
+  readonly FR_BJ: "fr-BJ";
+  readonly FR_CI: "fr-CI";
+  readonly FR_SN: "fr-SN";
+  readonly FR_BF: "fr-BF";
+  readonly FR_ML: "fr-ML";
+  readonly FR_NE: "fr-NE";
+  readonly FR_CM: "fr-CM";
+  readonly FR_GA: "fr-GA";
+  readonly FR_CD: "fr-CD";
+  readonly FR_MA: "fr-MA";
+  readonly FR_BE: "fr-BE";
+  readonly FR_CH: "fr-CH";
+  readonly FR_CA: "fr-CA";
+  readonly EN_US: "en-US";
+  readonly EN_GB: "en-GB";
+  readonly EN_NG: "en-NG";
+  readonly EN_GH: "en-GH";
+  readonly EN_KE: "en-KE";
+  readonly EN_ZA: "en-ZA";
+  readonly PT_PT: "pt-PT";
+  readonly PT_BR: "pt-BR";
+  readonly ES_ES: "es-ES";
+  readonly ES_MX: "es-MX";
+  readonly AR_MA: "ar-MA";
+  readonly AR_EG: "ar-EG";
+  readonly DE_DE: "de-DE";
+  readonly IT_IT: "it-IT";
+  readonly AA: "aa";
+  readonly AB: "ab";
+  readonly AE: "ae";
+  readonly AK: "ak";
+  readonly AN: "an";
+  readonly AS: "as";
+  readonly AV: "av";
+  readonly AY: "ay";
+  readonly AZ: "az";
+  readonly BA: "ba";
+  readonly BE: "be";
+  readonly BG: "bg";
+  readonly BI: "bi";
+  readonly BO: "bo";
+  readonly BR: "br";
+  readonly BS: "bs";
+  readonly CA: "ca";
+  readonly CE: "ce";
+  readonly CH: "ch";
+  readonly CO: "co";
+  readonly CR: "cr";
+  readonly CS: "cs";
+  readonly CU: "cu";
+  readonly CV: "cv";
+  readonly CY: "cy";
+  readonly DA: "da";
+  readonly DV: "dv";
+  readonly DZ: "dz";
+  readonly EO: "eo";
+  readonly ET: "et";
+  readonly EU: "eu";
+  readonly FI: "fi";
+  readonly FJ: "fj";
+  readonly FO: "fo";
+  readonly FY: "fy";
+  readonly GA: "ga";
+  readonly GD: "gd";
+  readonly GL: "gl";
+  readonly GN: "gn";
+  readonly GU: "gu";
+  readonly GV: "gv";
+  readonly HO: "ho";
+  readonly HR: "hr";
+  readonly HT: "ht";
+  readonly HU: "hu";
+  readonly HY: "hy";
+  readonly HZ: "hz";
+  readonly IA: "ia";
+  readonly IE: "ie";
+  readonly II: "ii";
+  readonly IK: "ik";
+  readonly IO: "io";
+  readonly IS: "is";
+  readonly IU: "iu";
+  readonly JV: "jv";
+  readonly KA: "ka";
+  readonly KI: "ki";
+  readonly KJ: "kj";
+  readonly KK: "kk";
+  readonly KL: "kl";
+  readonly KM: "km";
+  readonly KN: "kn";
+  readonly KR: "kr";
+  readonly KS: "ks";
+  readonly KU: "ku";
+  readonly KV: "kv";
+  readonly KW: "kw";
+  readonly KY: "ky";
+  readonly LA: "la";
+  readonly LB: "lb";
+  readonly LG: "lg";
+  readonly LI: "li";
+  readonly LO: "lo";
+  readonly LT: "lt";
+  readonly LU: "lu";
+  readonly LV: "lv";
+  readonly MH: "mh";
+  readonly MI: "mi";
+  readonly MK: "mk";
+  readonly ML: "ml";
+  readonly MN: "mn";
+  readonly MR: "mr";
+  readonly MT: "mt";
+  readonly MY: "my";
+  readonly NA: "na";
+  readonly NB: "nb";
+  readonly ND: "nd";
+  readonly NE: "ne";
+  readonly NG: "ng";
+  readonly NN: "nn";
+  readonly NO: "no";
+  readonly NR: "nr";
+  readonly NV: "nv";
+  readonly NY: "ny";
+  readonly OC: "oc";
+  readonly OJ: "oj";
+  readonly OM: "om";
+  readonly OR: "or";
+  readonly OS: "os";
+  readonly PA: "pa";
+  readonly PI: "pi";
+  readonly PS: "ps";
+  readonly QU: "qu";
+  readonly RM: "rm";
+  readonly RN: "rn";
+  readonly SA: "sa";
+  readonly SC: "sc";
+  readonly SD: "sd";
+  readonly SE: "se";
+  readonly SG: "sg";
+  readonly SI: "si";
+  readonly SK: "sk";
+  readonly SL: "sl";
+  readonly SM: "sm";
+  readonly SQ: "sq";
+  readonly SR: "sr";
+  readonly SS: "ss";
+  readonly ST: "st";
+  readonly SU: "su";
+  readonly SV: "sv";
+  readonly TA: "ta";
+  readonly TE: "te";
+  readonly TG: "tg";
+  readonly TI: "ti";
+  readonly TK: "tk";
+  readonly TL: "tl";
+  readonly TN: "tn";
+  readonly TO: "to";
+  readonly TS: "ts";
+  readonly TT: "tt";
+  readonly TY: "ty";
+  readonly UG: "ug";
+  readonly UZ: "uz";
+  readonly VE: "ve";
+  readonly VO: "vo";
+  readonly WA: "wa";
+  readonly YI: "yi";
+  readonly ZA: "za";
+  readonly FR_CG: "fr-CG";
+  readonly FR_GN: "fr-GN";
+  readonly FR_MG: "fr-MG";
+  readonly EN_CA: "en-CA";
+  readonly EN_AU: "en-AU";
+  readonly EN_IN: "en-IN";
+  readonly PT_AO: "pt-AO";
+  readonly PT_MZ: "pt-MZ";
+  readonly ES_AR: "es-AR";
+  readonly ES_CO: "es-CO";
+  readonly DE_AT: "de-AT";
+  readonly DE_CH: "de-CH";
+  readonly NL_NL: "nl-NL";
+  readonly NL_BE: "nl-BE";
+  readonly AR_DZ: "ar-DZ";
+  readonly AR_TN: "ar-TN";
+  readonly AR_SA: "ar-SA";
+  readonly SW_KE: "sw-KE";
+  readonly SW_TZ: "sw-TZ";
+  readonly ZH_CN: "zh-CN";
+  readonly ZH_TW: "zh-TW";
+  // The same, under their names of before 0.59.0.
   readonly Fr: "fr";
   readonly En: "en";
   readonly Pt: "pt";
@@ -1511,7 +2395,7 @@ export declare class CountryCode extends String {
   private constructor();
   /** The two letters. */
   readonly code: string;
-  /** The name for a person: `Country.BR.nameIn(Language.Fr)` is "Brésil" (fr, en, de, es, pt, it; English otherwise). */
+  /** The name for a person: `Country.BR.nameIn(Language.FR)` is "Brésil" (fr, en, de, es, pt, it; English otherwise). */
   nameIn(language: string): string;
   /** `nameIn` in French. */
   nomEn(langue: string): string;
@@ -1601,12 +2485,12 @@ export declare class MaxCallDuration {
   readonly minutes: number;
 }
 /** The languages a `LimitMessage` may be written in: fr, en, de, es, pt, it. */
-export type LimitMessageLanguage = typeof Language.Fr | typeof Language.En | typeof Language.De | typeof Language.Es | typeof Language.Pt | typeof Language.It;
+export type LimitMessageLanguage = typeof Language.FR | typeof Language.EN | typeof Language.DE | typeof Language.ES | typeof Language.PT | typeof Language.IT;
 export declare const LIMIT_MESSAGE_LANGUAGES: readonly LimitMessageLanguage[];
 /**
  * What a person gets past a limit: `new LimitMessage("See you {reprise}.", { times: 1 })`; `times` from 1 to 5. The
  * text is sent AS IT IS to everybody: only `{reprise}` is written in the language of the person. One text per language:
- * `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]), { default: "…", times: 1 })`, for
+ * `LimitMessage.perLanguage(new Map([[Language.FR, "…"], [Language.EN, "…"]]), { default: "…", times: 1 })`, for
  * `message` and `callMessage` of `bot.limits` only.
  */
 export declare class LimitMessage {
@@ -1632,7 +2516,7 @@ export declare class MessageDeLimite extends LimitMessage {
 }
 /** What `bot.onLimit` receives: a message or a call went past a limit and was not served. */
 export declare class LimitHit {
-  /** `Channel.WhatsApp` (a message) or `Channel.Call` (a call refused before it was answered). */
+  /** `Channel.WHATSAPP` (a message) or `Channel.CALL` (a call refused before it was answered). */
   readonly channel: (typeof Channel)[keyof typeof Channel];
   /** `LimitScope.USER` (the limit of this person) or `LimitScope.BOT` (the limit of the whole bot). */
   readonly scope: LimitScopeCode;
@@ -1980,7 +2864,7 @@ export declare class IdentityVerification extends IdentityStatus {
 
 export interface PersonIdentityStartOptions {
   /** The issuing country, two letters, when you know it. */
-  country?: string;
+  country?: string | CountryCode;
   /** Where to send the person afterwards, https:// only. */
   returnUrl?: string;
 }
@@ -2029,8 +2913,14 @@ export declare const MAX_REPORT_FILE_NAME: number;
 
 /** How a test was taken: in writing, during a voice call, or listening questions (audios sent, answers written). */
 export declare const TestMode: {
+  readonly WRITTEN: "ecrit";
+  readonly CALL: "appel";
+  readonly LISTENING: "oreille";
+  /** The same as `WRITTEN`, the name of before 0.59.0. */
   readonly Written: "ecrit";
+  /** The same as `CALL`, the name of before 0.59.0. */
   readonly Call: "appel";
+  /** The same as `LISTENING`, the name of before 0.59.0. */
   readonly Listening: "oreille";
 };
 export type TestModeValue = (typeof TestMode)[keyof typeof TestMode];
@@ -2353,9 +3243,9 @@ export declare class Reply {
    * `READ` may never come: never wait for it.
    */
   track(key: string): Reply;
-  /** This reply only: `Bubbles.Joined` or `Bubbles.Separate`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`. */
+  /** This reply only: `Bubbles.JOINED` or `Bubbles.SEPARATE`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`. */
   withBubbles(bubbles: BubblesMode): Reply;
-  /** `Bubbles.Joined`, `Bubbles.Separate`, or null: the run's or the bot's choice. */
+  /** `Bubbles.JOINED`, `Bubbles.SEPARATE`, or null: the run's or the bot's choice. */
   readonly bubbles: BubblesMode | null;
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
@@ -2760,12 +3650,12 @@ export interface BotOptions {
    */
   timeout?: number;
   /**
-   * The time zone `ctx.now()` reads in: a `Timezone` constant. Prefer a city (`Timezone.EuropeParis`), it follows
-   * daylight saving time; `Timezone.offset(1)` is a fixed offset and does not. Default `Timezone.AfricaLome`.
+   * The time zone `ctx.now()` reads in: a `Timezone` constant. Prefer a city (`Timezone.EUROPE_PARIS`), it follows
+   * daylight saving time; `Timezone.offset(1)` is a fixed offset and does not. Default `Timezone.AFRICA_LOME`.
    * A zone the constants do not list is still read when the code runs: cast it (`"US/Eastern" as TimezoneName`).
    */
   timezone?: TimezoneName;
-  /** The language of the bot: a `Language` constant, e.g. `Language.Fr` or `Language.FrFR`. Default `Language.Fr`. */
+  /** The language of the bot: a `Language` constant, e.g. `Language.FR` or `Language.FR_FR`. Default `Language.FR`. */
   language?: LanguageCode;
   /** The hosts your code calls, names only: `["api.example.com"]`. 20 at most. */
   network?: readonly string[];
@@ -2787,7 +3677,7 @@ export interface BotOptions {
   team?: Team | null;
   /**
    * Who answers a voice call: `Calls.AI` (our AI, with the tools and the instructions of this bot: 8 tools at
-   * most, no `onCallSpeech`) or `Calls.Code` (your code, with `onCallSpeech`). Left out: as `Calls.Code`.
+   * most, no `onCallSpeech`) or `Calls.CODE` (your code, with `onCallSpeech`). Left out: as `Calls.CODE`.
    */
   calls?: CallsMode | null;
   /**
@@ -2795,10 +3685,10 @@ export interface BotOptions {
    * `[new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })]`. 20 at most.
    */
   settings?: Setting[];
-  /** How the texts of every reply reach the person (`Bubbles.Joined`: inside the next bubble). Null: separate. */
+  /** How the texts of every reply reach the person (`Bubbles.JOINED`: inside the next bubble). Null: separate. */
   bubbles?: BubblesMode | null;
   /**
-   * Where people write to this bot: `[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]`. Without it, WhatsApp only.
+   * Where people write to this bot: `[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]`. Without it, WhatsApp only.
    * Nothing else changes in the code; `result.fallbacks` says what a channel renders differently.
    */
   channels?: WrittenChannel[];
@@ -2843,11 +3733,15 @@ export declare class Duration {
 }
 
 /**
- * How a team with two contacts is told at a hand-off: `Notify.Both` (the default: a WhatsApp message when its
- * 24 h window is open, and an e-mail) or `Notify.First` (the first that works: WhatsApp first, else the e-mail).
+ * How a team with two contacts is told at a hand-off: `Notify.BOTH` (the default: a WhatsApp message when its
+ * 24 h window is open, and an e-mail) or `Notify.FIRST` (the first that works: WhatsApp first, else the e-mail).
  */
 export declare const Notify: {
+  readonly BOTH: "les_deux";
+  readonly FIRST: "le_premier";
+  /** The same as `BOTH`, the name of before 0.59.0. */
   readonly Both: "les_deux";
+  /** The same as `FIRST`, the name of before 0.59.0. */
   readonly First: "le_premier";
 };
 /** A `Notify` constant. */
@@ -2858,14 +3752,28 @@ export declare class ScheduleError extends BotError {
   constructor(message: string);
 }
 
-/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })`. */
+/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) })`. */
 export declare const Weekday: {
+  readonly SUNDAY: 0;
+  readonly MONDAY: 1;
+  readonly TUESDAY: 2;
+  readonly WEDNESDAY: 3;
+  readonly THURSDAY: 4;
+  readonly FRIDAY: 5;
+  readonly SATURDAY: 6;
+  /** The same as `SUNDAY`, the name of before 0.59.0. */
   readonly Sunday: 0;
+  /** The same as `MONDAY`, the name of before 0.59.0. */
   readonly Monday: 1;
+  /** The same as `TUESDAY`, the name of before 0.59.0. */
   readonly Tuesday: 2;
+  /** The same as `WEDNESDAY`, the name of before 0.59.0. */
   readonly Wednesday: 3;
+  /** The same as `THURSDAY`, the name of before 0.59.0. */
   readonly Thursday: 4;
+  /** The same as `FRIDAY`, the name of before 0.59.0. */
   readonly Friday: 5;
+  /** The same as `SATURDAY`, the name of before 0.59.0. */
   readonly Saturday: 6;
 };
 /** A `Weekday` constant. */
@@ -2889,11 +3797,11 @@ export declare class TimeOfDay {
 /**
  * When a task runs: a cron expression read in a time zone. Build it with the static methods.
  *
- *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome })     // every day at 8:00, Lomé time
- *   Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
+ *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME })     // every day at 8:00, Lomé time
+ *   Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
  *   Schedule.monthly(1, { at: TimeOfDay.at(7) })                               // the 1st of each month at 7:00
  *   Schedule.hourly({ minute: 30 })                                            // every hour at :30
- *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })            // weekdays at 8:00
+ *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AFRICA_LOME })            // weekdays at 8:00
  *
  * `timezone`: left out, the one of the bot. Two runs of one task are 15 minutes apart at least. A mistake throws a
  * `ScheduleError` when the object is built.
@@ -3006,16 +3914,16 @@ export declare class Team {
   readonly email: string | null;
   /** The WhatsApp number of the team, digits only (no `+`), or null. WhatsApp goes out when its 24 h window is open. */
   readonly whatsapp: string | null;
-  /** `Notify.Both` (the default) or `Notify.First`. */
+  /** `Notify.BOTH` (the default) or `Notify.FIRST`. */
   readonly notify: NotifyMode;
   /** How long the bot stays silent after a hand-off (0 to 24 h, to the minute), or null: the default of Technas (2 hours). */
   readonly silence: Duration | null;
   /**
    * @param fields email: ONE e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front
-   *   if you like; notify: `Notify.Both` or `Notify.First`. One contact at least.
+   *   if you like; notify: `Notify.BOTH` or `Notify.FIRST`. One contact at least.
    */
   constructor(fields: TeamFields);
-  /** The team as it travels in the manifest (`avis` left out for `Notify.Both`). */
+  /** The team as it travels in the manifest (`avis` left out for `Notify.BOTH`). */
   toWire(): { email?: string; whatsapp?: string; avis?: "le_premier"; silence_min?: number };
 }
 
@@ -3093,15 +4001,25 @@ export declare class AccountLink {
   /** Technas shows its own screen, right after your answer: the linked channels, « link another », « unlink » for each. */
   manage(): boolean;
   /**
-   * Without argument, THIS channel leaves the account, now. `unlink(Channel.Instagram)`: that one leaves, this one keeps the
+   * Without argument, THIS channel leaves the account, now. `unlink(Channel.INSTAGRAM)`: that one leaves, this one keeps the
    * account; Technas asks to confirm first. False when linking is not open, or when that channel is not in the account.
    */
   unlink(channel?: ChannelName): boolean;
   /** Every OTHER channel leaves the account, after a confirmation; this one keeps it. */
   unlinkAll(): boolean;
 }
-/** What happened to a conversation: `change.kind === AccountChangeKind.Linked`. */
-export declare const AccountChangeKind: { readonly Linked: "linked"; readonly Unlinked: "unlinked"; readonly Cancelled: "cancelled" };
+/** What happened to a conversation: `change.kind === AccountChangeKind.LINKED`. */
+export declare const AccountChangeKind: {
+  readonly LINKED: "linked";
+  readonly UNLINKED: "unlinked";
+  readonly CANCELLED: "cancelled";
+  /** The same as `LINKED`, the name of before 0.59.0. */
+  readonly Linked: "linked";
+  /** The same as `UNLINKED`, the name of before 0.59.0. */
+  readonly Unlinked: "unlinked";
+  /** The same as `CANCELLED`, the name of before 0.59.0. */
+  readonly Cancelled: "cancelled";
+};
 export type AccountChangeKind = (typeof AccountChangeKind)[keyof typeof AccountChangeKind];
 /** ONE conversation joined or left an account: what `bot.onAccountChange` receives. `ctx.account` is its account AFTER the change. */
 export declare class AccountChange {
@@ -3173,7 +4091,7 @@ export interface BotManifest {
   consignes?: string;
   /** True when the bot reads the files people send (`bot.onMedia`, or `{ media: true }`). Absent otherwise. */
   medias?: true;
-  /** Who is told at each hand-off (`new Bot(name, { team })`): `avis` left out for `Notify.Both`. Absent without a team. */
+  /** Who is told at each hand-off (`new Bot(name, { team })`): `avis` left out for `Notify.BOTH`. Absent without a team. */
   equipe?: { email?: string; whatsapp?: string; avis?: "le_premier"; silence_min?: number };
   /** What `bot.keypad(...)` set. Absent without it. */
   clavier?: { saisie_max: number; son?: string };
@@ -3199,7 +4117,7 @@ export declare class MessageResult {
   readonly cancelled: readonly string[];
   /** True when the handler cancelled everything with `ctx.cancel()`. */
   readonly cancelledAll: boolean;
-  /** The channel the message was played on: `Channel.WhatsApp` unless `testMessage(…, { channel })` says otherwise. */
+  /** The channel the message was played on: `Channel.WHATSAPP` unless `testMessage(…, { channel })` says otherwise. */
   readonly channel: ChannelName;
   /**
    * What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a
@@ -3240,7 +4158,7 @@ export interface TestSaleOptions {
 export declare class DueResult {
   /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
   readonly reply: Reply | null;
-  /** What the voice says, when played with `channel: Channel.Call`, else null. */
+  /** What the voice says, when played with `channel: Channel.CALL`, else null. */
   readonly say: Say | null;
   /** True when the person would receive it: a reply (or a sentence said on the call), and `due.canReply`. */
   readonly sent: boolean;
@@ -3264,7 +4182,7 @@ export declare class DueResult {
 export declare class CallbackTurn {
   /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
   readonly reply: Reply | null;
-  /** What the voice says, when played with `channel: Channel.Call`, else null. */
+  /** What the voice says, when played with `channel: Channel.CALL`, else null. */
   readonly say: Say | null;
   /** True when the person would receive it: a reply (or a sentence said on the call), and `result.canReply`. */
   readonly sent: boolean;
@@ -3288,7 +4206,7 @@ export declare class CallbackTurn {
 export declare class ChannelConnected {
   constructor(fields?: { channel?: string; accountId?: string; accountName?: string });
   static fromEvent(event: unknown): ChannelConnected;
-  /** `Channel.Instagram` or `Channel.Messenger`. */
+  /** `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
   readonly channel: "instagram" | "messenger" | (string & {});
   /** The id Meta gives the account or the page. */
   readonly accountId: string;
@@ -3356,7 +4274,7 @@ export interface TestMessageOptions {
   /** The person's first name. Default "Test". */
   name?: string;
   /** The country of the number, two letters. Default null. */
-  country?: string;
+  country?: string | CountryCode;
   /** What `ctx.secret(name)` reads. */
   secrets?: Record<string, string>;
   /** What `ctx.now()` reads. Default: now. */
@@ -3384,7 +4302,7 @@ export interface TestMessageOptions {
    */
   /**
    * What `ctx.account` says, when the bot has `bot.linkAccounts()`: true (linking is open, this person linked nothing) or
-   * the channels they linked, `[Channel.WhatsApp, Channel.Telegram]`. Left out: linking is not open.
+   * the channels they linked, `[Channel.WHATSAPP, Channel.TELEGRAM]`. Left out: linking is not open.
    */
   account?: true | readonly ChannelName[] | Record<string, unknown>;
   proofs?: boolean | string[];
@@ -3395,7 +4313,7 @@ export interface TestMessageOptions {
   /** The file the person sends, as a Media. For a file of this machine, `bot.testMedia(path)` is shorter. */
   media?: Media;
   /**
-   * Where the message comes from. Default `Channel.WhatsApp`. `Channel.Instagram` or `Channel.Messenger`, when the bot
+   * Where the message comes from. Default `Channel.WHATSAPP`. `Channel.INSTAGRAM` or `Channel.MESSENGER`, when the bot
    * declares it: `result.fallbacks` then says what the person sees differently there.
    */
   channel?: ChannelName;
@@ -3405,7 +4323,7 @@ export interface TestMessageOptions {
 export interface TestMediaOptions extends Omit<TestMessageOptions, "media" | "mediaRefused" | "choice"> {
   /** What the person wrote under the file: read in `message.text`. Default "". */
   caption?: string;
-  /** The kind of the file, to say it yourself: `MediaKind.Sticker`. Default: read from the end of its name. */
+  /** The kind of the file, to say it yourself: `MediaKind.STICKER`. Default: read from the end of its name. */
   kind?: MediaKindName;
   /** Its MIME type, to say it yourself. */
   mime?: string;
@@ -3421,7 +4339,7 @@ export declare class Spoken {
   readonly state: State;
   /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
   readonly profile: State;
-  /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.Call })`. */
+  /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.CALL })`. */
   readonly later: readonly Later[];
   /** The return addresses the handler asked with `ctx.callback`. */
   readonly callbacks: readonly Callback[];
@@ -3482,7 +4400,7 @@ export interface TestHookOptions {
   /** The person's first name. Default "Test". */
   name?: string;
   /** The country of the number, two letters. Default null. */
-  country?: string;
+  country?: string | CountryCode;
   /** What `ctx.secret(name)` reads. */
   secrets?: Record<string, string>;
   /** What `ctx.now()` reads. Default: now. */
@@ -3518,7 +4436,7 @@ export interface TestDueOptions extends TestHookOptions {
   retry?: number;
   /** False plays it as WhatsApp's 24 hours over: the handler runs, nothing is sent, `.state` is kept. Default true. */
   canReply?: boolean;
-  /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). Default null, or `Blocked.WindowClosed` with `canReply: false`. */
+  /** Why it cannot reply: a `Blocked` constant (sets `canReply` false). Default null, or `Blocked.WINDOW_CLOSED` with `canReply: false`. */
   blocked?: BlockedName | null;
   /** Seconds it is played after its moment. Default 0. */
   late?: number;
@@ -3526,9 +4444,9 @@ export interface TestDueOptions extends TestHookOptions {
   origin?: string | null;
   /** The id of the reminder. Default "essai". */
   task?: string;
-  /** `Channel.Call`: the person is still on the call that asked it (`due.onCall`). Default `Channel.WhatsApp`. */
+  /** `Channel.CALL`: the person is still on the call that asked it (`due.onCall`). Default `Channel.WHATSAPP`. */
   channel?: WrittenChannel | "call";
-  /** The id of that call (`due.callId`), with `channel: Channel.Call`. Default "essai". */
+  /** The id of that call (`due.callId`), with `channel: Channel.CALL`. Default "essai". */
   call?: string;
 }
 
@@ -3551,9 +4469,9 @@ export interface TestCallbackOptions extends TestHookOptions {
   origin?: string | null;
   /** The id of the return address. Default "essai". */
   task?: string;
-  /** `Channel.Call`: the person is still on the call that asked it (`result.onCall`). Default `Channel.WhatsApp`. */
+  /** `Channel.CALL`: the person is still on the call that asked it (`result.onCall`). Default `Channel.WHATSAPP`. */
   channel?: WrittenChannel | "call";
-  /** The id of that call (`result.callId`), with `channel: Channel.Call`. Default "essai". */
+  /** The id of that call (`result.callId`), with `channel: Channel.CALL`. Default "essai". */
   call?: string;
 }
 
@@ -3605,7 +4523,7 @@ export interface TestCallKeysOptions extends TestCallSpeechOptions {
   spoken?: boolean;
   /** Nobody answered: the menu made its default choice. */
   silent?: boolean;
-  /** How the keys came to an end. Default `KeysEnd.Terminator` (the caller pressed #). */
+  /** How the keys came to an end. Default `KeysEnd.TERMINATOR` (the caller pressed #). */
   end?: KeysEndName;
 }
 
@@ -3685,7 +4603,7 @@ export declare class Bot {
   readonly settings: readonly Setting[];
   /** The AI model of the bot: its name, the `Setting` that holds it, or null. */
   readonly model: string | Setting | null;
-  /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WhatsApp]` unless you say otherwise. */
+  /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WHATSAPP]` unless you say otherwise. */
   readonly channels: readonly WrittenChannel[];
   /** True when files reach this bot: it has `onMedia`, or it was built with `{ media: true }`. */
   readonly receivesMedia: boolean;
@@ -3756,7 +4674,7 @@ export declare class Bot {
   onCallback(handler: CallbackHandler): this;
   /**
    * Runs this function on a schedule, with nobody behind it:
-   * `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => { … })`.
+   * `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }), { name: "morning" }, async (run, ctx) => { … })`.
    * It receives a `ScheduledRun` and returns nothing; `ctx.db`, `ctx.settings` and the secrets work, `ctx.state` does
    * not (nobody); `ctx.send(number, reply)` writes to people whose 24 hours of WhatsApp are open. `name`: 1 to 32 of
    * a-z 0-9 _, the name of the function when it has one. 5 tasks per bot, each 15 minutes apart at least. Technas plays
@@ -3775,7 +4693,7 @@ export declare class Bot {
   onStatus(handler: StatusHandler): this;
   /**
    * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`).
-   * The handler returns nothing: nobody wrote. Needs `Channel.Instagram` or `Channel.Messenger` in `channels`. One per bot.
+   * The handler returns nothing: nobody wrote. Needs `Channel.INSTAGRAM` or `Channel.MESSENGER` in `channels`. One per bot.
    */
   /** A conversation joined or left an account (`bot.linkAccounts()`): update your database here, return nothing. */
   onAccountChange(handler: (change: AccountChange, ctx: Context) => void | Promise<void>): this;
@@ -3832,7 +4750,7 @@ export declare class Bot {
   personaQuestion(text: string): Reply;
   /**
    * The same choice on a call: a `Menu` with one key per persona, read with `return bot.personaMenu("…").say()`.
-   * `options`: those of a `Menu`, whose ready sentences are French by default (`{ language: Language.En }`).
+   * `options`: those of a `Menu`, whose ready sentences are French by default (`{ language: Language.EN }`).
    */
   personaMenu(intro?: string, options?: MenuOptions): Menu;
   /** The persona of the key typed on a call after `bot.personaMenu` (1, 2, 3…), or null. */
@@ -3944,7 +4862,7 @@ export declare class Bot {
   testCallStart(options?: TestCallOptions): Promise<Spoken>;
   /** Plays one turn of a call: the caller says `text`. `.say` is what the voice answers; pass `.state` to the next turn. */
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
-  /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.Terminator })`. `.say` is what the voice answers. */
+  /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.TERMINATOR })`. `.say` is what the voice answers. */
   testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
   /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, key: "report", retry: 1, canReply: false })`. */
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
@@ -3976,3 +4894,10 @@ export declare class Bot {
   /** Plays `onUnknown`: the AI does not answer `text`. `.passed` is true when the handoff of Technas is sent. */
   testUnknown(text?: string, options?: TestUnknownOptions): Promise<Hooked>;
 }
+
+/** `Language` in French. */
+export declare const Langue: typeof Language;
+/** `Period` in French. */
+export declare const Periode: typeof Period;
+/** `LimitScope` in French. */
+export declare const Portee: typeof LimitScope;

@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { Channel, KeysEnd, MediaKind, MediaRefused, StatusKind } from "technas/bot";
+import { CallEndReason, Channel, KeysEnd, Language, MediaKind, MediaRefused, StatusKind, UnknownReason } from "technas/bot";
 
-import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, Tracked, bot } from "./bot.mjs";
+import { CHECK_TAKES, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, Pick, REPORT_TAKES, Secret, Step, Tool, Tracked, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -132,7 +132,7 @@ test("a voice note is written down by our AI, then answered", async () => {
     const voice = join(folder, "note.ogg");
     await writeFile(voice, new Uint8Array(10));
     // A fake client stands for ctx.technas: nothing is sent, no AI credit is spent.
-    const heard = (text) => ({ speech: { transcribe: async ({ audio }) => ({ text, language: "fr", durationSeconds: audio.length ? 3 : 0, creditsCharged: 1 }) } });
+    const heard = (text) => ({ speech: { transcribe: async ({ audio }) => ({ text, language: Language.FR, durationSeconds: audio.length ? 3 : 0, creditsCharged: 1 }) } });
     assert.deepEqual((await bot.testMedia(voice, { technas: heard("Quels sont vos horaires ?") })).reply.texts,
       ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
     assert.ok((await bot.testMedia(voice, { technas: heard("Je cherche un cadeau") })).reply.texts[0].startsWith("J'ai bien entendu : « Je cherche un cadeau »."));
@@ -144,15 +144,15 @@ test("a voice note is written down by our AI, then answered", async () => {
 });
 
 test("a file that could not come is said, with the reason", async () => {
-  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TooLarge });
+  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TOO_LARGE });
   assert.ok(heavy.reply.texts[0].includes("trop lourd"));
-  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.Unavailable });
+  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.UNAVAILABLE });
   assert.ok(unread.reply.texts[0].includes("à nouveau"));
 });
 
 test("« catalogue » sends an image, then a document with its name", async () => {
   const { reply } = await bot.testMessage("catalogue");
-  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.Image, Files.Catalogue], [MediaKind.Document, Files.Prices]]);
+  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.IMAGE, Files.Catalogue], [MediaKind.DOCUMENT, Files.Prices]]);
   assert.equal(reply.attachments[1].name, Files.PricesName);
   assert.equal(reply.quoted, null);
   const answered = await bot.testMessage("catalogue", { replyTo: MESSAGE_ID });   // the person answers one message: the reply quotes it
@@ -198,32 +198,32 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
 
 test("keys pressed during a call: the menu, an order number, anything else", async () => {
   assert.ok((await bot.testCallKeys(Key.Order)).say.sentence.includes("puis dièse"));
-  const order = await bot.testCallKeys("42", { end: KeysEnd.Terminator });
+  const order = await bot.testCallKeys("42", { end: KeysEnd.TERMINATOR });
   assert.equal(order.say.sentence, "Je regarde votre commande, restez en ligne.");   // the person waits on the line
   assert.deepEqual(order.later[0].data, { [Kept.Checking]: "42" });
   assert.equal(order.later[0].after, CHECK_TAKES);
-  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.TIMEOUT })).say.sentence.startsWith("Pour une commande"));
 });
 
 test("an order checked during a call is said if the person is still there, written otherwise", async () => {
   api(200, { etat: "expédiée" });
   const [asked] = (await bot.testCallKeys("42")).later;
-  const said = await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS });   // still on the call
+  const said = await bot.testDue(asked.data, { channel: Channel.CALL, secrets: SECRETS });   // still on the call
   assert.equal(said.say.sentence, "Votre commande 42 est expédiée. Je vous envoie le suivi par message.");
   assert.equal(said.reply.links[0].url, "https://example.com/c/42");   // the link leaves by message
   const written = await bot.testDue(asked.data, { secrets: SECRETS });   // the call is over: both are written
   assert.ok(written.say === null && written.reply.texts[0].startsWith("Votre commande 42 est expédiée"));
   assert.deepEqual(written.state, { order: "42" });
   api(500, {});                                                         // the API is down: handed to the team
-  assert.ok((await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS })).say.handsOff);
+  assert.ok((await bot.testDue(asked.data, { channel: Channel.CALL, secrets: SECRETS })).say.handsOff);
 });
 
 test("after the call: a message, a word about the silence, or nothing", async () => {
-  const ended = await bot.testCallEnd({ reason: CallReason.Hangup, duration: 95, turns: 6, state: { order: "42" } });
+  const ended = await bot.testCallEnd({ reason: CallEndReason.HANGUP, duration: 95, turns: 6, state: { order: "42" } });
   assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
-  const silent = await bot.testCallEnd({ reason: CallReason.Silence, duration: 30 });
+  const silent = await bot.testCallEnd({ reason: CallEndReason.SILENCE, duration: 30 });
   assert.ok(silent.reply.texts[0].startsWith("Nous ne vous avons pas entendu"));
-  const handed = await bot.testCallEnd({ reason: CallReason.Handoff, turns: 2 });
+  const handed = await bot.testCallEnd({ reason: CallEndReason.HANDOFF, turns: 2 });
   assert.ok(handed.passed && handed.reply === null);                            // nothing is sent
 });
 
@@ -253,8 +253,8 @@ test("our AI wrote its answer: one line is added when it is about an order, sent
 
 test("our AI has no answer: the bot hands over itself, or lets Technas do it", async () => {
   assert.ok((await bot.testUnknown("Vous livrez sur Mars ?")).reply.handsOff);
-  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: NoAnswer.Unknown })).reply.handsOff);
-  for (const reason of [NoAnswer.Unavailable, NoAnswer.NoCredits, NoAnswer.Off]) {
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: UnknownReason.UNKNOWN })).reply.handsOff);
+  for (const reason of [UnknownReason.UNAVAILABLE, UnknownReason.NO_CREDITS, UnknownReason.OFF]) {
     assert.ok((await bot.testUnknown("Bonjour", { reason })).passed, reason);   // the handoff of Technas is sent
   }
 });
@@ -307,7 +307,7 @@ test("a partner calls back with the document, or never does", async () => {
   const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
   assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt.");
   assert.equal(done.reply.attachments[0].url, "https://example.com/d.pdf");
-  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.Call });
+  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.CALL });
   assert.equal(onCall.say.sentence, "Votre document est prêt, je vous l'envoie par message.");   // said
   assert.equal(onCall.reply.attachments[0].name, DOCUMENT_NAME);       // and the document leaves by message
   const late = await bot.testCallback(null, { data: job.data, expired: true });   // nobody called back in time

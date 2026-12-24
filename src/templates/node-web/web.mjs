@@ -54,22 +54,22 @@ const PRICES = [
   { code: "pneus", name: "Montage de pneus", price: 8000 },
 ];
 
-// GET /api/tarifs: the list. Return a Json; its status is Status.Ok unless you say otherwise.
+// GET /api/tarifs: the list. Return a Json; its status is Status.OK unless you say otherwise.
 app.get(Path.Prices, (request, ctx) => new Json(PRICES));
 
 // GET /api/tarifs/{code}: one service, or an error said the same way everywhere:
 // { "error": "not_found", "message": "unknown service" }.
 app.get(Path.Price, (request, ctx) => {
   const found = PRICES.find((one) => one.code === request.params.code);
-  return found ? new Json(found) : Json.error(Status.NotFound, "unknown service");
+  return found ? new Json(found) : Json.error(Status.NOT_FOUND, "unknown service");
 });
 
 // POST /api/rendez-vous: the body arrives checked and typed.
 app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;                             // a Booking
-  if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NotFound, "unknown service");
+  if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NOT_FOUND, "unknown service");
   ctx.log("booking", booking.service, booking.day);         // shown by `technas logs`: never log a phone number
-  return new Json(new Booked(request.id, booking), { status: Status.Created });
+  return new Json(new Booked(request.id, booking), { status: Status.CREATED });
 });
 
 // The one line Technas looks for. Keep it last.

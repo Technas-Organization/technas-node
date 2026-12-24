@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, localCallbacks } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, localCallbacks } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.58.0";
+export const VERSION = "0.59.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -73,7 +73,7 @@ export const LINK_CHANNELS = Object.freeze(["instagram", "messenger"]);
 export const MIN_LINK_SECONDS = 300;
 export const MAX_LINK_SECONDS = 86_400;
 /** How a connection with a link ended: what your return page reads in `?result=…`. */
-export const ChannelLinkResult = Object.freeze({
+export const ChannelLinkResult = constants({
   /** The account is connected: the bot answers its messages. */
   Connected: "connected",
   /** The person said no on the page of Meta: nothing changed. */
@@ -168,7 +168,7 @@ const EMAIL_RE = /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()".]+$/;
 /** The number of a person: its country code then the number, digits only, with or without a "+" in front. */
 const NUMBER_RE = /^\+?[0-9]{6,15}$/;
 /** The kinds of file a bot sends. */
-const SENT_KINDS = [MediaKind.Image, MediaKind.Audio, MediaKind.Video, MediaKind.Document, MediaKind.Sticker];
+const SENT_KINDS = [MediaKind.IMAGE, MediaKind.AUDIO, MediaKind.VIDEO, MediaKind.DOCUMENT, MediaKind.STICKER];
 /** The id a message has when it is played on this machine: what `.quote(message)` quotes there. */
 export const LOCAL_MESSAGE_ID = "local";
 const EXTENSIONS = { node: ".mjs", python: ".py" };
@@ -202,6 +202,98 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 const hears = (events) => MESSAGE_EVENTS.some((event) => events.includes(event));
 const stringList = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
 const invalid = (defects) => new TechnasError("invalid_function", `Function refused before any call: ${defects[0]}`, 0, [], defects);
+
+/** How one run of your code ended (`log.outcome`). */
+export const FunctionOutcome = Object.freeze({
+  OK: "ok",
+  CRASH: "crash",
+  /** Slower than its `timeout`. */
+  TIMEOUT: "timeout",
+  MEMORY: "memory",
+  INVALID_RESPONSE: "invalid_response",
+  SUSPENDED: "suspended",
+  UNAVAILABLE: "unavailable",
+});
+
+/** The language of a hosted code (`runtime`). */
+export const Runtime = Object.freeze({
+  PYTHON: "python",
+  NODE: "node",
+});
+
+/** The type of a setting (`setting.type`). */
+export const SettingType = Object.freeze({
+  STRING: "string",
+  NUMBER: "number",
+  BOOLEAN: "boolean",
+});
+
+/** Where a sale in Telegram Stars stands (`sale.status`). */
+export const StarSaleStatus = Object.freeze({
+  PAID: "paid",
+  DELIVERED: "delivered",
+  COMPLETED: "completed",
+  REFUNDED: "refunded",
+});
+
+/** On whose Telegram bot the Stars are (`sale.heldBy`). */
+export const StarSaleHolder = Object.freeze({
+  /** Yours. */
+  CLIENT: "client",
+  /** The shared bot. */
+  TECHNAS: "technas",
+});
+
+/** Who wrote the listing last (`state.source`). */
+export const ListingSource = Object.freeze({
+  /** A deploy, or `listing.put`. */
+  SDK: "sdk",
+  CONSOLE: "console",
+});
+
+/** Where an alert of the envelope was asked (`alert.source`). */
+export const AlertSource = Object.freeze({
+  CONSOLE: "console",
+  BOT: "bot",
+  TOP_UP: "top_up",
+});
+
+/** What a hosted code receives (`function.events`, `log.event`). */
+export const EventType = Object.freeze({
+  WHATSAPP_MESSAGE: "whatsapp.message",
+  INSTAGRAM_MESSAGE: "instagram.message",
+  MESSENGER_MESSAGE: "messenger.message",
+  TELEGRAM_MESSAGE: "telegram.message",
+  CONNECTOR_TOOL: "connector.tool",
+  CALL_START: "call.start",
+  CALL_SPEECH: "call.speech",
+  CALL_KEYS: "call.keys",
+  CALL_END: "call.end",
+  AI_BEFORE_REPLY: "ai.before_reply",
+  AI_TOOL_CALL: "ai.tool_call",
+  AI_AFTER_REPLY: "ai.after_reply",
+  AI_UNKNOWN: "ai.unknown",
+  TASK_DUE: "task.due",
+  TASK_CALLBACK: "task.callback",
+  WHATSAPP_STATUS: "whatsapp.status",
+  CHANNEL_CONNECTED: "channel.connected",
+  LIMIT_REACHED: "limit.reached",
+  SCHEDULE_RUN: "schedule.run",
+  ENVELOPE_THRESHOLD: "envelope.threshold",
+  LIMIT_NEAR: "limit.near",
+  SALE_PAID: "sale.paid",
+  SALE_REFUNDED: "sale.refunded",
+  ACCOUNT_CHANGED: "account.changed",
+  WEB_REQUEST: "web.request",
+});
+
+/** The category of a WhatsApp message, as Meta prices it. A bot answering a person sends `SERVICE`. */
+export const MessageCategory = Object.freeze({
+  SERVICE: "service",
+  MARKETING: "marketing",
+  UTILITY: "utility",
+  AUTHENTICATION: "authentication",
+});
 
 /** Where a listing stands. Born a `DRAFT`; `PREVIEW`: Technas lets its page be seen by its link, unlisted. Nothing in the SDK changes a status. */
 export const ListingStatus = Object.freeze({ DRAFT: "draft", PREVIEW: "preview" });
@@ -1220,8 +1312,8 @@ function mediaDefect(action) {
   const shape = `media: { genre among ${SENT_KINDS.join(", ")}, url in https of ${MAX_MEDIA_URL} characters at most, legende of ${MAX_CAPTION} characters at most (not for audio nor sticker), nom for a document only }`;
   if (!SENT_KINDS.includes(action.genre)) return shape;
   if (typeof action.url !== "string" || !/^https:\/\/\S+$/.test(action.url) || action.url.length > MAX_MEDIA_URL) return shape;
-  if ("legende" in action && (action.genre === MediaKind.Audio || action.genre === MediaKind.Sticker || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
-  if ("nom" in action && (action.genre !== MediaKind.Document || typeof action.nom !== "string" || !action.nom.trim() || action.nom.length > MAX_FILE_NAME)) return shape;
+  if ("legende" in action && (action.genre === MediaKind.AUDIO || action.genre === MediaKind.STICKER || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
+  if ("nom" in action && (action.genre !== MediaKind.DOCUMENT || typeof action.nom !== "string" || !action.nom.trim() || action.nom.length > MAX_FILE_NAME)) return shape;
   return null;
 }
 
@@ -1491,8 +1583,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   // As Technas does: a message of Instagram or Messenger reaches only a bot that declares the channel.
   if (MESSAGE_EVENTS.indexOf(event.type) > 0 && !(manifest.evenements ?? []).includes(event.type)) {
     const channel = event.type.slice(0, -".message".length);
-    const [where, name] = [channel[0].toUpperCase() + channel.slice(1), channel.toUpperCase()];
-    throw new TechnasError("invalid_request", `this bot does not receive ${event.type}: add Channel.${where} to new Bot(name, { channels: [...] }) (node) `
+    const name = channel.toUpperCase();
+    throw new TechnasError("invalid_request", `this bot does not receive ${event.type}: add Channel.${name} to new Bot(name, { channels: [...] }) (node) `
       + `or Channel.${name} to Bot(…, channels=[…]) (python)`);
   }
   const sent = isObject(event.media) ? event.media : null;
@@ -1502,7 +1594,7 @@ export async function run(directory, event, { secrets = {}, remember = true, key
   }
   const received = sent !== null && manifest.medias === true;
   const tooLarge = received && Number(sent.size) > LIMITS.mediaBytes;
-  const refused = tooLarge ? MediaRefused.TooLarge : manifest.medias === true && typeof event.media_refused === "string" ? event.media_refused : null;
+  const refused = tooLarge ? MediaRefused.TOO_LARGE : manifest.medias === true && typeof event.media_refused === "string" ? event.media_refused : null;
   if (!isWeb && profile !== undefined && profile !== null && (!isObject(profile) || Array.isArray(profile))) {
     throw new TechnasError("invalid_request", "profile is an object, e.g. { niveau: \"B1\" } ({} starts over)");
   }
@@ -1649,7 +1741,7 @@ export function webEvent(method, path, { query, body, headers, origin } = {}) {
  * `media`: the file the person sends (see `mediaFromFile` for `run`, `mediaFromUrl` for `invoke`);
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
  * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick (`text` is then the title).
- * `channel`: `Channel.Instagram` or `Channel.Messenger` for a bot that declares it (`new Bot(name, { channels: [...] })`).
+ * `channel`: `Channel.INSTAGRAM` or `Channel.MESSENGER` for a bot that declares it (`new Bot(name, { channels: [...] })`).
  */
 export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped, channel = "whatsapp" } = {}) {
   if (!MESSAGE_EVENTS.includes(`${channel}.message`)) {
@@ -1721,20 +1813,20 @@ export function toolEvent(tool, args = {}, { from = "22890000000" } = {}) {
 const EVENT_DEFAULTS = {
   "call.start": { call: "essai" },
   "call.speech": { call: "essai", text: "", turn: 1, elapsed: 0 },
-  "call.keys": { call: "essai", keys: "", end: KeysEnd.Terminator, turn: 1, elapsed: 0 },
+  "call.keys": { call: "essai", keys: "", end: KeysEnd.TERMINATOR, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
   "ai.after_reply": { text: "", reply: "", tools: [] },
   "ai.unknown": { text: "", reason: "unknown" },
   // As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
-  "task.due": { task: "essai", channel: Channel.WhatsApp, data: null, key: null, attempt: 1, retry: 0, scheduled: 0, due: 0, late: 0, can_reply: true,
+  "task.due": { task: "essai", channel: Channel.WHATSAPP, data: null, key: null, attempt: 1, retry: 0, scheduled: 0, due: 0, late: 0, can_reply: true,
     reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
   // The same, for a return address: called now, or expired now.
-  "task.callback": { task: "essai", channel: Channel.WhatsApp, data: null, key: null, body: null, expired: false, attempt: 1, retry: 0, scheduled: 0, expires: 0,
+  "task.callback": { task: "essai", channel: Channel.WHATSAPP, data: null, key: null, body: null, expired: false, attempt: 1, retry: 0, scheduled: 0, expires: 0,
     received: null, can_reply: true, reply_window_s: 85500, blocked: null, origin_id: null, name: "Test" },
   // As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
-  "whatsapp.status": { channel: Channel.WhatsApp, id: "wamid.essai", key: null, status: "read", at: 0, sent_at: 0, error: null, name: "Test" },
+  "whatsapp.status": { channel: Channel.WHATSAPP, id: "wamid.essai", key: null, status: "read", at: 0, sent_at: 0, error: null, name: "Test" },
   // As Technas plays a task on time: the first try, not late (the time and the id of the run follow `now`).
   "schedule.run": { schedule: null, run: null, scheduled: 0, cron: "", late: 0, retry: 0 },
 };
@@ -1759,7 +1851,7 @@ export function callKeysEvent(keys, options = {}) {
   if (typeof keys !== "string" || !KEYS_RE.test(keys) || keys.length > MAX_KEYS) {
     throw new TechnasError("invalid_request", `keys are what the caller pressed, ${MAX_KEYS} at most among 0-9, * and #, e.g. callKeysEvent("1234")`);
   }
-  const end = options.end ?? KeysEnd.Terminator;
+  const end = options.end ?? KeysEnd.TERMINATOR;
   if (!Object.values(KeysEnd).includes(end)) {
     throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
   }
@@ -1892,16 +1984,16 @@ export function channelConnectedEvent(channel = "instagram", { accountId = "1784
   return { type: CHANNEL_CONNECTED_EVENT, channel: where, account: { id: accountId, name: accountName } };
 }
 
-// Channel.Instagram or Channel.Messenger, refused with a sentence otherwise, before any call.
+// Channel.INSTAGRAM or Channel.MESSENGER, refused with a sentence otherwise, before any call.
 function linkChannel(channel) {
   if (channel === "whatsapp") {
-    throw new TechnasError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up with you. channel is Channel.Instagram or Channel.Messenger");
+    throw new TechnasError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up with you. channel is Channel.INSTAGRAM or Channel.MESSENGER");
   }
   if (channel === "call") {
-    throw new TechnasError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp number. channel is Channel.Instagram or Channel.Messenger");
+    throw new TechnasError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp number. channel is Channel.INSTAGRAM or Channel.MESSENGER");
   }
   if (!LINK_CHANNELS.includes(channel)) {
-    throw new TechnasError("invalid_request", `channel is Channel.Instagram or Channel.Messenger, received ${JSON.stringify(String(channel).slice(0, 40))}`);
+    throw new TechnasError("invalid_request", `channel is Channel.INSTAGRAM or Channel.MESSENGER, received ${JSON.stringify(String(channel).slice(0, 40))}`);
   }
   return channel;
 }
@@ -1922,10 +2014,10 @@ function returnUrlOf(url) {
 }
 
 /**
- * What your return page received, as constants: `{ channel: Channel.Instagram, result: ChannelLinkResult.Connected }`.
+ * What your return page received, as constants: `{ channel: Channel.INSTAGRAM, result: ChannelLinkResult.CONNECTED }`.
  *
  *   const { channel, result } = parseChannelReturn(request.url);   // …/connected?channel=instagram&result=connected
- *   if (result === ChannelLinkResult.ChooseOnePage) …              // ask the person to start again, with one page
+ *   if (result === ChannelLinkResult.CHOOSE_ONE_PAGE) …              // ask the person to start again, with one page
  *
  * Give the address of the page, its query, a `URL`, a `URLSearchParams` or the query as an object. A value this version
  * does not know throws a TechnasError (`invalid_request`): never guess a result. Nothing here proves who opened the
@@ -2157,11 +2249,11 @@ export async function serve(directory = ".", { port = WEB_PORT, secrets = {}, ke
 // ---- Hand-offs: who is with your team, and giving a conversation back -----------------------------
 
 /**
- * Who handed a conversation over: `handoff.by === HandoffBy.Bot`. `Bot`: your code (`Reply.handoff`); `AI`: the
- * Technas AI that had no answer; `Call`: a voice call (`say.handoff()`); `Failure`: your code crashed or was too
+ * Who handed a conversation over: `handoff.by === HandoffBy.BOT`. `BOT`: your code (`Reply.handoff`); `AI`: the
+ * Technas AI that had no answer; `CALL`: a voice call (`say.handoff()`); `FAILURE`: your code crashed or was too
  * slow (the team is told, the bot keeps answering).
  */
-export const HandoffBy = Object.freeze({ Bot: "bot", AI: "ai", Call: "call", Failure: "failure" });
+export const HandoffBy = constants({ Bot: "bot", AI: "ai", Call: "call", Failure: "failure" });
 
 const dateOf = (epoch) => new Date((typeof epoch === "number" && Number.isFinite(epoch) ? epoch : 0) * 1000);
 
@@ -2349,7 +2441,7 @@ export function createTechnasFunctions(options = {}) {
     /**
      * A link the owner of an Instagram account or of a Facebook page opens to connect it to the bot `name`.
      *
-     *   const link = await t.functions.channels.link("accueil", Channel.Instagram, { returnUrl: "https://example.com/connected" });
+     *   const link = await t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: "https://example.com/connected" });
      *   link.url                                                  // send it to the owner of the account: they open it
      *
      * `returnUrl`: the page of yours the person lands on afterwards (`parseChannelReturn` reads what it receives). It must

@@ -5,8 +5,8 @@
 //   const bot = new Bot("suivi_commande", {
 //     fallback: "Un conseiller vous répond dans un instant.",
 //     team: new Team({ email: "equipe@example.com" }),   // who is told when the bot hands a conversation over (whatsapp too)
-//     timezone: Timezone.AfricaLome,          // a constant, never a string: the editor completes it
-//     language: Language.Fr,
+//     timezone: Timezone.AFRICA_LOME,          // a constant, never a string: the editor completes it
+//     language: Language.FR,
 //   });
 //
 //   bot.onMessage((message, ctx) =>
@@ -51,14 +51,14 @@
 //
 // Both work during a voice call too (`ctx.later` in onCallSpeech…): while the person is still on the line,
 // `due.onCall` is true and the voice says the texts returned, the links and files leave by message. Try it:
-// `await bot.testDue({ job: "a1" }, { channel: Channel.Call })`.
+// `await bot.testDue({ job: "a1" }, { channel: Channel.CALL })`.
 //
 // It hears what became of a message it sent: `Reply.text("Question 1 ?").track("q1")`, then
 // `bot.onStatus([StatusKind.READ, StatusKind.FAILED], (status, ctx) => { … })` (sent, delivered, read, failed; it
 // sends nothing). `read` may never come (read receipts off): never wait for it. `ctx.replyWindowUntil` says until
 // when a free message may still go. Try it: `await bot.testStatus(StatusKind.READ, { key: "q1" })`.
 //
-// It runs on a schedule, with nobody behind it: `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }),
+// It runs on a schedule, with nobody behind it: `bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }),
 // { name: "morning" }, async (run, ctx) => { … })`; `ctx.send(number, Reply.text("…"))` writes from it to the people whose
 // 24 hours of WhatsApp are open. Try it: `await bot.testSchedule("morning")`.
 //
@@ -205,9 +205,9 @@ export const LIMITS = Object.freeze({
   callTools: 8,
   /** Tool calls our AI makes during ONE call led by it (`calls: Calls.AI`), keys pressed included. Past it, it answers with what it has. */
   callToolCalls: 40,
-  /** Keys the caller presses in one go, at most: the keys end there (`KeysEnd.Max`). */
+  /** Keys the caller presses in one go, at most: the keys end there (`KeysEnd.MAX`). */
   callKeys: 32,
-  /** Seconds without a key that end what the caller presses (`KeysEnd.Timeout`). */
+  /** Seconds without a key that end what the caller presses (`KeysEnd.TIMEOUT`). */
   callKeysSilence: 3,
   /** Seconds `ctx.later({ after })` waits: least and most (24 hours). Whole seconds. */
   laterMin: 5,
@@ -476,6 +476,23 @@ function httpsOf(Failure, value) {
 
 // ---- Constants instead of strings: time zones, languages, AI models -------------------------------
 
+const inCapitals = (name) => (name === "WhatsApp" ? "WHATSAPP" : name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase());
+
+/**
+ * Constants, each readable under its name in capitals too, the one of the Python SDK (`Channel.WHATSAPP`). The names of
+ * before 0.59.0 (`Channel.WhatsApp`) keep working, and `Object.keys` still lists each constant once. Internal to the SDK.
+ */
+export function constants(values, nameOf = inCapitals) {
+  const all = { ...values };
+  for (const [name, value] of Object.entries(values)) {
+    const capitals = nameOf(name, value);
+    if (!Object.hasOwn(all, capitals)) Object.defineProperty(all, capitals, { value });
+  }
+  return Object.freeze(all);
+}
+/** The names in capitals of `constants(…)`, as an error message writes them. Internal to the SDK. */
+export const namesOf = (values) => Object.getOwnPropertyNames(values).filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
+
 // The IANA time zones, written here once (this file travels alone: nothing is read when it runs).
 // Generated from the list of the IANA database, one name per city, by continent.
 const ZONES = {
@@ -523,14 +540,14 @@ const constantOf = (name) => name.split(/[/_-]/).map((part) => part[0].toUpperCa
 function fixedOffset(hours) {
   if (!Number.isInteger(hours) || hours < -12 || hours > 14) {
     throw new BotError("invalid_bot", `Timezone.offset takes whole hours from -12 to 14: Timezone.offset(1) is one hour ahead of universal time, received ${show(hours)}. `
-      + "For a half hour or daylight saving time, name the city instead, e.g. Timezone.AsiaKolkata.");
+      + "For a half hour or daylight saving time, name the city instead, e.g. Timezone.ASIA_KOLKATA.");
   }
   // The norm writes the sign backwards: "Etc/GMT-1" is one hour AHEAD of universal time. Hidden here.
   return hours === 0 ? "UTC" : `Etc/GMT${hours > 0 ? "-" : "+"}${Math.abs(hours)}`;
 }
 
 /**
- * The time zones a bot may read its clock in: `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`.
+ * The time zones a bot may read its clock in: `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS`, `Timezone.UTC`.
  * Each constant is the IANA name of the zone. Prefer a city: it follows daylight saving time.
  * `Timezone.offset(1)` is a fixed offset, one hour ahead of universal time all year: it does not.
  */
@@ -541,15 +558,24 @@ export const Timezone = (() => {
   }
   zones.UTC = "UTC";
   // Not listed with the zones: `Object.values(Timezone)` gives the names only.
-  Object.defineProperty(zones, "offset", { value: fixedOffset });
-  return Object.freeze(zones);
+  const named = { ...zones };
+  Object.defineProperty(named, "offset", { value: fixedOffset });
+  for (const zone of Object.values(zones)) {
+    const capitals = zone.replace(/[/_-]/g, "_").toUpperCase();
+    if (!Object.hasOwn(named, capitals)) Object.defineProperty(named, capitals, { value: zone });
+  }
+  // The fixed offsets by name, as in Python: `Timezone.UTC_PLUS_1` is `Timezone.offset(1)`.
+  for (let hours = -12; hours <= 14; hours += 1) {
+    if (hours !== 0) Object.defineProperty(named, `UTC_${hours > 0 ? "PLUS" : "MINUS"}_${Math.abs(hours)}`, { value: fixedOffset(hours) });
+  }
+  return Object.freeze(named);
 })();
 
 /**
- * The languages a bot may speak: `Language.Fr`, `Language.En`, `Language.FrFR`… Each constant is the code
+ * The languages a bot may speak: `Language.FR`, `Language.EN`, `Language.FR_FR`… Each constant is the code
  * of the language (two letters), with the country when dates and numbers differ ("fr-FR").
  */
-export const Language = Object.freeze({
+export const Language = constants({
   Fr: "fr", En: "en", Pt: "pt", Es: "es", Ar: "ar", De: "de", It: "it", Nl: "nl", Tr: "tr", Ru: "ru", Zh: "zh", Hi: "hi", Ja: "ja", Ko: "ko",
   Id: "id", Vi: "vi", Pl: "pl", Uk: "uk", Ro: "ro", El: "el", He: "he", Fa: "fa", Ur: "ur", Bn: "bn", Th: "th", Ms: "ms",
   // Languages of Africa.
@@ -560,7 +586,22 @@ export const Language = Object.freeze({
   FrGA: "fr-GA", FrCD: "fr-CD", FrMA: "fr-MA", FrBE: "fr-BE", FrCH: "fr-CH", FrCA: "fr-CA",
   EnUS: "en-US", EnGB: "en-GB", EnNG: "en-NG", EnGH: "en-GH", EnKE: "en-KE", EnZA: "en-ZA",
   PtPT: "pt-PT", PtBR: "pt-BR", EsES: "es-ES", EsMX: "es-MX", ArMA: "ar-MA", ArEG: "ar-EG", DeDE: "de-DE", ItIT: "it-IT",
-});
+  // The other languages of ISO 639-1, and the other countries.
+  AA: "aa", AB: "ab", AE: "ae", AK: "ak", AN: "an", AS: "as", AV: "av", AY: "ay", AZ: "az", BA: "ba", BE: "be", BG: "bg", BI: "bi",
+  BO: "bo", BR: "br", BS: "bs", CA: "ca", CE: "ce", CH: "ch", CO: "co", CR: "cr", CS: "cs", CU: "cu", CV: "cv", CY: "cy", DA: "da",
+  DV: "dv", DZ: "dz", EO: "eo", ET: "et", EU: "eu", FI: "fi", FJ: "fj", FO: "fo", FY: "fy", GA: "ga", GD: "gd", GL: "gl", GN: "gn",
+  GU: "gu", GV: "gv", HO: "ho", HR: "hr", HT: "ht", HU: "hu", HY: "hy", HZ: "hz", IA: "ia", IE: "ie", II: "ii", IK: "ik", IO: "io",
+  IS: "is", IU: "iu", JV: "jv", KA: "ka", KI: "ki", KJ: "kj", KK: "kk", KL: "kl", KM: "km", KN: "kn", KR: "kr", KS: "ks", KU: "ku",
+  KV: "kv", KW: "kw", KY: "ky", LA: "la", LB: "lb", LG: "lg", LI: "li", LO: "lo", LT: "lt", LU: "lu", LV: "lv", MH: "mh", MI: "mi",
+  MK: "mk", ML: "ml", MN: "mn", MR: "mr", MT: "mt", MY: "my", NA: "na", NB: "nb", ND: "nd", NE: "ne", NG: "ng", NN: "nn", NO: "no",
+  NR: "nr", NV: "nv", NY: "ny", OC: "oc", OJ: "oj", OM: "om", OR: "or", OS: "os", PA: "pa", PI: "pi", PS: "ps", QU: "qu", RM: "rm",
+  RN: "rn", SA: "sa", SC: "sc", SD: "sd", SE: "se", SG: "sg", SI: "si", SK: "sk", SL: "sl", SM: "sm", SQ: "sq", SR: "sr", SS: "ss",
+  ST: "st", SU: "su", SV: "sv", TA: "ta", TE: "te", TG: "tg", TI: "ti", TK: "tk", TL: "tl", TN: "tn", TO: "to", TS: "ts", TT: "tt",
+  TY: "ty", UG: "ug", UZ: "uz", VE: "ve", VO: "vo", WA: "wa", YI: "yi", ZA: "za", FR_CG: "fr-CG", FR_GN: "fr-GN", FR_MG: "fr-MG",
+  EN_CA: "en-CA", EN_AU: "en-AU", EN_IN: "en-IN", PT_AO: "pt-AO", PT_MZ: "pt-MZ", ES_AR: "es-AR", ES_CO: "es-CO", DE_AT: "de-AT",
+  DE_CH: "de-CH", NL_NL: "nl-NL", NL_BE: "nl-BE", AR_DZ: "ar-DZ", AR_TN: "ar-TN", AR_SA: "ar-SA", SW_KE: "sw-KE", SW_TZ: "sw-TZ",
+  ZH_CN: "zh-CN", ZH_TW: "zh-TW",
+}, (name, code) => code.replace("-", "_").toUpperCase());
 
 // ── The countries (19/12/2026) ───────────────────────────────────────────────
 
@@ -717,7 +758,7 @@ const COUNTRY_BUILT_HERE = Symbol("country");
 
 /**
  * One country: `Country.TG`. It IS its ISO code (`String(Country.TG) === "TG"`, `JSON.stringify` gives "TG") and knows
- * `nameIn(Language.Fr)`, `timezones` (Timezone constants), `callingCode`. In French: `nomEn`, `fuseaux`, `indicatif`.
+ * `nameIn(Language.FR)`, `timezones` (Timezone constants), `callingCode`. In French: `nomEn`, `fuseaux`, `indicatif`.
  * Never built with new: `Country.fromPhone("+22890…")` or a `Country` constant.
  */
 export class CountryCode extends String {
@@ -728,17 +769,17 @@ export class CountryCode extends String {
   }
   /** The two letters. */
   get code() { return this.valueOf(); }
-  /** The name for a person: `Country.BR.nameIn(Language.Fr)` is "Brésil". English for a language other than fr, en, de, es, pt, it. */
+  /** The name for a person: `Country.BR.nameIn(Language.FR)` is "Brésil". English for a language other than fr, en, de, es, pt, it. */
   nameIn(language) {
     if (typeof language !== "string" || !Object.values(Language).includes(language)) {
-      throw new TypeError(`Country.nameIn(Language.Fr): a Language constant (got ${JSON.stringify(language)}).`);
+      throw new TypeError(`Country.nameIn(Language.FR): a Language constant (got ${JSON.stringify(language)}).`);
     }
     const at = NAME_LANGUAGES.indexOf(language.slice(0, 2).toLowerCase());
     return COUNTRY_DATA[this.code][2].split("|")[at < 0 ? 1 : at];
   }
-  /** `nameIn` in French: `Pays.BR.nomEn(Language.Fr)`. */
+  /** `nameIn` in French: `Pays.BR.nomEn(Language.FR)`. */
   nomEn(langue) { return this.nameIn(langue); }
-  /** The time zones of the country, as Timezone constants: `[Timezone.AfricaLome]` for Country.TG. */
+  /** The time zones of the country, as Timezone constants: `[Timezone.AFRICA_LOME]` for Country.TG. */
   get timezones() { return Object.freeze(COUNTRY_DATA[this.code][3].split(" ").filter((z) => Object.values(Timezone).includes(z))); }
   /** `timezones` in French. */
   get fuseaux() { return this.timezones; }
@@ -934,7 +975,7 @@ export class MaxCallDuration {
 }
 
 /** The languages a `LimitMessage` may be written in: the ones Technas writes `{reprise}` in. */
-export const LIMIT_MESSAGE_LANGUAGES = Object.freeze([Language.Fr, Language.En, Language.De, Language.Es, Language.Pt, Language.It]);
+export const LIMIT_MESSAGE_LANGUAGES = Object.freeze([Language.FR, Language.EN, Language.DE, Language.ES, Language.PT, Language.IT]);
 
 const LIMIT_MESSAGE_BUILT_HERE = Symbol("LimitMessage.perLanguage");
 const limitText = (text) => typeof text === "string" && text.trim().length >= 1 && text.trim().length <= 1000;
@@ -951,10 +992,10 @@ const limitTimes = (times, where) => {
  *
  * One text per language of the person, for `message` and `callMessage` of `bot.limits`:
  *
- *     LimitMessage.perLanguage(new Map([[Language.Fr, "Tu pourras me rappeler {reprise}."],
- *       [Language.En, "You can call me again {reprise}."]]), { default: "Call me again {reprise}.", times: 1 })
+ *     LimitMessage.perLanguage(new Map([[Language.FR, "Tu pourras me rappeler {reprise}."],
+ *       [Language.EN, "You can call me again {reprise}."]]), { default: "Call me again {reprise}.", times: 1 })
  *
- * The languages: `Language.Fr`, `En`, `De`, `Es`, `Pt`, `It` (`LIMIT_MESSAGE_LANGUAGES`). The language of a person is
+ * The languages: `Language.FR`, `En`, `De`, `Es`, `Pt`, `It` (`LIMIT_MESSAGE_LANGUAGES`). The language of a person is
  * the one of their profile, else the one of the country of their number, else the one of the bot. `default` is sent
  * in the languages you did not write; without it they get the sentence of Technas, translated.
  * `new MessageDeLimite("À demain !", { fois: 1 })` and `MessageDeLimite.parLangue(textes, { defaut, fois })` in French.
@@ -974,12 +1015,12 @@ export class LimitMessage {
   }
 
   /**
-   * One text per language of the person: `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]),
+   * One text per language of the person: `LimitMessage.perLanguage(new Map([[Language.FR, "…"], [Language.EN, "…"]]),
    * { default: "…", times: 1 })`. `texts`: a Map whose keys are `Language` constants among `LIMIT_MESSAGE_LANGUAGES`,
    * one entry at least, each text of 1 to 1000 characters. `default`: the text of the other languages.
    */
   static perLanguage(texts, options = {}) {
-    const where = "LimitMessage.perLanguage(new Map([[Language.Fr, \"...\"], [Language.En, \"...\"]]), { default, times })";
+    const where = "LimitMessage.perLanguage(new Map([[Language.FR, \"...\"], [Language.EN, \"...\"]]), { default, times })";
     if (!(texts instanceof Map)) throw new TypeError(`${where}: the texts are a Map of Language constants to texts (got ${show(texts)}).`);
     if (!isPlain(options)) throw new TypeError(`${where}: the options are { default, times } (got ${show(options)}).`);
     const unknown = Object.keys(options).find((key) => !["default", "times"].includes(key));
@@ -988,7 +1029,7 @@ export class LimitMessage {
     const written = {};
     for (const [language, text] of texts) {
       if (!LIMIT_MESSAGE_LANGUAGES.includes(language)) {
-        throw new RangeError(`${where}: a language is Language.Fr, Language.En, Language.De, Language.Es, Language.Pt or Language.It (got ${show(language)}).`);
+        throw new RangeError(`${where}: a language is Language.FR, Language.EN, Language.DE, Language.ES, Language.PT or Language.IT (got ${show(language)}).`);
       }
       if (!limitText(text)) throw new RangeError(`${where}: the text in "${language}" is a text of 1 to 1000 characters.`);
       written[language] = text.trim();
@@ -1012,7 +1053,7 @@ export class LimitMessage {
 /** `LimitMessage` in French: `new MessageDeLimite("À demain !", { fois: 1 })`, `MessageDeLimite.parLangue(textes, { defaut, fois })`. */
 export class MessageDeLimite extends LimitMessage {
   constructor(texte, { fois = 1 } = {}, built = null) { super(texte, { times: fois }, built); }
-  /** `perLanguage` in French: `MessageDeLimite.parLangue(new Map([[Language.Fr, "…"]]), { defaut: "…", fois: 1 })`. */
+  /** `perLanguage` in French: `MessageDeLimite.parLangue(new Map([[Language.FR, "…"]]), { defaut: "…", fois: 1 })`. */
   static parLangue(textes, options = {}) {
     if (!isPlain(options)) throw new TypeError(`MessageDeLimite.parLangue(textes, { defaut, fois }): the options are { defaut, fois } (got ${show(options)}).`);
     const unknown = Object.keys(options).find((key) => !["defaut", "fois"].includes(key));
@@ -1031,7 +1072,7 @@ function limitGiven(event) {
   return {
     messages: wholeOr(given.messages, null), calls: wholeOr(given.calls, null), callMinutes: wholeOr(given.call_minutes, null),
     period: oneOf(Period, given.period, Period.DAY), scope: oneOf(LimitScope, given.scope, LimitScope.USER),
-    channel: oneOf(Channel, event.channel, Channel.WhatsApp),
+    channel: oneOf(Channel, event.channel, Channel.WHATSAPP),
     resetsAt: new Date(wholeOr(event.resets_at, Math.floor(Date.now() / 1000)) * 1000),
   };
 }
@@ -1039,7 +1080,7 @@ function limitGiven(event) {
 /**
  * What `bot.onLimit` receives: a message or a call went past a limit and was not served.
  *
- * `channel`: `Channel.WhatsApp` (a message) or `Channel.Call` (a call, refused before it was answered);
+ * `channel`: `Channel.WHATSAPP` (a message) or `Channel.CALL` (a call, refused before it was answered);
  * `scope`: `LimitScope.USER` (the limit of this person) or `LimitScope.BOT` (the limit of the whole bot);
  * `messages`, `calls`, `callMinutes`: the limit reached, under its measure (the two others are null); `value` is that number;
  * `period`: `Period.DAY` or `Period.MONTH`; `count`: what was counted in the period; `resetsAt`: a `Date`, when it starts again;
@@ -1061,7 +1102,7 @@ export class LimitHit {
     Object.freeze(this);
   }
   /** True when a CALL was refused: what you return is written to the person, if WhatsApp's 24 hours are open. */
-  get onCall() { return this.channel === Channel.Call; }
+  get onCall() { return this.channel === Channel.CALL; }
   /** When the person may come back, at their time and in their language: `reprise`, or the UTC time without it. */
   localResume() { return this.reprise ?? `${this.resetsAt.toISOString().slice(0, 16).replace("T", " ")} UTC`; }
   /** `localResume()` in French. */
@@ -1236,12 +1277,13 @@ function distance(a, b) {
 
 const bare = (text) => String(text).normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// The constant the developer most likely meant, as "Timezone.AfricaLome", or null when nothing is close.
+// The constant the developer most likely meant, as "Timezone.AFRICA_LOME", or null when nothing is close.
 function closest(constants, family, value, alias = () => []) {
   if (typeof value !== "string" || !bare(value)) return null;
   const wanted = bare(value);
   let best = null;
-  for (const [key, name] of Object.entries(constants)) {
+  for (const key of namesOf(constants)) {
+    const name = constants[key];
     for (const candidate of [bare(name), ...alias(name, key).map(bare)]) {
       const far = distance(wanted, candidate);
       if (!best || far < best.far) best = { key, far };
@@ -1260,37 +1302,260 @@ function timezoneOf(value) {
   } catch {
     // "Lome" is close to "Africa/Lome": the city alone counts.
     const meant = closest(Timezone, "Timezone", value, (name) => [name.slice(name.lastIndexOf("/") + 1)]);
-    throw new BotError("invalid_bot", `\`timezone\` is a Timezone constant, e.g. Timezone.AfricaLome (the IANA time zone "Africa/Lome") or Timezone.offset(1), `
-      + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write timezone: ${meant}.` : " Write timezone: Timezone.AfricaLome, or the city nearest to your customers."}`);
+    throw new BotError("invalid_bot", `\`timezone\` is a Timezone constant, e.g. Timezone.AFRICA_LOME (the IANA time zone "Africa/Lome") or Timezone.offset(1), `
+      + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write timezone: ${meant}.` : " Write timezone: Timezone.AFRICA_LOME, or the city nearest to your customers."}`);
   }
 }
 
 // What a developer may write instead of the code of a language: its name, in English or in French.
-const LANGUAGE_NAMES = { Fr: ["french", "francais"], En: ["english", "anglais"], Pt: ["portuguese", "portugais"], Es: ["spanish", "espagnol"],
-  Ar: ["arabic", "arabe"], De: ["german", "allemand"], It: ["italian", "italien"], Ee: ["ewe"], Yo: ["yoruba"], Ha: ["hausa"], Sw: ["swahili"], Wo: ["wolof"] };
+const LANGUAGE_NAMES = { FR: ["french", "francais"], EN: ["english", "anglais"], PT: ["portuguese", "portugais"], ES: ["spanish", "espagnol"],
+  AR: ["arabic", "arabe"], DE: ["german", "allemand"], IT: ["italian", "italien"], EE: ["ewe"], YO: ["yoruba"], HA: ["hausa"], SW: ["swahili"], WO: ["wolof"] };
 
 function languageOf(value) {
   if (typeof value === "string" && LANGUAGE_RE.test(value)) return value;
   const meant = closest(Language, "Language", value, (name, key) => LANGUAGE_NAMES[key] ?? []);
-  throw new BotError("invalid_bot", `\`language\` is a Language constant, e.g. Language.Fr (two letters, "fr"), Language.En or Language.FrFR ("fr-FR"), `
-    + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write language: ${meant}.` : " Write language: Language.Fr."}`);
+  throw new BotError("invalid_bot", `\`language\` is a Language constant, e.g. Language.FR (two letters, "fr"), Language.EN or Language.FR_FR ("fr-FR"), `
+    + `received ${show(value)}.${meant ? ` Did you mean ${meant}? Write language: ${meant}.` : " Write language: Language.FR."}`);
 }
 
 // ---- Constants instead of strings: where a message comes from, what kind of file it carries -------
 
+/** The form of an answer of `t.llm.chat` (`responseFormat`). */
+export const ResponseFormat = Object.freeze({
+  /** Plain text. The default. */
+  TEXT: "text",
+  /** One JSON object, alone, ready for your JSON parser. Say in the message which fields you want. */
+  JSON: "json_object",
+});
+
+/** Who says a message given to `t.llm`. */
+export const Role = Object.freeze({
+  /** Your instructions to the model. */
+  SYSTEM: "system",
+  /** The person. */
+  USER: "user",
+  /** An earlier answer of the model. */
+  ASSISTANT: "assistant",
+});
+
+/** Why an answer of `t.llm` stopped (`finishReason`). A model may give another text: compare, never assume. */
+export const FinishReason = Object.freeze({
+  /** The answer is complete. */
+  STOP: "stop",
+  /** Cut at `maxTokens`: ask for more, or for a shorter answer. */
+  LENGTH: "length",
+  /** The model refused to go on. */
+  CONTENT_FILTER: "content_filter",
+});
+
+/** What went wrong (`error.code`), the same in every product. The server may send a newer code: it stays a text, handle it like any other error. */
+export const ErrorCode = Object.freeze({
+  INSUFFICIENT_CREDITS: "insufficient_credits",
+  NO_CREDITS: "no_credits",
+  UNKNOWN_MODEL: "unknown_model",
+  MODEL_UNAVAILABLE: "model_unavailable",
+  UNKNOWN_VOICE: "unknown_voice",
+  AI_NOT_AVAILABLE: "ai_not_available",
+  MISSING_API_KEY: "missing_api_key",
+  INVALID_API_KEY: "invalid_api_key",
+  INVALID_SECRET: "invalid_secret",
+  UNAUTHORIZED: "unauthorized",
+  INVALID_REQUEST: "invalid_request",
+  RATE_LIMITED: "rate_limited",
+  LIMIT_REACHED: "limit_reached",
+  QUOTA_EXCEEDED: "quota_exceeded",
+  UNAVAILABLE: "unavailable",
+  TIMEOUT: "timeout",
+  SALE_NOT_FOUND: "sale_not_found",
+  STAR_SALE_NOT_FOUND: "star_sale_not_found",
+  NOT_FOUND: "not_found",
+  NOT_AVAILABLE: "not_available",
+  FORBIDDEN: "forbidden",
+  CONFLICT: "conflict",
+  INVALID_FUNCTION: "invalid_function",
+  INVALID_FLOW: "invalid_flow",
+  INVALID_CONNECTOR: "invalid_connector",
+  LINE_TAKEN: "line_taken",
+  REQUEST_REFUSED: "request_refused",
+  TOO_LARGE: "too_large",
+  FILE_TOO_LARGE: "file_too_large",
+  DOCUMENT_TOO_LARGE: "document_too_large",
+  REQUEST_TOO_LARGE: "request_too_large",
+  AUDIO_TOO_LARGE: "audio_too_large",
+  UNSUPPORTED_TYPE: "unsupported_type",
+  MEDIA_EXPIRED: "media_expired",
+  MEDIA_UNAVAILABLE: "media_unavailable",
+  IDENTITY_NOT_AVAILABLE: "identity_not_available",
+  IDENTITY_DISABLED: "identity_disabled",
+  IDENTITY_UNAVAILABLE: "identity_unavailable",
+  LIVE_NOT_OPEN: "live_not_open",
+  SERVICE_DISABLED: "service_disabled",
+});
+
+/** Why a call ended (`call.reason`). */
+export const CallEndReason = Object.freeze({
+  /** The caller hung up. */
+  HANGUP: "hangup",
+  /** Nobody spoke for a long time. */
+  SILENCE: "silence",
+  /** Your code hung up. */
+  BOT: "bot",
+  /** Your code handed the call over. */
+  HANDOFF: "handoff",
+  /** The longest call allowed was reached. */
+  LIMIT: "limit",
+  /** A failure. */
+  ERROR: "error",
+});
+
+/** Why the Technas AI did not answer (`message.reason`). */
+export const UnknownReason = Object.freeze({
+  /** It does not know. */
+  UNKNOWN: "unknown",
+  /** It could not be reached. */
+  UNAVAILABLE: "unavailable",
+  /** The account has no AI credit left. */
+  NO_CREDITS: "no_credits",
+  /** The AI is switched off for the account. */
+  OFF: "off",
+});
+
+/** Who said a line of a call (`line.who`). */
+export const Speaker = Object.freeze({
+  /** The person. */
+  CALLER: "caller",
+  /** Your bot. */
+  BOT: "bot",
+});
+
+/** What your code decided about a tool the AI wants to call (`decision.kind`). */
+export const DecisionKind = Object.freeze({
+  ALLOW: "allow",
+  DENY: "deny",
+  /** Allowed, with other arguments. */
+  REPLACE: "replace",
+});
+
+/** What a share card is about (`family`): its title. */
+export const CardFamily = Object.freeze({
+  /** An estimated level. */
+  LEVEL: "niveau",
+  /** Days in a row. */
+  STREAK: "serie",
+  PROGRESS: "progression",
+  EXAM: "examen",
+  TOPIC: "theme",
+  /** A result, with its own overline, footer and note. */
+  RESULT: "resultat",
+});
+
+/** The shape of a share card. */
+export const CardFormat = Object.freeze({
+  /** 1080 x 1920, a WhatsApp status. */
+  VERTICAL: "vertical",
+  /** 1080 x 1080. */
+  SQUARE: "carre",
+});
+
+/** The look of a card or a report. The last eight are the premium ones. */
+export const CardStyle = Object.freeze({
+  WHITE: "blanc",
+  BLACK: "noir",
+  MIDNIGHT_BLUE: "bleu-nuit",
+  SAND: "sable",
+  PEARL_GREY: "gris-perle",
+  LINE: "ligne",
+  KENTE: "kente",
+  BOGOLAN: "bogolan",
+  INDIGO: "indigo",
+  WAX: "wax",
+  SAVANNA: "savane",
+  NIGHT: "nuit",
+  EMERALD: "emeraude",
+  TERRACOTTA: "terracotta",
+  TICKET: "billet",
+  SPORT: "sport",
+  SAHEL: "sahel",
+  LAGOON: "lagune",
+  GOLD: "or",
+  SILVER: "argent",
+  HOLO: "holo",
+  NEON: "neon",
+  MEDAL: "medaille",
+  TROPHY: "trophee",
+  ROYAL_KENTE: "kente-royal",
+  AURORA: "aurore",
+});
+
+/** What `Reply.card` draws: a style, then a format. `VERTICAL` is a WhatsApp status, `SQUARE` a square. */
+export const CardModel = Object.freeze({
+  WHITE_VERTICAL: "blanc-vertical",
+  WHITE_SQUARE: "blanc-carre",
+  BLACK_VERTICAL: "noir-vertical",
+  BLACK_SQUARE: "noir-carre",
+  MIDNIGHT_BLUE_VERTICAL: "bleu-nuit-vertical",
+  MIDNIGHT_BLUE_SQUARE: "bleu-nuit-carre",
+  SAND_VERTICAL: "sable-vertical",
+  SAND_SQUARE: "sable-carre",
+  PEARL_GREY_VERTICAL: "gris-perle-vertical",
+  PEARL_GREY_SQUARE: "gris-perle-carre",
+  LINE_VERTICAL: "ligne-vertical",
+  LINE_SQUARE: "ligne-carre",
+  KENTE_VERTICAL: "kente-vertical",
+  KENTE_SQUARE: "kente-carre",
+  BOGOLAN_VERTICAL: "bogolan-vertical",
+  BOGOLAN_SQUARE: "bogolan-carre",
+  INDIGO_VERTICAL: "indigo-vertical",
+  INDIGO_SQUARE: "indigo-carre",
+  WAX_VERTICAL: "wax-vertical",
+  WAX_SQUARE: "wax-carre",
+  SAVANNA_VERTICAL: "savane-vertical",
+  SAVANNA_SQUARE: "savane-carre",
+  NIGHT_VERTICAL: "nuit-vertical",
+  NIGHT_SQUARE: "nuit-carre",
+  EMERALD_VERTICAL: "emeraude-vertical",
+  EMERALD_SQUARE: "emeraude-carre",
+  TERRACOTTA_VERTICAL: "terracotta-vertical",
+  TERRACOTTA_SQUARE: "terracotta-carre",
+  TICKET_VERTICAL: "billet-vertical",
+  TICKET_SQUARE: "billet-carre",
+  SPORT_VERTICAL: "sport-vertical",
+  SPORT_SQUARE: "sport-carre",
+  SAHEL_VERTICAL: "sahel-vertical",
+  SAHEL_SQUARE: "sahel-carre",
+  LAGOON_VERTICAL: "lagune-vertical",
+  LAGOON_SQUARE: "lagune-carre",
+  GOLD_VERTICAL: "or-vertical",
+  GOLD_SQUARE: "or-carre",
+  SILVER_VERTICAL: "argent-vertical",
+  SILVER_SQUARE: "argent-carre",
+  HOLO_VERTICAL: "holo-vertical",
+  HOLO_SQUARE: "holo-carre",
+  NEON_VERTICAL: "neon-vertical",
+  NEON_SQUARE: "neon-carre",
+  MEDAL_VERTICAL: "medaille-vertical",
+  MEDAL_SQUARE: "medaille-carre",
+  TROPHY_VERTICAL: "trophee-vertical",
+  TROPHY_SQUARE: "trophee-carre",
+  ROYAL_KENTE_VERTICAL: "kente-royal-vertical",
+  ROYAL_KENTE_SQUARE: "kente-royal-carre",
+  AURORA_VERTICAL: "aurore-vertical",
+  AURORA_SQUARE: "aurore-carre",
+});
+
 /**
- * Where a message comes from: `message.channel === Channel.WhatsApp`.
+ * Where a message comes from: `message.channel === Channel.WHATSAPP`.
  *
- * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] })`
+ * A bot answers on WhatsApp. `new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] })`
  * adds the direct messages of an Instagram account and of a Facebook page: they reach the same `bot.onMessage`,
  * `bot.onMedia` and `bot.onChoice`, and the same `Reply` answers them. Technas opens these two channels account by
  * account. `message.sender` is then an id (`"instagram-1784…"`), never a phone number, and `message.country` is null.
  * No calls, no `bot.onStatus`, no referral link there.
  *
- * `Channel.Call` is never the channel of a message: it is the one of a reminder (`due.channel`) or a return address
+ * `Channel.CALL` is never the channel of a message: it is the one of a reminder (`due.channel`) or a return address
  * (`result.channel`) played while the person is still on the call that asked it; the voice says the answer.
  */
-export const Channel = Object.freeze({
+export const Channel = constants({
   WhatsApp: "whatsapp",
   /** The direct messages of an Instagram professional account. */
   Instagram: "instagram",
@@ -1321,18 +1586,18 @@ function testTrack(track, method) {
 }
 
 // The channels a person writes on, in the order a manifest lists them.
-const WRITTEN = Object.freeze([Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram]);
+const WRITTEN = Object.freeze([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM]);
 const channelName = (value) => Object.keys(Channel).find((name) => Channel[name] === value);
 
 // `new Bot(name, { channels: [...] })`, checked: written channels, at least one, each once.
 function channelsOf(given) {
-  const example = "channels: [Channel.WhatsApp, Channel.Instagram]";
+  const example = "channels: [Channel.WHATSAPP, Channel.INSTAGRAM]";
   if (!Array.isArray(given)) throw new BotError("invalid_bot", `\`channels\` is a list: write ${example}.`);
   for (const channel of given) {
     if (!WRITTEN.includes(channel)) {
       throw new BotError("invalid_bot", `\`channels\`: ${show(channel)} is not a channel people write on. Choose among `
-        + WRITTEN.map((written) => `Channel.${channelName(written)}`).join(", ")
-        + (channel === Channel.Call ? " (calls are answered with bot.onCallSpeech or calls: Calls.AI)." : "."));
+        + WRITTEN.map((written) => `Channel.${written.toUpperCase()}`).join(", ")
+        + (channel === Channel.CALL ? " (calls are answered with bot.onCallSpeech or calls: Calls.AI)." : "."));
     }
   }
   if (!given.length || new Set(given).size !== given.length) {
@@ -1343,21 +1608,21 @@ function channelsOf(given) {
 
 /**
  * How the texts of a reply reach the person. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })`
- * is two bubbles with `Bubbles.Separate` (the default) and one with `Bubbles.Joined`: the texts go at the top of the bubble
- * of the buttons (or link) that follows, same words. For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run
+ * is two bubbles with `Bubbles.SEPARATE` (the default) and one with `Bubbles.JOINED`: the texts go at the top of the bubble
+ * of the buttons (or link) that follows, same words. For the bot (`new Bot(name, { bubbles: Bubbles.JOINED })`), one run
  * (`ctx.bubbles = …`, e.g. from a setting) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over
  * the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before
  * an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
  */
-export const Bubbles = Object.freeze({ Separate: "separees", Joined: "jointes" });
+export const Bubbles = constants({ Separate: "separees", Joined: "jointes" });
 
-/** The body of a bubble that takes the texts with `Bubbles.Joined` (WhatsApp allows 1,024; Technas keeps a margin). */
+/** The body of a bubble that takes the texts with `Bubbles.JOINED` (WhatsApp allows 1,024; Technas keeps a margin). */
 export const MAX_JOINED_BODY = 1000;
 
 function bubblesOf(value, where, ErrorClass = ReplyError) {
   if (Object.values(Bubbles).includes(value)) return value;
   throw new ErrorClass(...(ErrorClass === BotError ? ["invalid_bot"] : []),
-    `${where}: Bubbles.Joined (texts inside the next bubble) or Bubbles.Separate (one bubble each), received ${show(value)}.`);
+    `${where}: Bubbles.JOINED (texts inside the next bubble) or Bubbles.SEPARATE (one bubble each), received ${show(value)}.`);
 }
 
 /**
@@ -1372,7 +1637,7 @@ export function bubblesSent(wire) {
   const others = actions.filter((a) => !isText(a));
   if (actions.some((a) => a.type === "humain")) return 1;
   const first = others[0] ?? {};
-  if (texts.length && others.length && wire.bulles === Bubbles.Joined) {
+  if (texts.length && others.length && wire.bulles === Bubbles.JOINED) {
     if (["choix", "lien"].includes(first.type) && [...texts, String(first.texte ?? "").trim()].join("\n\n").length <= MAX_JOINED_BODY) {
       return others.length;
     }
@@ -1391,31 +1656,31 @@ export function bubblesSent(wire) {
  *   as in writing), behind the same guard (`bot.onToolCall`), with the `bot.instructions` ADDED to ours.
  *   Your code is never asked what to say: no `bot.onCallSpeech`. `bot.onCallStart` (your greeting),
  *   `bot.onCallKeys` (the keys the caller presses) and `bot.onCallEnd` stay possible.
- * - `Calls.Code`: your code answers each turn, with `bot.onCallSpeech`. It is what a bot does when
+ * - `Calls.CODE`: your code answers each turn, with `bot.onCallSpeech`. It is what a bot does when
  *   `calls` is left out: writing it changes nothing.
  */
-export const Calls = Object.freeze({ AI: "ia", Code: "code" });
+export const Calls = constants({ AI: "ia", Code: "code" });
 
 /**
- * How the keys a caller pressed came to an end: `turn.end === KeysEnd.Terminator`.
- * `Terminator`: the caller pressed # (the # itself is not in `turn.keys`). `Timeout`: 3 seconds without a key.
- * `Max`: 32 keys.
+ * How the keys a caller pressed came to an end: `turn.end === KeysEnd.TERMINATOR`.
+ * `TERMINATOR`: the caller pressed # (the # itself is not in `turn.keys`). `TIMEOUT`: 3 seconds without a key.
+ * `MAX`: 32 keys.
  */
-export const KeysEnd = Object.freeze({ Terminator: "terminator", Timeout: "timeout", Max: "max" });
+export const KeysEnd = constants({ Terminator: "terminator", Timeout: "timeout", Max: "max" });
 
 /**
- * The short sound the caller hears as soon as a key is pressed: `new Keypad({ maxKeys: 1, sound: KeySound.Soft })`. Technas
- * plays it at once, before your code is called, and it costs nothing. `Click`: a short, clear click (the default). `Soft`: a
- * softer, rounder note. `Rising`: two rising notes. `None`: no sound.
+ * The short sound the caller hears as soon as a key is pressed: `new Keypad({ maxKeys: 1, sound: KeySound.SOFT })`. Technas
+ * plays it at once, before your code is called, and it costs nothing. `CLICK`: a short, clear click (the default). `SOFT`: a
+ * softer, rounder note. `RISING`: two rising notes. `NONE`: no sound.
  */
-export const KeySound = Object.freeze({ Click: "touche", Soft: "touche_douce", Rising: "touche_montante", None: "" });
+export const KeySound = constants({ Click: "touche", Soft: "touche_douce", Rising: "touche_montante", None: "" });
 
 /**
- * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }))`.
+ * How the keypad of a call behaves, for the whole bot: `bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.SOFT }))`.
  *
  * `maxKeys`: the entry reaches `bot.onCallKeys` as soon as this many keys are typed, without waiting 3 seconds or #.
  * `new Keypad({ maxKeys: 1 })` for a menu or a quiz answered with ONE key: the answer counts at once. 1 to 32 (32 when left out).
- * `sound`: a `KeySound`; left out, the click. `new Clavier({ touchesMax: 1, son: KeySound.Soft })` in French.
+ * `sound`: a `KeySound`; left out, the click. `new Clavier({ touchesMax: 1, son: KeySound.SOFT })` in French.
  */
 export class Keypad {
   /** @param {{ maxKeys?: number, sound?: string | null }} [options] */
@@ -1424,7 +1689,7 @@ export class Keypad {
       throw new BotError("invalid_bot", `new Keypad({ maxKeys }) is a whole number of keys from 1 to ${LIMITS.callKeys}, received ${show(maxKeys)}.`);
     }
     if (sound !== null && !Object.values(KeySound).includes(sound)) {
-      throw new BotError("invalid_bot", `new Keypad({ sound }) is KeySound.Click, KeySound.Soft, KeySound.Rising or KeySound.None, received ${show(sound)}.`);
+      throw new BotError("invalid_bot", `new Keypad({ sound }) is KeySound.CLICK, KeySound.SOFT, KeySound.RISING or KeySound.NONE, received ${show(sound)}.`);
     }
     this.maxKeys = maxKeys;
     this.sound = sound;
@@ -1437,7 +1702,7 @@ export class Keypad {
   }
 }
 
-/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.Soft }))`. */
+/** `Keypad` in French: `bot.clavier(new Clavier({ touchesMax: 1, son: KeySound.SOFT }))`. */
 export class Clavier extends Keypad {
   /** @param {{ touchesMax?: number, son?: string | null }} [options] */
   constructor({ touchesMax, son } = {}) {
@@ -1446,23 +1711,23 @@ export class Clavier extends Keypad {
 }
 
 /**
- * The kinds of file: `media.kind === MediaKind.Image`. A person may send any of them; a bot sends an image,
+ * The kinds of file: `media.kind === MediaKind.IMAGE`. A person may send any of them; a bot sends an image,
  * an audio, a video, a document or a sticker.
  */
-export const MediaKind = Object.freeze({ Image: "image", Audio: "audio", Video: "video", Document: "document", Sticker: "sticker" });
+export const MediaKind = constants({ Image: "image", Audio: "audio", Video: "video", Document: "document", Sticker: "sticker" });
 
 /**
  * Why a file a person sent did not reach the bot: what `message.mediaRefused` holds. `TooLarge`: more than
  * 16 MB. `Unavailable`: it could not be read or stored.
  */
-export const MediaRefused = Object.freeze({ TooLarge: "too_large", Unavailable: "unavailable" });
+export const MediaRefused = constants({ TooLarge: "too_large", Unavailable: "unavailable" });
 
 /**
- * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WindowClosed`. Null when it can.
+ * Why nothing a reminder returns can be sent: `due.blocked === Blocked.WINDOW_CLOSED`. Null when it can.
  * `WindowClosed`: WhatsApp lets a bot write for 24 hours after the last message of the person (Technas keeps
  * 15 minutes of margin), and that time is over. `HandedOver`: your team has the conversation. The memory is kept.
  */
-export const Blocked = Object.freeze({ WindowClosed: "window_closed", HandedOver: "handed_over" });
+export const Blocked = constants({ WindowClosed: "window_closed", HandedOver: "handed_over" });
 
 /**
  * What WhatsApp says of a message the bot sent with `.track(key)`: `status.kind === StatusKind.READ`.
@@ -1478,16 +1743,16 @@ export const StatusKind = Object.freeze({ SENT: "sent", DELIVERED: "delivered", 
 
 // What a file is, read from the end of its name: [kind, MIME type]. Used for a file of this machine only.
 const FILE_TYPES = Object.freeze({
-  jpg: [MediaKind.Image, "image/jpeg"], jpeg: [MediaKind.Image, "image/jpeg"], png: [MediaKind.Image, "image/png"], webp: [MediaKind.Image, "image/webp"],
-  gif: [MediaKind.Image, "image/gif"], mp3: [MediaKind.Audio, "audio/mpeg"], ogg: [MediaKind.Audio, "audio/ogg"], opus: [MediaKind.Audio, "audio/ogg"],
-  m4a: [MediaKind.Audio, "audio/mp4"], aac: [MediaKind.Audio, "audio/aac"], amr: [MediaKind.Audio, "audio/amr"], wav: [MediaKind.Audio, "audio/wav"],
-  mp4: [MediaKind.Video, "video/mp4"], "3gp": [MediaKind.Video, "video/3gpp"], mov: [MediaKind.Video, "video/quicktime"],
-  pdf: [MediaKind.Document, "application/pdf"], txt: [MediaKind.Document, "text/plain"], csv: [MediaKind.Document, "text/csv"],
-  doc: [MediaKind.Document, "application/msword"], docx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-  xls: [MediaKind.Document, "application/vnd.ms-excel"], xlsx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-  ppt: [MediaKind.Document, "application/vnd.ms-powerpoint"], pptx: [MediaKind.Document, "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  jpg: [MediaKind.IMAGE, "image/jpeg"], jpeg: [MediaKind.IMAGE, "image/jpeg"], png: [MediaKind.IMAGE, "image/png"], webp: [MediaKind.IMAGE, "image/webp"],
+  gif: [MediaKind.IMAGE, "image/gif"], mp3: [MediaKind.AUDIO, "audio/mpeg"], ogg: [MediaKind.AUDIO, "audio/ogg"], opus: [MediaKind.AUDIO, "audio/ogg"],
+  m4a: [MediaKind.AUDIO, "audio/mp4"], aac: [MediaKind.AUDIO, "audio/aac"], amr: [MediaKind.AUDIO, "audio/amr"], wav: [MediaKind.AUDIO, "audio/wav"],
+  mp4: [MediaKind.VIDEO, "video/mp4"], "3gp": [MediaKind.VIDEO, "video/3gpp"], mov: [MediaKind.VIDEO, "video/quicktime"],
+  pdf: [MediaKind.DOCUMENT, "application/pdf"], txt: [MediaKind.DOCUMENT, "text/plain"], csv: [MediaKind.DOCUMENT, "text/csv"],
+  doc: [MediaKind.DOCUMENT, "application/msword"], docx: [MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  xls: [MediaKind.DOCUMENT, "application/vnd.ms-excel"], xlsx: [MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ppt: [MediaKind.DOCUMENT, "application/vnd.ms-powerpoint"], pptx: [MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
 });
-const UNKNOWN_FILE = Object.freeze([MediaKind.Document, "application/octet-stream"]);
+const UNKNOWN_FILE = Object.freeze([MediaKind.DOCUMENT, "application/octet-stream"]);
 
 /** [kind, MIME type] of a file, read from the end of its name: "photo.JPG" is an image. Unknown: a document. */
 function fileType(name) {
@@ -1507,9 +1772,9 @@ export class Media {
    * @param {{ kind?: string, mime?: string, size?: number, name?: string | null, url?: string, expires?: number | null,
    *   expiresAt?: Date | null }} [fields] expires: seconds since 1970, as Technas sends it
    */
-  constructor({ kind = MediaKind.Document, mime = "", size = 0, name = null, url = "", expires = null, expiresAt = null } = {}) {
+  constructor({ kind = MediaKind.DOCUMENT, mime = "", size = 0, name = null, url = "", expires = null, expiresAt = null } = {}) {
     /** What kind of file: a `MediaKind` constant. */
-    this.kind = String(kind ?? MediaKind.Document);
+    this.kind = String(kind ?? MediaKind.DOCUMENT);
     /** Its MIME type: "image/jpeg", "audio/ogg", "application/pdf"… */
     this.mime = String(mime ?? "");
     /** Its weight, in bytes. */
@@ -1564,14 +1829,14 @@ export class Media {
    * name ("photo.jpg" is an image), its link is the file itself. `bot.testMedia(path)` calls it for you.
    *
    * @param {string} path e.g. "./photo.jpg"
-   * @param {{ kind?: string, mime?: string, name?: string }} [options] to say it yourself: { kind: MediaKind.Sticker }
+   * @param {{ kind?: string, mime?: string, name?: string }} [options] to say it yourself: { kind: MediaKind.STICKER }
    * @returns {Promise<Media>}
    */
   static async fromFile(path, options = {}) {
     if (typeof path !== "string" || !path) throw new BotError("invalid_event", `Media.fromFile takes the path of a file, e.g. Media.fromFile("./photo.jpg"), received ${show(path)}.`);
-    if (!isObject(options)) throw new BotError("invalid_event", `The options of Media.fromFile are an object, e.g. { kind: MediaKind.Sticker }, received ${show(options)}.`);
+    if (!isObject(options)) throw new BotError("invalid_event", `The options of Media.fromFile are an object, e.g. { kind: MediaKind.STICKER }, received ${show(options)}.`);
     if (options.kind !== undefined && !Object.values(MediaKind).includes(options.kind)) {
-      throw new BotError("invalid_event", `\`kind\` is a MediaKind constant (${Object.keys(MediaKind).map((key) => `MediaKind.${key}`).join(", ")}), received ${show(options.kind)}.`);
+      throw new BotError("invalid_event", `\`kind\` is a MediaKind constant (${namesOf(MediaKind).map((key) => `MediaKind.${key}`).join(", ")}), received ${show(options.kind)}.`);
     }
     const { stat } = await import("node:fs/promises");
     const { basename, resolve } = await import("node:path");
@@ -1585,7 +1850,7 @@ export class Media {
   }
 
   /**
-   * What the end of a file name tells: `Media.typeOf("photo.JPG")` is `{ kind: MediaKind.Image, mime: "image/jpeg" }`.
+   * What the end of a file name tells: `Media.typeOf("photo.JPG")` is `{ kind: MediaKind.IMAGE, mime: "image/jpeg" }`.
    * An ending it does not know is a document.
    *
    * @param {string | null} name
@@ -1634,12 +1899,12 @@ export class Message {
    *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null }} [fields]
    */
   constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
-    channel = Channel.WhatsApp, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null,
+    channel = Channel.WHATSAPP, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null,
     texts = null, medias = null } = {}) {
     /** The id the channel gave to this message, or null. Give the message to `.quote(...)` to answer it in particular. */
     this.id = id ?? null;
     /** Where the message comes from: a `Channel` constant. */
-    this.channel = String(channel ?? Channel.WhatsApp);
+    this.channel = String(channel ?? Channel.WHATSAPP);
     /** What the person wrote. With a choice: the title of the button. With a file: its caption, or "". */
     this.text = String(text ?? "");
     /**
@@ -1679,7 +1944,7 @@ export class Message {
     /** The person's first name on the channel, or "". */
     this.name = String(name ?? "");
     /** The country of the number, two letters ("TG"), or null when unknown. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot ("fr", "fr-FR"), or null. */
     this.language = language ?? null;
     /**
@@ -1713,7 +1978,7 @@ export class CallStart {
     /** The caller's number, digits only: "22890000000". */
     this.sender = String(sender ?? "");
     /** The country of the number, two letters ("TG"), or null when unknown. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot ("fr", "fr-FR"), or null. */
     this.language = language ?? null;
     Object.freeze(this);
@@ -1771,7 +2036,7 @@ export class CallTurn {
     /** The caller's number, digits only. */
     this.sender = String(sender ?? "");
     /** The country of the number, two letters, or null. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
     Object.freeze(this);
@@ -1787,7 +2052,7 @@ export class CallKeys {
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.Timeout, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -1796,7 +2061,7 @@ export class CallKeys {
      */
     this.keys = String(keys ?? "");
     /** How the keys came to an end: a `KeysEnd` constant. */
-    this.end = Object.values(KeysEnd).includes(end) ? end : KeysEnd.Timeout;
+    this.end = Object.values(KeysEnd).includes(end) ? end : KeysEnd.TIMEOUT;
     /** The number of this turn in the call, from 1: spoken turns and keys count together. */
     this.turn = Number(turn) || 1;
     /** Seconds since the call started. */
@@ -1804,7 +2069,7 @@ export class CallKeys {
     /** The caller's number, digits only. */
     this.sender = String(sender ?? "");
     /** The country of the number, two letters, or null. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot, or null. */
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
@@ -1868,7 +2133,7 @@ export class Due {
    *   language?: string | null, channel?: string, callId?: string | null }} [fields]
    */
   constructor({ data = null, key = null, attempt = 1, retry = 0, task = "", canReply, blocked = null, replyWindow = 0, late = 0, origin = null,
-    sender = "", name = "", country = null, language = null, channel = Channel.WhatsApp, callId = null } = {}) {
+    sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null } = {}) {
     /** What `ctx.later({ data })` gave, as plain JSON (an object, a list, a text, a number…). Never read by Technas. */
     this.data = data ?? null;
     /** The key of `ctx.later({ key })`, or null. */
@@ -1894,19 +2159,19 @@ export class Due {
     /** Their first name on the channel, or "". */
     this.name = String(name ?? "");
     /** The country of the number, two letters, or null. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot, or null. */
     this.language = language ?? null;
-    /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
-    this.channel = String(channel ?? Channel.WhatsApp);
+    /** Where the answer goes: `Channel.CALL` while the person is still on the call that asked it (the voice says it), else `Channel.WHATSAPP`. */
+    this.channel = String(channel ?? Channel.WHATSAPP);
     /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
-    this.callId = this.channel === Channel.Call && typeof callId === "string" && callId ? callId : null;
+    this.callId = this.channel === Channel.CALL && typeof callId === "string" && callId ? callId : null;
     Object.freeze(this);
   }
 
   /** True while the person is still on the call that asked this reminder: what you return is said by the voice. */
   get onCall() {
-    return this.channel === Channel.Call;
+    return this.channel === Channel.CALL;
   }
 }
 
@@ -1921,8 +2186,8 @@ function wireMoment(value) {
  */
 export class ChannelConnected {
   /** @param {{ channel?: string, accountId?: string, accountName?: string }} [fields] */
-  constructor({ channel = Channel.Instagram, accountId = "", accountName = "" } = {}) {
-    /** `Channel.Instagram` or `Channel.Messenger`. */
+  constructor({ channel = Channel.INSTAGRAM, accountId = "", accountName = "" } = {}) {
+    /** `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
     this.channel = String(channel ?? "");
     /** The id Meta gives the account or the page. */
     this.accountId = String(accountId ?? "");
@@ -1955,7 +2220,7 @@ export class Status {
    *   errorTitle?: string | null, sender?: string, name?: string, country?: string | null, language?: string | null, channel?: string }} [fields]
    */
   constructor({ kind = StatusKind.SENT, key = null, messageId = "", at = null, sentAt = null, errorCode = null, errorTitle = null, sender = "", name = "",
-    country = null, language = null, channel = Channel.WhatsApp } = {}) {
+    country = null, language = null, channel = Channel.WHATSAPP } = {}) {
     /** `StatusKind.SENT`, `DELIVERED`, `READ` or `FAILED` (or the text itself, when this version does not know it yet). */
     this.kind = String(kind ?? "");
     /** What `.track(key)` gave to the reply whose last message this is, or null. */
@@ -1975,11 +2240,11 @@ export class Status {
     /** Their first name on the channel, or "". */
     this.name = String(name ?? "");
     /** The country of the number, two letters, or null. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot, or null. */
     this.language = language ?? null;
-    /** `Channel.WhatsApp`. */
-    this.channel = String(channel ?? Channel.WhatsApp);
+    /** `Channel.WHATSAPP`. */
+    this.channel = String(channel ?? Channel.WHATSAPP);
     Object.freeze(this);
   }
 
@@ -1998,7 +2263,7 @@ export class Status {
     const error = isObject(event.error) ? event.error : {};
     return new Status({ kind: event.status, key: event.key, messageId: event.id, at: wireMoment(event.at), sentAt: wireMoment(event.sent_at),
       errorCode: error.code, errorTitle: error.title, sender: event.from, name: event.name, country: event.country, language,
-      channel: event.channel ?? Channel.WhatsApp });
+      channel: event.channel ?? Channel.WHATSAPP });
   }
 }
 
@@ -2348,7 +2613,7 @@ export class CallbackResult {
    *   name?: string, country?: string | null, language?: string | null, channel?: string, callId?: string | null }} [fields]
    */
   constructor({ data = null, key = null, body = null, expired = false, expires = null, received = null, attempt = 1, retry = 0, task = "", canReply,
-    blocked = null, replyWindow = 0, origin = null, sender = "", name = "", country = null, language = null, channel = Channel.WhatsApp, callId = null } = {}) {
+    blocked = null, replyWindow = 0, origin = null, sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null } = {}) {
     /** What `ctx.callback({ data })` gave, as plain JSON. Never read by Technas. */
     this.data = data ?? null;
     /** The key of `ctx.callback({ key })`, or null. */
@@ -2380,19 +2645,19 @@ export class CallbackResult {
     /** Their first name on the channel, or "". */
     this.name = String(name ?? "");
     /** The country of the number, two letters, or null. */
-    this.country = country ?? null;
+    this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot, or null. */
     this.language = language ?? null;
-    /** Where the answer goes: `Channel.Call` while the person is still on the call that asked it (the voice says it), else `Channel.WhatsApp`. */
-    this.channel = String(channel ?? Channel.WhatsApp);
+    /** Where the answer goes: `Channel.CALL` while the person is still on the call that asked it (the voice says it), else `Channel.WHATSAPP`. */
+    this.channel = String(channel ?? Channel.WHATSAPP);
     /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
-    this.callId = this.channel === Channel.Call && typeof callId === "string" && callId ? callId : null;
+    this.callId = this.channel === Channel.CALL && typeof callId === "string" && callId ? callId : null;
     Object.freeze(this);
   }
 
   /** True while the person is still on the call that asked this address: what you return is said by the voice. */
   get onCall() {
-    return this.channel === Channel.Call;
+    return this.channel === Channel.CALL;
   }
 }
 
@@ -2743,8 +3008,8 @@ const referralOf = new WeakMap();
 // Your code never sees the link code, nor the number or the id of the other channel. `ctx.profile`, `ctx.state` and the
 // credits stay those of each channel: nothing is merged. The whole journey, here: `await bot.testLinking()`.
 
-/** What happened to a conversation: `change.kind === AccountChangeKind.Linked`. */
-export const AccountChangeKind = Object.freeze({
+/** What happened to a conversation: `change.kind === AccountChangeKind.LINKED`. */
+export const AccountChangeKind = constants({
   Linked: "linked",
   /** Removed by the person, from this channel or from another one of the account. */
   Unlinked: "unlinked",
@@ -2757,7 +3022,7 @@ export const AccountChangeKind = Object.freeze({
  * per conversation. `ctx.account` is this conversation's account AFTER the change.
  */
 export class AccountChange {
-  constructor({ kind = AccountChangeKind.Linked, channel = Channel.WhatsApp, accountId = "", sender = "" } = {}) {
+  constructor({ kind = AccountChangeKind.LINKED, channel = Channel.WHATSAPP, accountId = "", sender = "" } = {}) {
     this.kind = String(kind ?? "");
     /** The channel of this conversation. */
     this.channel = String(channel ?? "");
@@ -2843,14 +3108,14 @@ export class AccountLink {
   /**
    * Without argument, THIS channel leaves the account, now: the next message says `linked` false.
    *
-   * `unlink(Channel.Instagram)`: that one leaves (a lost phone), this one keeps the account. Technas asks the person to
+   * `unlink(Channel.INSTAGRAM)`: that one leaves (a lost phone), this one keeps the account. Technas asks the person to
    * confirm first, and tells the channel that left when it still may write there. False when linking is not open, or when
    * that channel is not in the account.
    */
   unlink(channel) {
     if (channel === undefined || channel === null) return this.#ask("delier");
     if (!this.channels.includes(channel)) {
-      if (!WRITTEN.includes(channel)) throw new LinkingError(`ctx.account.unlink(${show(channel)}): a Channel, e.g. ctx.account.unlink(Channel.Telegram).`);
+      if (!WRITTEN.includes(channel)) throw new LinkingError(`ctx.account.unlink(${show(channel)}): a Channel, e.g. ctx.account.unlink(Channel.TELEGRAM).`);
       this.#usable();
       return false;
     }
@@ -2868,7 +3133,7 @@ function localAccount(account, method) {
   const channels = account === true ? [] : Array.isArray(account) ? [...new Set(account.map(String))] : null;
   if (channels === null || (account !== true && (channels.length < 2 || !channels.every((one) => WRITTEN.includes(one))))) {
     throw new BotError("invalid_event", `${method}: \`account\` is true (linking is open, this person linked nothing) or the channels they linked, `
-      + `two at least: { account: [Channel.WhatsApp, Channel.Telegram] }, received ${show(account)}.`);
+      + `two at least: { account: [Channel.WHATSAPP, Channel.TELEGRAM] }, received ${show(account)}.`);
   }
   return { id: channels.length ? `acc_${"0".repeat(24)}` : null, linked: channels.length > 0, channels: WRITTEN.filter((one) => channels.includes(one)) };
 }
@@ -3115,6 +3380,9 @@ export function identityPerson(person) {
   return person;
 }
 
+// The two letters of a country: `Country.TG` of technas/bot, the one of technas/pay, or the text itself.
+const isoCode = (country) => (country !== null && typeof country === "object" && typeof country.code === "string" ? country.code : country);
+
 /** @internal */
 export function identityStartBody(declaredName, returnUrl, country) {
   if (typeof declaredName !== "string" || declaredName.trim().length < 2 || declaredName.trim().length > MAX_DECLARED_NAME) {
@@ -3128,8 +3396,9 @@ export function identityStartBody(declaredName, returnUrl, country) {
     body.return_url = returnUrl;
   }
   if (country !== undefined && country !== null) {
-    if (typeof country !== "string" || !IDENTITY_COUNTRY_RE.test(country)) throw new IdentityError("country: two letters, for example TG", "invalid_request");
-    body.country = country.toUpperCase();
+    const code = isoCode(country);
+    if (typeof code !== "string" || !IDENTITY_COUNTRY_RE.test(code)) throw new IdentityError("country: two letters, for example TG", "invalid_request");
+    body.country = code.toUpperCase();
   }
   return body;
 }
@@ -3507,7 +3776,7 @@ export class Context {
   /**
    * Writes to `to` (the number, digits only, with the country code) from a scheduled task. Gives back the `Send`.
    *
-   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => {
+   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }), { name: "morning" }, async (run, ctx) => {
    *     for (const student of await ctx.db.collection("students").find()) {
    *       ctx.send(student.data.number, Reply.text("Le mot du jour : …"));
    *     }
@@ -3608,7 +3877,7 @@ export class Context {
    * calls of your account: same quotas, same credits.
    */
   /**
-   * How the texts of THIS run's replies reach the person (`Bubbles.Joined` or `Bubbles.Separate`), or null: the bot's
+   * How the texts of THIS run's replies reach the person (`Bubbles.JOINED` or `Bubbles.SEPARATE`), or null: the bot's
    * choice. Set it from a setting to change it without redeploying: `ctx.bubbles = ctx.settings.get("bulles")`.
    * A reply's own `.withBubbles(...)` wins over it.
    */
@@ -3953,11 +4222,11 @@ const BUILD = Symbol("build");
 
 // The kinds of file a bot sends, with what each one takes besides its address.
 const SENT = Object.freeze({
-  [MediaKind.Image]: { options: ["caption"], example: '.image("https://exemple.com/menu.jpg", { caption: "Le menu" })' },
-  [MediaKind.Document]: { options: ["name", "caption"], example: '.document("https://exemple.com/facture.pdf", { name: "facture.pdf" })' },
-  [MediaKind.Audio]: { options: [], example: '.audio("https://exemple.com/note.mp3")' },
-  [MediaKind.Video]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
-  [MediaKind.Sticker]: { options: [], example: '.sticker("https://exemple.com/bravo.webp")' },
+  [MediaKind.IMAGE]: { options: ["caption"], example: '.image("https://exemple.com/menu.jpg", { caption: "Le menu" })' },
+  [MediaKind.DOCUMENT]: { options: ["name", "caption"], example: '.document("https://exemple.com/facture.pdf", { name: "facture.pdf" })' },
+  [MediaKind.AUDIO]: { options: [], example: '.audio("https://exemple.com/note.mp3")' },
+  [MediaKind.VIDEO]: { options: ["caption"], example: '.video("https://exemple.com/demo.mp4", { caption: "La démonstration" })' },
+  [MediaKind.STICKER]: { options: [], example: '.sticker("https://exemple.com/bravo.webp")' },
 });
 // The endings that are surely not a sticker: WhatsApp takes WebP only, and refuses the rest after it took the message.
 const NOT_A_STICKER = /\.(gif|png|jpe?g|mp4|webm|tgs|json)$/i;
@@ -3979,17 +4248,17 @@ function sentFile(kind, given, options) {
   if (url.length > LIMITS.mediaUrlLength) {
     throw new ReplyError(`The address of the ${kind} has ${url.length} characters, ${LIMITS.mediaUrlLength} at most: give a shorter address.`);
   }
-  if (kind === MediaKind.Sticker && NOT_A_STICKER.test(new URL(url).pathname)) {
+  if (kind === MediaKind.STICKER && NOT_A_STICKER.test(new URL(url).pathname)) {
     throw new ReplyError(`A sticker is a WebP file, 512 × 512, e.g. ${example}, received ${show(url)}: give the address of a .webp, or send this file with .image(...) or .video(...).`);
   }
   if (!isObject(options)) {
     throw new ReplyError(allowed.length
       ? `.${kind} takes the address, then { ${allowed.join(", ")} }, e.g. ${example}, received ${show(options)}.`
-      : `.${kind} takes the address only, e.g. ${example}, received ${show(options)} after it. ${kind === MediaKind.Sticker ? "A sticker" : "An audio"} has no caption: send the sentence with .text("...").`);
+      : `.${kind} takes the address only, e.g. ${example}, received ${show(options)} after it. ${kind === MediaKind.STICKER ? "A sticker" : "An audio"} has no caption: send the sentence with .text("...").`);
   }
   const unknown = Object.keys(options).find((key) => !allowed.includes(key));
-  if (unknown === "caption") throw new ReplyError(`${kind === MediaKind.Sticker ? "A sticker" : "An audio"} has no caption: send the sentence as a message, with .text("...") before ${example}.`);
-  if (unknown === "name") throw new ReplyError(`Only a document has a name: write ${SENT[MediaKind.Document].example}, and say the rest in a caption.`);
+  if (unknown === "caption") throw new ReplyError(`${kind === MediaKind.STICKER ? "A sticker" : "An audio"} has no caption: send the sentence as a message, with .text("...") before ${example}.`);
+  if (unknown === "name") throw new ReplyError(`Only a document has a name: write ${SENT[MediaKind.DOCUMENT].example}, and say the rest in a caption.`);
   if (unknown) throw new ReplyError(`Unknown option \`${unknown}\` for .${kind}: ${allowed.length ? `it takes ${allowed.join(" and ")}` : "it takes the address only"}, e.g. ${example}.`);
   const { caption, name } = options;
   if (caption !== undefined) textOf(ReplyError, `The caption of the ${kind}`, caption, LIMITS.captionLength);
@@ -4126,7 +4395,7 @@ function reportDate(value, what = "report") {
 
 /** How a test was taken, written on the page that confirms a report (`TestRun.mode`): in writing, during a voice call,
  * or listening questions (audios sent, answers written). */
-export const TestMode = Object.freeze({ Written: "ecrit", Call: "appel", Listening: "oreille" });
+export const TestMode = constants({ Written: "ecrit", Call: "appel", Listening: "oreille" });
 
 /** A test run (`TestRun`): 1 to 200 questions, 8 skills at most, a skill name of 40 characters. */
 export const MAX_RUN_QUESTIONS = 200;
@@ -4168,7 +4437,7 @@ export class SkillScore {
  * questions, the total time, the score per skill, and whether the person's WhatsApp read receipts were on. Never a
  * question, an option or an answer.
  *
- *   new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })
+ *   new TestRun({ mode: TestMode.WRITTEN, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })
  *
  * The time counts from the moment each question was READ when read receipts are on, from the moment it was SENT when
  * they are off (`readReceipts: false`); null: not known.
@@ -4179,14 +4448,14 @@ export class TestRun {
    */
   constructor(fields) {
     if (!isPlain(fields)) {
-      throw new ReplyError(`A test run takes { mode, questions, totalSeconds, skills, readReceipts }, e.g. new TestRun({ mode: TestMode.Written, `
+      throw new ReplyError(`A test run takes { mode, questions, totalSeconds, skills, readReceipts }, e.g. new TestRun({ mode: TestMode.WRITTEN, `
         + `questions: 20 }), received ${show(fields)}.`);
     }
     const unknown = Object.keys(fields).find((key) => !RUN_OPTIONS.includes(key));
     if (unknown) throw new ReplyError(`Unknown field \`${unknown}\` for a test run: it takes ${RUN_OPTIONS.join(", ")}.`);
     const { mode, questions, totalSeconds = null, skills = [], readReceipts = null } = fields;
     if (!Object.values(TestMode).includes(mode)) {
-      throw new ReplyError(`TestRun.mode is a TestMode constant (TestMode.Written, TestMode.Call, TestMode.Listening), received ${show(mode)}.`);
+      throw new ReplyError(`TestRun.mode is a TestMode constant (TestMode.WRITTEN, TestMode.CALL, TestMode.LISTENING), received ${show(mode)}.`);
     }
     if (!Number.isInteger(questions) || questions < 1 || questions > MAX_RUN_QUESTIONS) {
       throw new ReplyError(`TestRun.questions is a whole number from 1 to ${MAX_RUN_QUESTIONS}, received ${show(questions)}.`);
@@ -4458,7 +4727,7 @@ export class Reply {
     this.#quoted = quoted;
     // The key of .track(key), or null: not tracked.
     this.#tracked = tracked;
-    // Bubbles.Joined, Bubbles.Separate, or null: the run's or the bot's choice.
+    // Bubbles.JOINED, Bubbles.SEPARATE, or null: the run's or the bot's choice.
     this.#bubbles = bubbles;
     Object.freeze(this);
   }
@@ -4593,7 +4862,7 @@ export class Reply {
    * `verifiable` (true by default): a QR code to a public page that confirms the report, and the name read on the
    * identity document with an « Identité vérifiée » line only when Technas Identity verified this person.
    * `uiLanguage`: the language of the words Technas adds (`CARD_UI_LANGUAGES`; null: French).
-   * `run: new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`:
+   * `run: new TestRun({ mode: TestMode.WRITTEN, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`:
    * how the test went (mode, questions, total time, score per skill, read receipts), shown on the page that confirms it.
    *
    * @param {string} style one of CARD_STYLES
@@ -4628,7 +4897,7 @@ export class Reply {
    * @param {{ caption?: string }} [options] caption: the text under the image, 1,000 characters at most
    */
   image(url, options) {
-    return this.#file(MediaKind.Image, url, options);
+    return this.#file(MediaKind.IMAGE, url, options);
   }
 
   /**
@@ -4638,7 +4907,7 @@ export class Reply {
    * @param {{ name?: string, caption?: string }} [options] name: the file name the person sees ("facture.pdf")
    */
   document(url, options) {
-    return this.#file(MediaKind.Document, url, options);
+    return this.#file(MediaKind.DOCUMENT, url, options);
   }
 
   /**
@@ -4647,7 +4916,7 @@ export class Reply {
    * @param {string} url the https address of the sound
    */
   audio(url, ...rest) {
-    return this.#file(MediaKind.Audio, url, rest.length ? rest[0] ?? null : {});
+    return this.#file(MediaKind.AUDIO, url, rest.length ? rest[0] ?? null : {});
   }
 
   /**
@@ -4657,7 +4926,7 @@ export class Reply {
    * @param {{ caption?: string }} [options] caption: the text under the video, 1,000 characters at most
    */
   video(url, options) {
-    return this.#file(MediaKind.Video, url, options);
+    return this.#file(MediaKind.VIDEO, url, options);
   }
 
   /**
@@ -4668,7 +4937,7 @@ export class Reply {
    * @param {string} url the https address of the sticker
    */
   sticker(url, ...rest) {
-    return this.#file(MediaKind.Sticker, url, rest.length ? rest[0] ?? null : {});
+    return this.#file(MediaKind.STICKER, url, rest.length ? rest[0] ?? null : {});
   }
 
   /**
@@ -4804,14 +5073,14 @@ export class Reply {
   }
 
   /**
-   * This reply only: `Bubbles.Joined` (the texts inside the bubble of the buttons or link that follows: one bubble billed
-   * instead of two) or `Bubbles.Separate`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
+   * This reply only: `Bubbles.JOINED` (the texts inside the bubble of the buttons or link that follows: one bubble billed
+   * instead of two) or `Bubbles.SEPARATE`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
    */
   withBubbles(bubbles) {
     return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, bubblesOf(bubbles, "reply.withBubbles(...)"));
   }
 
-  /** `Bubbles.Joined`, `Bubbles.Separate`, or null: the run's or the bot's choice. */
+  /** `Bubbles.JOINED`, `Bubbles.SEPARATE`, or null: the run's or the bot's choice. */
   get bubbles() {
     return this.#bubbles;
   }
@@ -5277,7 +5546,7 @@ export class Say {
    * @param {{ caption?: string }} [options]
    */
   image(url, options) {
-    return this.#file(MediaKind.Image, url, options);
+    return this.#file(MediaKind.IMAGE, url, options);
   }
 
   /**
@@ -5287,12 +5556,12 @@ export class Say {
    * @param {{ name?: string, caption?: string }} [options]
    */
   document(url, options) {
-    return this.#file(MediaKind.Document, url, options);
+    return this.#file(MediaKind.DOCUMENT, url, options);
   }
 
   /** Sends a sound to the caller during the call. It has no caption. @param {string} url its https address */
   audio(url, ...rest) {
-    return this.#file(MediaKind.Audio, url, rest.length ? rest[0] ?? null : {});
+    return this.#file(MediaKind.AUDIO, url, rest.length ? rest[0] ?? null : {});
   }
 
   /**
@@ -5302,7 +5571,7 @@ export class Say {
    * @param {{ caption?: string }} [options]
    */
   video(url, options) {
-    return this.#file(MediaKind.Video, url, options);
+    return this.#file(MediaKind.VIDEO, url, options);
   }
 
   /** The voice says the sentence, then hangs up. Ends the turn: nothing can follow. */
@@ -5502,13 +5771,13 @@ export class Menu {
     const stranger = Object.keys(options).find((name) => !MENU_OPTIONS.includes(name));
     if (stranger) throw new ReplyError(`Menu does not know \`${stranger}\`: it takes ${MENU_OPTIONS.join(", ")}.`);
     if (choices.length < 1 || choices.length > LIMITS.menuChoices) throw new ReplyError(`A Menu has 1 to ${LIMITS.menuChoices} choices; this one has ${choices.length}.`);
-    const { language = Language.Fr, phrases: given = null, voice = true, audio = null, secondListen = false, silence = null, goodbye = null, maxReadings = null, sayLabels = false } = options;
+    const { language = Language.FR, phrases: given = null, voice = true, audio = null, secondListen = false, silence = null, goodbye = null, maxReadings = null, sayLabels = false } = options;
     const keys = choices.map((choice) => choice.key);
     const twice = keys.find((key, i) => keys.indexOf(key) !== i);
     if (twice !== undefined) throw new ReplyError(`Two choices of this Menu have the key "${twice}": one key, one choice.`);
     const repeat = options.repeat === undefined || options.repeat === null ? null : menuKey(options.repeat, "Menu({ repeat })");
     if (keys.includes(repeat)) throw new ReplyError(`Menu({ repeat: "${repeat}" }) is already the key of a choice: take a free key, e.g. "9" or "*".`);
-    if (typeof language !== "string" || language.length < 2 || language.length > 8) throw new ReplyError("Menu({ language }) is a Language, e.g. Language.Fr.");
+    if (typeof language !== "string" || language.length < 2 || language.length > 8) throw new ReplyError("Menu({ language }) is a Language, e.g. Language.FR.");
     if (given !== null && !(given instanceof MenuPhrases)) throw new ReplyError("Menu({ phrases }) is a MenuPhrases: new MenuPhrases({ option: \"Pour {label}, tape {key}.\" }).");
     if (typeof voice !== "boolean" || typeof secondListen !== "boolean") throw new ReplyError("Menu({ voice, secondListen }) are true or false.");
     if (typeof sayLabels !== "boolean") throw new ReplyError("Menu({ sayLabels }) is true (the menu invites the caller to say the name of a choice) or false.");
@@ -5819,10 +6088,10 @@ const PAYMENT_LINK = new RegExp(`(?<![\\w.-])(?:${PAYMENT_PAGES.join("|")})(?![\
 
 /** A test refuses the reply Technas would have to mask: the developer learns it before anyone writes. */
 function noPaymentOnTelegram(channel, wire) {
-  if (channel === Channel.Telegram && PAYMENT_LINK.test(JSON.stringify((wire?.actions ?? []).filter((action) => action.type !== "paiement")))) {
+  if (channel === Channel.TELEGRAM && PAYMENT_LINK.test(JSON.stringify((wire?.actions ?? []).filter((action) => action.type !== "paiement")))) {
     throw new ReplyError("This reply has a payment link, and Telegram only allows its own Stars for digital goods: it closes a bot that "
       + "takes another payment. Technas hides the link there, and the bot can no longer join Telegram with this version. When "
-      + "message.channel is Channel.Telegram, declare what you sell with bot.sell([new Product(…)]) and ask with ctx.sales.request(…): "
+      + "message.channel is Channel.TELEGRAM, declare what you sell with bot.sell([new Product(…)]) and ask with ctx.sales.request(…): "
       + "Technas then sends an invoice in Stars, or the page of an object.");
   }
 }
@@ -5838,13 +6107,13 @@ export class MessageResult {
    */
   #fallbacks;
 
-  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null, channel = Channel.WhatsApp, fallbacks = []) {
+  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null, channel = Channel.WHATSAPP, fallbacks = []) {
     /** What the bot answered. */
     this.reply = reply;
     /** The exact answer sent to Technas. */
     this.wire = wire ?? reply.toWire();
-    /** The channel the message was played on: `Channel.WhatsApp` unless `testMessage(…, { channel })` says otherwise. */
-    this.channel = String(channel ?? Channel.WhatsApp);
+    /** The channel the message was played on: `Channel.WHATSAPP` unless `testMessage(…, { channel })` says otherwise. */
+    this.channel = String(channel ?? Channel.WHATSAPP);
     this.#fallbacks = Object.freeze([...fallbacks]);
     /** How many WhatsApp bubbles this answer makes, as Technas sends them (each one is billed by Meta). */
     this.bubblesSent = bubblesSent(this.wire);
@@ -5867,7 +6136,7 @@ export class MessageResult {
    * What Technas replaces to send this answer on `channel`, one sentence each: a list that becomes quick replies, a
    * caption that becomes a message… Empty when it leaves as written, and always on WhatsApp.
    *
-   *   const turn = await bot.testMessage("menu", { channel: Channel.Instagram });
+   *   const turn = await bot.testMessage("menu", { channel: Channel.INSTAGRAM });
    *   assert.deepEqual(turn.fallbacks, []);
    *
    * @returns {readonly string[]}
@@ -5895,7 +6164,7 @@ export class DueResult {
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
     this.cancelledAll = cancel.all;
-    /** What the voice says (`.sentence`, `.handsOff`, `.hangsUp`), when the reminder is played during the call (`channel: Channel.Call`), else null. */
+    /** What the voice says (`.sentence`, `.handsOff`, `.hangsUp`), when the reminder is played during the call (`channel: Channel.CALL`), else null. */
     this.say = say;
     /** True when the person would receive it: a reply (or a sentence said on the call), and `due.canReply`. */
     this.sent = (reply !== null || say !== null) && canReply;
@@ -5927,7 +6196,7 @@ export class CallbackTurn {
     this.cancelled = Object.freeze([...cancel.keys]);
     /** True when the handler cancelled everything with `ctx.cancel()`. */
     this.cancelledAll = cancel.all;
-    /** What the voice says (`.sentence`, `.handsOff`, `.hangsUp`), when the address is played during the call (`channel: Channel.Call`), else null. */
+    /** What the voice says (`.sentence`, `.handsOff`, `.hangsUp`), when the address is played during the call (`channel: Channel.CALL`), else null. */
     this.say = say;
     /** True when the person would receive it: a reply (or a sentence said on the call), and `result.canReply`. */
     this.sent = (reply !== null || say !== null) && canReply;
@@ -6042,7 +6311,7 @@ export class Spoken {
     this.cancelledAll = cancel.all;
     /** The memory after the handler: the same memory as the written messages of this person. */
     this.state = state;
-    /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.Call })`. */
+    /** The reminders the handler asked with `ctx.later`: play one on the call with `bot.testDue(later.data, { channel: Channel.CALL })`. */
     this.later = Object.freeze([...later]);
     /** The return addresses the handler asked with `ctx.callback`. */
     this.callbacks = Object.freeze([...callbacks]);
@@ -6135,10 +6404,10 @@ function afterCallWire(reply) {
   return reply.toWire();
 }
 
-// The channel a reminder is played on, in a test: a written channel or Channel.Call.
+// The channel a reminder is played on, in a test: a written channel or Channel.CALL.
 function testChannel(channel, method) {
-  if (!WRITTEN.includes(channel) && channel !== Channel.Call) {
-    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WhatsApp (written, the default), Channel.Instagram, Channel.Messenger, Channel.Telegram or Channel.Call (the person is still on `
+  if (!WRITTEN.includes(channel) && channel !== Channel.CALL) {
+    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL (the person is still on `
       + `the call that asked it), received ${show(channel)}.`);
   }
 }
@@ -6250,11 +6519,11 @@ Object.freeze(Duration);
 const MAX_SILENCE_S = 24 * 3600;
 
 /**
- * How a team with two contacts is told at a hand-off: `new Team({ email, whatsapp, notify: Notify.First })`.
- * - `Notify.Both` (the default): both ways, a WhatsApp message (when its 24 h window is open) and an e-mail.
- * - `Notify.First`: the first that works, WhatsApp first (when its 24 h window is open), else the e-mail.
+ * How a team with two contacts is told at a hand-off: `new Team({ email, whatsapp, notify: Notify.FIRST })`.
+ * - `Notify.BOTH` (the default): both ways, a WhatsApp message (when its 24 h window is open) and an e-mail.
+ * - `Notify.FIRST`: the first that works, WhatsApp first (when its 24 h window is open), else the e-mail.
  */
-export const Notify = Object.freeze({ Both: "les_deux", First: "le_premier" });
+export const Notify = constants({ Both: "les_deux", First: "le_premier" });
 
 /** A WhatsApp number: digits only, 8 to 15, a `+` in front if you like. */
 const WHATSAPP_RE = /^\+?[0-9]{8,15}$/;
@@ -6279,7 +6548,7 @@ export class Team {
   /**
    * @param {{ email?: string, whatsapp?: string, notify?: "les_deux" | "le_premier", silence?: Duration }} fields
    *   email: one e-mail address, 254 characters at most; whatsapp: digits only, 8 to 15, a `+` in front if you
-   *   like; notify: `Notify.Both` (the default) or `Notify.First`. One contact at least. silence: how long the bot
+   *   like; notify: `Notify.BOTH` (the default) or `Notify.FIRST`. One contact at least. silence: how long the bot
    *   stays silent after a hand-off, a `Duration` from 0 to 24 hours, to the minute (`Duration.minutes(30)`);
    *   left out, the default of Technas (2 hours); `Duration.ZERO`, your team is told but the bot is never silent.
    */
@@ -6287,7 +6556,7 @@ export class Team {
     if (!isObject(fields)) throw new BotError("invalid_bot", `A team is built with an object: new Team({ email: "equipe@example.com" }), received ${show(fields)}.`);
     const unknown = Object.keys(fields).find((key) => !["email", "whatsapp", "notify", "silence"].includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown field \`${unknown}\`: a team takes email, whatsapp, notify and silence, e.g. new Team({ email: "equipe@example.com" }).`);
-    const { email, whatsapp, notify = Notify.Both, silence } = fields;
+    const { email, whatsapp, notify = Notify.BOTH, silence } = fields;
     if (email === undefined && whatsapp === undefined) {
       throw new BotError("invalid_bot", 'A team needs a contact: new Team({ email: "equipe@example.com" }), new Team({ whatsapp: "+22890000000" }), or both.');
     }
@@ -6309,7 +6578,7 @@ export class Team {
         + `e.g. new Team({ whatsapp: "+22890000000" }), received ${show(whatsapp)}.`);
     }
     if (!Object.values(Notify).includes(notify)) {
-      throw new BotError("invalid_bot", `\`notify\` is Notify.Both or Notify.First, received ${show(notify)}.`);
+      throw new BotError("invalid_bot", `\`notify\` is Notify.BOTH or Notify.FIRST, received ${show(notify)}.`);
     }
     if (silence !== undefined) {
       if (!(silence instanceof Duration)) {
@@ -6326,19 +6595,19 @@ export class Team {
     this.email = email === undefined ? null : email.trim();
     /** The WhatsApp number of the team, digits only (no `+`), or null. */
     this.whatsapp = whatsapp === undefined ? null : whatsapp.trim().replace(/^\+/, "");
-    /** `Notify.Both` or `Notify.First`. */
+    /** `Notify.BOTH` or `Notify.FIRST`. */
     this.notify = notify;
     /** How long the bot stays silent after a hand-off, a `Duration`, or null: the default of Technas (2 hours). */
     this.silence = silence ?? null;
     Object.freeze(this);
   }
 
-  /** The team as it travels in the manifest: `{ email?, whatsapp?, avis?, silence_min? }` (`avis` left out for `Notify.Both`). */
+  /** The team as it travels in the manifest: `{ email?, whatsapp?, avis?, silence_min? }` (`avis` left out for `Notify.BOTH`). */
   toWire() {
     return {
       ...(this.email !== null ? { email: this.email } : {}),
       ...(this.whatsapp !== null ? { whatsapp: this.whatsapp } : {}),
-      ...(this.notify !== Notify.Both ? { avis: this.notify } : {}),
+      ...(this.notify !== Notify.BOTH ? { avis: this.notify } : {}),
       ...(this.silence !== null ? { silence_min: this.silence.minutes } : {}),
     };
   }
@@ -6367,8 +6636,8 @@ export class ScheduleError extends BotError {
   }
 }
 
-/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })`. */
-export const Weekday = Object.freeze({ Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 });
+/** A day of the week, as cron counts it: `Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) })`. */
+export const Weekday = constants({ Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 });
 
 /**
  * A time of the day, on the minute, without a date or a time zone: `TimeOfDay.at(8)` is 8:00, `TimeOfDay.at(8, 30)`
@@ -6498,7 +6767,7 @@ function cronAfter(cron, moment, zone) {
 
 // An IANA time zone, by its exact name.
 function scheduleZone(name) {
-  const fail = () => new ScheduleError(`timezone: ${show(name)} is not an IANA time zone: use Timezone.AfricaLome, Timezone.EuropeParis…`);
+  const fail = () => new ScheduleError(`timezone: ${show(name)} is not an IANA time zone: use Timezone.AFRICA_LOME, Timezone.EUROPE_PARIS…`);
   if (typeof name !== "string" || !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(name)) throw fail();
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: name });
@@ -6528,11 +6797,11 @@ function clockOf(at, where) {
 /**
  * When a task runs: a cron expression read in a time zone. Build it with the methods below.
  *
- *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome })     // every day at 8:00, Lomé time
- *   Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
+ *   Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME })     // every day at 8:00, Lomé time
+ *   Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) })                   // every Monday at 9:00
  *   Schedule.monthly(1, { at: TimeOfDay.at(7) })                               // the 1st of each month at 7:00
  *   Schedule.hourly({ minute: 30 })                                            // every hour at :30
- *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })            // weekdays at 8:00
+ *   Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AFRICA_LOME })            // weekdays at 8:00
  *
  * `timezone`: left out, the one of the bot (`new Bot(name, { timezone })`). Two runs of one task are 15 minutes
  * apart at least.
@@ -6568,9 +6837,9 @@ export class Schedule {
   /** Every week, on `day` (a `Weekday`), at `at`. @param {number} day @param {{ at: TimeOfDay, timezone?: string }} options @returns {Schedule} */
   static weekly(day, options) {
     if (!Number.isInteger(day) || day < 0 || day > 6) {
-      throw new ScheduleError(`Schedule.weekly(day, { at }): \`day\` is a Weekday, e.g. Weekday.Monday, received ${show(day)}.`);
+      throw new ScheduleError(`Schedule.weekly(day, { at }): \`day\` is a Weekday, e.g. Weekday.MONDAY, received ${show(day)}.`);
     }
-    const { at, timezone } = scheduleOptions(options, ["at", "timezone"], "Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9), timezone })");
+    const { at, timezone } = scheduleOptions(options, ["at", "timezone"], "Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9), timezone })");
     const clock = clockOf(at, "Schedule.weekly");
     return new Schedule(`${clock.minute} ${clock.hour} * * ${day}`, timezone);
   }
@@ -6912,9 +7181,9 @@ export class Bot {
    *   media: true to receive the files people send in `onMessage` (a bot with `onMedia` receives them anyway);
    *   team: a `Team`, who is told by e-mail and/or WhatsApp when the bot hands a conversation over (without it, the owner of the account is told by e-mail);
    *   calls: a `Calls` constant: `Calls.AI`, our AI answers the phone with the tools and the instructions of this bot
-   *   (8 tools at most, no `onCallSpeech`); `Calls.Code` or nothing, your code answers each turn (`onCallSpeech`);
+   *   (8 tools at most, no `onCallSpeech`); `Calls.CODE` or nothing, your code answers each turn (`onCallSpeech`);
    *   settings: the `Setting`s the owner changes without deploying (`technas settings set`), read with `ctx.settings`;
-   *   channels: where people write to this bot, e.g. `[Channel.WhatsApp, Channel.Instagram, Channel.Messenger]`. Without
+   *   channels: where people write to this bot, e.g. `[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]`. Without
    *   it, WhatsApp only. Nothing else changes in the code (see `Channel`); `result.fallbacks` says what a channel renders differently;
    *   model: a `Model`, the AI model of every `ctx.technas.llm.chat` and `stream` that names none (`Model.FAST` without it), or a
    *   `Setting` that holds it, to change it without deploying. Needs `sdk: true`. The AI that calls your tools and the
@@ -6928,10 +7197,10 @@ export class Bot {
     const known = ["fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team", "calls", "settings", "bubbles", "channels", "model"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new BotError("invalid_bot", `Unknown option \`${unknown}\`: a bot takes ${known.join(", ")}.`);
-    const { fallback, timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
+    const { fallback, timeout = 3, timezone = Timezone.AFRICA_LOME, language = Language.FR, network = [], sdk: withSdk = false, media = false, team = null, calls = null, settings = [] } = options;
     if (calls !== null && calls !== undefined && !Object.values(Calls).includes(calls)) {
       throw new BotError("invalid_bot", "`calls` is a Calls constant: Calls.AI (our AI answers the phone with the tools and the instructions of this bot) "
-        + `or Calls.Code (your code answers each turn, with bot.onCallSpeech), received ${show(calls)}.`);
+        + `or Calls.CODE (your code answers each turn, with bot.onCallSpeech), received ${show(calls)}.`);
     }
     if (typeof withSdk !== "boolean") throw new BotError("invalid_bot", `\`sdk\` is true or false, received ${show(withSdk)}.`);
     if (typeof media !== "boolean") {
@@ -6966,8 +7235,8 @@ export class Bot {
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new BotError("invalid_bot", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
     }
-    /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WhatsApp]` unless you say otherwise. */
-    this.channels = channelsOf(options.channels === undefined ? [Channel.WhatsApp] : options.channels);
+    /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WHATSAPP]` unless you say otherwise. */
+    this.channels = channelsOf(options.channels === undefined ? [Channel.WHATSAPP] : options.channels);
     /** How the texts of every reply reach the person, unless the run or the reply says otherwise (`Bubbles`). Null: separate. */
     this.bubbles = options.bubbles === undefined || options.bubbles === null ? null : bubblesOf(options.bubbles, "new Bot(name, { bubbles })", BotError);
     /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
@@ -6988,7 +7257,7 @@ export class Bot {
     this.media = media;
     /** Who is told when the bot hands a conversation over: a `Team`, or null (the owner of the account is told). */
     this.team = team ?? null;
-    /** Who answers a voice call: `Calls.AI`, `Calls.Code`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
+    /** Who answers a voice call: `Calls.AI`, `Calls.CODE`, or null when `calls` was left out (your code answers, if it has `onCallSpeech`). */
     this.calls = calls ?? null;
     /** The settings the bot declares: what `ctx.settings` reads, changed with `technas settings set`. */
     this.settings = Object.freeze(model instanceof Setting && !settings.includes(model) ? [...settings, model] : [...settings]);
@@ -7087,7 +7356,7 @@ export class Bot {
   /**
    * Let a person link the channels they write on into one account.
    *
-   *   const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Telegram] });
+   *   const bot = new Bot("english_level", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
    *   bot.linkAccounts();
    *
    * Your code then proposes it (`ctx.account.proposeLink()`) and recognises the person everywhere (`ctx.account.id`).
@@ -7103,10 +7372,10 @@ export class Bot {
    * People who link their channels, played here with no network (`technas/linking`, `LinkingRehearsal`):
    *
    *   const play = await bot.testLinking();
-   *   const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
-   *   await play.write(code, { on: Channel.Telegram });
-   *   await play.confirm({ on: Channel.Telegram });
-   *   play.account({ on: Channel.WhatsApp }).linked;      // true
+   *   const { code } = await play.write("link my accounts", { on: Channel.WHATSAPP });
+   *   await play.write(code, { on: Channel.TELEGRAM });
+   *   await play.confirm({ on: Channel.TELEGRAM });
+   *   play.account({ on: Channel.WHATSAPP }).linked;      // true
    *
    * @returns {Promise<import("./linking.mjs").LinkingRehearsal>}
    */
@@ -7121,7 +7390,7 @@ export class Bot {
   #checkLinking() {
     if (this.#linksAccounts && this.channels.length < 2) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.linkAccounts() and one channel: there is nothing to link. `
-        + `Declare another one, new Bot("${this.name}", { channels: [Channel.WhatsApp, Channel.Telegram] }).`);
+        + `Declare another one, new Bot("${this.name}", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] }).`);
     }
   }
 
@@ -7264,7 +7533,7 @@ export class Bot {
   /**
    * Play a payment in Telegram Stars, here, without money: what `bot.onPaid` answers.
    *
-   *   const asked = await bot.testMessage("buy", { channel: Channel.Telegram });
+   *   const asked = await bot.testMessage("buy", { channel: Channel.TELEGRAM });
    *   const paid = await bot.testPaid(asked.reply.payment, { state: asked.state });     // or bot.testPaid("exam", { data })
    *   const again = await bot.testPaid("exam", { profile: paid.profile });              // the same payment (same id): no effect
    *   const back = await bot.testRefunded("exam", { profile: paid.profile });
@@ -7289,7 +7558,7 @@ export class Bot {
     const found = this.#sales()?.declared.find(wanted) ?? null;
     if (!found || found.stars === null) throw new BotError("invalid_sale", `${method}(${show(wanted)}): a product of bot.sell with a price in Stars (or the id of a pack).`);
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
-    const answer = await this.#answerSale({ type, channel: Channel.Telegram, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
+    const answer = await this.#answerSale({ type, channel: Channel.TELEGRAM, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
       state, profile: testProfile(profile, method), payment: { id, charge_id: "test", product: found.id, title: found.name, amount: found.stars, currency: "XTR",
         method: "telegram_stars", data, test: true, paid_at: moment, refunded_at: type === SALE_REFUNDED ? moment : null } },
     { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
@@ -7329,7 +7598,7 @@ export class Bot {
    * Runs this function on a schedule, with nobody behind it (a report, cleaning `ctx.db`, a message to the people
    * who wrote today).
    *
-   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AfricaLome }), { name: "morning" }, async (run, ctx) => {
+   *   bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8), timezone: Timezone.AFRICA_LOME }), { name: "morning" }, async (run, ctx) => {
    *     const old = await ctx.db.collection("sessions").delete(new Where({ day: new Lt(run.scheduled.isoDate) }));
    *     ctx.log(`${old} sessions removed`);
    *   });
@@ -7547,7 +7816,7 @@ export class Bot {
    *
    *     bot.onLimit((hit, ctx) => {
    *       if (!hit.first) return null;                                        // said once this period: quiet now
-   *       if (hit.channel === Channel.Call) return Reply.text(`No more calls for now. Call me again ${hit.localResume()}.`);
+   *       if (hit.channel === Channel.CALL) return Reply.text(`No more calls for now. Call me again ${hit.localResume()}.`);
    *       return Reply.text(`You used your ${hit.messages} messages. Write again ${hit.localResume()}.`);
    *     });
    *
@@ -7653,7 +7922,7 @@ export class Bot {
    * How a keypad entry ends during a call, and the sound of a key, for this bot:
    *
    *   bot.keypad(new Keypad({ maxKeys: 1 }));                          // a menu, a quiz: one key is the answer, at once
-   *   bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.Soft }));
+   *   bot.keypad(new Keypad({ maxKeys: 1, sound: KeySound.SOFT }));
    *
    * Without this call, an entry ends on #, after 3 seconds without a key or at 32 keys, and each key clicks.
    * `bot.clavier(new Clavier({ touchesMax: 1 }))` in French.
@@ -7732,7 +8001,7 @@ export class Bot {
 
   /**
    * The same choice on a call: a `Menu` with one key per persona (1, 2, 3…), read with
-   * `return bot.personaMenu("Who should talk with you?", { language: Language.En }).say()`. In `bot.onCallKeys`,
+   * `return bot.personaMenu("Who should talk with you?", { language: Language.EN }).say()`. In `bot.onCallKeys`,
    * `bot.personaForKey(entry.keys)` gives the persona of a key. The voice changes from the next call.
    * @param {string} [intro] the sentence said before the choices
    * @param {ConstructorParameters<typeof Menu>[2]} [options] those of a `Menu`; its ready sentences are French by default
@@ -7775,8 +8044,8 @@ export class Bot {
    *
    *   bot.onChannelConnected((connected, ctx) => ctx.log(`connected on ${connected.channel}: ${connected.accountName}`));
    *
-   * The handler returns nothing: nobody wrote, nothing is sent to anyone. Needs `Channel.Instagram` or
-   * `Channel.Messenger` in `new Bot(name, { channels: [...] })`. One per bot.
+   * The handler returns nothing: nobody wrote, nothing is sent to anyone. Needs `Channel.INSTAGRAM` or
+   * `Channel.MESSENGER` in `new Bot(name, { channels: [...] })`. One per bot.
    */
   onChannelConnected(handler) {
     if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onChannelConnected takes a function (connected, ctx) => nothing, received ${show(handler)}.`);
@@ -7934,7 +8203,7 @@ export class Bot {
     }
     const navigation = tree._navigation({ language: this.language, hears: () => this.#onMessage !== null, hook: (event) => this.#hooks.get(event) ?? null }, options);
     if (navigation.calls && this.calls === Calls.AI) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has calls: Calls.AI and a menu on calls: in that mode our AI answers the caller. Write calls: Calls.Code, or keep the menu for writing.`);
+      throw new BotError("invalid_bot", `The bot ${this.name} has calls: Calls.AI and a menu on calls: in that mode our AI answers the caller. Write calls: Calls.CODE, or keep the menu for writing.`);
     }
     if (navigation.calls && this.timeout > LIMITS.hooksTimeoutMax) {
       throw new BotError("invalid_bot", `The bot ${this.name} has a timeout of ${this.timeout} and a menu on calls: a person waits on the line. Build it with { timeout: ${LIMITS.hooksTimeoutMax} } or less.`);
@@ -7965,7 +8234,7 @@ export class Bot {
     if (this.#hooks.has(event)) throw new BotError("invalid_bot", `bot.${method} is already set: a bot has one ${method} handler. Route inside it.`);
     if (event === CALL_SPEECH && this.calls === Calls.AI) {
       throw new BotError("invalid_bot", "bot.onCallSpeech does not go with calls: Calls.AI: our AI answers the caller, so your code is never asked what to say. "
-        + "Remove bot.onCallSpeech, or build the bot with calls: Calls.Code.");
+        + "Remove bot.onCallSpeech, or build the bot with calls: Calls.CODE.");
     }
     if (this.timeout > LIMITS.hooksTimeoutMax) {
       throw new BotError("invalid_bot", `A bot that ${event.startsWith("call.") ? "answers calls" : "steps in around the AI"} has ${LIMITS.hooksTimeoutMax} seconds at most `
@@ -8092,7 +8361,7 @@ export class Bot {
   manifest() {
     const hears = this.#onMessage !== null || this.#onMedia !== null || this.#onChoice.size > 0 || this.#tree?.written === true;
     const hooked = this.#hooked();
-    if (!hears && !(this.channels.length === 1 && this.channels[0] === Channel.WhatsApp)) {
+    if (!hears && !(this.channels.length === 1 && this.channels[0] === Channel.WHATSAPP)) {
       throw new BotError("invalid_bot", `The bot ${this.name} has channels: [...] and nothing that answers a written message: add `
         + "bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
@@ -8143,12 +8412,12 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and nothing that answers a written message: a status follows a message the bot `
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
-    if (this.#onStatus && !this.channels.includes(Channel.WhatsApp)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WhatsApp: Instagram, Messenger and Telegram send no status. `
-        + "Add Channel.WhatsApp to channels, or remove bot.onStatus.");
+    if (this.#onStatus && !this.channels.includes(Channel.WHATSAPP)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WHATSAPP: Instagram, Messenger and Telegram send no status. `
+        + "Add Channel.WHATSAPP to channels, or remove bot.onStatus.");
     }
-    if (this.#onChannelConnected && !this.channels.includes(Channel.Instagram) && !this.channels.includes(Channel.Messenger)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onChannelConnected and neither Channel.Instagram nor Channel.Messenger: only an Instagram account or a `
+    if (this.#onChannelConnected && !this.channels.includes(Channel.INSTAGRAM) && !this.channels.includes(Channel.MESSENGER)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onChannelConnected and neither Channel.INSTAGRAM nor Channel.MESSENGER: only an Instagram account or a `
         + "Facebook page is connected with a link. Add one of them to new Bot(name, { channels: [...] }), or remove bot.onChannelConnected.");
     }
     if (byAi && !this.#tools.size && this.#instructions === null) {
@@ -8237,7 +8506,7 @@ export class Bot {
 
   // The message an event carries, whatever its channel: "whatsapp.message" comes from WhatsApp.
   #message(event, language, reason = null) {
-    const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WhatsApp);
+    const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WHATSAPP);
     return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
       channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location,
       choiceTyped: event.choice_typed, texts: event.texts ?? null, medias: event.medias ?? null });
@@ -8324,7 +8593,7 @@ export class Bot {
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = this.#cancelRefused();
-    const onCall = event.channel === Channel.Call;
+    const onCall = event.channel === Channel.CALL;
     const hit = new LimitHit(event, onCall ? null : this.#message({ ...event, type: MESSAGE }, language));
     const returned = await handler(hit, ctx);
     if (returned instanceof Say) {
@@ -8454,7 +8723,7 @@ export class Bot {
    * A conversation joined or left an account. Keep your own database right here:
    *
    *   bot.onAccountChange(async (change, ctx) => {
-   *     if (change.kind === AccountChangeKind.Linked) await link(change.accountId, change.sender);
+   *     if (change.kind === AccountChangeKind.LINKED) await link(change.accountId, change.sender);
    *     else await forget(change.accountId, change.sender);
    *   });
    *
@@ -8472,20 +8741,20 @@ export class Bot {
   }
 
   /**
-   * Plays one change here: `await bot.testAccountChange(AccountChangeKind.Unlinked, { channel: Channel.Telegram })`.
+   * Plays one change here: `await bot.testAccountChange(AccountChangeKind.UNLINKED, { channel: Channel.TELEGRAM })`.
    * `account`: what `ctx.account` says after it, as in `testMessage` (by default: linked after Linked, nothing otherwise).
    * `bot.testLinking()` plays these changes by itself.
    *
    * @returns {Promise<AccountChangeResult>}
    */
-  async testAccountChange(kind = AccountChangeKind.Linked, options = {}) {
-    if (!isObject(options)) throw new BotError("invalid_event", `testAccountChange: the options are an object, e.g. { channel: Channel.Telegram }, received ${show(options)}.`);
-    const { channel = Channel.WhatsApp, accountId = `acc_${"0".repeat(24)}`, state = {}, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
-    if (!Object.values(AccountChangeKind).includes(kind)) throw new BotError("invalid_event", `testAccountChange(${show(kind)}): AccountChangeKind.Linked, Unlinked or Cancelled.`);
+  async testAccountChange(kind = AccountChangeKind.LINKED, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testAccountChange: the options are an object, e.g. { channel: Channel.TELEGRAM }, received ${show(options)}.`);
+    const { channel = Channel.WHATSAPP, accountId = `acc_${"0".repeat(24)}`, state = {}, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
+    if (!Object.values(AccountChangeKind).includes(kind)) throw new BotError("invalid_event", `testAccountChange(${show(kind)}): AccountChangeKind.LINKED, UNLINKED or CANCELLED.`);
     if (!this.channels.includes(channel)) throw new BotError("invalid_event", `testAccountChange({ channel: ${show(channel)} }): the bot ${this.name} does not answer there.`);
     if (!isPlain(state)) throw new StateError(`testAccountChange: \`state\` is a plain object, received ${show(state)}.`);
-    const sender = options.sender ?? (channel === Channel.WhatsApp ? "22890000000" : `${channel}-17841400000001`);
-    const account = localAccount(options.account ?? (kind === AccountChangeKind.Linked ? this.channels : true), "testAccountChange");
+    const sender = options.sender ?? (channel === Channel.WHATSAPP ? "22890000000" : `${channel}-17841400000001`);
+    const account = localAccount(options.account ?? (kind === AccountChangeKind.LINKED ? this.channels : true), "testAccountChange");
     const logs = [];
     const kept = (...values) => {
       logs.push(values.map((value) => (typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
@@ -8728,7 +8997,7 @@ export class Bot {
    * `after`: the result this message answers. When it ended with buttons and `text` names one of them (« changer
    * langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` is set and
    * `message.choiceTyped` keeps what was written.
-   * `channel`: `Channel.Instagram` or `Channel.Messenger`, when the bot declares it; `result.fallbacks` then says what
+   * `channel`: `Channel.INSTAGRAM` or `Channel.MESSENGER`, when the bot declares it; `result.fallbacks` then says what
    * the person sees differently there.
    *
    *   const menu = await bot.testMessage("menu");
@@ -8740,7 +9009,7 @@ export class Bot {
    *   location?: { latitude: number, longitude: number }, media?: Media, mediaRefused?: string, channel?: string,
    *   after?: MessageResult, proofs?: boolean | string[], account?: true | string[] }} [options]
    *   account: what `ctx.account` says, when the bot has `bot.linkAccounts()`: true (linking is open, this person linked
-   *   nothing) or the channels they linked, `[Channel.WhatsApp, Channel.Telegram]`; left out, linking is not open
+   *   nothing) or the channels they linked, `[Channel.WHATSAPP, Channel.TELEGRAM]`; left out, linking is not open
    *   proofs: true (or the tokens of the person's pages) offers `ctx.preuves`, as on an account where Technas opened public
    *   card pages; read what was claimed in `result.wire.preuves`
    * @returns {Promise<MessageResult>}
@@ -8756,12 +9025,12 @@ export class Bot {
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WhatsApp, settings, profile, proofs = false, account = null } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WHATSAPP, settings, profile, proofs = false, account = null } = options;
     let { sender = "22890000000" } = options;
-    if (channel !== Channel.WhatsApp && WRITTEN.includes(channel)) {
+    if (channel !== Channel.WHATSAPP && WRITTEN.includes(channel)) {
       if (!this.channels.includes(channel)) {
         throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${channelName(channel)}: declare it, `
-          + `new Bot("${this.name}", { channels: [Channel.WhatsApp, Channel.${channelName(channel)}] }).`);
+          + `new Bot("${this.name}", { channels: [Channel.WHATSAPP, Channel.${channel.toUpperCase()}] }).`);
       }
       if (sender === "22890000000") sender = `${channel}-17840000000000`;     // as Technas names a person who has no phone number here
     }
@@ -8776,7 +9045,7 @@ export class Bot {
       throw new BotError("invalid_event", `testMessage: \`media\` is a Media: play a file of this machine with bot.testMedia("./photo.jpg"), received ${show(media)}.`);
     }
     if (mediaRefused !== null && !Object.values(MediaRefused).includes(mediaRefused)) {
-      throw new BotError("invalid_event", `testMessage: \`mediaRefused\` is a MediaRefused constant (MediaRefused.TooLarge, MediaRefused.Unavailable), received ${show(mediaRefused)}.`);
+      throw new BotError("invalid_event", `testMessage: \`mediaRefused\` is a MediaRefused constant (MediaRefused.TOO_LARGE, MediaRefused.UNAVAILABLE), received ${show(mediaRefused)}.`);
     }
     if (typeof proofs !== "boolean" && !(Array.isArray(proofs) && proofs.every((token) => typeof token === "string"))) {
       throw new BotError("invalid_event", `testMessage: \`proofs\` is true, or the tokens of the person's pages, received ${show(proofs)}.`);
@@ -8806,23 +9075,23 @@ export class Bot {
    *   const due = await bot.testDue(first.later[0].data, { state: first.state });
    *   const again = await bot.testDue(first.later[0].data, { attempt: 2, key: first.later[0].key, canReply: false });   // 24 hours over: nothing sent
    *   const replayed = await bot.testDue(first.later[0].data, { retry: 1 });   // played again after your code failed
-   *   const said = await bot.testDue({ order: "42" }, { channel: Channel.Call });   // still on the call: said.say, said.reply
+   *   const said = await bot.testDue({ order: "42" }, { channel: Channel.CALL });   // still on the call: said.say, said.reply
    *
    * @param {unknown} [data] what `ctx.later({ data })` gave (converted as there)
    * @param {{ attempt?: number, key?: string | null, retry?: number, canReply?: boolean, blocked?: string | null, late?: number, origin?: string | null, task?: string,
    *   state?: Record<string, unknown>, sender?: string, name?: string, country?: string, secrets?: Record<string, string>,
    *   now?: Date, log?: Function, technas?: object, channel?: string, call?: string }} [options]
-   *   channel: Channel.Call plays it while the person is still on the call that asked it (`due.onCall`; `.say` is what the
+   *   channel: Channel.CALL plays it while the person is still on the call that asked it (`due.onCall`; `.say` is what the
    *   voice says, `.reply` what leaves by message); attempt: its place in the chain, 1 to 100; key: what ctx.later({ key }) gave (`due.key`);
    *   retry: 0, or 1 and 2 to play it as Technas plays it again after a failure (`due.retry`); canReply: false plays it as WhatsApp's 24 hours over (`blocked`:
-   *   `Blocked.WindowClosed` by default, or `Blocked.HandedOver`): the handler runs, nothing is sent, `.state` is kept;
+   *   `Blocked.WINDOW_CLOSED` by default, or `Blocked.HANDED_OVER`): the handler runs, nothing is sent, `.state` is kept;
    *   origin: the id of the message that started the chain (`due.origin`)
    * @returns {Promise<DueResult>}
    */
   async testDue(data = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testDue: the options are an object, e.g. { attempt: 2 }, received ${show(options)}.`);
     const { attempt = 1, key = null, retry = 0, canReply = true, blocked = null, late = 0, origin = "essai", task = "essai", state = {}, sender = "22890000000",
-      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings, profile } = options;
+      name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WHATSAPP, call = "essai", settings, profile } = options;
     testChannel(channel, "testDue");
     const named = keyOf(key, "testDue({ key })", "invalid_event");
     retryOf(retry, "testDue");
@@ -8831,16 +9100,16 @@ export class Bot {
       throw new BotError("invalid_event", `testDue: \`attempt\` is the place of the reminder in its chain, 1 to ${LIMITS.laterChain}, received ${show(attempt)}.`);
     }
     if (blocked !== null && !Object.values(Blocked).includes(blocked)) {
-      throw new BotError("invalid_event", `testDue: \`blocked\` is a Blocked constant (Blocked.WindowClosed, Blocked.HandedOver) or null, received ${show(blocked)}.`);
+      throw new BotError("invalid_event", `testDue: \`blocked\` is a Blocked constant (Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER) or null, received ${show(blocked)}.`);
     }
     if (typeof canReply !== "boolean") throw new BotError("invalid_event", `testDue: \`canReply\` is true or false, received ${show(canReply)}.`);
     if (!isPlain(state)) throw new StateError(`testDue: \`state\` is a plain object, received ${show(state)}.`);
     // A reminder that is blocked cannot reply, and one that cannot reply says why.
-    const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
+    const shut = blocked ?? (canReply ? null : Blocked.WINDOW_CLOSED);
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The 24 hours are over only when that is why it is blocked: a conversation with your team keeps them open.
-    const window = shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS;
-    const event = { type: DUE, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
+    const window = shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS;
+    const event = { type: DUE, channel, ...(channel === Channel.CALL ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), track: testTrack(options.track, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
@@ -8894,7 +9163,7 @@ export class Bot {
     const { window: _, ...rest } = options;
     const turn = await this.#playLimit("testLimit", rest, (settings) => {
       const value = limit.setting === null ? limit.messages : settings[limit.setting] ?? limit.messages;
-      return { type: LIMIT, channel: Channel.WhatsApp, per, id: "essai", text: String(text), choice, limit: { messages: value, period: per, scope: LimitScope.USER },
+      return { type: LIMIT, channel: Channel.WHATSAPP, per, id: "essai", text: String(text), choice, limit: { messages: value, period: per, scope: LimitScope.USER },
         count: count ?? value, first };
     });
     return new LimitTurn(turn.reply, turn.reply !== null, turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
@@ -8935,7 +9204,7 @@ export class Bot {
     if (!isObject(options)) throw new BotError("invalid_event", `testCallLimit: the options are an object, e.g. { per: Period.MONTH }, received ${show(options)}.`);
     const limit = this.#callLimitOf("testCallLimit", options);
     const { count = null, first = true, call = "essai", window = true } = options;
-    const turn = await this.#playLimit("testCallLimit", options, () => ({ type: LIMIT, channel: Channel.Call, call, per: limit.per,
+    const turn = await this.#playLimit("testCallLimit", options, () => ({ type: LIMIT, channel: Channel.CALL, call, per: limit.per,
       limit: { calls: limit.calls, call_minutes: limit.callMinutes, period: limit.per, scope: limit.scope }, count: count ?? limit.calls ?? limit.callMinutes, first }));
     return new LimitTurn(turn.reply, window && turn.reply !== null, turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
   }
@@ -8966,7 +9235,7 @@ export class Bot {
     const value = limit.calls ?? limit.callMinutes;
     const used = Math.min(value, Math.ceil(value * crossed / 100));              // the first count at or past the alert
     const { window: _, ...rest } = options;
-    const turn = await this.#playLimit("testLimitNear", rest, () => ({ type: LIMIT_NEAR, channel: Channel.Call, call: options.call ?? "essai", per: limit.per, percent: crossed,
+    const turn = await this.#playLimit("testLimitNear", rest, () => ({ type: LIMIT_NEAR, channel: Channel.CALL, call: options.call ?? "essai", per: limit.per, percent: crossed,
       limit: { calls: limit.calls, call_minutes: limit.callMinutes, period: limit.per, scope: limit.scope }, used, remaining: value - used }));
     return new LimitNearTurn(turn.state, turn.logs, turn.wire, turn.granted, turn.profile);
   }
@@ -8987,14 +9256,14 @@ export class Bot {
    * @param {{ data?: unknown, key?: string | null, retry?: number, expired?: boolean, attempt?: number, canReply?: boolean, blocked?: string | null, origin?: string | null,
    *   task?: string, state?: Record<string, unknown>, sender?: string, name?: string, country?: string, secrets?: Record<string, string>,
    *   now?: Date, log?: Function, technas?: object, channel?: string, call?: string }} [options]
-   *   channel: Channel.Call plays it while the person is still on the call that asked it; data: what `ctx.callback({ data })` gave; expired: true plays an address nobody called (no body); canReply: false
-   *   plays it as WhatsApp's 24 hours over (`blocked`: `Blocked.WindowClosed` by default, or `Blocked.HandedOver`)
+   *   channel: Channel.CALL plays it while the person is still on the call that asked it; data: what `ctx.callback({ data })` gave; expired: true plays an address nobody called (no body); canReply: false
+   *   plays it as WhatsApp's 24 hours over (`blocked`: `Blocked.WINDOW_CLOSED` by default, or `Blocked.HANDED_OVER`)
    * @returns {Promise<CallbackTurn>}
    */
   async testCallback(body = null, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testCallback: the options are an object, e.g. { data: { job: "a1" } }, received ${show(options)}.`);
     const { data = null, key = null, retry = 0, expired = false, attempt = 1, canReply = true, blocked = null, origin = "essai", task = "essai", state = {},
-      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WhatsApp, call = "essai", settings, profile } = options;
+      sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, channel = Channel.WHATSAPP, call = "essai", settings, profile } = options;
     testChannel(channel, "testCallback");
     const named = keyOf(key, "testCallback({ key })", "invalid_event");
     retryOf(retry, "testCallback");
@@ -9008,15 +9277,15 @@ export class Bot {
       throw new BotError("invalid_event", `testCallback: \`attempt\` is the place of the address in its chain, 1 to ${LIMITS.laterChain}, received ${show(attempt)}.`);
     }
     if (blocked !== null && !Object.values(Blocked).includes(blocked)) {
-      throw new BotError("invalid_event", `testCallback: \`blocked\` is a Blocked constant (Blocked.WindowClosed, Blocked.HandedOver) or null, received ${show(blocked)}.`);
+      throw new BotError("invalid_event", `testCallback: \`blocked\` is a Blocked constant (Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER) or null, received ${show(blocked)}.`);
     }
     if (typeof canReply !== "boolean") throw new BotError("invalid_event", `testCallback: \`canReply\` is true or false, received ${show(canReply)}.`);
     if (!isPlain(state)) throw new StateError(`testCallback: \`state\` is a plain object, received ${show(state)}.`);
-    const shut = blocked ?? (canReply ? null : Blocked.WindowClosed);
+    const shut = blocked ?? (canReply ? null : Blocked.WINDOW_CLOSED);
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
-    const event = { type: CALLBACK, channel, ...(channel === Channel.Call ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
+    const event = { type: CALLBACK, channel, ...(channel === Channel.CALL ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
-      language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WindowClosed ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
+      language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
     const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), track: testTrack(options.track, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
@@ -9079,23 +9348,23 @@ export class Bot {
   /**
    * Plays an account that was just connected with a link, on this machine: what `bot.onChannelConnected` receives.
    *
-   *   const seen = await bot.testChannelConnected(Channel.Messenger, { accountId: "100000000000001", accountName: "Salon Awa" });
+   *   const seen = await bot.testChannelConnected(Channel.MESSENGER, { accountId: "100000000000001", accountName: "Salon Awa" });
    *   seen.wire                                                   // {}: nothing is sent to anyone
    *
-   * @param {string} [channel] `Channel.Instagram` or `Channel.Messenger`, one the bot declares
+   * @param {string} [channel] `Channel.INSTAGRAM` or `Channel.MESSENGER`, one the bot declares
    * @param {{ accountId?: string, accountName?: string, state?: Record<string, unknown>, secrets?: Record<string, string>, now?: Date, log?: Function,
    *   technas?: object, settings?: Record<string, unknown> }} [options]
    * @returns {Promise<ChannelConnectedResult>}
    */
-  async testChannelConnected(channel = Channel.Instagram, options = {}) {
+  async testChannelConnected(channel = Channel.INSTAGRAM, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testChannelConnected: the options are an object, e.g. { accountName: "salon.awa" }, received ${show(options)}.`);
     const { accountId = "17841400000000001", accountName = "salon.awa", state = {}, secrets = {}, now, log = () => {}, technas, settings } = options;
-    if (channel !== Channel.Instagram && channel !== Channel.Messenger) {
-      throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.Instagram or Channel.Messenger. Only an Instagram account or a Facebook page is connected with a link.`);
+    if (channel !== Channel.INSTAGRAM && channel !== Channel.MESSENGER) {
+      throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.INSTAGRAM or Channel.MESSENGER. Only an Instagram account or a Facebook page is connected with a link.`);
     }
     if (!this.channels.includes(channel)) {
-      const name = channel === Channel.Instagram ? "Instagram" : "Messenger";
-      throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${name}: declare it, new Bot(name, { channels: [Channel.WhatsApp, Channel.${name}] }).`);
+      const name = channel === Channel.INSTAGRAM ? "Instagram" : "Messenger";
+      throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${name}: declare it, new Bot(name, { channels: [Channel.WHATSAPP, Channel.${name.toUpperCase()}] }).`);
     }
     if (typeof accountId !== "string" || !accountId.trim()) throw new BotError("invalid_event", "testChannelConnected: `accountId` is the id Meta gives the account or the page, e.g. \"17841400000000001\".");
     if (typeof accountName !== "string") throw new BotError("invalid_event", `testChannelConnected: \`accountName\` is a text, received ${show(accountName)}.`);
@@ -9157,7 +9426,7 @@ export class Bot {
       if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
       throw new BotError("invalid_event", `testStatus: \`${what}\` is a Date, or seconds since 1970, received ${show(value)}.`);
     };
-    const event = { type: STATUS, channel: Channel.WhatsApp, id: messageId, ...(named === null ? {} : { key: named }), status: kind, at: when(at, "at"),
+    const event = { type: STATUS, channel: Channel.WHATSAPP, id: messageId, ...(named === null ? {} : { key: named }), status: kind, at: when(at, "at"),
       sent_at: when(sentAt, "sentAt"), error: errorCode === null && errorTitle === null ? null : { code: errorCode, title: errorTitle },
       reply_window_until: moment + WINDOW_SECONDS, from: sender, name, country, language: this.language, timezone: this.timezone, now: moment, state,
       profile: testProfile(profile, "testStatus") };
@@ -9248,23 +9517,23 @@ export class Bot {
    * Plays keys the caller pressed during a call, on this machine: no network, no call. Gives what the voice
    * answers; pass the memory back as `state` to play the next turn.
    *
-   *   const { say } = await bot.testCallKeys("1234", { end: KeysEnd.Terminator });
+   *   const { say } = await bot.testCallKeys("1234", { end: KeysEnd.TERMINATOR });
    *
    * @param {string} keys what the caller pressed, among 0-9, * and #, without the # that ends it ("" for a # alone)
    * @param {{ end?: string, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string,
    *   country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object, spoken?: boolean, silent?: boolean }} [options]
    *   spoken: the caller said a choice of the menu; silent: nobody answered, its default choice was made
-   *   end: a `KeysEnd` constant, `KeysEnd.Terminator` by default (the caller pressed #)
+   *   end: a `KeysEnd` constant, `KeysEnd.TERMINATOR` by default (the caller pressed #)
    * @returns {Promise<Spoken>}
    */
   async testCallKeys(keys = "", options = {}) {
-    const end = options?.end ?? KeysEnd.Terminator;
+    const end = options?.end ?? KeysEnd.TERMINATOR;
     if (typeof keys !== "string" || !KEYS_RE.test(keys) || keys.length > LIMITS.callKeys) {
       throw new BotError("invalid_event", `testCallKeys: \`keys\` is what the caller pressed, ${LIMITS.callKeys} keys at most among 0-9, * and #, `
         + `e.g. bot.testCallKeys("1234"), received ${show(keys)}.`);
     }
     if (!Object.values(KeysEnd).includes(end)) {
-      throw new BotError("invalid_event", `testCallKeys: \`end\` is a KeysEnd constant (KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max), received ${show(end)}.`);
+      throw new BotError("invalid_event", `testCallKeys: \`end\` is a KeysEnd constant (KeysEnd.TERMINATOR, KeysEnd.TIMEOUT, KeysEnd.MAX), received ${show(end)}.`);
     }
     const answer = await this.#play("testCallKeys", { type: CALL_KEYS, call: options?.call ?? "essai", keys, end,
       ...(options?.spoken ? { spoken: true } : {}), ...(options?.silent ? { silent: true } : {}),
@@ -9360,3 +9629,10 @@ export class Bot {
     return new Hooked(answer.reply, answer.state, answer.profiled.profile);
   }
 }
+
+/** `Language` in French. */
+export const Langue = Language;
+/** `Period` in French. */
+export const Periode = Period;
+/** `LimitScope` in French. */
+export const Portee = LimitScope;

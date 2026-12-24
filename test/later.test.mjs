@@ -82,7 +82,7 @@ test("the names and the limits: Blocked, Due, Later, DueResult; LIMITS of ctx.la
     LIMITS.laterChainTime, LIMITS.laterIntervals], [5, 86400, 4096, 3, 100, 3, 20, 86400, [[10, 5], [30, 30], [100, 60]]]);
   assert.equal(DUE_EVENT, "task.due");
   assert.ok(EVENTS.includes("task.due"));
-  const due = new Due({ data: { job: "a1" }, attempt: 2, blocked: Blocked.HandedOver, origin: "wamid.1", replyWindow: 0 });
+  const due = new Due({ data: { job: "a1" }, attempt: 2, blocked: Blocked.HANDED_OVER, origin: "wamid.1", replyWindow: 0 });
   assert.deepEqual([due.attempt, due.canReply, due.blocked, due.origin instanceof Quoted, due.origin.id], [2, false, "handed_over", true, "wamid.1"]);
   assert.deepEqual([due.key, due.retry, new Due({ key: "report", retry: 2 }).key, new Due({ key: "report", retry: 2 }).retry], [null, 0, "report", 2]);
   assert.ok(Object.isFrozen(due));
@@ -216,7 +216,7 @@ test("bot.testDue: plays a reminder here; nothing returned is a valid answer; ca
   watcher.onDue((due) => { seen.push([due.canReply, due.blocked, due.replyWindow, due.attempt, due.late]); });
   await watcher.testDue(null);
   await watcher.testDue(null, { canReply: false });
-  await watcher.testDue(null, { blocked: Blocked.HandedOver, attempt: 100, late: 4 });
+  await watcher.testDue(null, { blocked: Blocked.HANDED_OVER, attempt: 100, late: 4 });
   assert.deepEqual(seen, [[true, null, 85500, 1, 0], [false, "window_closed", 0, 1, 0], [false, "handed_over", 0, 100, 4]]);
   for (const [options, words] of [[{ attempt: 0 }, "1 to 100"], [{ attempt: 101 }, "1 to 100"], [{ blocked: "late" }, "a Blocked constant"],
     [{ retry: 3 }, "0 the first time, 1 or 2"], [{ retry: -1 }, "0 the first time, 1 or 2"], [{ key: "a b" }, "1 to 64 characters"],
@@ -368,7 +368,7 @@ test("the types declare what the code exports", () => {
 test("the docs: ctx.later, bot.onDue, what is true of a reminder; nothing that must not be there", () => {
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
     const text = read(name);
-    for (const word of ["ctx.later(", "bot.onDue(", "due.canReply", "Blocked.WindowClosed", "testDue(", "--due", "/due"]) assert.ok(text.includes(word), `${name}: ${word}`);
+    for (const word of ["ctx.later(", "bot.onDue(", "due.canReply", "Blocked.WINDOW_CLOSED", "testDue(", "--due", "/due"]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
     for (const word of english ? ["2 times at most", "does no harm", "24 hours", "the memory is kept", "during a call", "ctx.cancel("]
       : ["2 fois au plus", "rejoué", "24 h", "mémoire", "pendant un appel", "ctx.cancel("]) assert.ok(text.includes(word), `${name}: ${word}`);

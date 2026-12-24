@@ -129,7 +129,7 @@ test("bot.onLimit: a refused call arrives with its channel, scope and measure; w
   const [hit] = seen;
   assert.ok(hit instanceof LimitHit && Object.isFrozen(hit));
   assert.deepEqual([hit.channel, hit.scope, hit.period, hit.calls, hit.callMinutes, hit.messages, hit.value, hit.count, hit.first, hit.sender, hit.callId, hit.onCall, hit.message],
-    [Channel.Call, LimitScope.USER, Period.DAY, 3, null, null, 3, 3, true, WHO, "c1", true, null]);
+    [Channel.CALL, LimitScope.USER, Period.DAY, 3, null, null, 3, 3, true, WHO, "c1", true, null]);
   assert.equal(hit.resetsAt.getTime(), NOON * 1000);
   assert.equal(hit.reprise, "demain à partir de 1 h (heure de Lomé)");
   assert.equal(hit.repriseLocale(), hit.localResume());
@@ -158,7 +158,7 @@ test("bot.onLimit: a message past a limit arrives with what the person wrote", a
   const answer = await bot.handle(refusedMessage());
   assert.deepEqual(answer, { actions: [{ type: "texte", texte: "Reviens demain." }] });
   assert.deepEqual([got.channel, got.scope, got.period, got.messages, got.calls, got.callMinutes, got.count, got.first, got.onCall, got.callId],
-    [Channel.WhatsApp, LimitScope.USER, Period.DAY, 50, null, null, 50, false, false, null]);
+    [Channel.WHATSAPP, LimitScope.USER, Period.DAY, 50, null, null, 50, false, false, null]);
   assert.deepEqual([got.message.text, got.message.sender, got.sender], ["encore une", WHO, WHO]);
 });
 
@@ -178,7 +178,7 @@ test("bot.onLimitNear: limit.near arrives as an object, sends nothing, and needs
   const [near] = seen;
   assert.ok(near instanceof LimitNear && Object.isFrozen(near));
   assert.deepEqual([near.limit, near.percent, near.used, near.remaining, near.channel, near.scope, near.period, near.callMinutes, near.calls, near.sender],
-    [60, 80, 48, 12, Channel.Call, LimitScope.USER, Period.MONTH, 60, null, WHO]);
+    [60, 80, 48, 12, Channel.CALL, LimitScope.USER, Period.MONTH, 60, null, WHO]);
   assert.equal(near.resetsAt.getTime(), NOON * 1000);
 
   await assert.rejects(talking().limits({ callAlerts: [80] }).onLimitNear(() => Reply.text("x")).handle({ type: "limit.near", limit: { calls: 3 }, percent: 80 }), ReplyError);
@@ -302,16 +302,16 @@ test("LimitMessage.perLanguage: one text per language of the person, as the hub 
   assert.deepEqual(new MessageDeLimite("À demain !", { fois: 3 }).toWire(), { texte: "À demain !", fois: 3 });
   assert.deepEqual(new LimitMessage("x").toWire(), { texte: "x", fois: 1 });
 
-  const both = LimitMessage.perLanguage(new Map([[Language.Fr, " Rappelle-moi {reprise}. "], [Language.En, "Call me again {reprise}."]]), { default: " Call back {reprise}. ", times: 2 });
+  const both = LimitMessage.perLanguage(new Map([[Language.FR, " Rappelle-moi {reprise}. "], [Language.EN, "Call me again {reprise}."]]), { default: " Call back {reprise}. ", times: 2 });
   assert.deepEqual(both.toWire(), { texte: "Call back {reprise}.", textes: { en: "Call me again {reprise}.", fr: "Rappelle-moi {reprise}." }, fois: 2 });
   assert.ok(both instanceof LimitMessage && both.isPerLanguage && Object.isFrozen(both) && Object.isFrozen(both.texts));
   // Without a default, `texte` is not written: the other languages get the sentence of Technas.
-  const alone = LimitMessage.perLanguage(new Map([[Language.De, "Bis {reprise}."]]));
+  const alone = LimitMessage.perLanguage(new Map([[Language.DE, "Bis {reprise}."]]));
   assert.deepEqual(alone.toWire(), { textes: { de: "Bis {reprise}." }, fois: 1 });
   assert.ok(!("texte" in alone.toWire()) && alone.text === null);
   const every = LimitMessage.perLanguage(new Map(LIMIT_MESSAGE_LANGUAGES.map((language) => [language, `x ${language}`])));
   assert.deepEqual(Object.keys(every.toWire().textes), ["de", "en", "es", "fr", "it", "pt"]);
-  const french = MessageDeLimite.parLangue(new Map([[Language.Fr, "À demain."]]), { defaut: "Tomorrow.", fois: 5 });
+  const french = MessageDeLimite.parLangue(new Map([[Language.FR, "À demain."]]), { defaut: "Tomorrow.", fois: 5 });
   assert.ok(french instanceof MessageDeLimite && french.estParLangue);
   assert.deepEqual(french.toWire(), { texte: "Tomorrow.", textes: { fr: "À demain." }, fois: 5 });
 
@@ -324,17 +324,17 @@ test("LimitMessage.perLanguage: one text per language of the person, as the hub 
 test("LimitMessage.perLanguage refuses what the hub would refuse, and where the hub takes one text only", () => {
   const { Language, CountryMessage } = botModule;
   const refused = (build, word, kind = Error) => assert.throws(build, (e) => e instanceof kind && e.message.includes(word), word);
-  const fr = new Map([[Language.Fr, "À demain."]]);
+  const fr = new Map([[Language.FR, "À demain."]]);
   refused(() => LimitMessage.perLanguage(new Map()), "one language at least", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([["nl", "Tot morgen."]])), "Language.Fr, Language.En, Language.De, Language.Es, Language.Pt or Language.It", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.Nl, "Tot morgen."]])), "(got \"nl\")", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.FrFR, "À demain."]])), "(got \"fr-FR\")", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([["nl", "Tot morgen."]])), "Language.FR, Language.EN, Language.DE, Language.ES, Language.PT or Language.IT", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.NL, "Tot morgen."]])), "(got \"nl\")", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.FR_FR, "À demain."]])), "(got \"fr-FR\")", RangeError);
   refused(() => LimitMessage.perLanguage(new Map([["FR", "À demain."]])), "(got \"FR\")", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.Fr, "À demain."], [Language.En, "   "]])), "the text in \"en\" is a text of 1 to 1000 characters", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.Fr, ""]])), "the text in \"fr\"", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.Fr, "x".repeat(1001)]])), "the text in \"fr\"", RangeError);
-  refused(() => LimitMessage.perLanguage(new Map([[Language.Fr, 3]])), "the text in \"fr\"", RangeError);
-  assert.equal(LimitMessage.perLanguage(new Map([[Language.Fr, "x".repeat(1000)]])).texts.fr.length, 1000);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.FR, "À demain."], [Language.EN, "   "]])), "the text in \"en\" is a text of 1 to 1000 characters", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.FR, ""]])), "the text in \"fr\"", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.FR, "x".repeat(1001)]])), "the text in \"fr\"", RangeError);
+  refused(() => LimitMessage.perLanguage(new Map([[Language.FR, 3]])), "the text in \"fr\"", RangeError);
+  assert.equal(LimitMessage.perLanguage(new Map([[Language.FR, "x".repeat(1000)]])).texts.fr.length, 1000);
   refused(() => LimitMessage.perLanguage(fr, { default: " " }), "default is a text of 1 to 1000 characters", RangeError);
   refused(() => LimitMessage.perLanguage(fr, { default: "x".repeat(1001) }), "default is a text", RangeError);
   for (const times of [0, 6, 1.5, "1"]) refused(() => LimitMessage.perLanguage(fr, { times }), "a whole number from 1 to 5", RangeError);

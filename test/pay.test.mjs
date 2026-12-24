@@ -271,18 +271,18 @@ test("Money.cfa(5000): no currency of its own, exactly what the bare number does
 test("new Money(12.5, Currency.EUR) by card: decimals, never multiplied by 100", async () => {
   const awa = new Customer({ email: "awa@example.com", name: "Awa" });
   const expected = '{"amount":12.5,"method":"card","currency":"EUR","reference":"order-42","customer":{"email":"awa@example.com","name":"Awa"},"return_url":"https://example.com/merci","metadata":{}}';
-  assert.equal(await body({ ...BASE, amount: new Money(12.5, Currency.EUR), method: PaymentMethod.Card, customer: awa }), expected);
+  assert.equal(await body({ ...BASE, amount: new Money(12.5, Currency.EUR), method: PaymentMethod.CARD, customer: awa }), expected);
   assert.equal(await body({ ...BASE, amount: new Money("12.50", Currency.EUR), method: "card", customer: awa }), expected);
-  assert.equal(JSON.parse(await body({ ...BASE, amount: new Money(5000, Currency.XOF), method: PaymentMethod.MobileMoney, customer: awa })).method, undefined, "the default is not sent");
+  assert.equal(JSON.parse(await body({ ...BASE, amount: new Money(5000, Currency.XOF), method: PaymentMethod.MOBILE_MONEY, customer: awa })).method, undefined, "the default is not sent");
   // By card the currency is always written: Money.cfa and the bare number are refused as before, nothing is sent.
   const s = service();
-  await rejected(s.pay.payments.create({ ...BASE, amount: Money.cfa(5000), method: PaymentMethod.Card, customer: awa }), "currency_required");
-  await rejected(s.pay.payments.create({ ...BASE, amount: 5000, method: PaymentMethod.Card, customer: awa }), "currency_required");
+  await rejected(s.pay.payments.create({ ...BASE, amount: Money.cfa(5000), method: PaymentMethod.CARD, customer: awa }), "currency_required");
+  await rejected(s.pay.payments.create({ ...BASE, amount: 5000, method: PaymentMethod.CARD, customer: awa }), "currency_required");
   // By mobile money an amount is a whole number, whatever the currency.
   assert.equal(await rejected(s.pay.payments.create({ ...BASE, amount: new Money(12.5, Currency.EUR), customer: awa }), "invalid_amount"),
-    "payments.create: by mobile money an amount is a whole number, received 12.50 EUR. Decimals are for a card payment: method: PaymentMethod.Card.");
+    "payments.create: by mobile money an amount is a whole number, received 12.50 EUR. Decimals are for a card payment: method: PaymentMethod.CARD.");
   assert.equal(await rejected(s.pay.balance.topUp({ amount: new Money(12.5, Currency.EUR) }), "invalid_amount"),
-    "balance.topUp: by mobile money an amount is a whole number, received 12.50 EUR. Decimals are for a card payment: method: PaymentMethod.Card.");
+    "balance.topUp: by mobile money an amount is a whole number, received 12.50 EUR. Decimals are for a card payment: method: PaymentMethod.CARD.");
   assert.deepEqual(s.seen, []);
 });
 
@@ -432,12 +432,12 @@ export const handle = bot.handle;
 // ---- The docs -------------------------------------------------------------------------------------
 
 test("0.13.0 everywhere the version is written", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version, GUIDE.version], ["0.58.0", "0.58.0", "0.58.0"]);
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.58.0"), name);
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version, GUIDE.version], ["0.59.0", "0.59.0", "0.59.0"]);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.59.0"), name);
 });
 
 const NAMES = ["Money", "Currency", "Customer", "Country", "PaymentMethod"];
-const SHOWN = ["new Money(5000, Currency.XOF)", "Money.cfa(5000)", "new Customer({ email", "Country.TG", "PaymentMethod.Card", "PaymentMethod.MobileMoney", "Currency.EUR",
+const SHOWN = ["new Money(5000, Currency.XOF)", "Money.cfa(5000)", "new Customer({ email", "Country.TG", "PaymentMethod.CARD", "PaymentMethod.MOBILE_MONEY", "Currency.EUR",
   "currency_required", "currency_conversion_unavailable", "12.505", "5000.5", "5 000 FCFA", "12.50 EUR", ".label", '"technas/pay"', ...Object.keys(Currency), ...Object.keys(Country)];
 
 for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
@@ -479,6 +479,6 @@ test("guide: one paragraph about payments, where the python guide has it, in the
   const places = order.map((word) => paragraph.indexOf(word));
   assert.ok(places.every((at) => at >= 0), `${order.filter((w, i) => places[i] < 0)} is missing`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b));
-  assert.deepEqual([...NAMES, "new Money(5000, Currency.XOF)", "Money.cfa(5000)", "Country.TG", "PaymentMethod.Card", "5 000 FCFA", "{ sdk: true }"].filter((word) => !paragraph.includes(word)), []);
+  assert.deepEqual([...NAMES, "new Money(5000, Currency.XOF)", "Money.cfa(5000)", "Country.TG", "PaymentMethod.CARD", "5 000 FCFA", "{ sdk: true }"].filter((word) => !paragraph.includes(word)), []);
   assert.ok(guideText().includes("A payment from the bot: import { Country, Currency, Customer, Money, PaymentMethod } from"));
 });

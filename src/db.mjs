@@ -1681,3 +1681,12 @@ export class MemoryDatabase extends Database {
     return { nodes: nodes.size, edges: edges.size, nodes_max: GRAPH_NODES_PER_BOT, edges_max: GRAPH_EDGES_PER_BOT };
   }
 }
+
+/** Which links to follow in a graph (`direction`). */
+export const Direction = Object.freeze({
+  /** From the node. The default. */
+  OUT: "out",
+  /** To the node. */
+  IN: "in",
+  BOTH: "both",
+});

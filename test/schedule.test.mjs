@@ -48,7 +48,7 @@ const at8 = TimeOfDay.at(8);
 // Every morning at 8:00 in Lomé, a word to the people who signed up.
 function morningBot(options = {}) {
   const bot = new Bot("matin", options);
-  bot.onSchedule(Schedule.daily({ at: at8, timezone: Timezone.AfricaLome }), { name: "bonjour" }, async (scheduled, ctx) => {
+  bot.onSchedule(Schedule.daily({ at: at8, timezone: Timezone.AFRICA_LOME }), { name: "bonjour" }, async (scheduled, ctx) => {
     for (const person of await ctx.db.collection("inscrits").find()) {
       ctx.send(person.data.numero, Reply.text(`Bonjour ${person.data.prenom}, le mot du jour.`));
     }
@@ -59,20 +59,20 @@ function morningBot(options = {}) {
 
 test("the builders write the cron; a Schedule is frozen and keeps its time zone", () => {
   assert.equal(Schedule.daily({ at: at8 }).expression, "0 8 * * *");
-  assert.equal(Schedule.daily({ at: TimeOfDay.at(7, 30), timezone: Timezone.AfricaLome }).timezone, "Africa/Lome");
+  assert.equal(Schedule.daily({ at: TimeOfDay.at(7, 30), timezone: Timezone.AFRICA_LOME }).timezone, "Africa/Lome");
   assert.equal(Schedule.daily({ at: at8 }).timezone, null);
-  assert.equal(Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) }).expression, "0 9 * * 1");
+  assert.equal(Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) }).expression, "0 9 * * 1");
   assert.equal(Schedule.monthly(1, { at: TimeOfDay.at(7) }).expression, "0 7 1 * *");
   assert.equal(Schedule.hourly({ minute: 30 }).expression, "30 * * * *");
   assert.equal(Schedule.hourly().expression, "0 * * * *");
   assert.equal(Schedule.cron("0  8 * * 1-5").expression, "0 8 * * 1-5");
-  assert.equal(Schedule.cron("0 8 * * *", { timezone: Timezone.EuropeParis }).timezone, "Europe/Paris");
+  assert.equal(Schedule.cron("0 8 * * *", { timezone: Timezone.EUROPE_PARIS }).timezone, "Europe/Paris");
   // A moment read in its zone (ctx.now()) gives its hour and its minute.
   assert.equal(Schedule.daily({ at: new LocalTime(new Date("2026-12-18T07:45:00Z"), "Africa/Lome") }).expression, "45 7 * * *");
   assert.ok(Object.isFrozen(Schedule.daily({ at: at8 })) && Object.isFrozen(at8));
-  assert.deepEqual([Weekday.Sunday, Weekday.Monday, Weekday.Saturday, Object.keys(Weekday).length], [0, 1, 6, 7]);
+  assert.deepEqual([Weekday.SUNDAY, Weekday.MONDAY, Weekday.SATURDAY, Object.keys(Weekday).length], [0, 1, 6, 7]);
   assert.deepEqual([String(TimeOfDay.at(8, 5)), new TimeOfDay(23, 59).hour], ["08:05", 23]);
-  assert.deepEqual(Schedule.daily({ at: at8, timezone: Timezone.AfricaLome }).toWire("bonjour", "UTC"), { nom: "bonjour", cron: "0 8 * * *", fuseau: "Africa/Lome" });
+  assert.deepEqual(Schedule.daily({ at: at8, timezone: Timezone.AFRICA_LOME }).toWire("bonjour", "UTC"), { nom: "bonjour", cron: "0 8 * * *", fuseau: "Africa/Lome" });
   assert.deepEqual(Schedule.daily({ at: at8 }).toWire("bonjour"), { nom: "bonjour", cron: "0 8 * * *", fuseau: "UTC" });
 });
 
@@ -84,9 +84,9 @@ test("a schedule written wrong throws at once, and says what to write", async ()
     [() => Schedule.daily({ at: "8h" }), "TimeOfDay.at(8)"], [() => Schedule.daily({ at: 8 }), "TimeOfDay.at(8)"],
     [() => Schedule.daily(at8), "the options are an object"], [() => Schedule.daily({ at: at8, zone: "UTC" }), "`zone` is not one of at, timezone"],
     [() => TimeOfDay.at(24), "an hour from 0 to 23"], [() => TimeOfDay.at(8, 30.5), "a minute from 0 to 59"],
-    [() => Schedule.monthly(31, { at: at8 }), "1 to 28"], [() => Schedule.weekly(9, { at: at8 }), "Weekday.Monday"],
-    [() => Schedule.weekly("monday", { at: at8 }), "Weekday.Monday"], [() => Schedule.hourly({ minute: 60 }), "0 to 59"],
-    [() => Schedule.daily({ at: at8, timezone: "Lune/Mer" }), "not an IANA time zone"], [() => Schedule.daily({ at: at8, timezone: "africa/lome" }), "Timezone.AfricaLome"],
+    [() => Schedule.monthly(31, { at: at8 }), "1 to 28"], [() => Schedule.weekly(9, { at: at8 }), "Weekday.MONDAY"],
+    [() => Schedule.weekly("monday", { at: at8 }), "Weekday.MONDAY"], [() => Schedule.hourly({ minute: 60 }), "0 to 59"],
+    [() => Schedule.daily({ at: at8, timezone: "Lune/Mer" }), "not an IANA time zone"], [() => Schedule.daily({ at: at8, timezone: "africa/lome" }), "Timezone.AFRICA_LOME"],
     [() => Schedule.cron("0 8 * * *").nextRuns({ count: 0 }), "1 to 1000"], [() => Schedule.cron("0 8 * * *").nextRuns({ after: "demain" }), "a Date"],
   ]) {
     const error = await refused(build, ScheduleError, words);
@@ -95,17 +95,17 @@ test("a schedule written wrong throws at once, and says what to write", async ()
 });
 
 test("the next runs, in the time zone; a date that comes once in four years; summer time", () => {
-  const monday = Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(7, 30), timezone: Timezone.AfricaLome });
+  const monday = Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(7, 30), timezone: Timezone.AFRICA_LOME });
   const runs = monday.nextRuns({ after: FRIDAY, count: 2 });
   assert.deepEqual(runs.map(stamp), ["2026-12-21 07:30", "2026-12-28 07:30"]);
   assert.ok(runs[0] instanceof LocalTime && runs[0].timezone === "Africa/Lome" && runs[0].weekday === 1);
   assert.equal(Schedule.cron("0 0 29 2 *").nextRuns({ after: FRIDAY, count: 1 })[0].isoDate, "2028-02-29");
   assert.equal(Schedule.cron("0 8 * * *").nextRuns().length, 3);
   // The time zone of the bot serves when the schedule has none; UTC without it.
-  assert.equal(Schedule.cron("0 8 * * *").nextRuns({ after: FRIDAY, count: 1, timezone: Timezone.EuropeParis })[0].date.toISOString(), "2026-12-19T07:00:00.000Z");
+  assert.equal(Schedule.cron("0 8 * * *").nextRuns({ after: FRIDAY, count: 1, timezone: Timezone.EUROPE_PARIS })[0].date.toISOString(), "2026-12-19T07:00:00.000Z");
   assert.equal(Schedule.cron("0 8 * * *").nextRuns({ after: FRIDAY, count: 1 })[0].date.toISOString(), "2026-12-19T08:00:00.000Z");
   // 2:30 does not exist the night summer time starts (it is skipped), and comes twice the night it ends (the first one plays).
-  const night = Schedule.cron("30 2 * * *", { timezone: Timezone.EuropeParis });
+  const night = Schedule.cron("30 2 * * *", { timezone: Timezone.EUROPE_PARIS });
   assert.deepEqual(night.nextRuns({ after: new Date("2027-03-27T12:00:00Z"), count: 2 }).map((one) => one.date.toISOString()),
     ["2027-03-29T00:30:00.000Z", "2027-03-30T00:30:00.000Z"]);
   assert.deepEqual(night.nextRuns({ after: new Date("2027-10-30T12:00:00Z"), count: 2 }).map((one) => one.date.toISOString()),
@@ -115,7 +115,7 @@ test("the next runs, in the time zone; a date that comes once in four years; sum
 test("the next run is the one Technas computes: the cases of its own tests", () => {
   for (const [expression, expected] of [["0 8 * * *", "2026-12-19 08:00"], ["30 7 * * 1", "2026-12-21 07:30"], ["0 12 13 * 5", "2026-12-18 12:00"],
     ["0 8 * * 7", "2026-12-20 08:00"]]) {
-    assert.equal(stamp(Schedule.cron(expression, { timezone: Timezone.AfricaLome }).nextRuns({ after: FRIDAY, count: 1 })[0]), expected, expression);
+    assert.equal(stamp(Schedule.cron(expression, { timezone: Timezone.AFRICA_LOME }).nextRuns({ after: FRIDAY, count: 1 })[0]), expected, expression);
   }
 });
 
@@ -123,8 +123,8 @@ test("the manifest declares the task and the event; the time zone of the bot is 
   const manifest = morningBot().manifest();
   assert.deepEqual(manifest.evenements, ["schedule.run"]);
   assert.deepEqual(manifest.planifiees, [{ nom: "bonjour", cron: "0 8 * * *", fuseau: "Africa/Lome" }]);
-  const bot = new Bot("matin", { timezone: Timezone.EuropeParis });
-  bot.onSchedule(Schedule.weekly(Weekday.Monday, { at: TimeOfDay.at(9) }), { name: "lundi" }, () => {});
+  const bot = new Bot("matin", { timezone: Timezone.EUROPE_PARIS });
+  bot.onSchedule(Schedule.weekly(Weekday.MONDAY, { at: TimeOfDay.at(9) }), { name: "lundi" }, () => {});
   assert.deepEqual(bot.manifest().planifiees, [{ nom: "lundi", cron: "0 9 * * 1", fuseau: "Europe/Paris" }]);
   assert.ok(!("planifiees" in new Bot("echo").onMessage(() => "ok").manifest()));
   // With a conversation: the event comes after task.callback, as technas-python writes it.
@@ -193,7 +193,7 @@ test("a run writes to the people who signed up: bot.testSchedule gives the run, 
 test("the event of Technas is read; the answer carries no memory and no profile", async () => {
   const bot = new Bot("matin");
   const seen = [];
-  bot.onSchedule(Schedule.daily({ at: at8, timezone: Timezone.AfricaLome }), { name: "bonjour" }, (scheduled, ctx) => {
+  bot.onSchedule(Schedule.daily({ at: at8, timezone: Timezone.AFRICA_LOME }), { name: "bonjour" }, (scheduled, ctx) => {
     seen.push([scheduled, ctx.user, ctx.timezone, ctx.now().date.getTime()]);
   });
   const answer = await bot.handle({ type: "schedule.run", schedule: "bonjour", run: "bonjour-1797310800", scheduled: 1797310800, cron: "0 8 * * *", late: 3, retry: 1,
@@ -278,7 +278,7 @@ test("bot.testSchedule: at, retry and late; the name when there are several; mis
 });
 
 const FOLDER_BOT = `import { Bot, Reply, Schedule, TimeOfDay, Timezone } from "technas/bot";
-const bot = new Bot("matin", { timezone: Timezone.AfricaLome });
+const bot = new Bot("matin", { timezone: Timezone.AFRICA_LOME });
 bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "bonjour" }, (run, ctx) => {
   ctx.log(run.name + " " + run.scheduled.hour + ":" + run.scheduled.minute + " retry " + run.retry + " " + run.timezone);
   if (ctx.settings.get("envoyer")) ctx.send("22890000001", Reply.text("Bonjour Awa."));
@@ -286,7 +286,7 @@ bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "bonjour" }, (ru
 export const handle = bot.handle;
 `;
 const TWO_TASKS = `${FOLDER_BOT.replace("export const handle", "bot.onSchedule(Schedule.hourly(), { name: \"heure\" }, () => {});\nexport const handle")}`;
-const withSetting = (code) => code.replace("{ timezone: Timezone.AfricaLome }", "{ timezone: Timezone.AfricaLome, settings: [new Setting(\"envoyer\", { default: false })] }")
+const withSetting = (code) => code.replace("{ timezone: Timezone.AFRICA_LOME }", "{ timezone: Timezone.AFRICA_LOME, settings: [new Setting(\"envoyer\", { default: false })] }")
   .replace("import { Bot,", "import { Bot, Setting,");
 
 test("check and run know the tasks: the manifest is read with them, a run is played here", async () => {

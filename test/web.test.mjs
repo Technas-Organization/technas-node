@@ -68,11 +68,11 @@ function garage(options = { origins: [new Origin("https://example.com")] }) {
   const calls = [];
   const app = new App("garage_api", options);
   app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
-  app.get(Path.Price, (request, ctx) => (request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service")));
+  app.get(Path.Price, (request, ctx) => (request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NOT_FOUND, "unknown service")));
   app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
     calls.push(request);
     ctx.log("booking", request.body.service, request.body.day);
-    return new Json({ number: request.id }, { status: Status.Created });
+    return new Json({ number: request.id }, { status: Status.CREATED });
   });
   return { app, calls };
 }
@@ -83,10 +83,10 @@ const Path = Object.freeze({ Prices: "/api/tarifs", Price: "/api/tarifs/{code}",
 class Booking { static fields = { service: Field.text(), day: Field.text(), phone: Field.text() }; }
 const app = new App("garage_api", { origins: [new Origin("https://example.com")], timeout: 2 });
 app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
-app.get(Path.Price, (request, ctx) => (request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service")));
+app.get(Path.Price, (request, ctx) => (request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NOT_FOUND, "unknown service")));
 app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   ctx.log("booking", request.body.service, request.body.day);
-  return new Json({ number: request.id.length > 0, service: request.body.service }, { status: Status.Created });
+  return new Json({ number: request.id.length > 0, service: request.body.service }, { status: Status.CREATED });
 });
 app.put(Path.Echo, (request, ctx) => ({ body: request.body, query: request.query, headers: request.headers, origin: request.origin, visitor: request.visitor,
   zone: ctx.timezone, key: Object.keys(ctx.secrets) }));
@@ -105,9 +105,9 @@ test("Method and Status are frozen constants; Json.error names the status in low
   assert.deepEqual(Object.values(Method), WEB_METHODS);
   const names = Object.values(Status).filter((status) => status >= 400).map((status) => Json.error(status, "no").value.error);
   assert.deepEqual(names, ["bad_request", "unauthorized", "forbidden", "not_found", "conflict", "gone", "unprocessable", "too_many_requests", "server_error", "unavailable"]);
-  assert.deepEqual(Json.error(Status.NotFound, "unknown service").toWire(), { status: 404, json: { error: "not_found", message: "unknown service" } });
-  refused(() => Json.error(Status.Ok, "fine"), "invalid_json", "400 or more", "Status.Ok");
-  refused(() => Json.error(Status.NotFound, ""), "invalid_json", "one sentence");
+  assert.deepEqual(Json.error(Status.NOT_FOUND, "unknown service").toWire(), { status: 404, json: { error: "not_found", message: "unknown service" } });
+  refused(() => Json.error(Status.OK, "fine"), "invalid_json", "400 or more", "Status.OK");
+  refused(() => Json.error(Status.NOT_FOUND, ""), "invalid_json", "one sentence");
   refused(() => Json.error(404.5, "no"), "invalid_json", "Status constant");
   assert.deepEqual({ ...LIMITS }, { routes: 20, origins: 5, pathLength: 200, requestBytes: 16384, responseBytes: 65536, timeoutMin: 1, timeoutMax: 30, hosts: 20,
     visitorRequestsPerMinute: 20, messageLength: 300 });
@@ -118,10 +118,10 @@ test("a Json is plain data and a Status constant: an object of your own class is
   assert.deepEqual([json.status, json.ok, json.value], [200, true, { a: [1, "two", null, true] }]);
   assert.ok(Object.isFrozen(json) && Object.isFrozen(json.value) && Object.isFrozen(json.value.a));
   assert.deepEqual(new Json(null).toWire(), { status: 200, json: null });
-  assert.deepEqual(new Json("text", { status: Status.Accepted }).toWire(), { status: 202, json: "text" });
+  assert.deepEqual(new Json("text", { status: Status.ACCEPTED }).toWire(), { status: 202, json: "text" });
   const booking = Object.assign(new Booking(), { service: "vidange", day: "2026-12-20", phone: "+22890000001" });
   assert.deepEqual(new Json([booking]).value, [{ service: "vidange", day: "2026-12-20", phone: "+22890000001" }]);
-  assert.equal(new Json({ error: "x" }, { status: Status.Conflict }).ok, false);
+  assert.equal(new Json({ error: "x" }, { status: Status.CONFLICT }).ok, false);
   refused(() => new Json(undefined), "invalid_json", "new Json(null)");
   refused(() => new Json(() => 1), "invalid_json", "a function");
   refused(() => new Json({}, { status: 204 }), "invalid_json", "Status constant", "received 204");
@@ -158,11 +158,11 @@ test("an App is checked when it is built, and each route when it is declared", (
   refused(() => new App("garage_api", { origins: [1, 2, 3, 4, 5, 6].map((n) => new Origin(`https://s${n}.example.com`)) }), "invalid_app", "6 origins, 5 at most");
   refused(() => new App("garage_api", { origins: [new Origin("https://example.com"), new Origin("https://example.com")] }), "invalid_app", "twice");
   for (const timeout of [0, 31, "3", NaN]) refused(() => new App("garage_api", { timeout }), "invalid_app", "from 1 to 30");
-  refused(() => new App("garage_api", { timezone: "Lome" }), "invalid_app", "Timezone.AfricaLome");
-  refused(() => new App("garage_api", { language: "french" }), "invalid_app", "Language.Fr");
+  refused(() => new App("garage_api", { timezone: "Lome" }), "invalid_app", "Timezone.AFRICA_LOME");
+  refused(() => new App("garage_api", { language: "french" }), "invalid_app", "Language.FR");
   refused(() => new App("garage_api", { network: ["https://api.example.com/v1"] }), "invalid_app", "names only");
   refused(() => new App("garage_api", { sdk: "yes" }), "invalid_app", "true or false");
-  const app = new App("garage_api", { origins: [Origin.Any], timeout: 10, timezone: Timezone.EuropeParis, language: Language.En, network: ["api.example.com"] });
+  const app = new App("garage_api", { origins: [Origin.Any], timeout: 10, timezone: Timezone.EUROPE_PARIS, language: Language.EN, network: ["api.example.com"] });
   assert.deepEqual([app.name, app.origins, app.timeout, app.timezone, app.language, app.network, app.sdk], ["garage_api", [Origin.Any], 10, "Europe/Paris", "en", ["api.example.com"], false]);
   assert.ok(Object.isFrozen(app) && Object.isFrozen(app.origins));
   refused(() => app.manifest(), "invalid_app", "answers nothing yet", "app.get(");
@@ -219,7 +219,7 @@ test("handle reads the event of the contract and returns { status, json }", asyn
   const [request] = calls;
   assert.ok(request instanceof Request && Object.isFrozen(request));
   assert.deepEqual([request.id, request.method, request.path, request.route, request.params, request.query, request.visitor, request.origin],
-    ["3f9a", Method.Post, "/api/rendez-vous", Path.Bookings, {}, { jour: "2026-12-20" }, "v_3f9a", "https://example.com"]);
+    ["3f9a", Method.POST, "/api/rendez-vous", Path.Bookings, {}, { jour: "2026-12-20" }, "v_3f9a", "https://example.com"]);
   assert.deepEqual(request.headers, { "accept-language": "fr", "content-type": "application/json", "user-agent": "curl/8" });
   assert.ok(request.body instanceof Booking && Object.isFrozen(request.body), "the body is an object of the class the route declares");
   assert.deepEqual([{ ...request.body }, request.body.label], [body, "vidange on 2026-12-20"]);
@@ -234,7 +234,7 @@ test("handle reads the event of the contract and returns { status, json }", asyn
 
 test("a typed body that does not fit: 422 with the fields, and the handler is not called", async () => {
   const { app, calls } = garage();
-  const post = (body) => app.testRequest(Method.Post, Path.Bookings, { body });
+  const post = (body) => app.testRequest(Method.POST, Path.Bookings, { body });
   let answer = await post({ service: "vidange", day: "2026-12-20" });
   assert.deepEqual([answer.status, answer.value], [422, { error: "unprocessable", message: "The body does not fit: `phone` is missing.", fields: ["phone"] }]);
   answer = await post({ service: "vidange", day: 20, phone: "+22890000001", colour: "red" });
@@ -244,7 +244,7 @@ test("a typed body that does not fit: 422 with the fields, and the handler is no
   answer = await post([{ service: "vidange" }]);
   assert.deepEqual([answer.status, answer.value.fields], [422, []]);
   assert.ok(answer.value.message.startsWith("The body is a JSON object with `service`, `day`, `phone`, received"));
-  answer = await app.testRequest(Method.Post, Path.Bookings);
+  answer = await app.testRequest(Method.POST, Path.Bookings);
   assert.equal(answer.value.message, "The body is missing: send a JSON object with `service`, `day`, `phone`.");
   assert.equal(calls.length, 0, "the handler never ran");
 
@@ -253,9 +253,9 @@ test("a typed body that does not fit: 422 with the fields, and the handler is no
     static fields = { name: Field.text(), price: Field.number(), seats: Field.integer(), paid: Field.boolean(), note: Field.text().optional(), tip: Field.number().optional() };
   }
   const app2 = new App("orders").post("/o", { body: Order }, (request) => new Json({ ...request.body, hasNote: "note" in request.body }));
-  answer = await app2.testRequest(Method.Post, "/o", { body: { name: "a", price: 1.5, seats: 2, paid: false } });
+  answer = await app2.testRequest(Method.POST, "/o", { body: { name: "a", price: 1.5, seats: 2, paid: false } });
   assert.deepEqual([answer.status, answer.value], [200, { name: "a", price: 1.5, seats: 2, paid: false, hasNote: false }]);
-  answer = await app2.testRequest(Method.Post, "/o", { body: { name: 1, price: "1.5", seats: 2.5, paid: "false", note: 3, tip: null } });
+  answer = await app2.testRequest(Method.POST, "/o", { body: { name: 1, price: "1.5", seats: 2.5, paid: "false", note: 3, tip: null } });
   assert.deepEqual(answer.value.fields, ["name", "price", "seats", "paid", "note"], "a body is typed JSON: a number written as a text is refused");
   assert.equal(answer.value.message, "The body does not fit: `name` is a text, received 1; `price` is a number, received \"1.5\"; `seats` is a whole number, received 2.5; "
     + "`paid` is true or false, received \"false\"; `note` is a text, received 3.");
@@ -267,9 +267,9 @@ test("request.queryAs reads a typed query from its texts, and answers 422 when i
     static fields = { day: Field.text(), max: Field.integer().optional(), open: Field.boolean().optional() };
   }
   const app = new App("garage_api").get("/api/tarifs", (request) => new Json(request.queryAs(Search)));
-  let answer = await app.testRequest(Method.Get, "/api/tarifs", { query: { day: "2026-12-20", max: "3", open: "true" } });
+  let answer = await app.testRequest(Method.GET, "/api/tarifs", { query: { day: "2026-12-20", max: "3", open: "true" } });
   assert.deepEqual([answer.status, answer.value], [200, { day: "2026-12-20", max: 3, open: true }]);
-  answer = await app.testRequest(Method.Get, "/api/tarifs", { query: { max: "three", page: "2" } });
+  answer = await app.testRequest(Method.GET, "/api/tarifs", { query: { max: "three", page: "2" } });
   assert.deepEqual([answer.status, answer.value], [422, { error: "unprocessable", fields: ["day", "max", "page"],
     message: "The query does not fit: `day` is missing; `max` is a whole number, received \"three\"; `page` is not expected." }]);
 });
@@ -285,23 +285,23 @@ test("a route that throws: 500 server_error, the trace in the journal, never in 
     left: ctx.remaining() > 0, name: ctx.function }));
   const lines = [];
   const log = (...parts) => lines.push(parts.join(" "));
-  let answer = await app.testRequest(Method.Get, "/boum", { log });
+  let answer = await app.testRequest(Method.GET, "/boum", { log });
   assert.deepEqual([answer.status, answer.value], [500, { error: "server_error" }]);
   assert.ok(lines[0].startsWith("The handler of GET /boum failed: RangeError: the database password is hunter2\n    at "), lines[0]);
   assert.deepEqual(await app.handle({ type: "web.request", method: "GET", path: "/boum" }, { log }), { status: 500, json: { error: "server_error" } });
-  answer = await app.testRequest(Method.Get, "/rien", { log });
+  answer = await app.testRequest(Method.GET, "/rien", { log });
   assert.equal(answer.status, 500);
   assert.ok(lines.at(-1).includes("The handler of GET /rien returned nothing: return new Json("));
   // The same Context as a bot, without the memory of a conversation.
   for (const path of ["/memoire", "/oubli"]) {
-    assert.equal((await app.testRequest(Method.Get, path, { log })).status, 500);
+    assert.equal((await app.testRequest(Method.GET, path, { log })).status, 500);
     assert.ok(lines.at(-1).includes("ctx.state does not exist in a web app") && lines.at(-1).includes("your own database"), lines.at(-1));
   }
-  assert.equal((await app.testRequest(Method.Get, "/sdk", { log })).status, 500);
+  assert.equal((await app.testRequest(Method.GET, "/sdk", { log })).status, 500);
   assert.ok(lines.at(-1).includes("new App(\"garage_api\", { sdk: true })"));
-  answer = await app.testRequest(Method.Get, "/sdk", { technas: { pay: {} } });
+  answer = await app.testRequest(Method.GET, "/sdk", { technas: { pay: {} } });
   assert.deepEqual([answer.status, answer.value], [200, "object"]);
-  answer = await app.testRequest(Method.Get, "/ctx", { secrets: { CLE_API: "k" }, now: new Date("2026-12-14T10:30:00Z") });
+  answer = await app.testRequest(Method.GET, "/ctx", { secrets: { CLE_API: "k" }, now: new Date("2026-12-14T10:30:00Z") });
   assert.deepEqual(answer.value, { context: true, zone: "Africa/Lome", language: "fr", hour: 10, key: "k", left: true, name: "garage_api" });
 });
 
@@ -311,18 +311,18 @@ test("testRequest plays a request as a visitor would send it, and refuses a requ
   app.put("/api/echo", (request) => { seen.push(request); return { ok: true }; });
   app.get("/api/tarifs/special", () => "the special");
   app.get("/api/tarifs/{code}", (request) => request.params.code);
-  let answer = await app.testRequest(Method.Put, "/api/echo", { body: [1, 2], query: { a: "1" }, headers: { "Accept-Language": "fr" }, origin: new Origin("https://example.com") });
+  let answer = await app.testRequest(Method.PUT, "/api/echo", { body: [1, 2], query: { a: "1" }, headers: { "Accept-Language": "fr" }, origin: new Origin("https://example.com") });
   assert.deepEqual([answer.status, answer.value, seen[0].body, seen[0].query, seen[0].headers, seen[0].origin, seen[0].visitor, seen[0].id],
     [200, { ok: true }, [1, 2], { a: "1" }, { "accept-language": "fr" }, "https://example.com", "v_test", "test"]);
-  await app.testRequest(Method.Put, "/api/echo", { origin: new Origin("https://other.example.com") });
+  await app.testRequest(Method.PUT, "/api/echo", { origin: new Origin("https://other.example.com") });
   assert.deepEqual([seen[1].origin, seen[1].body], [null, null], "an origin the app does not allow never reaches the code");
-  assert.equal((await app.testRequest(Method.Get, "/api/tarifs/special")).value, "the special", "a part written in full wins over a parameter");
-  assert.equal((await app.testRequest(Method.Get, "/api/tarifs/vidange")).value, "vidange");
-  assert.equal((await app.testRequest(Method.Get, "/api/tarifs")).status, 404);
-  for (const [build, word] of [[() => app.testRequest("GET ", "/x"), "Method constant"], [() => app.testRequest(Method.Get, "x"), "the path asked"],
-    [() => app.testRequest(Method.Get, "/x?a=1"), "{ query: { … } }"], [() => app.testRequest(Method.Get, "/x", { query: { a: 1 } }), "object of texts"],
-    [() => app.testRequest(Method.Get, "/x", { body: {} }), "carries no body"], [() => app.testRequest(Method.Put, "/api/echo", { body: "text" }), "an object or a list"],
-    [() => app.testRequest(Method.Get, "/x", { origin: "https://example.com" }), "is an Origin"]]) {
+  assert.equal((await app.testRequest(Method.GET, "/api/tarifs/special")).value, "the special", "a part written in full wins over a parameter");
+  assert.equal((await app.testRequest(Method.GET, "/api/tarifs/vidange")).value, "vidange");
+  assert.equal((await app.testRequest(Method.GET, "/api/tarifs")).status, 404);
+  for (const [build, word] of [[() => app.testRequest("GET ", "/x"), "Method constant"], [() => app.testRequest(Method.GET, "x"), "the path asked"],
+    [() => app.testRequest(Method.GET, "/x?a=1"), "{ query: { … } }"], [() => app.testRequest(Method.GET, "/x", { query: { a: 1 } }), "object of texts"],
+    [() => app.testRequest(Method.GET, "/x", { body: {} }), "carries no body"], [() => app.testRequest(Method.PUT, "/api/echo", { body: "text" }), "an object or a list"],
+    [() => app.testRequest(Method.GET, "/x", { origin: "https://example.com" }), "is an Origin"]]) {
     await assert.rejects(build(), (error) => error instanceof WebError && error.code === "invalid_event" && error.message.includes(word), word);
   }
   assert.ok(new WebError("x", "y") instanceof BotError, "one family of errors with technas/bot");
@@ -375,7 +375,7 @@ test("a bot project is packed exactly as before: no web module, the same package
     'import { Files, MemoryFiles, StoredFile, filesFromContext } from "./files.mjs";']);
   assert.equal(read("src/db.mjs").match(/^import .*$/gm), null);
   assert.equal(read("src/files.mjs").match(/^import .*$/gm), null);
-  assert.deepEqual(read("src/web.mjs").match(/^import .*$/gm), ['import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, plainOf } from "./bot.mjs";']);
+  assert.deepEqual(read("src/web.mjs").match(/^import .*$/gm), ['import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, constants, namesOf, plainOf } from "./bot.mjs";']);
 });
 
 test("the manifest of a web app written by hand is checked: routes, origins, and never mixed with a bot", async () => {
@@ -600,7 +600,7 @@ test("init --web: a web app commented for a beginner, with its tests, that passe
   assert.equal(readFileSync(join(root, "web.test.mjs"), "utf8"), read("src/templates/node-web/web.test.mjs"));
   for (const word of ['from "technas/web"', "Object.freeze({", 'new App("garage_api"', 'new Origin("https://example.com")', "Origin.local(5173)", "Origin.Any", "static fields = {", "Field.text()",
     ".optional()", "app.get(Path.Prices", "app.get(Path.Price", "app.post(Path.Bookings, { body: Booking }", "request.params.code", "request.body", "request.id", "ctx.log(",
-    "Json.error(Status.NotFound", "status: Status.Created", "export const handle = app.handle;", "technas run . --web", "16 KB", "64 KB", "20 routes", "for now", "No page".toLowerCase(),
+    "Json.error(Status.NOT_FOUND", "status: Status.CREATED", "export const handle = app.handle;", "technas run . --web", "16 KB", "64 KB", "20 routes", "for now", "No page".toLowerCase(),
     "ANOTHER app"]) assert.ok(source.includes(word), `${word} is not shown`);
   for (const word of ["tap ", "click", "press ", "\u2014", "AWS", "Lambda", "Amazon", "cookie:", "<html"]) assert.ok(!source.includes(word), word);
 
@@ -803,7 +803,7 @@ test("the guide, the help and the docs name every object, every command and ever
   assert.deepEqual(new App("garage_api", { origins: [new Origin("https://example.com")] }).get("/api/tarifs", () => 1).get("/api/tarifs/{code}", () => 1).post("/api/rendez-vous", () => 1).manifest(),
     (({ runtime, entree, ...written }) => written)(GUIDE.wire.web_manifest), "the manifest the guide shows is the one the App writes");
   assert.ok(GUIDE.limits.some((limit) => limit.name === "web_request" && limit.value === 16));
-  const names = ["new App(", "app.get(", "app.post(", "{ body: Booking }", "new Json(", "Json.error(", "Status.NotFound", "Status.Created", "new Origin(\"https://example.com\")", "Origin.Any",
+  const names = ["new App(", "app.get(", "app.post(", "{ body: Booking }", "new Json(", "Json.error(", "Status.NOT_FOUND", "Status.CREATED", "new Origin(\"https://example.com\")", "Origin.Any",
     "Origin.local(", "Field.text()", "static fields", "request.params", "request.body", "request.id", "export const handle = app.handle;", "testRequest(", "queryAs(", "technas/web",
     "technas init garage_api --web", "technas run garage_api --web", "--port", "--get /api/tarifs", "--post", "--data", "web.request", "unprocessable", "server_error", "not_found",
     "method_not_allowed", "payload_too_large", "bad_request", "rate_limited", "unavailable", "Allow", "16 K", "64 K", "20 routes", "5 origin", "ctx.state", "127.0.0.1", "8787"];
@@ -857,8 +857,8 @@ class Quote {
     this.price = new Money(15000, Currency.XOF);
     this.deposit = Money.cfa(5000);
     this.country = Country.TG;
-    this.status = Status.Created;            // a frozen constant is its value
-    this.method = Method.Post;
+    this.status = Status.CREATED;            // a frozen constant is its value
+    this.method = Method.POST;
     this.at = new Date("2026-12-20T09:30:00.000Z");
     this.slots = [new Slot("2026-12-20", 10), new Slot("2026-12-21", 14)];
     this.note = undefined;                   // left out
@@ -873,7 +873,7 @@ const QUOTE = { service: "vidange", price: { amount: 15000, currency: "XOF" }, d
   at: "2026-12-20T09:30:00.000Z", slots: [{ day: "2026-12-20", hour: 10 }, { day: "2026-12-21", hour: 14 }] };
 
 test("new Json(object): an object of your own class is written with its fields, nested, with Money, Date and constants", () => {
-  const json = new Json(new Quote(), { status: Status.Created });
+  const json = new Json(new Quote(), { status: Status.CREATED });
   assert.deepEqual(json.toWire(), { status: 201, json: QUOTE });
   assert.deepEqual(json.value, QUOTE);
   assert.ok(Object.isFrozen(json.value) && Object.isFrozen(json.value.slots[0]) && Object.isFrozen(json.value.price));
@@ -921,7 +921,7 @@ test("new Json(value): what cannot be written is refused when the Json is built,
   assert.deepEqual(new Json({ first: slot, again: slot }).toWire().json, { first: { day: "2026-12-20", hour: 10 }, again: { day: "2026-12-20", hour: 10 } });
   // A handler that returns such an object is answered 500, as any handler that fails: nothing half written leaves.
   const app = new App("garage_api").get("/x", () => new Json({ run() {} }));
-  return app.testRequest(Method.Get, "/x").then((answer) => assert.deepEqual(answer.toWire(), { status: 500, json: { error: "server_error" } }));
+  return app.testRequest(Method.GET, "/x").then((answer) => assert.deepEqual(answer.toWire(), { status: 500, json: { error: "server_error" } }));
 });
 
 // What 0.11.0 answered, byte for byte, for every form it accepted. Written by hand: this test does not ask the code what is right.
@@ -956,7 +956,7 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
   for (const [value, wire] of AS_BEFORE) {
     assert.equal(JSON.stringify(new Json(value).toWire()), `{"status":200,"json":${wire}}`, wire);
     assert.equal(JSON.stringify(Json.from(value).toWire()), `{"status":200,"json":${wire}}`, wire);
-    assert.equal(JSON.stringify(new Json(value, { status: Status.Created }).toWire()), `{"status":201,"json":${wire}}`, wire);
+    assert.equal(JSON.stringify(new Json(value, { status: Status.CREATED }).toWire()), `{"status":201,"json":${wire}}`, wire);
     // What a tool result accepted: a text, an object, a list.
     if (typeof value === "string" || (value !== null && typeof value === "object")) {
       assert.equal(JSON.stringify(new ToolResult(value).toWire()), `{"contenu":${wire}}`, wire);
@@ -964,7 +964,7 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
         `{"contenu":${wire},"liens":[{"texte":"Suivre","bouton":"Ouvrir","url":"https://example.com/c/42"}]}`, wire);
     }
   }
-  assert.deepEqual(Json.error(Status.NotFound, "unknown service").toWire(), { status: 404, json: { error: "not_found", message: "unknown service" } });
+  assert.deepEqual(Json.error(Status.NOT_FOUND, "unknown service").toWire(), { status: 404, json: { error: "not_found", message: "unknown service" } });
   // The value kept is the data itself: a plain object, whatever was given.
   assert.equal(Object.getPrototypeOf(new Json(Object.assign(new Booking(), { service: "vidange" })).value), Object.prototype);
   assert.equal(new ToolResult("Prête.").content, "Prête.");
@@ -973,7 +973,7 @@ test("the forms 0.11.0 accepted give exactly the same answer on the wire: Json a
 
 test("0.13.0 everywhere, the entry of the package, the files it ships, and nothing that must not be written", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.58.0", "0.58.0", "0.58.0"]);
+  assert.deepEqual([pkg.version, VERSION, GUIDE.version], ["0.59.0", "0.59.0", "0.59.0"]);
   assert.deepEqual(pkg.exports["./web"], { types: "./src/web.d.mts", default: "./src/web.mjs" });
   assert.deepEqual(pkg.exports["./bot"], { types: "./src/bot.d.mts", default: "./src/bot.mjs" });
   const listed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: REPO, encoding: "utf8", env: { ...ENV, npm_config_offline: "true" } });

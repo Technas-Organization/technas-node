@@ -34,7 +34,7 @@ test("a card alone is a reply, given by its fields or as a Card", () => {
 });
 
 test("a verifiable card carries its language and the test run", () => {
-  const run = new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true });
+  const run = new TestRun({ mode: TestMode.WRITTEN, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true });
   const wire = only(Reply.card("nuit-carre", { ...FIELDS, verifiable: true, uiLanguage: "en", run }));
   assert.equal(wire.verifiable, true);
   assert.equal(wire.langue_interface, "en");

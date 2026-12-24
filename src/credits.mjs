@@ -689,7 +689,7 @@ export class CreditsView {
     if (onTelegram(this.#ctx)) {
       throw new CreditsError("Nothing can be sold on Telegram: it only allows its own Stars for digital goods, and closes a bot that "
         + "takes another payment. ctx.credits.packs() is empty there: show no pack, no price and no payment link when "
-        + "message.channel is Channel.Telegram. To sell there: new Pack(…, { stars: 77 }), then open the Stars of the bot.");
+        + "message.channel is Channel.TELEGRAM. To sell there: new Pack(…, { stars: 77 }), then open the Stars of the bot.");
     }
     if (!isObject(options) || typeof options.pay?.payments?.create !== "function" || !options.customer) {
       throw new CreditsError("ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email, name }) }): `pay` and `customer` are required.");

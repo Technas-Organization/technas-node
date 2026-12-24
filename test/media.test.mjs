@@ -42,7 +42,7 @@ const BOT = `import { Bot, MediaKind, Reply } from "technas/bot";
 const bot = new Bot("accueil", { fallback: "Un instant." });
 bot.onMedia(async (message, ctx) => {
   const media = message.media;
-  if (media.kind === MediaKind.Audio) return "Je ne sais pas encore écouter.";
+  if (media.kind === MediaKind.AUDIO) return "Je ne sais pas encore écouter.";
   const data = await media.download();
   ctx.log("file", media.kind, media.mime, media.name, data.length, message.channel);
   return Reply.text(message.text ? "Bien reçu : " + message.text + "." : "Bien reçu.").quote(message);
@@ -191,9 +191,9 @@ test("a message carries its channel, a file, what it answers and a place; a file
   assert.equal(where, "media");
   assert.ok(message.media instanceof Media && message.replyTo instanceof Quoted && message.location instanceof Location && Object.isFrozen(message.media));
   assert.deepEqual([message.channel, message.text, message.id, message.mediaRefused, message.replyTo.id, message.location.latitude, message.location.longitude],
-    [Channel.WhatsApp, "Ma facture", "wamid.1", null, "wamid.0", 6.13, 1.22]);
+    [Channel.WHATSAPP, "Ma facture", "wamid.1", null, "wamid.0", 6.13, 1.22]);
   assert.deepEqual([message.media.kind, message.media.mime, message.media.size, message.media.name, message.media.url, message.media.expiresAt.getTime()],
-    [MediaKind.Image, "image/jpeg", 123456, null, "https://media.technas.fr/a", 1797000900000]);
+    [MediaKind.IMAGE, "image/jpeg", 123456, null, "https://media.technas.fr/a", 1797000900000]);
   // Sans fichier : onMessage, et tout ce qui manque vaut null.
   await bot.handle({ type: "whatsapp.message", text: "Bonjour", from: "22890000000", state: {} }, {});
   const plain = seen.pop();
@@ -201,7 +201,7 @@ test("a message carries its channel, a file, what it answers and a place; a file
   // Un fichier refusé est un message sans fichier : il arrive dans onMessage, avec sa raison.
   await bot.handle({ type: "whatsapp.message", text: "", from: "22890000000", state: {}, media: null, media_refused: "too_large" }, {});
   const tooLarge = seen.pop();
-  assert.deepEqual([tooLarge[0], tooLarge[1].media, tooLarge[1].mediaRefused], ["message", null, MediaRefused.TooLarge]);
+  assert.deepEqual([tooLarge[0], tooLarge[1].media, tooLarge[1].mediaRefused], ["message", null, MediaRefused.TOO_LARGE]);
   // Un choix garde sa fonction.
   await bot.handle({ type: "whatsapp.message", text: "Oui", choice: "oui", from: "22890000000", state: {} }, {});
   assert.equal(seen.pop()[0], "choice");
@@ -225,12 +225,12 @@ test("media.download: the file of this machine, a link by fetch, and an expired 
   assert.deepEqual([local.kind, local.mime, local.size, local.name, local.url, local.expiresAt > new Date()], ["image", "image/jpeg", 123290, "photo.jpg", pathToFileURL(PHOTO).href, true]);
   const bytes = await local.download();
   assert.ok(bytes instanceof Uint8Array && bytes.length === 123290 && bytes[0] === 7);
-  assert.deepEqual([(await Media.fromFile(NOTE)).kind, (await Media.fromFile(NOTE)).mime, (await Media.fromFile(NOTE, { kind: MediaKind.Sticker, name: "a.webp" })).kind], ["audio", "audio/ogg", "sticker"]);
+  assert.deepEqual([(await Media.fromFile(NOTE)).kind, (await Media.fromFile(NOTE)).mime, (await Media.fromFile(NOTE, { kind: MediaKind.STICKER, name: "a.webp" })).kind], ["audio", "audio/ogg", "sticker"]);
   assert.deepEqual([Media.typeOf("Photo.JPG"), Media.typeOf("facture.pdf"), Media.typeOf("film.mp4"), Media.typeOf("sans_fin"), Media.typeOf(null)],
     [{ kind: "image", mime: "image/jpeg" }, { kind: "document", mime: "application/pdf" }, { kind: "video", mime: "video/mp4" },
       { kind: "document", mime: "application/octet-stream" }, { kind: "document", mime: "application/octet-stream" }]);
   await rejected(Media.fromFile(join(tmp, "absent.jpg")), BotError, "There is no file at");
-  await rejected(Media.fromFile(PHOTO, { kind: "photo" }), BotError, "MediaKind.Image");
+  await rejected(Media.fromFile(PHOTO, { kind: "photo" }), BotError, "MediaKind.IMAGE");
   await rejected(new Media({ url: pathToFileURL(join(tmp, "absent.jpg")).href }).download(), MediaError, "can no longer be read");
 
   const SIGNED = "https://media.technas.fr/a?signature=tres_secret";
@@ -270,9 +270,9 @@ test("the test helpers: a file of this machine, a quote, a place, a file that di
   });
   let played = await bot.testMedia(PHOTO, { caption: "Ma facture", id: "wamid.5" });
   assert.deepEqual([played.reply.texts, played.reply.quoted], [["image photo.jpg 123290 Ma facture"], "wamid.5"]);
-  played = await bot.testMedia(NOTE, { kind: MediaKind.Document, fileName: "note.bin" });
+  played = await bot.testMedia(NOTE, { kind: MediaKind.DOCUMENT, fileName: "note.bin" });
   assert.deepEqual([played.reply.texts, played.reply.quoted], [["document note.bin 2048 "], null], "without an id, nothing is quoted");
-  assert.deepEqual((await bot.testMessage("", { mediaRefused: MediaRefused.TooLarge })).reply.texts, ["refusé too_large"]);
+  assert.deepEqual((await bot.testMessage("", { mediaRefused: MediaRefused.TOO_LARGE })).reply.texts, ["refusé too_large"]);
   assert.deepEqual((await bot.testMessage("Oui", { replyTo: "wamid.1" })).reply.texts, ["répond à wamid.1 sur whatsapp"]);
   assert.deepEqual((await bot.testMessage("Oui")).reply.texts, ["répond à rien sur whatsapp"]);
   const placed = await bot.testMessage("", { location: { latitude: 6.13, longitude: 1.22 } });
@@ -283,7 +283,7 @@ test("the test helpers: a file of this machine, a quote, a place, a file that di
   await rejected(bot.testMessage("a", { location: "Lomé" }), BotError, "latitude: 6.13");
   await rejected(bot.testMessage("a", { location: { latitude: 96, longitude: 1 } }), BotError, "latitude: 6.13");
   await rejected(bot.testMessage("a", { media: "./photo.jpg" }), BotError, 'bot.testMedia("./photo.jpg")');
-  await rejected(bot.testMessage("a", { mediaRefused: "trop gros" }), BotError, "MediaRefused.TooLarge");
+  await rejected(bot.testMessage("a", { mediaRefused: "trop gros" }), BotError, "MediaRefused.TOO_LARGE");
 });
 
 // ---- Ce que Technas refuserait --------------------------------------------------------------------
@@ -480,7 +480,7 @@ test("a sticker leaves by its address, and as an image where the channel has non
   const { fallbacks } = await import("../src/channels.js");
   const wire = Reply.text("Bravo !").sticker("https://a.b/1.webp").toWire();
   assert.deepEqual(wire.actions[1], { type: "media", genre: "sticker", url: "https://a.b/1.webp" });
-  assert.equal(Reply.sticker("https://a.b/s/42?size=512").attachments[0].kind, MediaKind.Sticker);
+  assert.equal(Reply.sticker("https://a.b/s/42?size=512").attachments[0].kind, MediaKind.STICKER);
   for (const [channel, name] of [["instagram", "Instagram"], ["messenger", "Messenger"]]) {
     assert.deepEqual([...fallbacks(wire, channel)],
       [`${name} has no sticker of your own: the file leaves as an image, or as its address when ${name} does not take it.`]);

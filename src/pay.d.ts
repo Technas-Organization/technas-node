@@ -13,14 +13,32 @@ export declare class PayLimitReached extends TechnasPayError {
 
 type Client = ReturnType<typeof createTechnasPay>;
 
+/** Where a payment stands (`payment.status`). */
+export declare const PaymentStatus: {
+  readonly CREATING: "creating";
+  /** The person has not paid yet. */
+  readonly PENDING: "pending";
+  /** Paid: deliver. */
+  readonly COMPLETED: "completed";
+  readonly FAILED: "failed";
+  /** Another amount was received: do not deliver. */
+  readonly AMOUNT_MISMATCH: "amount_mismatch";
+  readonly EXPIRED: "expired";
+};
+export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
+
 /**
- * How the customer pays: `PaymentMethod.MobileMoney` (the default) or `PaymentMethod.Card`.
+ * How the customer pays: `PaymentMethod.MOBILE_MONEY` (the default) or `PaymentMethod.CARD`.
  * Each constant is the value of the `method` option of `payments.create`.
  */
 export declare const PaymentMethod: {
   /** Mobile money: the default. The amount is a whole number. */
-  readonly MobileMoney: "mobile_money";
+  readonly MOBILE_MONEY: "mobile_money";
   /** A bank card: the currency is always written. */
+  readonly CARD: "card";
+  /** The same as `MOBILE_MONEY`, the name of before 0.59.0. */
+  readonly MobileMoney: "mobile_money";
+  /** The same as `CARD`, the name of before 0.59.0. */
   readonly Card: "card";
 };
 export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
@@ -178,7 +196,7 @@ export interface CreatePaymentInput extends Omit<AskForPaymentInput, "amount" | 
   /** Leave it out with a Money that has a currency. Given twice with two values, the call is refused before it is sent. */
   currency?: Currency | string;
   customer: Customer | { email: string; name: string; phone?: string; country?: Country | string };
-  /** `PaymentMethod.MobileMoney` (the default) or `PaymentMethod.Card`. */
+  /** `PaymentMethod.MOBILE_MONEY` (the default) or `PaymentMethod.CARD`. */
   method?: PaymentMethod;
 }
 

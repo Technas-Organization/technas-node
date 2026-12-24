@@ -21,6 +21,7 @@ export const Limit = Object.freeze({
   FUNCTION_CALLS_PER_MINUTE: "function_calls_per_minute",
   FUNCTION_CONCURRENT_CALLS: "function_concurrent_calls",
   PENDING_REMINDERS: "pending_reminders",
+  SCHEDULED_SENDS_PER_RUN: "scheduled_sends_per_run",
   // Web addresses of hosted bots
   WEB_REQUESTS_PER_DAY: "web_requests_per_day",
   WEB_REQUESTS_PER_MINUTE: "web_requests_per_minute",
@@ -31,10 +32,16 @@ export const Limit = Object.freeze({
   SANDBOX_REQUESTS_PER_DAY: "sandbox_requests_per_day",
   // Technas Pay
   COLLECT_CAP_INDIVIDUAL: "collect_cap_individual",
+  // The envelope of the account: the messages served by its hosted bots
+  ACCOUNT_MESSAGES_PER_DAY: "account_messages_per_day",
+  ACCOUNT_MESSAGES_PER_MONTH: "account_messages_per_month",
+  // The limits YOU put on each person who writes to your bot (`bot.limits(new PerUser(…))`)
+  BOT_MESSAGES_PER_USER_DAY: "bot_messages_per_user_day",
+  BOT_MESSAGES_PER_USER_MONTH: "bot_messages_per_user_month",
 });
 
 // The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
-export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Usage } from "./bot.mjs";
+export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Periode, Portee, Usage } from "./bot.mjs";
 
 // The error codes that mean "a limit was reached" when the server names no limit.
 const CODES = new Set(["rate_limited", "sandbox_rate_limited", "too_many_requests", "limit_reached"]);

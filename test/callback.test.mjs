@@ -90,7 +90,7 @@ test("the new names and the limits", () => {
 
 test("a CallbackResult reads the event, and an expired one has no body", () => {
   const result = new CallbackResult({ data: { doc: "a1" }, key: "document", body: { lien: "L" }, expires: 1797003600, received: 1797001234, attempt: 2, retry: 1,
-    blocked: Blocked.HandedOver, origin: "wamid.1", sender: "22890000000" });
+    blocked: Blocked.HANDED_OVER, origin: "wamid.1", sender: "22890000000" });
   assert.deepEqual([result.body, result.data, result.key, result.expired, result.received, result.attempt, result.retry, result.canReply, result.blocked,
     result.origin instanceof Quoted], [{ lien: "L" }, { doc: "a1" }, "document", false, 1797001234, 2, 1, false, "handed_over", true]);
   assert.deepEqual([new CallbackResult().key, new CallbackResult().retry], [null, 0]);
@@ -276,7 +276,7 @@ test("onCallback answers, says nothing, or keeps the result when it cannot be se
   assert.deepEqual([late.sent, late.reply.texts], [true, ["Cela n'a pas abouti."]]);
   const kept = await bot.testCallback({ lien: "L" }, { data: { doc: "a1" }, canReply: false });
   assert.deepEqual([kept.sent, kept.reply, kept.state], [false, null, { kept: "L" }]);
-  const handed = await bot.testCallback({ lien: "L" }, { data: { doc: "a1" }, blocked: Blocked.HandedOver });
+  const handed = await bot.testCallback({ lien: "L" }, { data: { doc: "a1" }, blocked: Blocked.HANDED_OVER });
   assert.deepEqual([handed.sent, handed.state], [false, { kept: "L" }]);
 });
 

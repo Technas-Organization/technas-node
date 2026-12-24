@@ -956,13 +956,13 @@ test("Timezone: every constant is an IANA name the runtime reads, and builds a b
     assert.equal(new Bot("ok_bot", { timezone: name }).timezone, name, key);
     if (key !== "UTC") assert.equal(key, name.split(/[/_-]/).map((part) => part[0].toUpperCase() + part.slice(1)).join(""), "the constant is the name, without its separators");
   }
-  assert.deepEqual([Timezone.AfricaLome, Timezone.EuropeParis, Timezone.AmericaNewYork, Timezone.AmericaArgentinaBuenosAires, Timezone.AmericaPortAuPrince, Timezone.AsiaHoChiMinh, Timezone.UTC],
+  assert.deepEqual([Timezone.AFRICA_LOME, Timezone.EUROPE_PARIS, Timezone.AMERICA_NEW_YORK, Timezone.AMERICA_ARGENTINA_BUENOS_AIRES, Timezone.AMERICA_PORT_AU_PRINCE, Timezone.ASIA_HO_CHI_MINH, Timezone.UTC],
     ["Africa/Lome", "Europe/Paris", "America/New_York", "America/Argentina/Buenos_Aires", "America/Port-au-Prince", "Asia/Ho_Chi_Minh", "UTC"]);
   assert.equal(new Set(names.map(([, name]) => name)).size, names.length);
   assert.ok(Object.isFrozen(Timezone));
-  assert.throws(() => { "use strict"; Timezone.AfricaLome = "Europe/Paris"; }, TypeError);
+  assert.throws(() => { "use strict"; Timezone.AFRICA_LOME = "Europe/Paris"; }, TypeError);
   assert.equal(Timezone.AfricaLomee, undefined, "a typo is no constant: the type checker refuses it, and the bot then takes the default");
-  assert.equal(new Bot("ok_bot").timezone, Timezone.AfricaLome);
+  assert.equal(new Bot("ok_bot").timezone, Timezone.AFRICA_LOME);
 });
 
 test("Timezone.offset: hours AHEAD of universal time, written with the sign of the norm, backwards", () => {
@@ -974,19 +974,19 @@ test("Timezone.offset: hours AHEAD of universal time, written with the sign of t
   for (const hours of [-12, -1, 0, 1, 14]) assert.equal(new Bot("ok_bot", { timezone: Timezone.offset(hours) }).manifest === undefined, false);
   const bot = new Bot("ok_bot", { timezone: Timezone.offset(1) }).onMessage(() => "ok");
   assert.equal(bot.manifest().fuseau, "Etc/GMT-1", "on the wire: the name of the norm");
-  for (const wrong of [15, -13, 1.5, "1", null, undefined, Number.NaN]) refused(() => Timezone.offset(wrong), BotError, "whole hours from -12 to 14", "Timezone.AsiaKolkata");
+  for (const wrong of [15, -13, 1.5, "1", null, undefined, Number.NaN]) refused(() => Timezone.offset(wrong), BotError, "whole hours from -12 to 14", "Timezone.ASIA_KOLKATA");
   assert.ok(!Object.keys(Timezone).includes("offset") && !Object.values(Timezone).includes(Timezone.offset), "the zones only are listed");
 });
 
 test("Language and Model: every constant is accepted; Model has the names of the technas package", async () => {
-  for (const [key, code] of Object.entries(Language)) {
+  for (const [key, code] of Object.getOwnPropertyNames(Language).filter((name) => /^[A-Z_]+$/.test(name)).map((name) => [name, Language[name]])) {
     assert.equal(new Bot("ok_bot", { language: code }).language, code, key);
-    assert.equal(key, code.split("-").map((part, i) => (i ? part : part[0].toUpperCase() + part.slice(1))).join(""), "Fr for fr, FrFR for fr-FR");
+    assert.equal(key, code.toUpperCase().replace("-", "_"), "FR for fr, FR_FR for fr-FR");
     assert.doesNotThrow(() => new Intl.DateTimeFormat(code), code);
   }
-  assert.deepEqual([Language.Fr, Language.En, Language.Pt, Language.Ee, Language.FrFR, Language.FrTG, Language.EnUS], ["fr", "en", "pt", "ee", "fr-FR", "fr-TG", "en-US"]);
+  assert.deepEqual([Language.FR, Language.EN, Language.PT, Language.EE, Language.FR_FR, Language.FR_TG, Language.EN_US], ["fr", "en", "pt", "ee", "fr-FR", "fr-TG", "en-US"]);
   assert.ok(Object.isFrozen(Language) && Object.isFrozen(BotModel));
-  assert.equal(new Bot("ok_bot").language, Language.Fr);
+  assert.equal(new Bot("ok_bot").language, Language.FR);
   const names = await import("../src/names.js");
   assert.deepEqual({ ...BotModel }, { ...names.Model }, "one list of models, written twice because technas/bot travels alone");
   assert.deepEqual((await import("../src/bot.mjs")).Voice, names.Voice, "one list of voices, written twice for the same reason");
@@ -995,16 +995,16 @@ test("Language and Model: every constant is accepted; Model has the names of the
 test("a string is still accepted, as in 0.6.0; an unknown one is refused with the closest constant", () => {
   assert.deepEqual([new Bot("ok_bot", { timezone: "Europe/Paris" }).timezone, new Bot("ok_bot", { timezone: "US/Eastern" }).timezone, new Bot("ok_bot", { language: "sw" }).language,
     new Bot("ok_bot", { language: "pt-AO" }).language], ["Europe/Paris", "US/Eastern", "sw", "pt-AO"]);
-  for (const [given, meant] of [["Lome", "Timezone.AfricaLome"], ["Africa/Lomé", "Timezone.AfricaLome"], ["africa/lome", "Timezone.AfricaLome"], ["Europe/Pari", "Timezone.EuropeParis"],
-    ["Paris", "Timezone.EuropeParis"], ["America/NewYork", "Timezone.AmericaNewYork"], ["utc", "Timezone.UTC"], ["Abidjan", "Timezone.AfricaAbidjan"]]) {
+  for (const [given, meant] of [["Lome", "Timezone.AFRICA_LOME"], ["Africa/Lomé", "Timezone.AFRICA_LOME"], ["africa/lome", "Timezone.AFRICA_LOME"], ["Europe/Pari", "Timezone.EUROPE_PARIS"],
+    ["Paris", "Timezone.EUROPE_PARIS"], ["America/NewYork", "Timezone.AMERICA_NEW_YORK"], ["utc", "Timezone.UTC"], ["Abidjan", "Timezone.AFRICA_ABIDJAN"]]) {
     refused(() => new Bot("ok_bot", { timezone: given }), BotError, `Did you mean ${meant}? Write timezone: ${meant}.`);
   }
-  refused(() => new Bot("ok_bot", { timezone: "Mars/Olympus" }), BotError, "Write timezone: Timezone.AfricaLome");
+  refused(() => new Bot("ok_bot", { timezone: "Mars/Olympus" }), BotError, "Write timezone: Timezone.AFRICA_LOME");
   refused(() => new Bot("ok_bot", { timezone: 1 }), BotError, "Timezone.offset(1)");
-  for (const [given, meant] of [["FR", "Language.Fr"], ["fr_FR", "Language.FrFR"], ["french", "Language.Fr"], ["anglais", "Language.En"], ["en-us", "Language.EnUS"]]) {
+  for (const [given, meant] of [["FR", "Language.FR"], ["fr_FR", "Language.FR_FR"], ["french", "Language.FR"], ["anglais", "Language.EN"], ["en-us", "Language.EN_US"]]) {
     refused(() => new Bot("ok_bot", { language: given }), BotError, `Did you mean ${meant}? Write language: ${meant}.`);
   }
-  refused(() => new Bot("ok_bot", { language: "klingon-xx" }), BotError, "Write language: Language.Fr.");
+  refused(() => new Bot("ok_bot", { language: "klingon-xx" }), BotError, "Write language: Language.FR.");
 });
 
 test("the types list the same constants as the code, as literals: a typo does not compile", () => {
@@ -1013,9 +1013,10 @@ test("the types list the same constants as the code, as literals: a typo does no
     const body = types.slice(types.indexOf(`export declare const ${name}: {`), types.indexOf("\n};", types.indexOf(`export declare const ${name}: {`)));
     return Object.fromEntries([...body.matchAll(/^ {2}readonly (\w+): "([^"]+)";$/gm)].map(([, key, value]) => [key, value]));
   };
-  assert.deepEqual(declared("Timezone"), { ...Timezone });
-  assert.deepEqual(declared("Language"), { ...Language });
-  assert.deepEqual(declared("Model"), { ...BotModel });
+  const written = (constants) => Object.fromEntries(Object.getOwnPropertyNames(constants).filter((name) => typeof constants[name] === "string").map((name) => [name, constants[name]]));
+  assert.deepEqual(declared("Timezone"), written(Timezone));
+  assert.deepEqual(declared("Language"), written(Language));
+  assert.deepEqual(declared("Model"), written(BotModel));
   assert.ok(types.includes("offset(hours: number): FixedOffset | \"UTC\";") && types.includes("timezone?: TimezoneName;") && types.includes("language?: LanguageCode;"));
   assert.ok(!/timezone\?: string;\n  \/\*\* "fr"/.test(types), "the options of a bot no longer take any string");
 });

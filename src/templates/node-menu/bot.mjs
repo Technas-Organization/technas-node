@@ -3,11 +3,11 @@
 //   technas chat .                   talk to it on this machine, live: nothing is sent
 //   node --test                      its tests
 //   technas deploy .                 put it in service
-import { Bot } from "technas/bot";
+import { Bot, Language, Timezone } from "technas/bot";
 import { MenuTree, Option } from "technas/menus";
 
 // "__NAME__" is how YOU call this bot on your Technas account. People never see it.
-const bot = new Bot("__NAME__", { language: "fr", timezone: "Europe/Paris",
+const bot = new Bot("__NAME__", { language: Language.FR, timezone: Timezone.EUROPE_PARIS,
   fallback: "Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant." });
 
 // One function per choice. It returns the answer; the way back to the menu is added for you.

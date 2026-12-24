@@ -8,8 +8,8 @@ const question = () => Reply.text("Bravo, c'était juste.").choices("Question 2 
 function bot(options = {}) {
   const b = new Bot("essai_bulles", { fallback: "Désolé.", ...options });
   b.onMessage((message, ctx) => {
-    if (message.text === "run") ctx.bubbles = Bubbles.Separate;
-    if (message.text === "reply") return question().withBubbles(Bubbles.Joined);
+    if (message.text === "run") ctx.bubbles = Bubbles.SEPARATE;
+    if (message.text === "reply") return question().withBubbles(Bubbles.JOINED);
     if (message.text === "jointes" || message.text === "separees") ctx.bubbles = message.text;
     return question();
   });
@@ -23,26 +23,26 @@ test("sans réglage, rien ne change", async () => {
 });
 
 test("le bot choisit pour toutes ses réponses", async () => {
-  const turn = await bot({ bubbles: Bubbles.Joined }).testMessage("x");
+  const turn = await bot({ bubbles: Bubbles.JOINED }).testMessage("x");
   assert.equal(turn.wire.bulles, "jointes");
   assert.equal(bubblesSent(turn.wire), 1);
 });
 
 test("le tour l'emporte sur le bot, la réponse sur le tour", async () => {
-  assert.equal((await bot({ bubbles: Bubbles.Joined }).testMessage("run")).wire.bulles, "separees");
-  assert.equal((await bot({ bubbles: Bubbles.Separate }).testMessage("reply")).wire.bulles, "jointes");
+  assert.equal((await bot({ bubbles: Bubbles.JOINED }).testMessage("run")).wire.bulles, "separees");
+  assert.equal((await bot({ bubbles: Bubbles.SEPARATE }).testMessage("reply")).wire.bulles, "jointes");
   assert.equal(bubblesSent((await bot().testMessage("jointes")).wire), 1);
 });
 
 test("withBubbles suit la chaîne", () => {
-  const r = Reply.text("a").withBubbles(Bubbles.Joined).text("b").choices("q ?", { a: "A" });
-  assert.equal(r.bubbles, Bubbles.Joined);
+  const r = Reply.text("a").withBubbles(Bubbles.JOINED).text("b").choices("q ?", { a: "A" });
+  assert.equal(r.bubbles, Bubbles.JOINED);
   assert.equal(r.toWire().bulles, "jointes");
 });
 
 test("une valeur inconnue est refusée avec quoi écrire", () => {
-  assert.throws(() => Reply.text("a").withBubbles("une"), (e) => e instanceof ReplyError && /Bubbles\.Joined/.test(e.message));
-  assert.throws(() => new Bot("essai_bulles", { bubbles: "une" }), (e) => e instanceof BotError && /Bubbles\.Joined/.test(e.message));
+  assert.throws(() => Reply.text("a").withBubbles("une"), (e) => e instanceof ReplyError && /Bubbles\.JOINED/.test(e.message));
+  assert.throws(() => new Bot("essai_bulles", { bubbles: "une" }), (e) => e instanceof BotError && /Bubbles\.JOINED/.test(e.message));
 });
 
 test("le compte imite l'envoi", () => {

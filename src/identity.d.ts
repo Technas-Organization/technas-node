@@ -1,4 +1,5 @@
 import { LimitReached, TechnasError } from "./whatsapp.js";
+import type { CountryCode } from "./limits.js";
 import {
   IdentityDocument, IdentityError, IdentityNotAvailable, IdentityState, IdentityStatus, IdentityUnavailable, IdentityVerification,
   MAX_DECLARED_NAME, MemoryIdentity, NoCreditsForIdentity, PersonIdentity,
@@ -20,7 +21,7 @@ export interface IdentityStartRequest {
   /** Where to send the person afterwards, https:// only. */
   returnUrl?: string;
   /** The issuing country, two letters, when you know it (it chooses the provider). */
-  country?: string;
+  country?: string | CountryCode;
 }
 
 export interface TechnasIdentity {

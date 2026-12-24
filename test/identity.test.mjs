@@ -253,7 +253,7 @@ test("a report never says certified, and refuses what Technas would refuse", () 
 
 // ── The test run joined to a report (the same wire as Python) ────────────────
 
-const RUN = () => new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540.5,
+const RUN = () => new TestRun({ mode: TestMode.WRITTEN, questions: 20, totalSeconds: 540.5,
   skills: [new SkillScore("Écoute", 7, 10), new SkillScore("Grammaire", 10, 10)], readReceipts: true });
 const RUN_WIRE = { mode: "ecrit", questions: 20, temps_total_s: 540,
   competences: [["Écoute", 7, 10], ["Grammaire", 10, 10]], lecture: true };
@@ -266,8 +266,8 @@ test("a report carries its test run, and says nothing of it without one", () => 
   assert.equal("deroule" in runReport({ run: null }), false);
   assert.deepEqual(runReport({ run: new TestRun({ mode: "appel", questions: 1 }) }).deroule,
     { mode: "appel", questions: 1, temps_total_s: null, competences: [], lecture: null });
-  assert.equal(runReport({ run: new TestRun({ mode: TestMode.Listening, questions: 3, totalSeconds: 41.5, readReceipts: false }) }).deroule.temps_total_s, 42);
-  assert.equal(runReport({ run: new TestRun({ mode: TestMode.Listening, questions: 3, totalSeconds: 42.5 }) }).deroule.temps_total_s, 42);
+  assert.equal(runReport({ run: new TestRun({ mode: TestMode.LISTENING, questions: 3, totalSeconds: 41.5, readReceipts: false }) }).deroule.temps_total_s, 42);
+  assert.equal(runReport({ run: new TestRun({ mode: TestMode.LISTENING, questions: 3, totalSeconds: 42.5 }) }).deroule.temps_total_s, 42);
   assert.deepEqual(Object.values(TestMode), ["ecrit", "appel", "oreille"]);
 });
 
@@ -278,11 +278,11 @@ for (const [name, correct, asked] of [["", 1, 1], ["x".repeat(41), 1, 1], ["Éco
   });
 }
 
-for (const fields of [{ mode: "oral", questions: 1 }, { mode: TestMode.Call, questions: 0 }, { mode: TestMode.Call, questions: 201 },
-  { mode: TestMode.Call, questions: true }, { mode: TestMode.Call, questions: 2.5 }, { mode: TestMode.Call, questions: 1, totalSeconds: -1 },
-  { mode: TestMode.Call, questions: 1, totalSeconds: "9" }, { mode: TestMode.Call, questions: 1, skills: [["Écoute", 1, 1]] },
-  { mode: TestMode.Call, questions: 1, skills: Array.from({ length: 9 }, (_, i) => new SkillScore(`S${i}`, 1, 1)) },
-  { mode: TestMode.Call, questions: 1, readReceipts: "oui" }, { mode: TestMode.Call, questions: 1, total_seconds: 9 }]) {
+for (const fields of [{ mode: "oral", questions: 1 }, { mode: TestMode.CALL, questions: 0 }, { mode: TestMode.CALL, questions: 201 },
+  { mode: TestMode.CALL, questions: true }, { mode: TestMode.CALL, questions: 2.5 }, { mode: TestMode.CALL, questions: 1, totalSeconds: -1 },
+  { mode: TestMode.CALL, questions: 1, totalSeconds: "9" }, { mode: TestMode.CALL, questions: 1, skills: [["Écoute", 1, 1]] },
+  { mode: TestMode.CALL, questions: 1, skills: Array.from({ length: 9 }, (_, i) => new SkillScore(`S${i}`, 1, 1)) },
+  { mode: TestMode.CALL, questions: 1, readReceipts: "oui" }, { mode: TestMode.CALL, questions: 1, total_seconds: 9 }]) {
   test(`a wrong test run raises: ${JSON.stringify(fields).slice(0, 80)}`, () => {
     assert.throws(() => new TestRun(fields), ReplyError);
   });

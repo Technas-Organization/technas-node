@@ -4,7 +4,7 @@ Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI, voi
 What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```js
-import { createTechnas } from "technas";
+import { Role, createTechnas } from "technas";
 import { Currency, Customer, Money } from "technas/pay";
 
 const t = createTechnas();                       // reads TECHNAS_SECRET
@@ -25,7 +25,7 @@ await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
 
 await t.functions.deploy("./suivi_commande");    // your own code behind the bot, hosted by Technas (pilot)
 
-const { content } = await t.llm.chat({ messages: [{ role: "user", content: "Bonjour" }] });   // Model.FAST
+const { content } = await t.llm.chat({ messages: [{ role: Role.USER, content: "Bonjour" }] });   // Model.FAST
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
 const image = await t.images.generate({ prompt: "A red bicycle against a blue wall" });          // ImageProvider.FLUX
 await image.save("velo.png");                                                                  // the URL expires
@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.58.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.59.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -106,6 +106,40 @@ Each product keeps its own documentation: [payments](https://github.com/Technas-
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
 (**Developers › Reference**).
 
+## Constants, not strings
+
+Wherever the SDK expects one value of a closed list, there is a constant for it: your editor completes it, and a typo is seen
+at once. The names are the same in Python and in Node.
+
+```js
+import { ErrorCode, Model, ResponseFormat, Role, createTechnas } from "technas";
+
+const t = createTechnas();
+const order = await t.llm.chat({
+  model: Model.FAST, responseFormat: ResponseFormat.JSON,
+  messages: [{ role: Role.USER, content: "Return JSON with item and quantity: two loaves of bread" }],
+}).catch((error) => {
+  if (error.code === ErrorCode.INSUFFICIENT_CREDITS) return null;
+  throw error;
+});
+```
+
+| Import from | Constants |
+|---|---|
+| `technas` | `ResponseFormat.JSON`, `Role.USER`, `FinishReason.LENGTH`, `AudioFormat.MP3`, `ErrorCode.INSUFFICIENT_CREDITS`, `Model`, `Voice`, `ImageProvider`, `Limit`, `Period` |
+| `technas/bot` | `Language`, `Timezone`, `Channel`, `Calls`, `Bubbles`, `Track`, `Notify`, `Weekday`, `MediaKind`, `MediaRefused`, `StatusKind`, `Blocked`, `KeysEnd`, `KeySound`, `Warmth`, `TestMode`, `CallEndReason`, `UnknownReason`, `Speaker`, `DecisionKind`, `CardModel`, `CardStyle`, `CardFormat`, `CardFamily`, `AccountChangeKind` |
+| `technas/functions` | `EventType`, `FunctionOutcome`, `Runtime`, `SettingType`, `MessageCategory`, `HandoffBy`, `ChannelLinkResult`, `ListingStatus`, `ListingSource`, `AlertSource`, `StarSaleStatus`, `StarSaleHolder` |
+| `technas/pay` | `Currency`, `Country`, `PaymentMethod`, `PaymentStatus` |
+| `technas/whatsapp` | `ActionType` |
+| `technas/db` | `Direction` |
+| `technas/web` | `Method`, `Status` |
+
+- A constant **is** its text: `Role.USER === "user"`. The strings you already wrote keep working.
+- Technas may answer with a value newer than your SDK (`error.code`, `finishReason`, `outcome`…): it stays a text and breaks nothing.
+  Always keep a last case for what you do not know.
+- Stay strings: what people read, the names and ids you choose, addresses and file types.
+- The names of before 0.59.0 (`Channel.WhatsApp`, `Status.NotFound`) keep working.
+
 ## Payments: the amount and its currency, written together
 
 A payment is written with objects, so that the line which asks for the money says how much and in
@@ -125,7 +159,7 @@ const payment = await pay.payments.create({
 
 // By card, in euros: the currency is required, and decimals are allowed.
 await pay.payments.create({
-  amount: new Money("12.50", Currency.EUR), method: PaymentMethod.Card, reference: "order-43",
+  amount: new Money("12.50", Currency.EUR), method: PaymentMethod.CARD, reference: "order-43",
   customer: new Customer({ email: "awa@example.com", name: "Awa Mensah" }), returnUrl: "https://example.com/thanks",
 });
 ```
@@ -137,7 +171,7 @@ await pay.payments.create({
 | `Currency.XOF`, `Currency.EUR`… | The currencies the payment service knows. `.code` (ISO 4217), `.decimals` (0, 2 or 3), `.label` (what a person reads: `FCFA` for XOF and XAF, the code otherwise) |
 | `Country.TG`, `Country.CM`… | The countries the payment service knows. `.code`; `.currency` is `Currency.XOF` or `Currency.XAF` in the CFA franc zone, `null` elsewhere |
 | `new Customer({ email, name, phone, country })` | The person who pays, checked when it is built: `email` and `name` required (the real ones, 1 to 120 characters for the name), `phone` is `+` then 7 to 15 digits, `country` a `Country` (or the two letters of a country that has no constant, `"FR"`) |
-| `PaymentMethod.MobileMoney`, `PaymentMethod.Card` | The `method` option. Mobile money is the default |
+| `PaymentMethod.MOBILE_MONEY`, `PaymentMethod.CARD` | The `method` option. Mobile money is the default |
 
 **The amount is in the main unit of the currency and is never multiplied by 100.** `5000` is 5 000 CFA
 francs, `12.5` is 12.50 euros. JavaScript numbers are floating-point, so `Money` checks the amount
@@ -172,9 +206,9 @@ Countries: `BJ`, `BF`, `CI`, `GW`, `ML`, `NE`, `SN`, `TG` (XOF); `CM`, `CF`, `CG
 (XAF); `GH`, `NG`, `KE`, `GN`, `CD`, `RW`, `UG`, `TZ`, `ZM`, `MW`, `MZ`, `SL`.
 
 The form of before 0.10.0 is still read and sends the same request: a bare number
-(`amount: 5000`), a plain object (`customer: { email, name }`), the strings `"mobile_money"` and
-`"card"`, and `currency: "XOF"`. A currency written twice must be the same: `new Money(5000, Currency.XOF)`
-with `currency: "XAF"` is refused before any call; with a `Money`, leave `currency` out.
+(`amount: 5000`), a plain object (`customer: { email, name }`), and the text of a constant
+(`"mobile_money"`, `"XOF"`). A currency written twice must be the same: `new Money(5000, Currency.XOF)`
+with `currency: Currency.XAF` is refused before any call; with a `Money`, leave `currency` out.
 `pay.balance.topUp({ amount: new Money(5000, Currency.XOF) })` takes a `Money` too. What
 `payments.create` returns has not changed, and refunds still take a number.
 
@@ -190,13 +224,13 @@ const flow = {
   mots: { menu: "accueil" },                   // "menu" brings back to the start, from anywhere
   etapes: {
     accueil: {
-      actions: [{ type: "choix", texte: "Bonjour {prenom} ! Que voulez-vous savoir ?",
+      actions: [{ type: ActionType.CHOICE, texte: "Bonjour {prenom} ! Que voulez-vous savoir ?",
         choix: [{ id: "horaires", titre: "Nos horaires" }, { id: "question", titre: "Une autre question" }] }],
       suite: { horaires: "horaires", question: "poser", "*": "reponse_ia" },
     },
-    horaires: { actions: [{ type: "texte", texte: "Du lundi au samedi, de 8 h à 19 h." }], puis: "accueil" },
-    poser: { actions: [{ type: "texte", texte: "Posez votre question." }], suite: { "*": "reponse_ia" } },
-    reponse_ia: { actions: [{ type: "ia" }], suite: { "*": "reponse_ia" } },
+    horaires: { actions: [{ type: ActionType.TEXT, texte: "Du lundi au samedi, de 8 h à 19 h." }], puis: "accueil" },
+    poser: { actions: [{ type: ActionType.TEXT, texte: "Posez votre question." }], suite: { "*": "reponse_ia" } },
+    reponse_ia: { actions: [{ type: ActionType.AI }], suite: { "*": "reponse_ia" } },
   },
 };
 
@@ -211,14 +245,14 @@ await t.whatsapp.flows.put(pilot.phoneNumberId, flow, { notUnderstood: "Écrivez
 
 > On the shared pilot number, `menu`, `retour`, `quitter`, `sortir` and `recommencer` belong to Technas's front desk: they take the tester out of your flow (send `test <code>` again to come back). While testing, use another word for your way back (`debut`); on your own number, these words are yours.
 
-- `{ type: "ia" }` answers the person's last text message from the information your app set in the
+- `{ type: ActionType.AI }` answers the person's last text message from the information your app set in the
   console (WhatsApp AI settings); when it does not know, it hands over to a person. Optional `consigne`
   (500 characters), one per step. Without AI or credits, the handoff message is sent: never silence.
 - **Connectors** let an `ia` action read live data. `t.whatsapp.connectors.catalog()` lists them;
   `t.whatsapp.connectors.put(phoneNumberId, "beautygo", { cle: "bgo_pk_…" })` links one to a number
   (checked at once: a wrong key throws `invalid_connector` with `defects`; secret fields never come
   back from `t.whatsapp.connectors.list(phoneNumberId)`); `t.whatsapp.connectors.remove(phoneNumberId, name)`
-  unlinks it. The action names what it uses: `{ type: "ia", connecteurs: ["beautygo"] }`, and
+  unlinks it. The action names what it uses: `{ type: ActionType.AI, connecteurs: ["beautygo"] }`, and
   `t.whatsapp.flows.validate(flow, phoneNumberId)` refuses a connector that is unknown or not linked.
 - **Ready-made salon bot**: with the public key of a BeautyGo linked site,
   `const flow = await t.whatsapp.salonBot(phoneNumberId, process.env.BEAUTYGO_KEY)` links the
@@ -257,8 +291,8 @@ import { Bot, Language, Reply, Timezone, t } from "technas/bot";
 // "suivi_commande" is the name of the bot on your account: people never see it.
 const bot = new Bot("suivi_commande", {
   fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails
-  timezone: Timezone.AfricaLome,                            // a constant: the editor completes it, a typo is refused
-  language: Language.Fr,
+  timezone: Timezone.AFRICA_LOME,                            // a constant: the editor completes it, a typo is refused
+  language: Language.FR,
 });
 
 bot.onMessage((message, ctx) => {
@@ -296,14 +330,14 @@ Then put the bot in a flow, in a step that waits for free text:
 
 ```js
 import { createTechnas } from "technas";
-import { replyWithFunction } from "technas/whatsapp";
+import { ActionType, replyWithFunction } from "technas/whatsapp";
 import { handle } from "./suivi_commande/bot.mjs";
 
 const t = createTechnas();
 const flow = {
   depart: "accueil",
   etapes: {
-    accueil: { actions: [{ type: "texte", texte: "Bonjour ! Quel est votre numéro de commande ?" }], suite: { "*": "suivi" } },
+    accueil: { actions: [{ type: ActionType.TEXT, texte: "Bonjour ! Quel est votre numéro de commande ?" }], suite: { "*": "suivi" } },
     suivi: { actions: [replyWithFunction(handle.bot)], suite: { "*": "suivi" } },   // or replyWithFunction("suivi_commande")
   },
 };
@@ -332,8 +366,8 @@ included; every mistake is refused when the object is built, with a sentence tha
 |---|---|
 | `new Bot(name, { fallback, timeout, timezone, language, network, sdk, media, team })` | The bot. `name`: how YOU call this bot on your account, in `technas deploy/invoke/logs <name>` and in a flow; people never see it. Changing it then deploying creates ANOTHER bot: the old one stays in service, with its secrets and its memory. `fallback`: what the person reads when the code fails or answers too late. `timeout`: how long one answer may take, in seconds: you choose, from 1 to 30 (3 by default); past it, the person gets the fallback. With at least one tool called by our AI (`bot.tool`), 6 at most, for the whole bot (messages included): the AI is waiting for the tool during a live conversation; the same 6 when the bot answers voice calls or steps in around the AI. `network`: the hosts your code calls. `sdk: true`: the whole SDK inside the bot. `media: true`: the files people send reach `onMessage` (below) |
 | `new Team({ email, whatsapp, notify })` | The `team` of the bot: who is told by e-mail and/or WhatsApp when it hands a conversation over. One contact at least, checked when the object is built. Without it the owner of the account is told by e-mail (see "Hand-offs to your team") |
-| `Timezone.AfricaLome`, `Timezone.EuropeParis`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
-| `Language.Fr`, `Language.En`, `Language.FrFR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
+| `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS`, `Timezone.UTC`, `Timezone.offset(1)` | The `timezone` of the bot, as a constant: one per city of the IANA list, completed by the editor, a typo refused. Prefer a city: it follows daylight saving time. `Timezone.offset(1)` is a fixed offset, one hour AHEAD of universal time (sent as `Etc/GMT-1`: the norm writes the sign backwards, the constant hides it) |
+| `Language.FR`, `Language.EN`, `Language.FR_FR` | The `language` of the bot, as a constant. A string is still read; an unknown one is refused by `technas check`, with the closest constant |
 | `bot.onMessage((message, ctx) => …)` | Answers each message. Return a `Reply`, or a string |
 | `bot.onChoice("oui", (message, ctx) => …)` | Answers the person who picked the choice `oui` |
 | `bot.onMedia((message, ctx) => …)` | Answers the person who sent a file: `message.media` (below) |
@@ -489,9 +523,9 @@ To know before you build on it:
   when the one of the code changed: an edit made in the Console stays. A listing is born a draft
   (`ListingStatus.DRAFT`) and nothing in the SDK publishes it: the status is never declared, and the store is not
   open to the public yet.
-- **Joined bubbles** (0.29.0): Meta bills every bubble. With `Bubbles.Joined`, the texts of a reply go INSIDE the bubble of
+- **Joined bubbles** (0.29.0): Meta bills every bubble. With `Bubbles.JOINED`, the texts of a reply go INSIDE the bubble of
   the buttons or link that follows: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` makes one bubble instead of two.
-  For the bot (`new Bot(name, { bubbles: Bubbles.Joined })`), one run (`ctx.bubbles = …`) or one reply (`reply.withBubbles(…)`).
+  For the bot (`new Bot(name, { bubbles: Bubbles.JOINED })`), one run (`ctx.bubbles = …`) or one reply (`reply.withBubbles(…)`).
   `result.bubblesSent` counts the bubbles of a test exchange.
 - **A silent turn** (0.44.0): `Say.silence()` says nothing and lets the caller go on: they are answering aloud, and `onCallSpeech`
   receives each piece. Written messages may go with it (`Say.silence().text("…")`), not a file to play nor an ending.
@@ -564,7 +598,7 @@ import { Bot, KeysEnd, Say } from "technas/bot";
 bot.onCallKeys((turn, ctx) => {
   // The menu the voice reads: for an order, 1; or your order number, then #.
   if (turn.keys === "1") return new Say("Votre numéro de commande, puis dièse.");
-  if (turn.end === KeysEnd.Terminator && turn.digits) return new Say(`La commande ${turn.digits} part demain.`);
+  if (turn.end === KeysEnd.TERMINATOR && turn.digits) return new Say(`La commande ${turn.digits} part demain.`);
   return new Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
 });
 ```
@@ -572,21 +606,21 @@ bot.onCallKeys((turn, ctx) => {
 | `turn` | What it holds |
 |---|---|
 | `.keys` | The keys, in order, among `0-9`, `*` and `#`: `"1234"`. The `#` that ends them is not in it; a `#` alone gives `""` |
-| `.end` | How they ended: `KeysEnd.Terminator` (the caller pressed `#`), `KeysEnd.Timeout` (3 seconds without a key) or `KeysEnd.Max` (32 keys) |
+| `.end` | How they ended: `KeysEnd.TERMINATOR` (the caller pressed `#`), `KeysEnd.TIMEOUT` (3 seconds without a key) or `KeysEnd.MAX` (32 keys) |
 | `.digits` | The digits only, without `*` and `#` |
 | `.turn`, `.elapsed` | The same counter as the spoken turns, and the seconds since the call started |
 
 - The keys are asked for only when the bot has `onCallKeys`. Without it nothing changes: a key pressed is ignored.
-- With `calls: Calls.Code` (or nothing) it needs `onCallSpeech`. With `calls: Calls.AI` it goes alone: our AI
+- With `calls: Calls.CODE` (or nothing) it needs `onCallSpeech`. With `calls: Calls.AI` it goes alone: our AI
   answers the words, your code answers the keys, and our AI says your sentence.
 - **One key, at once** (0.44.0): `bot.keypad(new Keypad({ maxKeys: 1 }))` (`import { Keypad, KeySound } from "technas/bot"`): the
   entry reaches `onCallKeys` as soon as this key is typed, for a menu or a quiz, without 3 seconds of silence.
-- **A key is confirmed by a sound**, before your code is called: `new Keypad({ maxKeys: 1, sound: KeySound.Soft })` chooses it among
-  `KeySound.Click` (the default), `Soft`, `Rising` and `None` (no sound).
+- **A key is confirmed by a sound**, before your code is called: `new Keypad({ maxKeys: 1, sound: KeySound.SOFT })` chooses it among
+  `KeySound.CLICK` (the default), `SOFT`, `RISING` and `NONE` (no sound).
 - A key may be a code or a card number: never write `turn.keys` in the logs. Technas never writes them in its own.
 - When `onCallKeys` crashes or is too slow, the voice says the `fallback`, as for `onCallSpeech`.
 - `technas run . --call-keys 1234 [--keys-end timeout]`, the same with `technas invoke`, `/keys 1234` in `technas chat`,
-  and `bot.testCallKeys("1234", { end: KeysEnd.Terminator })` in your tests. A run shows `Caller › [keys] 1234 #`.
+  and `bot.testCallKeys("1234", { end: KeysEnd.TERMINATOR })` in your tests. A run shows `Caller › [keys] 1234 #`.
 
 **Personas: the person picks who talks** (0.46.0).
 
@@ -606,7 +640,7 @@ bot.onMessage((message, ctx) => (ctx.choosePersona(message.choice)
 - Technas applies the persona of each person by itself: its tone is added to the instructions of the AI (in writing, on a call,
   in `say.live`), its voice, pace and warmth are the voice of the call. No AI call is added. 1 to 8 personas.
 - The pick is kept in the profile. `ctx.persona` is the id, `ctx.persona = "max"` changes it, `ctx.persona = null` forgets it. On a
-  call, `return bot.personaMenu("Who should talk with you?", { language: Language.En }).say()` reads one key per persona, and
+  call, `return bot.personaMenu("Who should talk with you?", { language: Language.EN }).say()` reads one key per persona, and
   `bot.personaForKey(entry.keys)` gives the persona of the key.
 - The voice is chosen when the call is answered: a pick made during a call counts from the next one. With `{ live: true }`, the
   way of speaking changes at once (the voice and the pace stay). `manner: "Icy and polite."` writes it in your own words.
@@ -615,7 +649,7 @@ bot.onMessage((message, ctx) => (ctx.choosePersona(message.choice)
 
 #### Two ways to answer the phone: your code, or our AI with your tools
 
-| | `calls: Calls.Code` (or nothing) | `calls: Calls.AI` |
+| | `calls: Calls.CODE` (or nothing) | `calls: Calls.AI` |
 |---|---|---|
 | Who answers each turn | Your code: `bot.onCallSpeech` returns the sentence the voice says | Our AI: it leads the call and calls the tools of the bot |
 | What you write | `onCallSpeech`, and `onCallStart`, `onCallEnd` if you want | `bot.tool(…)` and `bot.instructions("…")`; no `onCallSpeech` |
@@ -702,8 +736,8 @@ export const handle = bot.handle;
   this bot only, 20 keys per answer). It works where `ctx.later` works; the cancellation is read first,
   so a `ctx.later` of the same answer is kept.
 - **`bot.onDue` receives a `Due`**: `.data`, `.key`, `.attempt` (1 for the reminder a message asked, then
-  2, 3…), `.retry`, `.task`, `.canReply`, `.blocked` (`Blocked.WindowClosed`,
-  `Blocked.HandedOver` or `null`), `.replyWindow` and `.late` (seconds), `.origin` (the message that
+  2, 3…), `.retry`, `.task`, `.canReply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
+  `Blocked.HANDED_OVER` or `null`), `.replyWindow` and `.late` (seconds), `.origin` (the message that
   started it: `.quote(due.origin)` shows the answer under it), the person (`.sender`, `.name`,
   `.country`), and `ctx.state` as for a message. It answers like `bot.onMessage`: texts, files,
   choices, a hand-off, or nothing to send nothing. It may call `ctx.later` again.
@@ -726,7 +760,7 @@ export const handle = bot.handle;
 
 Try it with no wait: `const turn = await bot.testMessage("bilan")` gives `turn.later` (what was asked),
 then `await bot.testDue(turn.later[0].data)` plays it (`{ attempt: 2, key: "bilan", retry: 1, canReply:
-false, blocked: Blocked.HandedOver, state, now }`) and gives `.reply`, `.sent`, `.state`, `.later`,
+false, blocked: Blocked.HANDED_OVER, state, now }`) and gives `.reply`, `.sent`, `.state`, `.later`,
 `.cancelled`. In the terminal:
 `technas run . --message "bilan"` prints the reminder asked and the line that plays it,
 `technas run . --due '{"job": "a1"}' [--attempt 2] [--key bilan]` (also on `technas invoke`, where a reminder asked
@@ -890,7 +924,7 @@ message to the people who signed up. (Something to do after a message of ONE per
 ```js
 import { Bot, Reply, Schedule, TimeOfDay, Timezone, Weekday } from "technas/bot";
 
-const bot = new Bot("mot_du_jour", { timezone: Timezone.AfricaLome });
+const bot = new Bot("mot_du_jour", { timezone: Timezone.AFRICA_LOME });
 
 bot.onMessage(async (message, ctx) => {
   await ctx.db.collection("students").insert({ number: message.sender });
@@ -906,9 +940,9 @@ bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, asy
 export const handle = bot.handle;
 ```
 
-- **Schedules**: `Schedule.daily({ at: TimeOfDay.at(8) })`, `Schedule.weekly(Weekday.Monday, { at:
+- **Schedules**: `Schedule.daily({ at: TimeOfDay.at(8) })`, `Schedule.weekly(Weekday.MONDAY, { at:
   TimeOfDay.at(9) })`, `Schedule.monthly(1, { at: TimeOfDay.at(7) })` (1 to 28), `Schedule.hourly({
-  minute: 30 })`, `Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AfricaLome })` (five fields,
+  minute: 30 })`, `Schedule.cron("0 8 * * 1-5", { timezone: Timezone.AFRICA_LOME })` (five fields,
   numbers only, 0 or 7 = Sunday). Without `timezone`: the one of the bot. `schedule.nextRuns({ count:
   3 })` gives the next times. A schedule written wrong throws a `ScheduleError` when it is built.
 - **The name of a task** is `{ name }`, or the name of the function when it has one
@@ -1018,7 +1052,7 @@ technas profile erase +22890000000            # forget them everywhere
   (`{ bot: profile }`), `.erase(number)` (the bots that kept something). In the Console: the same search
   by number. The profile also goes with the bot (`technas remove`).
 
-Try it with no network: `const turn = await bot.testMessage("B1", { profile: { language: "en" } })`,
+Try it with no network: `const turn = await bot.testMessage("B1", { profile: { language: Language.EN } })`,
 then `turn.profile` (every `bot.test…` takes `profile` and its result has `.profile`). In the terminal:
 `technas run . --message "B1" --profile '{"language": "en"}'`; the profile is kept in
 `.technas/profile.json` for the next run (`--profile '{}'` starts over).
@@ -1157,7 +1191,7 @@ export const handle = bot.handle;
 - The balance ends 365 days after the last purchase (`validityDays`, 0 for never). It lives in `ctx.profile`, under
   `_cr`, as the Python SDK writes it. Two turns of the same person at the same time share that profile: the last one
   to end wins, so do not run `charge` in two functions at once for one person.
-- Sentences in French, English, Spanish and German: `new Credits({ language: "en" })`, or `charge(…, { language })`.
+- Sentences in French, English, Spanish and German: `new Credits({ language: Language.EN })`, or `charge(…, { language })`.
 
 ### A file the bot makes: `ctx.media.put`
 
@@ -1221,7 +1255,7 @@ bot.onDue(async (due, ctx) => {
 The exact rule:
 
 - **The call is still going on** when the reminder is due: `due.onCall` is `true`
-  (`due.channel === Channel.Call`, `due.callId` is the `id` of the call). The voice SAYS the texts of
+  (`due.channel === Channel.CALL`, `due.callId` is the `id` of the call). The voice SAYS the texts of
   what you return (600 characters at most, as one sentence); its links, files and choices leave by
   message, if WhatsApp's 24 hours are open. A hand-off at the end (`Reply.handoff(…)`,
   `new Say(…).handoff()`) ends the call and tells your team; `new Say(…).hangup()` hangs up after the
@@ -1234,7 +1268,7 @@ The exact rule:
   (`new Say("Je regarde, restez en ligne.")`), and keep the delay short (a few seconds).
 - `bot.onCallback` follows the same rule (`result.onCall`).
 
-Try it: `await bot.testDue({ commande: "42" }, { channel: Channel.Call })` gives `.say` (what the voice
+Try it: `await bot.testDue({ commande: "42" }, { channel: Channel.CALL })` gives `.say` (what the voice
 says) and `.reply` (what leaves by message); `await bot.testCallKeys("42")` gives `.later`. In the
 terminal: `technas run . --due '{"commande": "42"}' --channel call` (on this machine only: a try at
 Technas is always written).
@@ -1347,20 +1381,20 @@ export const handle = bot.handle;
 
 | You write | What it does |
 |---|---|
-| `bot.onMedia((message, ctx) => …)` | Answers when a person sends a file. `message.media` is the file, `message.text` its caption. A file that could not come arrives in `onMessage`: `message.media` is `null` and `message.mediaRefused` says why (`MediaRefused.TooLarge`, `MediaRefused.Unavailable`) |
+| `bot.onMedia((message, ctx) => …)` | Answers when a person sends a file. `message.media` is the file, `message.text` its caption. A file that could not come arrives in `onMessage`: `message.media` is `null` and `message.mediaRefused` says why (`MediaRefused.TOO_LARGE`, `MediaRefused.UNAVAILABLE`) |
 | `new Bot(name, { media: true })` | Without `onMedia`: the files reach `onMessage`, in `message.media` |
-| `message.media` | `.kind` (`MediaKind.Image`, `Audio`, `Video`, `Document`, `Sticker`), `.mime`, `.size` (bytes), `.name` (a document; `null` for a photo), `.expiresAt`, `.expired`, `await media.download()` (a `Uint8Array`; `MediaError` `media_expired` past the link) |
+| `message.media` | `.kind` (`MediaKind.IMAGE`, `AUDIO`, `VIDEO`, `DOCUMENT`, `STICKER`), `.mime`, `.size` (bytes), `.name` (a document; `null` for a photo), `.expiresAt`, `.expired`, `await media.download()` (a `Uint8Array`; `MediaError` `media_expired` past the link) |
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)` | Sends a file by its https address, as one message. 3 files at most per reply, each one among its 5 actions; a caption of 1,000 characters at most, none for an audio. A file alone is a valid reply |
 | `Reply.quote(message)` or `reply.quote(message)` | The first message of the reply is shown as the answer to that message. Takes the message, or an id (`message.id`, `message.replyTo.id`). Once per reply |
 | `message.replyTo` | `{ id }` when the person answers one message in particular, else `null` |
 | `message.location` | `{ latitude, longitude }` when the person shares a place, else `null` |
-| `message.channel` | Where the person wrote: `Channel.WhatsApp` unless the bot declares others. See "Instagram and Messenger" below |
-| `await bot.testMedia("./photo.jpg", { caption: "Ma facture" })` | Plays a message that carries a file of your machine in your tests; `testMessage("Oui", { replyTo: "wamid.1" })`, `testMessage("", { location: { latitude: 6.13, longitude: 1.22 } })`, `testMessage("", { mediaRefused: MediaRefused.TooLarge })` |
+| `message.channel` | Where the person wrote: `Channel.WHATSAPP` unless the bot declares others. See "Instagram and Messenger" below |
+| `await bot.testMedia("./photo.jpg", { caption: "Ma facture" })` | Plays a message that carries a file of your machine in your tests; `testMessage("Oui", { replyTo: "wamid.1" })`, `testMessage("", { location: { latitude: 6.13, longitude: 1.22 } })`, `testMessage("", { mediaRefused: MediaRefused.TOO_LARGE })` |
 
 #### Instagram and Messenger
 
 ```js
-const bot = new Bot("accueil", { channels: [Channel.WhatsApp, Channel.Instagram, Channel.Messenger] });
+const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] });
 ```
 
 That line is the whole change: the direct messages of the Instagram account and of the Facebook page reach the
@@ -1371,12 +1405,12 @@ manifest and says so.
 What a channel does not have is replaced, never dropped. `result.fallbacks` lists it before anyone sees it:
 
 ```js
-const result = await bot.testMessage("menu", { channel: Channel.Instagram });
+const result = await bot.testMessage("menu", { channel: Channel.INSTAGRAM });
 console.log(result.fallbacks);   // ["Instagram has no list: the 5 choices are quick replies, also written in the text…"]
 ```
 
 or `technas run . --message menu --channel instagram`. The same sentences for an answer you already hold:
-`import { fallbacks } from "technas/channels"`, then `fallbacks(result.wire, Channel.Instagram)`.
+`import { fallbacks } from "technas/channels"`, then `fallbacks(result.wire, Channel.INSTAGRAM)`.
 
 | In your `Reply` | WhatsApp | Instagram | Messenger | Telegram (not open yet) |
 |---|---|---|---| --- |
@@ -1390,7 +1424,7 @@ or `technas run . --message menu --channel instagram`. The same sentences for an
 | `.quote(message)` | yes | yes | sent without the quote | yes |
 
 There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
-`null`. Not available there: voice calls, `bot.onStatus` (refused when the bot has no `Channel.WhatsApp`), referral
+`null`. Not available there: voice calls, `bot.onStatus` (refused when the bot has no `Channel.WHATSAPP`), referral
 links and limits by country. `technas handback` and `technas profile` take that id. As on WhatsApp, nothing
 leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
 Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
@@ -1412,7 +1446,7 @@ answer on your machine, in production, in Python and in Node.
 import { Bot, Channel, Reply } from "technas/bot";
 import { Kind, Product } from "technas/sales";
 
-const bot = new Bot("tutor", { channels: [Channel.WhatsApp, Channel.Telegram] });
+const bot = new Bot("tutor", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
 bot.sell([
   new Product("exam", "Mock exam", { description: "A full exam, corrected.", stars: 77 }),
   new Product("book", "Workbook", { description: "Printed, sent home.", kind: Kind.OBJECT }),
@@ -1434,7 +1468,7 @@ export const handle = bot.handle;
 
 ```js
 async function order(ctx, customer) {
-  const payment = await ctx.technas.pay.payments.create({ amount: 5000, currency: "XOF", reference: "order-42", customer });
+  const payment = await ctx.technas.pay.payments.create({ amount: 5000, currency: Currency.XOF, reference: "order-42", customer });
   return ctx.sales.request("book", { payment, button: "Pay" }).reply;
 }
 ```
@@ -1456,7 +1490,7 @@ await t.functions.sales.refund("tutor", page.items[0].reference);    // bot.onRe
 
 `sales.get` tells whether selling is on, and `sales.close` stops it.
 
-**Without money**, on your machine: `bot.testMessage("exam", { channel: Channel.Telegram })`, `bot.testPaid("exam")`, `bot.testRefunded("exam")`.
+**Without money**, on your machine: `bot.testMessage("exam", { channel: Channel.TELEGRAM })`, `bot.testPaid("exam")`, `bot.testRefunded("exam")`.
 
 - Stars are not euros received. They stay on the balance of **your** Telegram bot, and leave through Fragment. Technas Pay
   lists them apart (currency `XTR`) and never adds them to your balance.
@@ -1474,7 +1508,7 @@ channel of the account is told and can cancel for 24 hours. Your code never sees
 ```js
 import { Bot, Channel, Reply } from "technas/bot";
 
-export const bot = new Bot("english_level", { channels: [Channel.WhatsApp, Channel.Telegram] });
+export const bot = new Bot("english_level", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
 bot.linkAccounts();
 
 bot.onMessage((message, ctx) => {
@@ -1501,12 +1535,13 @@ Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each
 
 ```js
 import { LinkAnswer } from "technas/linking";
+import { Channel } from "technas/bot";
 
 const play = await bot.testLinking();
-const { code } = await play.write("link my accounts", { on: Channel.WhatsApp });
-(await play.write(code, { on: Channel.Telegram })).answer === LinkAnswer.Asked;
-(await play.confirm({ on: Channel.Telegram })).answer === LinkAnswer.Linked;
-play.account({ on: Channel.WhatsApp }).id === play.account({ on: Channel.Telegram }).id;
+const { code } = await play.write("link my accounts", { on: Channel.WHATSAPP });
+(await play.write(code, { on: Channel.TELEGRAM })).answer === LinkAnswer.ASKED;
+(await play.confirm({ on: Channel.TELEGRAM })).answer === LinkAnswer.LINKED;
+play.account({ on: Channel.WHATSAPP }).id === play.account({ on: Channel.TELEGRAM }).id;
 ```
 
 **Manage everything in one line** (0.53.0). `ctx.account.manage()` opens the screen of Technas: the linked channels, « link another »,
@@ -1518,14 +1553,14 @@ import { AccountChangeKind } from "technas/bot";
 bot.onChoice("accounts", (message, ctx) => Reply.text(ctx.account.manage() ? "Your accounts:" : "Not open yet."));
 
 bot.onAccountChange((change, ctx) => {
-  ctx.profile.account = change.kind === AccountChangeKind.Linked ? change.accountId : null;
+  ctx.profile.account = change.kind === AccountChangeKind.LINKED ? change.accountId : null;
 });
 ```
 
-`ctx.account.unlink(Channel.Telegram)` removes another channel (a lost phone), `ctx.account.unlinkAll()` all the others: Technas asks to confirm,
+`ctx.account.unlink(Channel.TELEGRAM)` removes another channel (a lost phone), `ctx.account.unlinkAll()` all the others: Technas asks to confirm,
 then tells the channel that left when a free message may still reach it. The channel where the person writes keeps the account.
 `bot.onAccountChange` receives each conversation that joined or left an account, once, and a second time when your code fails. Nothing is
-sent. In a test: `play.unlink(Channel.Telegram, { on })`, then `(await play.confirm({ on })).changes`.
+sent. In a test: `play.unlink(Channel.TELEGRAM, { on })`, then `(await play.confirm({ on })).changes`.
 
 **Connect an account with a link** (0.42.0). The owner of the Instagram account or of the Facebook page opens a link,
 accepts on the page of Meta, and lands on your page. Technas opens this account by account
@@ -1533,16 +1568,17 @@ accepts on the page of Meta, and lands on your page. Technas opens this account 
 
 ```js
 import { ChannelLinkResult, createTechnasFunctions, parseChannelReturn } from "technas/functions";
-const link = await t.functions.channels.link("accueil", Channel.Instagram, { returnUrl: "https://example.com/connected" });
+import { Channel } from "technas/bot";
+const link = await t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: "https://example.com/connected" });
 link.url;                                                    // send it to the owner of the account
-const { channel, result } = parseChannelReturn(request.url);  // on your page: ChannelLinkResult.Connected, Refused…
+const { channel, result } = parseChannelReturn(request.url);  // on your page: ChannelLinkResult.CONNECTED, Refused…
 await t.functions.channels.list("accueil");                  // what is really connected
 bot.onChannelConnected((connected, ctx) => ctx.log(`connected: ${connected.accountName}`));   // in the bot
 ```
 
 `returnUrl` must be on the list of your app in the Technas Console. In the terminal: `technas channels connect accueil
 instagram --return-url https://example.com/connected`, `technas channels list accueil`, and to try the handler here
-`technas run . --channel-connected instagram` (or `bot.testChannelConnected(Channel.Instagram)`).
+`technas run . --channel-connected instagram` (or `bot.testChannelConnected(Channel.INSTAGRAM)`).
 
 Two cases you will meet, with what already exists (`npx technas init --more` writes both, with their tests):
 
@@ -1553,12 +1589,12 @@ bot.onMedia(async (message, ctx) => {
   const media = message.media;
   const data = await media.download();
   // A voice note: our AI writes down what was said (paid with your AI credits), the bot answers it.
-  if (media.kind === MediaKind.Audio) {
-    const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: "fr" });
+  if (media.kind === MediaKind.AUDIO) {
+    const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.FR });
     return Reply.text(`J'ai bien entendu : « ${heard.text} ». Un conseiller vous répond ici.`).quote(message);
   }
   // A photo of a receipt: kept in YOUR storage (Technas erases it after 24 hours), then acknowledged.
-  if (media.kind === MediaKind.Image && message.text.toLowerCase().includes("reçu")) {
+  if (media.kind === MediaKind.IMAGE && message.text.toLowerCase().includes("reçu")) {
     const response = await fetch("https://api.example.com/receipts", { method: "POST", body: data,
       headers: { Authorization: `Bearer ${ctx.secret("CLE_API")}`, "Content-Type": media.mime } });
     const { id } = await response.json();
@@ -1632,7 +1668,7 @@ const bot = new Bot("accueil", {
   fallback: "Un instant, je vous passe quelqu'un.",
   team: new Team({ email: "equipe@example.com",            // who is told at each hand-off
                    whatsapp: "+22890000000",                // told on WhatsApp when its 24 h window is open
-                   notify: Notify.Both,                     // or Notify.First: WhatsApp first, else the e-mail
+                   notify: Notify.BOTH,                     // or Notify.FIRST: WhatsApp first, else the e-mail
                    silence: Duration.minutes(30) }),        // silent 30 min after a hand-off (Duration.ZERO: never)
 });
 
@@ -1647,7 +1683,7 @@ export const handle = bot.handle;
 `new Team({ email, whatsapp, notify, silence })` takes one contact or two, at least one, checked when the
 object is built. `email`: ONE e-mail address (254 characters at most); for several people, give the
 address of a group or of a shared mailbox. `whatsapp`: the number of your team, digits only, 8 to 15,
-a `+` in front if you like. `notify`: `Notify.Both` (the default: both ways) or `Notify.First` (the
+a `+` in front if you like. `notify`: `Notify.BOTH` (the default: both ways) or `Notify.FIRST` (the
 first that works: WhatsApp first, else the e-mail). `silence`: how long the bot stays silent after a
 hand-off, a `Duration` from 0 to 24 hours, to the minute (`Duration.minutes(30)`, `Duration.hours(1)`);
 a bare number is refused (`BotError`), and so are extra seconds. Left out: the default of Technas,
@@ -1678,8 +1714,8 @@ Hand a conversation back: technas handback +22890000001
 ```
 
 From code, with objects: `const { handoffs, pauseS, team } = await t.functions.handoffs()`. Each
-`Handoff` has `.number`, `.at` (a `Date`), `.by` (a `HandoffBy` constant: `HandoffBy.Bot`,
-`HandoffBy.AI`, `HandoffBy.Call`, `HandoffBy.Failure`), `.said`, `.silentFor` (seconds; 0: the bot
+`Handoff` has `.number`, `.at` (a `Date`), `.by` (a `HandoffBy` constant: `HandoffBy.BOT`,
+`HandoffBy.AI`, `HandoffBy.CALL`, `HandoffBy.FAILURE`), `.said`, `.silentFor` (seconds; 0: the bot
 answers), `.waiting` and `.since` (what the person wrote since: `.at`, `.said`). `pauseS` is how long
 the silence lasts, in seconds; `team` is true when someone is told: the team, or else the owner of
 the account.
@@ -1688,7 +1724,7 @@ answering), `await t.functions.handBackAll()` how many people the bot answers ag
 
 The envelope of the account: 20 messages a month are included; past them, each message is paid from your
 credits at the price of the country of the person (Meta's rate × 2). `await t.functions.envelope()` reads it,
-`t.functions.setDailyCap(n)` sets the cap of a day (20 by default), `t.functions.messagePrice({ country: "TG" })`
+`t.functions.setDailyCap(n)` sets the cap of a day (20 by default), `t.functions.messagePrice({ country: Country.TG })`
 and `t.functions.messagePrices()` give the prices. Packs no longer exist: `buyPack` says so (`gone`) and calls nothing. Alerts and the automatic top-up are objects of `technas/functions`:
 
 ```js
@@ -1711,19 +1747,19 @@ import { Bot, Channel, Language, LimitMessage, MaxCallDuration, PerBot, PerUser,
 bot.limits(new PerUser({ calls: 3, per: Period.DAY }), new PerUser({ callMinutes: 60, per: Period.MONTH }),
   new PerBot({ callMinutes: 2000, per: Period.MONTH }), new MaxCallDuration({ minutes: 10 }),
   { callAlerts: [80, 95], callMessage: LimitMessage.perLanguage(new Map([
-    [Language.En, "No more calls for now. Call me again {reprise}."],
-    [Language.Fr, "Plus d'appel pour le moment. Rappelle-moi {reprise}."],
+    [Language.EN, "No more calls for now. Call me again {reprise}."],
+    [Language.FR, "Plus d'appel pour le moment. Rappelle-moi {reprise}."],
   ]), { default: "No more calls for now. Call me again {reprise}.", times: 1 }) });
 bot.onLimit((hit, ctx) => {                       // a message or a call past a limit: hit.channel, hit.scope, hit.period
-  if (hit.channel === Channel.Call && hit.first) return Reply.text(`You can call me again ${hit.localResume()}.`);
+  if (hit.channel === Channel.CALL && hit.first) return Reply.text(`You can call me again ${hit.localResume()}.`);
   return null;                                    // nothing is written
 });
 bot.onLimitNear((near, ctx) => ctx.log(`${near.percent} %: ${near.remaining} left`));   // needs callAlerts
 ```
 
 `new LimitMessage("…")` is said AS IT IS to everybody, whatever their language: only `{reprise}` is written in
-the language of the person. `LimitMessage.perLanguage(new Map([[Language.Fr, "…"], [Language.En, "…"]]), { default: "…", times: 1 })`
-gives one text per language of the person (`Language.Fr`, `En`, `De`, `Es`, `Pt`, `It`; their language is the one of
+the language of the person. `LimitMessage.perLanguage(new Map([[Language.FR, "…"], [Language.EN, "…"]]), { default: "…", times: 1 })`
+gives one text per language of the person (`Language.FR`, `En`, `De`, `Es`, `Pt`, `It`; their language is the one of
 their profile, else of the country of their number, else of the bot), for `message` and `callMessage` only; without
 `default`, the other languages get the sentence of Technas, translated.
 
@@ -1781,12 +1817,12 @@ const app = new App("garage_api", { origins: [new Origin("https://example.com")]
 app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
 
 app.get(Path.Price, (request, ctx) =>
-  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+  request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NOT_FOUND, "unknown service"));
 
 app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;                              // a Booking
   ctx.log("booking", booking.service, booking.day);
-  return new Json({ number: request.id }, { status: Status.Created });
+  return new Json({ number: request.id }, { status: Status.CREATED });
 });
 
 export const handle = app.handle;                            // the one line Technas looks for
@@ -1804,12 +1840,12 @@ technas logs garage_api                   # the method, the route, the status, w
 
 | Object | What it is |
 |---|---|
-| `new App(name, { origins, timeout, timezone, language, network, sdk })` | The app. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (also `put`, `patch`; without `{ body }` the JSON arrives as it came). `app.testRequest(Method.Get, "/api/tarifs")` plays a request in your tests |
+| `new App(name, { origins, timeout, timezone, language, network, sdk })` | The app. `app.get(path, handler)`, `app.delete(path, handler)`, `app.post(path, { body: Type }, handler)` (also `put`, `patch`; without `{ body }` the JSON arrives as it came). `app.testRequest(Method.GET, "/api/tarifs")` plays a request in your tests |
 | `Request` | `.id`, `.method` (a `Method` constant), `.path`, `.route` (as declared), `.params` (the parameters of the path), `.query` (read only; `request.queryAs(Type)` for a typed object), `.headers` (`accept-language`, `content-type`, `user-agent` and nothing else), `.body`, `.visitor` (an opaque id, the same for one visitor during one day, never an address), `.origin` |
-| `new Json(value, { status: Status.Created })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. The object may be one of your own classes: `new Json(new Booked(request.id, booking))` is written with its own fields, by the same rule as a `ToolResult` of `technas/bot` (nested objects and lists, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the `Json` is built. `Json.error(Status.NotFound, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.Ok` |
+| `new Json(value, { status: Status.CREATED })` | The answer: an object, a list, a text, a number, `true`, `false` or `null`. The object may be one of your own classes: `new Json(new Booked(request.id, booking))` is written with its own fields, by the same rule as a `ToolResult` of `technas/bot` (nested objects and lists, a `Date` as its ISO text, a `Money` as `{ amount, currency }`, `toJSON` when the object has one). The wire stays JSON, and the object costs nothing you could measure. What cannot be written (a function, a symbol, a bigint, an object that contains itself) is refused when the `Json` is built. `Json.error(Status.NOT_FOUND, "unknown service")` gives `{ "error": "not_found", "message": "unknown service" }`. Returning plain data answers with `Status.OK` |
 | `Field.text()`, `.number()`, `.integer()`, `.boolean()`, `.optional()` | The fields of a typed body: a class with `static fields = { … }`. A field missing, one too many or of the wrong type: 422 with `fields`, and your handler is not called |
 | `new Origin("https://example.com")` | A site whose pages may read the answers from a browser. `Origin.Any`: every site (a public API). `Origin.local(5173)`: a page served by your machine. None: no page of another site reads the answers |
-| `Status`, `Method` | Constants: `Status.Ok`, `Created`, `Accepted`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Gone`, `Unprocessable`, `TooManyRequests`, `ServerError`, `Unavailable`; `Method.Get`, `Post`, `Put`, `Patch`, `Delete` |
+| `Status`, `Method` | Constants: `Status.OK`, `CREATED`, `ACCEPTED`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `GONE`, `UNPROCESSABLE`, `TOO_MANY_REQUESTS`, `SERVER_ERROR`, `UNAVAILABLE`; `Method.GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
 
 `ctx` is the `Context` of a bot (`ctx.log`, `ctx.secret(name)`, `ctx.now()`, `ctx.remaining()`, and
 `ctx.technas` with `{ sdk: true }`), without the memory of a conversation: touching `ctx.state`
@@ -2021,13 +2057,13 @@ the Technas Console. One balance per app and per mode, shared with the `ia` acti
 flows. The balance is checked before each call; the credits used are taken after it.
 
 ```js
-import { Model } from "technas";
+import { Role, Model } from "technas";
 
 const summary = await t.llm.chat({
   model: Model.BALANCED,                                       // left out: Model.FAST
   messages: [
-    { role: "system", content: "Summarise the text in two sentences." },
-    { role: "user", content: longText },
+    { role: Role.SYSTEM, content: "Summarise the text in two sentences." },
+    { role: Role.USER, content: longText },
   ],
   maxTokens: 300,                                              // 1 to 4096
   temperature: 0.3,                                            // 0 to 2
@@ -2079,7 +2115,7 @@ has 3 seconds to answer by default, and a larger model is slower: give it time w
 The price in credits belongs to the name, not to the model behind it: `t.llm.models()` gives it, per
 1,000 tokens read and per 1,000 tokens written (`await t.llm.catalog()`: the list alone). Leave `model` out and Technas uses `Model.FAST`.
 
-- `chat` is one call, one answer; `t.llm.stream(request)` gives it piece by piece (see below). `responseFormat: "json_object"` asks for JSON.
+- `chat` is one call, one answer; `t.llm.stream(request)` gives it piece by piece (see below). `responseFormat: ResponseFormat.JSON` asks for JSON.
 - `label: "answer correction"` says what the call is for: the Console shows it on the movement of your AI credits instead of "AI by the API". Never sent to the model. In a bot, `ctx.technas` adds the bot, the person (their name, else their number, masked by Technas) and the message by itself.
 - The request is checked before any call: 1 to 100 messages, roles `system`, `user` or `assistant`,
   `content` a string, `maxTokens` 1 to 4096, `temperature` 0 to 2. Otherwise `TechnasError`
@@ -2098,10 +2134,10 @@ The price in credits belongs to the name, not to the model behind it: `t.llm.mod
 per 1,000 characters said, per 1,000 tokens of a voice-to-voice turn.
 
 ```js
-const heard = await t.speech.transcribe({ audio: buffer, filename: "note.ogg", language: "fr" }); // 25 MB, 10 min
+const heard = await t.speech.transcribe({ audio: buffer, filename: "note.ogg", language: Language.FR }); // 25 MB, 10 min
 console.log(heard.text, heard.durationSeconds, heard.creditsCharged);
 
-const said = await t.speech.synthesize({ text: "Bonjour et bienvenue.", voice: Voice.NINA, format: "mp3" });   // said.audio: Uint8Array
+const said = await t.speech.synthesize({ text: "Bonjour et bienvenue.", voice: Voice.NINA, format: AudioFormat.MP3 });   // said.audio: Uint8Array
 
 for await (const chunk of t.llm.stream({ model: Model.FAST, messages })) {
   process.stdout.write(chunk.content);        // the last chunk has usage and creditsCharged
@@ -2144,8 +2180,9 @@ Console opens it per environment; for a hosted bot, Technas opens it account by 
 
 ```js
 import { IdentityState } from "technas/identity";
+import { Country } from "technas/bot";
 
-const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah", country: "TG" });
+const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah", country: Country.TG });
 sendToThePerson(v.url);                     // IdentityVerification: .url (not enumerable), .expiresAt, .state
 
 const s = await t.identity.status({ person: "user-42" });
@@ -2163,12 +2200,12 @@ else. Its errors are typed: `IdentityNotAvailable` (account not opened, or a bot
 deploy it again), `NoCreditsForIdentity`, `IdentityUnavailable` (try again), `IdentityError`.
 
 ```js
-import { Bot, Reply, ReportQuestion } from "technas/bot";
+import { Country, Bot, Reply, ReportQuestion } from "technas/bot";
 
 bot.onMessage(async (message, ctx) => {
   const s = await ctx.identity.status();
   if (s.verified) return Reply.text(`Bonjour ${s.name}`);
-  const v = await ctx.identity.start("Awa Mensah", { country: "TG" });
+  const v = await ctx.identity.start("Awa Mensah", { country: Country.TG });
   return v.url ? Reply.link("Vérifie ton identité ici :", { button: "Ouvrir", url: v.url }) : Reply.text("Vérification en cours.");
 });
 
@@ -2184,15 +2221,15 @@ only when Technas Identity verified the person: Technas writes them, never the c
 (`estimate`) or « résultat d'entraînement », never « certifié ». A report counts as a file (3 per reply).
 
 ```js
-return Reply.report("kente", { name: "Akossiwa KPODAR", big: "B1", language: "Anglais",
+return Reply.report(CardStyle.KENTE, { name: "Akossiwa KPODAR", big: "B1", language: "Anglais",
   questions: [new ReportQuestion(1, "Écoute", true, 14), new ReportQuestion(2, "Grammaire", false, 31)],
-  figures: [["Score", "14/20"]], uiLanguage: "fr", fileName: "niveau-anglais.pdf" });
+  figures: [["Score", "14/20"]], uiLanguage: Language.FR, fileName: "niveau-anglais.pdf" });
 ```
 
 `style` is one of `CARD_STYLES`; `uiLanguage` one of `CARD_UI_LANGUAGES` (fr, en, es, de, pt, it; null: French).
 
-**The test run.** `run: new TestRun({ mode: TestMode.Written, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`
-joins how the test went (`TestMode.Written`, `TestMode.Call`, `TestMode.Listening`; 1 to 200 questions; 8 skills at
+**The test run.** `run: new TestRun({ mode: TestMode.WRITTEN, questions: 20, totalSeconds: 540, skills: [new SkillScore("Écoute", 7, 10)], readReceipts: true })`
+joins how the test went (`TestMode.WRITTEN`, `TestMode.CALL`, `TestMode.LISTENING`; 1 to 200 questions; 8 skills at
 most). The verification page shows the mode, the number of questions, the total time, the score per skill and
 whether WhatsApp read receipts were on (`readReceipts`): the time counts from reading when they are, from sending
 otherwise. Never a question or an answer. Without `run`, nothing changes.
@@ -2202,7 +2239,7 @@ to put in a WhatsApp status. It is drawn after your code answered: it costs noth
 elsewhere the card is not sent, and `technas logs` says so.
 
 ```js
-return Reply.text("Bravo !").card("kente-vertical", { family: "niveau", name: "Akossiwa KPODAR", big: "B2", language: "Anglais",
+return Reply.text("Bravo !").card(CardModel.KENTE_VERTICAL, { family: CardFamily.LEVEL, name: "Akossiwa KPODAR", big: "B2", language: "Anglais",
   detail: "Intermédiaire avancé", figures: [["Écoute", "78 %"]], caption: "Ton niveau estimé" });
 ```
 
@@ -2235,6 +2272,7 @@ limit as a constant. The owner and the team of the account are told too, once a 
 
 ```js
 import { Limit, LimitReached, Period } from "technas";
+import { Currency } from "technas/pay";
 
 try {
   await t.pay.payments.create({ amount: new Money(5000, Currency.XOF), reference: "order-42", customer, returnUrl });
@@ -2254,7 +2292,7 @@ try {
 
 **Bursts.** A person who writes in three bubbles, or forwards five photos at once, reaches `onMessage` ONCE: Technas waits 2.5 seconds of calm, then hands you `message.texts` (every text, in order; `message.text` joins them) and `message.medias` (every file; `message.media` is the first). A message alone is unchanged. `bot.groupBursts(new BurstGrouping({ waitS: 3 }))` sets the wait, 0 to 5 seconds (import it from "technas/functions"; `bot.regrouper(new Regroupement({ attenteS: 3 }))` in French). A tap, a shared place, « stop » or a payment word never waits. The anti-abuse cap only stops robots (more than 30 messages in 10 seconds).
 
-**Countries.** `Country.fromPhone("+22890000000")` is `Country.TG`, read on the calling code with the same table as the prices (`+1` by area code: Canada, else the United States). `Country.BR.nameIn(Language.Fr)` is "Brésil" (French, English, German, Spanish, Portuguese, Italian), `Country.TG.timezones` is `[Timezone.AfricaLome]`, `Country.TG.callingCode` is "228"; a `Country` IS its ISO code (`String(Country.TG) === "TG"`). In a handler, `ctx.user.country` is the country of the person who wrote (`ctx.user.phone`: their number; `ctx.user` is null when nobody wrote). A person of a country that `bot.countries(...)` refuses gets an apology that names their country in their language, once a day (« Sorry, this service is not available in your country (Brazil) yet. »); yours: `bot.countries(new Allowed(Country.TG), { refusalMessage: new CountryMessage("We only deliver in Togo, not in {country}.") })`, none: `CountryMessage.silent()`. Each apology is a service message, at the price of that country. Import `Country`, `CountryMessage` and `User` from "technas/bot". In French: `Pays.depuisLeNumero(...)`, `.nomEn(Language.Fr)`, `.fuseaux`, `.indicatif`, `ctx.utilisateur.pays`, `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("Nous ne livrons pas encore {pays}.") })`, `MessageDePays.silence()`.
+**Countries.** `Country.fromPhone("+22890000000")` is `Country.TG`, read on the calling code with the same table as the prices (`+1` by area code: Canada, else the United States). `Country.BR.nameIn(Language.FR)` is "Brésil" (French, English, German, Spanish, Portuguese, Italian), `Country.TG.timezones` is `[Timezone.AFRICA_LOME]`, `Country.TG.callingCode` is "228"; a `Country` IS its ISO code (`String(Country.TG) === "TG"`). In a handler, `ctx.user.country` is the country of the person who wrote (`ctx.user.phone`: their number; `ctx.user` is null when nobody wrote). A person of a country that `bot.countries(...)` refuses gets an apology that names their country in their language, once a day (« Sorry, this service is not available in your country (Brazil) yet. »); yours: `bot.countries(new Allowed(Country.TG), { refusalMessage: new CountryMessage("We only deliver in Togo, not in {country}.") })`, none: `CountryMessage.silent()`. Each apology is a service message, at the price of that country. Import `Country`, `CountryMessage` and `User` from "technas/bot". In French: `Pays.depuisLeNumero(...)`, `.nomEn(Language.FR)`, `.fuseaux`, `.indicatif`, `ctx.utilisateur.pays`, `bot.pays(new Autorises(Pays.TG), { messageDeRefus: new MessageDePays("Nous ne livrons pas encore {pays}.") })`, `MessageDePays.silence()`.
 
 ## Tests
 

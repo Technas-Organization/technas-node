@@ -5,6 +5,7 @@
 // thin client takes; a bare number and a plain object pass through untouched.
 import { TechnasPayError, createTechnasPay } from "@technas/pay";
 
+import { constants } from "./bot.mjs";
 import { fill, isLimit } from "./limits.js";
 import { resolveSecret } from "./secret.js";
 
@@ -28,11 +29,24 @@ function show(value) {
   }
 }
 
+/** Where a payment stands (`payment.status`). */
+export const PaymentStatus = Object.freeze({
+  CREATING: "creating",
+  /** The person has not paid yet. */
+  PENDING: "pending",
+  /** Paid: deliver. */
+  COMPLETED: "completed",
+  FAILED: "failed",
+  /** Another amount was received: do not deliver. */
+  AMOUNT_MISMATCH: "amount_mismatch",
+  EXPIRED: "expired",
+});
+
 /**
- * How the customer pays: `PaymentMethod.MobileMoney` (the default) or `PaymentMethod.Card`.
+ * How the customer pays: `PaymentMethod.MOBILE_MONEY` (the default) or `PaymentMethod.CARD`.
  * Each constant is the value of the `method` option of `payments.create`.
  */
-export const PaymentMethod = Object.freeze({ MobileMoney: "mobile_money", Card: "card" });
+export const PaymentMethod = constants({ MobileMoney: "mobile_money", Card: "card" });
 
 /**
  * A currency the payment service knows: `Currency.XOF`, `Currency.XAF`, `Currency.EUR`…
@@ -244,7 +258,7 @@ function moneyFields(input, method, whole) {
   if (!(amount instanceof Money)) return out;
   if (whole && !Number.isInteger(amount.amount)) {
     throw new TechnasPayError("invalid_amount", `${method}: by mobile money an amount is a whole number, received ${amount}. `
-      + "Decimals are for a card payment: method: PaymentMethod.Card.", 0);
+      + "Decimals are for a card payment: method: PaymentMethod.CARD.", 0);
   }
   out.amount = amount.amount;
   if (!amount.currency) return out;
@@ -261,7 +275,7 @@ function moneyFields(input, method, whole) {
 // input is passed on as it came: the request is the one of a bare number and a plain object.
 function paymentInput(input) {
   if (!isObject(input)) return input;
-  const out = moneyFields(input, "payments.create", (input.method ?? PaymentMethod.MobileMoney) !== PaymentMethod.Card);
+  const out = moneyFields(input, "payments.create", (input.method ?? PaymentMethod.MOBILE_MONEY) !== PaymentMethod.CARD);
   const { customer } = input;
   if (customer instanceof Customer) out.customer = customer.toJSON();
   else if (isObject(customer) && customer.country instanceof Country) out.customer = { ...customer, country: customer.country.code };

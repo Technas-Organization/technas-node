@@ -90,20 +90,20 @@ test("Team: an e-mail, a WhatsApp number, or both; Notify says how, and the mani
   assert.ok(Object.isFrozen(Notify));
   const both = new Team({ email: "equipe@example.com", whatsapp: " +22890000000 " });
   assert.deepEqual([both.email, both.whatsapp, both.notify, both.toWire()],
-    ["equipe@example.com", "22890000000", Notify.Both, { email: "equipe@example.com", whatsapp: "22890000000" }]);
-  const first = new Team({ email: "equipe@example.com", whatsapp: "22890000000", notify: Notify.First });
+    ["equipe@example.com", "22890000000", Notify.BOTH, { email: "equipe@example.com", whatsapp: "22890000000" }]);
+  const first = new Team({ email: "equipe@example.com", whatsapp: "22890000000", notify: Notify.FIRST });
   assert.deepEqual(first.toWire(), { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
   const phone = new Team({ whatsapp: "+33752956448" });
   assert.deepEqual([phone.email, phone.toWire()], [null, { whatsapp: "33752956448" }]);
   assert.deepEqual(new Team({ email: "equipe@example.com" }).toWire(), { email: "equipe@example.com" }, "the old shape, unchanged");
-  assert.deepEqual(new Team({ email: "a@b.co", notify: Notify.Both }).toWire(), { email: "a@b.co" }, "avis left out for the default");
+  assert.deepEqual(new Team({ email: "a@b.co", notify: Notify.BOTH }).toWire(), { email: "a@b.co" }, "avis left out for the default");
   assert.equal(new Team({ whatsapp: "12345678" }).whatsapp, "12345678");
   assert.equal(new Team({ whatsapp: "123456789012345" }).whatsapp, "123456789012345");
   for (const wrong of ["", "1234567", "1234567890123456", "+228 90 00 00 00", "228-90000000", "++22890000000", "abc", 22890000000, null]) {
     refused(() => new Team({ whatsapp: wrong }), BotError, "`whatsapp` is the number of your team", "8 to 15");
   }
-  for (const wrong of ["les_deux_", "both", "BOTH", 1, null, { both: true }]) refused(() => new Team({ email: "a@b.co", notify: wrong }), BotError, "Notify.Both or Notify.First");
-  refused(() => new Team({ notify: Notify.First }), BotError, "A team needs a contact");
+  for (const wrong of ["les_deux_", "both", "BOTH", 1, null, { both: true }]) refused(() => new Team({ email: "a@b.co", notify: wrong }), BotError, "Notify.BOTH or Notify.FIRST");
+  refused(() => new Team({ notify: Notify.FIRST }), BotError, "A team needs a contact");
   assert.ok(Object.isFrozen(both));
   assert.deepEqual(new Bot("accueil", { team: first }).onMessage(() => "Bonjour").manifest().equipe, { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
 });
@@ -146,12 +146,12 @@ export const handle = bot.handle;
 ` });
   let r = await technas(["check", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000" }')]);
   assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both\n"), r.out);
-  r = await technas(["check", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.First }')]);
+  r = await technas(["check", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.FIRST }')]);
   assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), first\n"), r.out);
   r = await technas(["check", withNumber('{ whatsapp: "+22890000000" }')]);
   assert.ok(r.out.includes("\n  team      +22890000000 (WhatsApp when its 24 h window is open)\n"), r.out);
   const hosted = { name: "accueil", runtime: "node", version: 1, events: ["whatsapp.message"], tools: [], timeout_s: 3, versions: [], secrets: [] };
-  r = await technas(["deploy", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.First }')],
+  r = await technas(["deploy", withNumber('{ email: "equipe@example.com", whatsapp: "+22890000000", notify: Notify.FIRST }')],
     { reply: () => ({ status: 200, body: hosted }), env: { TECHNAS_PLAIN: "1" } });
   assert.ok(r.out.includes("\n  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), first\n"), r.out);
   assert.deepEqual(r.seen[0].body.manifest.equipe, { email: "equipe@example.com", whatsapp: "22890000000", avis: "le_premier" });
@@ -264,7 +264,7 @@ test("functions.handoffs: GET /v1/handoffs, answered with objects, the pause and
   const [first, second] = found.handoffs;
   assert.ok(first instanceof Handoff && Object.isFrozen(first) && Object.isFrozen(first.since) && Object.isFrozen(found) && Object.isFrozen(found.handoffs));
   assert.deepEqual([first.number, first.at.toISOString(), first.by, first.said, first.silentFor, first.waiting],
-    ["22890000001", "2026-12-11T14:40:00.000Z", HandoffBy.Bot, "Je veux parler à un conseiller", 5400, true]);
+    ["22890000001", "2026-12-11T14:40:00.000Z", HandoffBy.BOT, "Je veux parler à un conseiller", 5400, true]);
   assert.deepEqual(first.since.map((message) => [message.at.toISOString(), message.said]), [["2026-12-11T14:41:00.000Z", "Vous êtes là ?"], ["2026-12-11T14:42:00.000Z", "Allô"]]);
   assert.deepEqual([second.by, second.silentFor, second.waiting, second.since], [HandoffBy.AI, 0, false, []]);
   // La réponse telle qu'elle est venue, pour qui la veut : une copie, jamais l'objet du client.
@@ -277,12 +277,13 @@ test("functions.handoffs: GET /v1/handoffs, answered with objects, the pause and
 });
 
 test("HandoffBy: frozen constants, the same in the code and in the types, as literals", () => {
+  assert.deepEqual([HandoffBy.BOT, HandoffBy.AI, HandoffBy.CALL, HandoffBy.FAILURE], ["bot", "ai", "call", "failure"]);
   assert.deepEqual({ ...HandoffBy }, { Bot: "bot", AI: "ai", Call: "call", Failure: "failure" });
   assert.ok(Object.isFrozen(HandoffBy));
   const types = read("src/functions.d.ts");
   const start = types.indexOf("export declare const HandoffBy: {");
   const declared = Object.fromEntries([...types.slice(start, types.indexOf("\n};", start)).matchAll(/^ {2}readonly (\w+): "([^"]+)";$/gm)].map(([, key, value]) => [key, value]));
-  assert.deepEqual(declared, { ...HandoffBy });
+  assert.deepEqual(declared, Object.fromEntries(Object.getOwnPropertyNames(HandoffBy).map((name) => [name, HandoffBy[name]])));
   // Un littéral, pas `string` : une faute de frappe dans `handoff.by === "…"` ne compile pas.
   assert.ok(types.includes("export type HandoffByName = (typeof HandoffBy)[keyof typeof HandoffBy];") && types.includes("readonly by: HandoffByName;"));
   for (const word of ["handoffs(): Promise<HandoffList>;", "handBack(number: string): Promise<boolean>;", "handBackAll(): Promise<number>;", "readonly silentFor: number;",
@@ -432,8 +433,8 @@ test("the help and the guide: both commands, the chapter on hand-offs, what hand
   assert.equal(GUIDE.handoffs.what_happens.length, 4);
   const text = guideText();
   for (const word of ["8. HAND-OFFS TO YOUR TEAM", "new Team({ email", "technas handoffs", "technas handback +22890000001", "technas handback --all", "2 hours by default", "20 messages",
-    "30 e-mails an hour", "A failure is not a hand-off", "Voice calls are still answered during the silence", "the owner of the account is told by e-mail", "When nobody can be told", "Notify.First", "24 h window", "functions.handBack(", "functions.handBackAll()",
-    "HandoffBy.Bot", "HandoffBy.AI", "HandoffBy.Call", "HandoffBy.Failure", "pauseS", "/handback", "equipe"]) assert.ok(text.includes(word), word);
+    "30 e-mails an hour", "A failure is not a hand-off", "Voice calls are still answered during the silence", "the owner of the account is told by e-mail", "When nobody can be told", "Notify.FIRST", "24 h window", "functions.handBack(", "functions.handBackAll()",
+    "HandoffBy.BOT", "HandoffBy.AI", "HandoffBy.CALL", "HandoffBy.FAILURE", "pauseS", "/handback", "equipe"]) assert.ok(text.includes(word), word);
   const members = (name) => Object.fromEntries(GUIDE.classes.find((c) => c.name === name).members.map((m) => [m.name, m.summary]));
   assert.ok(members("Bot").team.includes("new Team({ email, whatsapp })") && members("Team").email.includes("ONE e-mail address") && members("Team").whatsapp.includes("8 to 15"));
   assert.deepEqual(Object.keys(members("Notify")), ["Both", "First"]);
@@ -444,15 +445,15 @@ test("the docs and the models: what a hand-off does, in every file a developer o
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
     const text = read(name);
     const english = name === "README.md";
-    for (const word of ["new Team({ email", "technas handoffs", "technas handback", "--all", "functions.handoffs()", "functions.handBack(", "functions.handBackAll()", "HandoffBy.Bot", "HandoffBy.AI",
-      "HandoffBy.Call", "HandoffBy.Failure", ".silentFor", ".waiting", "pauseS", "/handback", "0.9.0", "20 messages", english ? "2 hours" : "2 heures",
+    for (const word of ["new Team({ email", "technas handoffs", "technas handback", "--all", "functions.handoffs()", "functions.handBack(", "functions.handBackAll()", "HandoffBy.BOT", "HandoffBy.AI",
+      "HandoffBy.CALL", "HandoffBy.FAILURE", ".silentFor", ".waiting", "pauseS", "/handback", "0.9.0", "20 messages", english ? "2 hours" : "2 heures",
       english ? "30 e-mails an hour" : "30 e-mails par heure", english ? "A failure is not a hand-off" : "ne panne n'est pas un renvoi",
       english ? "the e-mail goes to the owner of the account" : "titulaire du compte", english ? "Voice calls are still answered" : "es appels vocaux restent décrochés"]) {
       assert.ok(text.includes(word), `${name}: ${word}`);
     }
     // Les deux contacts de l'équipe, la fenêtre de 24 h, la réponse de l'équipe, et personne de joignable.
-    const twoContacts = name === "llms.txt" ? ["whatsapp:", "Notify.Both", "Notify.First", "pas de renvoi", "Continuer ici", "Duration.minutes(30)", "silence_min"]
-      : ["new Team({ email, whatsapp, notify, silence })", "Continuer ici", "Duration.minutes(30)", "Duration.ZERO", "Notify.Both", "Notify.First", "Réponse de l'équipe", "wa.me",
+    const twoContacts = name === "llms.txt" ? ["whatsapp:", "Notify.BOTH", "Notify.FIRST", "pas de renvoi", "Continuer ici", "Duration.minutes(30)", "silence_min"]
+      : ["new Team({ email, whatsapp, notify, silence })", "Continuer ici", "Duration.minutes(30)", "Duration.ZERO", "Notify.BOTH", "Notify.FIRST", "Réponse de l'équipe", "wa.me",
         english ? "24 h window is open" : "fenêtre de 24 h est ouverte", english ? "When nobody can be told" : "Quand personne ne peut être prévenu",
         english ? "the bot does not go silent" : "le bot ne se tait pas", english ? "Declare `team` anyway" : "Déclarez `team` quand même"];
     for (const word of twoContacts) assert.ok(text.includes(word), `${name}: ${word}`);

@@ -9,7 +9,7 @@ import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
 
 export declare const VERSION: string;
-export { ImageProvider, Model, Voice } from "./names.js";
+export { AudioFormat, ErrorCode, FinishReason, ImageProvider, Model, ResponseFormat, Role, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 export type { LimitCode, PeriodCode } from "./limits.js";
 export type { ModelName, VoiceName } from "./names.js";

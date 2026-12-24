@@ -12,6 +12,7 @@ export declare const Limit: {
   readonly FUNCTION_CALLS_PER_MINUTE: "function_calls_per_minute";
   readonly FUNCTION_CONCURRENT_CALLS: "function_concurrent_calls";
   readonly PENDING_REMINDERS: "pending_reminders";
+  readonly SCHEDULED_SENDS_PER_RUN: "scheduled_sends_per_run";
   readonly WEB_REQUESTS_PER_DAY: "web_requests_per_day";
   readonly WEB_REQUESTS_PER_MINUTE: "web_requests_per_minute";
   readonly WEB_REQUESTS_PER_VISITOR_MINUTE: "web_requests_per_visitor_minute";
@@ -19,9 +20,13 @@ export declare const Limit: {
   readonly SANDBOX_REQUESTS_PER_MINUTE: "sandbox_requests_per_minute";
   readonly SANDBOX_REQUESTS_PER_DAY: "sandbox_requests_per_day";
   readonly COLLECT_CAP_INDIVIDUAL: "collect_cap_individual";
+  readonly ACCOUNT_MESSAGES_PER_DAY: "account_messages_per_day";
+  readonly ACCOUNT_MESSAGES_PER_MONTH: "account_messages_per_month";
+  readonly BOT_MESSAGES_PER_USER_DAY: "bot_messages_per_user_day";
+  readonly BOT_MESSAGES_PER_USER_MONTH: "bot_messages_per_user_month";
 };
 export type LimitCode = (typeof Limit)[keyof typeof Limit];
-export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Usage } from "./bot.mjs";
+export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Periode, Portee, Usage } from "./bot.mjs";
 export type { LimitScopeCode, PeriodCode } from "./bot.mjs";
 import type { LimitMessage } from "./bot.mjs";
 export { LimitReached } from "./whatsapp.js";

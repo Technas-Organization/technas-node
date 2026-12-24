@@ -42,7 +42,7 @@ function refused(build, Kind, ...words) {
 const TOOL = { description: "L'état d'une commande, par son numéro.", params: { numero: t.string("Le numéro de la commande") } };
 const menu = (turn, ctx) => {
   if (turn.keys === "1") return new Say("Votre numéro de commande, puis dièse.");
-  if (turn.end === KeysEnd.Terminator && turn.digits) {
+  if (turn.end === KeysEnd.TERMINATOR && turn.digits) {
     ctx.state.order = turn.digits;
     return new Say(`La commande ${turn.digits} part demain.`).text(`Suivi de la commande ${turn.digits}`);
   }
@@ -54,7 +54,7 @@ test("KeysEnd: three frozen constants; CallKeys: what was pressed, how it ended,
   assert.deepEqual({ ...KeysEnd }, { Terminator: "terminator", Timeout: "timeout", Max: "max" });
   assert.ok(Object.isFrozen(KeysEnd));
   assert.deepEqual([LIMITS.callTools, LIMITS.callToolCalls, LIMITS.callKeys, LIMITS.callKeysSilence], [8, 40, 32, 3]);
-  const turn = new CallKeys({ id: "k3", keys: "12*3", end: KeysEnd.Terminator, turn: 4, elapsed: 50, sender: "22890000000", country: "TG", language: "fr" });
+  const turn = new CallKeys({ id: "k3", keys: "12*3", end: KeysEnd.TERMINATOR, turn: 4, elapsed: 50, sender: "22890000000", country: "TG", language: "fr" });
   assert.deepEqual([turn.id, turn.keys, turn.end, turn.digits, turn.turn, turn.elapsed, turn.sender, turn.country, turn.language],
     ["k3", "12*3", "terminator", "123", 4, 50, "22890000000", "TG", "fr"]);
   assert.ok(Object.isFrozen(turn));
@@ -93,29 +93,29 @@ test("handle call.keys: the handler receives a CallKeys and answers as for call.
   assert.ok(error instanceof BotError && error.code === "no_handler" && error.message.includes("bot.onCallKeys("), String(error));
 });
 
-test("bot.testCallKeys: plays the keys here, KeysEnd.Terminator by default; what is not a key or not a KeysEnd is refused", async () => {
+test("bot.testCallKeys: plays the keys here, KeysEnd.TERMINATOR by default; what is not a key or not a KeysEnd is refused", async () => {
   const bot = codeBot();
   const played = await bot.testCallKeys("42");
   assert.ok(played instanceof Spoken);
   assert.deepEqual([played.say.sentence, played.state], ["La commande 42 part demain.", { order: "42" }]);
-  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.TIMEOUT })).say.sentence.startsWith("Pour une commande"));
   assert.equal((await bot.testCallKeys(Key1())).say.sentence, "Votre numéro de commande, puis dièse.");
   await assert.rejects(bot.testCallKeys("12a"), /testCallKeys: `keys` is what the caller pressed, 32 keys at most among 0-9, \* and #/);
   await assert.rejects(bot.testCallKeys("1".repeat(33)), /32 keys at most/);
-  await assert.rejects(bot.testCallKeys("12", { end: "hash" }), /`end` is a KeysEnd constant \(KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max\)/);
+  await assert.rejects(bot.testCallKeys("12", { end: "hash" }), /`end` is a KeysEnd constant \(KeysEnd.TERMINATOR, KeysEnd.TIMEOUT, KeysEnd.MAX\)/);
 });
 function Key1() {
   return "1";
 }
 
-test("the manifest: call.keys among the events, in the order of the wire; with Calls.Code it needs onCallSpeech, with Calls.AI it goes alone", () => {
+test("the manifest: call.keys among the events, in the order of the wire; with Calls.CODE it needs onCallSpeech, with Calls.AI it goes alone", () => {
   assert.deepEqual(codeBot().manifest().evenements, ["call.speech", "call.keys"]);
   const full = codeBot().onCallStart(() => "Bonjour, ici la boutique.").onCallEnd(() => undefined);
   assert.deepEqual(full.manifest().evenements, ["call.start", "call.speech", "call.keys", "call.end"]);
   refused(() => new Bot("accueil", { timeout: 5 }).onCallKeys(menu).manifest(), BotError,
     "The bot accueil has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. "
     + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")), or build the bot with calls: Calls.AI (our AI answers the words, your code the keys).");
-  refused(() => new Bot("accueil", { calls: Calls.Code, timeout: 5 }).onCallKeys(menu).manifest(), BotError, "has bot.onCallKeys but no bot.onCallSpeech");
+  refused(() => new Bot("accueil", { calls: Calls.CODE, timeout: 5 }).onCallKeys(menu).manifest(), BotError, "has bot.onCallKeys but no bot.onCallSpeech");
   const ai = new Bot("accueil", { calls: Calls.AI, timeout: 5 }).tool("etat_commande", TOOL, ({ numero }) => ({ numero })).onCallKeys(menu);
   assert.deepEqual([ai.manifest().evenements, ai.manifest().appels], [["connector.tool", "call.keys"], { mode: "ia" }]);
   refused(() => new Bot("accueil", { timeout: 9 }).onCallKeys(menu), BotError, "A bot that answers calls has 6 seconds at most");
@@ -145,7 +145,7 @@ test("responseDefects: the answer to call.keys is checked as the answer to call.
 
 test("callKeysEvent: the event of the wire, end by default, and keys that a phone cannot press refused before any call", () => {
   assert.deepEqual(callKeysEvent("1234"), { type: "call.keys", keys: "1234", end: "terminator", from: "22890000000" });
-  assert.deepEqual(callKeysEvent("", { end: KeysEnd.Timeout, turn: 2, elapsed: 9, from: "33612345678", state: { vu: 1 } }),
+  assert.deepEqual(callKeysEvent("", { end: KeysEnd.TIMEOUT, turn: 2, elapsed: 9, from: "33612345678", state: { vu: 1 } }),
     { type: "call.keys", keys: "", end: "timeout", turn: 2, elapsed: 9, from: "33612345678", state: { vu: 1 } });
   for (const wrong of ["12a", "1".repeat(33), 12, null]) {
     assert.throws(() => callKeysEvent(wrong), (error) => error instanceof TechnasError && error.code === "invalid_request" && error.message.includes("0-9, * and #"));
@@ -157,7 +157,7 @@ const head = (options) => `import { Bot, Calls, KeysEnd, Say, t } from "technas/
 const bot = new Bot("accueil", { timeout: 5${options} });
 `;
 const KEYS = `bot.onCallKeys((turn, ctx) => {
-  if (turn.end === KeysEnd.Terminator && turn.digits) { ctx.state.order = turn.digits; return new Say(\`La commande \${turn.digits} part demain.\`).text("Suivi envoyé."); }
+  if (turn.end === KeysEnd.TERMINATOR && turn.digits) { ctx.state.order = turn.digits; return new Say(\`La commande \${turn.digits} part demain.\`).text("Suivi envoyé."); }
   return new Say(\`Fin \${turn.end}, touches \${turn.keys || "aucune"}.\`);
 });
 `;
@@ -169,7 +169,7 @@ bot.tool("etat_commande", { description: "L'état d'une commande, par son numér
 ${KEYS}${END}`;
 const rowOf = (out) => out.split("\n").filter((line) => /^ {2}calls\b/.test(line));
 
-test("check: the row `calls` says that your code answers the keys, with Calls.Code and with Calls.AI; refused without onCallSpeech", async () => {
+test("check: the row `calls` says that your code answers the keys, with Calls.CODE and with Calls.AI; refused without onCallSpeech", async () => {
   let r = await technas(["check", folder({ "bot.mjs": CODE_BOT })]);
   assert.deepEqual([r.code, r.err], [0, ""]);
   assert.deepEqual(rowOf(r.out), ["  calls     your code answers each turn (onCallSpeech) and the keys pressed (onCallKeys)"]);
@@ -264,7 +264,7 @@ test("the guide: the options, the handler, the classes, the limits, the wire, an
   assert.deepEqual([keys.event.keys, keys.event.end, keys.answer.dire], ["1234", "terminator", "Votre commande 1234 part demain."]);
   assert.ok(GUIDE.wire.manifest_rules.includes("call.start, call.keys or call.end needs call.speech, unless appels is { mode: \"ia\" }"));
   const text = guideText().replace(/\n\s+/g, " ");
-  for (const word of ["bot.onCallKeys receives CallKeys", "$ technas run . --call-keys 1234", "KeysEnd: KeysEnd.Terminator, KeysEnd.Timeout, KeysEnd.Max",
+  for (const word of ["bot.onCallKeys receives CallKeys", "$ technas run . --call-keys 1234", "KeysEnd: KeysEnd.TERMINATOR, KeysEnd.TIMEOUT, KeysEnd.MAX",
     "--keys-end END", "never write turn.keys in the journal"]) assert.ok(text.includes(word), word);
   assert.ok(!text.includes("5 tools at most"));
 });
@@ -272,7 +272,7 @@ test("the guide: the options, the handler, the classes, the limits, the wire, an
 test("the docs: the keys of a call, the 8 tools, the AI balance, what the guard receives; the media examples; nothing that must not be there", () => {
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
     const text = read(name);
-    for (const word of ["bot.onCallKeys(", "KeysEnd.Terminator", "KeysEnd.Timeout", "KeysEnd.Max", "turn.digits", "--call-keys 1234", "--keys-end timeout", "testCallKeys(", "/keys 1234",
+    for (const word of ["bot.onCallKeys(", "KeysEnd.TERMINATOR", "KeysEnd.TIMEOUT", "KeysEnd.MAX", "turn.digits", "--call-keys 1234", "--keys-end timeout", "testCallKeys(", "/keys 1234",
       "call.keys", "speech.transcribe(", "api.example.com/receipts".slice(0, name === "llms.txt" ? 0 : 99)]) assert.ok(text.includes(word), `${name}: ${word}`);
     const english = name === "README.md";
     for (const word of english ? ["8 tools at most, the same as in writing", "counted on the AI balance of your account", "the voice says the `fallback` of the bot and hangs up",
@@ -287,12 +287,12 @@ test("the docs: the keys of a call, the 8 tools, the AI balance, what the guard 
 
 test("the model of init --more: a keypad menu, the voice note written down, the receipt kept; KeysEnd imported, nothing invented", () => {
   const model = read("src/templates/node-more/bot.mjs");
-  for (const word of ["bot.onCallKeys((turn, ctx) => {", "// The menu the voice reads: for an order, 1; or the order number, then #.", "turn.keys === Key.Order", "turn.end === KeysEnd.Terminator",
+  for (const word of ["bot.onCallKeys((turn, ctx) => {", "// The menu the voice reads: for an order, 1; or the order number, then #.", "turn.keys === Key.Order", "turn.end === KeysEnd.TERMINATOR",
     "turn.digits", "technas run . --call-keys 42", "export const Key = Object.freeze({ Order: \"1\" });", "ctx.technas.speech.transcribe({ audio: data,", "async function keepReceipt(",
     "https://api.example.com/receipts", "Word.Receipt", "(8 at most)"]) assert.ok(model.includes(word), word);
   assert.ok(/^import \{[^}]*\bKeysEnd\b[^}]*\} from "technas\/bot";$/m.test(model));
   assert.ok(!model.includes("receipts?") && !model.includes("Je ne sais pas encore écouter"), "the number never in an address; the voice note is no longer refused");
   const tests = read("src/templates/node-more/bot.test.mjs");
-  for (const word of ["bot.testCallKeys(Key.Order)", "KeysEnd.Timeout", "speech: { transcribe:", "\"R-7\"", "\"call.keys\""]) assert.ok(tests.includes(word), word);
+  for (const word of ["bot.testCallKeys(Key.Order)", "KeysEnd.TIMEOUT", "speech: { transcribe:", "\"R-7\"", "\"call.keys\""]) assert.ok(tests.includes(word), word);
   for (const text of [model, tests]) assert.deepEqual(["\u2014", "AWS", "Lambda", "Amazon"].filter((word) => text.includes(word)), []);
 });

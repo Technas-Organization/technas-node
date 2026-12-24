@@ -15,9 +15,9 @@
 // Un solde trop bas : TechnasError `insufficient_credits` (402), rien n'est appelé ni débité.
 import { resolveSecret } from "./secret.js";
 import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
-import { Model } from "./names.js";
+import { ErrorCode, FinishReason, Model, ResponseFormat, Role } from "./names.js";
 
-export { LimitReached, TechnasError, Model };
+export { ErrorCode, FinishReason, LimitReached, Model, ResponseFormat, Role, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.5.0";

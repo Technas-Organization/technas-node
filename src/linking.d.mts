@@ -3,27 +3,57 @@ import type { AccountChange, AccountLink, ChannelName, MessageResult } from "./b
 
 /** What Technas said to the person at this step. */
 export declare const LinkAnswer: {
-  readonly CodeSent: "code_sent";
+  readonly CODE_SENT: "code_sent";
   /** Technas asks to confirm, here: the code was right, or another channel is about to leave. */
-  readonly Asked: "asked";
-  readonly Linked: "linked";
-  readonly Refused: "refused";
+  readonly ASKED: "asked";
+  readonly LINKED: "linked";
+  readonly REFUSED: "refused";
   /** Unknown, already used, too old, or written on the channel that gave it: always the same answer. */
-  readonly InvalidCode: "invalid_code";
-  readonly TooManyTries: "too_many_tries";
+  readonly INVALID_CODE: "invalid_code";
+  readonly TOO_MANY_TRIES: "too_many_tries";
   /** The account already has another conversation on that channel. */
-  readonly ChannelTaken: "channel_taken";
+  readonly CHANNEL_TAKEN: "channel_taken";
   /** Each side already has its own account: accounts never merge. */
-  readonly TwoAccounts: "two_accounts";
-  readonly AlreadyLinked: "already_linked";
+  readonly TWO_ACCOUNTS: "two_accounts";
+  readonly ALREADY_LINKED: "already_linked";
   /** The button is no longer worth anything (used, too old, or not for this person). */
-  readonly Expired: "expired";
-  readonly Unlinked: "unlinked";
-  readonly NotLinked: "not_linked";
+  readonly EXPIRED: "expired";
+  readonly UNLINKED: "unlinked";
+  readonly NOT_LINKED: "not_linked";
   /** This channel joined the account less than 24 hours ago: until then it can only remove itself. */
-  readonly TooRecent: "too_recent";
-  readonly Cancelled: "cancelled";
+  readonly TOO_RECENT: "too_recent";
+  readonly CANCELLED: "cancelled";
   /** The screen of `ctx.account.manage()`: `step.channels` are those it lists. */
+  readonly MENU: "menu";
+  /** The same as `CODE_SENT`, the name of before 0.59.0. */
+  readonly CodeSent: "code_sent";
+  /** The same as `ASKED`, the name of before 0.59.0. */
+  readonly Asked: "asked";
+  /** The same as `LINKED`, the name of before 0.59.0. */
+  readonly Linked: "linked";
+  /** The same as `REFUSED`, the name of before 0.59.0. */
+  readonly Refused: "refused";
+  /** The same as `INVALID_CODE`, the name of before 0.59.0. */
+  readonly InvalidCode: "invalid_code";
+  /** The same as `TOO_MANY_TRIES`, the name of before 0.59.0. */
+  readonly TooManyTries: "too_many_tries";
+  /** The same as `CHANNEL_TAKEN`, the name of before 0.59.0. */
+  readonly ChannelTaken: "channel_taken";
+  /** The same as `TWO_ACCOUNTS`, the name of before 0.59.0. */
+  readonly TwoAccounts: "two_accounts";
+  /** The same as `ALREADY_LINKED`, the name of before 0.59.0. */
+  readonly AlreadyLinked: "already_linked";
+  /** The same as `EXPIRED`, the name of before 0.59.0. */
+  readonly Expired: "expired";
+  /** The same as `UNLINKED`, the name of before 0.59.0. */
+  readonly Unlinked: "unlinked";
+  /** The same as `NOT_LINKED`, the name of before 0.59.0. */
+  readonly NotLinked: "not_linked";
+  /** The same as `TOO_RECENT`, the name of before 0.59.0. */
+  readonly TooRecent: "too_recent";
+  /** The same as `CANCELLED`, the name of before 0.59.0. */
+  readonly Cancelled: "cancelled";
+  /** The same as `MENU`, the name of before 0.59.0. */
   readonly Menu: "menu";
 };
 export type LinkAnswer = (typeof LinkAnswer)[keyof typeof LinkAnswer];

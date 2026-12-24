@@ -97,7 +97,7 @@ const silenceOf = (team) => (Number.isInteger(team?.silence_min) ? team.silence_
 const pauseWords = (minutes) => (minutes === null ? LOCAL_PAUSE
   : minutes % 60 === 0 && minutes ? `${minutes / 60} hour${minutes > 60 ? "s" : ""}` : `${minutes} minute${minutes > 1 ? "s" : ""}`);
 /** Who handed a conversation over, as `technas handoffs` writes it. */
-const BY = Object.freeze({ [HandoffBy.Bot]: "bot", [HandoffBy.AI]: "AI", [HandoffBy.Call]: "call", [HandoffBy.Failure]: "failure" });
+const BY = Object.freeze({ [HandoffBy.BOT]: "bot", [HandoffBy.AI]: "AI", [HandoffBy.CALL]: "call", [HandoffBy.FAILURE]: "failure" });
 /** What `check` and `deploy` say of the team of a bot. */
 const TEAM_TOLD = "(told by e-mail at each hand-off)";
 const TEAM_NONE = "none declared: the account owner is told by e-mail at each hand-off; declare new Team({ email }) for the box your team reads";

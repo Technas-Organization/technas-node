@@ -15,9 +15,9 @@
 // branche avec `speech.realtimeEndpoint()` : `baseUrl` et `apiKey`.
 import { resolveSecret } from "./secret.js";
 import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
-import { Voice } from "./names.js";
+import { AudioFormat, Voice } from "./names.js";
 
-export { LimitReached, TechnasError, Voice };
+export { AudioFormat, LimitReached, TechnasError, Voice };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
 export const VERSION = "0.5.0";

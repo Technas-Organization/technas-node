@@ -14,7 +14,7 @@ const PAGE = "https://pay-api.technas.fr/checkout/0b1c2d3e-aaaa";
 const EXAM = new Product("exam", "Mock exam", { description: "Corrected.", stars: 77 });
 const BOOK = new Product("book", "Workbook", { kind: Kind.OBJECT });
 const CONTACT = { support: "help@example.com", terms: "https://example.com/terms" };
-const ALL = [Channel.WhatsApp, Channel.Instagram, Channel.Messenger, Channel.Telegram];
+const ALL = [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM];
 
 function shop(products = [EXAM, BOOK], contact = CONTACT) {
   const bot = new Bot("shop", { channels: ALL, language: "en" });
@@ -49,14 +49,14 @@ test("the means of each channel", () => {
 });
 
 test("a digital product on Telegram is an invoice", async () => {
-  const turn = await shop().testMessage("exam", { channel: Channel.Telegram });
+  const turn = await shop().testMessage("exam", { channel: Channel.TELEGRAM });
   assert.deepEqual(turn.wire.actions, [{ type: "paiement", produit: "exam", donnees: { level: "B1" } }]);
   assert.equal(turn.reply.payment.product, "exam");
   assert.deepEqual(turn.reply.texts, []);
 });
 
 test("a digital product is refused elsewhere, without a price", async () => {
-  for (const [channel, name] of [[Channel.WhatsApp, "WhatsApp"], [Channel.Instagram, "Instagram"], [Channel.Messenger, "Messenger"]]) {
+  for (const [channel, name] of [[Channel.WHATSAPP, "WhatsApp"], [Channel.INSTAGRAM, "Instagram"], [Channel.MESSENGER, "Messenger"]]) {
     const turn = await shop().testMessage("exam", { channel });
     assert.deepEqual([turn.reply.payment, turn.reply.texts, turn.state.said], [null, [`You can't pay here, on ${name}.`], "digital_not_allowed"]);
   }
@@ -72,7 +72,7 @@ test("an object is paid with Technas Pay everywhere", async () => {
 test("a link written by hand is still refused on Telegram", async () => {
   const bot = new Bot("shop", { channels: ALL });
   bot.onMessage(() => Reply.text(`Pay: ${PAGE}`));
-  await assert.rejects(bot.testMessage("x", { channel: Channel.Telegram }), ReplyError);
+  await assert.rejects(bot.testMessage("x", { channel: Channel.TELEGRAM }), ReplyError);
 });
 
 test("in production the Stars are off unless Technas says open", async () => {
@@ -83,7 +83,7 @@ test("in production the Stars are off unless Technas says open", async () => {
 
 test("a payment and a refund without money", async () => {
   const bot = shop();
-  const asked = await bot.testMessage("exam", { channel: Channel.Telegram });
+  const asked = await bot.testMessage("exam", { channel: Channel.TELEGRAM });
   const paid = await bot.testPaid(asked.reply.payment);
   assert.deepEqual([paid.reply.texts, paid.profile.seen], [["Mock exam: 77 Stars, B1"], ["sale-test"]]);
   assert.deepEqual((await bot.testRefunded("exam", { profile: paid.profile })).reply.texts, ["Mock exam refunded"]);
@@ -129,10 +129,10 @@ function tutor() {
 
 test("a pack in Stars is credited once and taken back once", async () => {
   const bot = tutor();
-  const listed = await bot.testMessage("buy", { channel: Channel.Telegram });
+  const listed = await bot.testMessage("buy", { channel: Channel.TELEGRAM });
   assert.match(listed.reply.texts[0], /77 Stars/);
   assert.deepEqual(listed.reply.options.map((one) => one.id), ["credits_pack_100"]);
-  const asked = await bot.testMessage("x", { choice: "credits_pack_100", channel: Channel.Telegram });
+  const asked = await bot.testMessage("x", { choice: "credits_pack_100", channel: Channel.TELEGRAM });
   const paid = await bot.testPaid(asked.reply.payment);
   assert.equal(paid.profile._cr.s, 100);
   const again = await bot.testPaid(asked.reply.payment, { profile: paid.profile });
@@ -153,7 +153,7 @@ test("the packs elsewhere do not change", async () => {
 
 const CODE = `import { Bot, Channel, Reply } from "technas/bot";
 import { Product } from "technas/sales";
-const bot = new Bot("shop", { channels: [Channel.WhatsApp, Channel.Telegram] });
+const bot = new Bot("shop", { channels: [Channel.WHATSAPP, Channel.TELEGRAM] });
 bot.sell([new Product("exam", "Mock exam", { stars: 77 })], { support: "help@example.com", terms: "https://example.com/terms" });
 bot.onMessage((message, ctx) => ctx.sales.request("exam").reply);
 bot.onPaid((sale) => Reply.text("Paid " + sale.stars));

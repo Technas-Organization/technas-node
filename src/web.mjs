@@ -12,22 +12,22 @@
 //
 //   app.get(Path.Prices, (request, ctx) => new Json([{ code: "vidange", price: 15000 }]));
 //   app.get(Path.Price, (request, ctx) =>
-//     request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NotFound, "unknown service"));
+//     request.params.code === "vidange" ? new Json({ price: 15000 }) : Json.error(Status.NOT_FOUND, "unknown service"));
 //   app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
 //     ctx.log("booking", request.body.service, request.body.day);
-//     return new Json({ number: request.id }, { status: Status.Created });
+//     return new Json({ number: request.id }, { status: Status.CREATED });
 //   });
 //
 //   export const handle = app.handle;        // the one line Technas looks for
 //
-// Try it without a network or a key: `await app.testRequest(Method.Get, Path.Prices)`, or `technas run . --web`.
+// Try it without a network or a key: `await app.testRequest(Method.GET, Path.Prices)`, or `technas run . --web`.
 //
 // JSON only: no page, no cookie, no session. A function is EITHER a bot (technas/bot) OR a web app: two
 // functions of the same account, two entry files.
 //
 // THIS FILE TRAVELS WITH YOUR CODE, next to bot.mjs: `technas deploy` copies both into the archive,
 // because the hosted function has no SDK installed. It imports bot.mjs and nothing else. Keep it so.
-import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, plainOf } from "./bot.mjs";
+import { BotError, Context, LIMITS as BOT_LIMITS, Language, Timezone, constants, namesOf, plainOf } from "./bot.mjs";
 
 const NAME_RE = /^[a-z][a-z0-9_]{1,31}$/;
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
@@ -107,14 +107,14 @@ const deepFreeze = (value) => {
 
 // ---- Constants instead of strings: methods, statuses ---------------------------------------------
 
-/** The method of a request: `request.method === Method.Post`. */
-export const Method = Object.freeze({ Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE" });
+/** The method of a request: `request.method === Method.POST`. */
+export const Method = constants({ Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE" });
 const METHODS = Object.freeze(Object.values(Method));
 /** The methods that carry a body. */
-const WITH_BODY = Object.freeze([Method.Post, Method.Put, Method.Patch]);
+const WITH_BODY = Object.freeze([Method.POST, Method.PUT, Method.PATCH]);
 
-/** The status of an answer: `new Json(value, { status: Status.Created })`, `Json.error(Status.NotFound, "…")`. */
-export const Status = Object.freeze({
+/** The status of an answer: `new Json(value, { status: Status.CREATED })`, `Json.error(Status.NOT_FOUND, "…")`. */
+export const Status = constants({
   Ok: 200,
   Created: 201,
   Accepted: 202,
@@ -132,11 +132,11 @@ export const Status = Object.freeze({
 // The name of each status, as `Json.error` writes it in "error".
 const STATUS_NAMES = Object.freeze({ 200: "ok", 201: "created", 202: "accepted", 400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
   409: "conflict", 410: "gone", 422: "unprocessable", 429: "too_many_requests", 500: "server_error", 503: "unavailable" });
-const STATUS_KEYS = Object.freeze(Object.fromEntries(Object.entries(Status).map(([key, code]) => [code, key])));
+const STATUS_KEYS = Object.freeze(Object.fromEntries(namesOf(Status).map((key) => [Status[key], key])));
 
 function statusOf(value, what) {
   if (!Object.hasOwn(STATUS_NAMES, value) || typeof value !== "number") {
-    throw new WebError("invalid_json", `${what} is a Status constant (${Object.keys(Status).map((key) => `Status.${key}`).join(", ")}), received ${show(value)}.`);
+    throw new WebError("invalid_json", `${what} is a Status constant (${namesOf(Status).map((key) => `Status.${key}`).join(", ")}), received ${show(value)}.`);
   }
   return value;
 }
@@ -306,7 +306,7 @@ function typed(Type, fields, given, what, fromText = false) {
 /** One request, as your handler receives it. Never changes once built. */
 export class Request {
   /** @param {object} fields built by the app for each request: you never build one */
-  constructor({ id = "", method = Method.Get, path = "/", route = null, params = {}, query = {}, headers = {}, body = null, visitor = "", origin = null } = {}) {
+  constructor({ id = "", method = Method.GET, path = "/", route = null, params = {}, query = {}, headers = {}, body = null, visitor = "", origin = null } = {}) {
     /** A random id for this request: write it in your journal, give it back as a reference. */
     this.id = String(id ?? "");
     /** A `Method` constant. */
@@ -349,13 +349,13 @@ export class Json {
    * @param {unknown} value an object, a list, a text, a number, true, false or null; the objects of your own classes are written
    *   with their fields (a Date as its ISO text). The wire stays JSON: a function, a symbol, a bigint or an object that
    *   contains itself is refused here, when the Json is built
-   * @param {{ status?: number }} [options] status: a `Status` constant (default `Status.Ok`)
+   * @param {{ status?: number }} [options] status: a `Status` constant (default `Status.OK`)
    */
   constructor(value, options = {}) {
     if (!isObject(options) || Object.keys(options).some((key) => key !== "status")) {
-      throw new WebError("invalid_json", `The options of a Json are { status }, e.g. new Json(value, { status: Status.Created }), received ${show(options)}.`);
+      throw new WebError("invalid_json", `The options of a Json are { status }, e.g. new Json(value, { status: Status.CREATED }), received ${show(options)}.`);
     }
-    const status = statusOf(options.status ?? Status.Ok, "The status of a Json");
+    const status = statusOf(options.status ?? Status.OK, "The status of a Json");
     const none = () => new WebError("invalid_json", `The value of a Json is an object, a list, a text, a number, true, false or null, received ${show(value)}. An empty answer is new Json(null).`);
     if (value === undefined || typeof value === "function" || typeof value === "symbol") throw none();
     // The same converter as a tool result of technas/bot: an object of your own class is written with its fields.
@@ -381,10 +381,10 @@ export class Json {
    */
   static error(status, message) {
     if (statusOf(status, "The status of Json.error") < 400) {
-      throw new WebError("invalid_json", `Json.error takes a status of 400 or more, e.g. Json.error(Status.NotFound, "unknown service"), received Status.${STATUS_KEYS[status]}.`);
+      throw new WebError("invalid_json", `Json.error takes a status of 400 or more, e.g. Json.error(Status.NOT_FOUND, "unknown service"), received Status.${STATUS_KEYS[status]}.`);
     }
     if (typeof message !== "string" || !message.trim() || message.length > LIMITS.messageLength) {
-      throw new WebError("invalid_json", `The message of Json.error is one sentence, 1 to ${LIMITS.messageLength} characters, e.g. Json.error(Status.NotFound, "unknown service"), received ${show(message)}.`);
+      throw new WebError("invalid_json", `The message of Json.error is one sentence, 1 to ${LIMITS.messageLength} characters, e.g. Json.error(Status.NOT_FOUND, "unknown service"), received ${show(message)}.`);
     }
     return new Json({ error: STATUS_NAMES[status], message }, { status });
   }
@@ -394,10 +394,10 @@ export class Json {
     return this.status < 400;
   }
 
-  /** What your handler returned, as a Json: a Json stays itself, plain data is answered with `Status.Ok`. */
+  /** What your handler returned, as a Json: a Json stays itself, plain data is answered with `Status.OK`. */
   static from(value, where = "The handler") {
     if (value instanceof Json) return value;
-    if (value === undefined) throw new WebError("invalid_json", `${where} returned nothing: return new Json({ … }), or Json.error(Status.NotFound, "…").`);
+    if (value === undefined) throw new WebError("invalid_json", `${where} returned nothing: return new Json({ … }), or Json.error(Status.NOT_FOUND, "…").`);
     return new Json(value);
   }
 
@@ -515,7 +515,7 @@ export class App {
     const known = ["origins", "timeout", "timezone", "language", "network", "sdk"];
     const unknown = Object.keys(options).find((key) => !known.includes(key));
     if (unknown) throw new WebError("invalid_app", `Unknown option \`${unknown}\`: an app takes ${known.join(", ")}.`);
-    const { origins = [], timeout = 3, timezone = Timezone.AfricaLome, language = Language.Fr, network = [], sdk = false } = options;
+    const { origins = [], timeout = 3, timezone = Timezone.AFRICA_LOME, language = Language.FR, network = [], sdk = false } = options;
     if (!Array.isArray(origins) || origins.some((origin) => !(origin instanceof Origin))) {
       throw new WebError("invalid_app", `\`origins\` is a list of Origin objects, e.g. origins: [new Origin("https://example.com")], received ${show(origins)}.`);
     }
@@ -534,9 +534,9 @@ export class App {
     } catch {
       zone = false;
     }
-    if (!zone) throw new WebError("invalid_app", `\`timezone\` is a Timezone constant of technas/bot, e.g. Timezone.AfricaLome, received ${show(timezone)}.`);
+    if (!zone) throw new WebError("invalid_app", `\`timezone\` is a Timezone constant of technas/bot, e.g. Timezone.AFRICA_LOME, received ${show(timezone)}.`);
     if (typeof language !== "string" || !LANGUAGE_RE.test(language)) {
-      throw new WebError("invalid_app", `\`language\` is a Language constant of technas/bot, e.g. Language.Fr, received ${show(language)}.`);
+      throw new WebError("invalid_app", `\`language\` is a Language constant of technas/bot, e.g. Language.FR, received ${show(language)}.`);
     }
     if (!Array.isArray(network) || network.length > LIMITS.hosts || network.some((host) => typeof host !== "string" || !HOST_RE.test(host))) {
       throw new WebError("invalid_app", `\`network\` is the list of the hosts your code calls, ${LIMITS.hosts} at most, names only: ["api.example.com"], not "https://api.example.com/v1".`);
@@ -597,10 +597,10 @@ export class App {
    * What the app answers to a GET request on this path.
    *
    * @param {string} path "/api/tarifs", or with a parameter "/api/tarifs/{code}" (read in `request.params.code`)
-   * @param {(request: Request, ctx: Context) => Json | unknown} handler returns a Json (plain data is answered with `Status.Ok`)
+   * @param {(request: Request, ctx: Context) => Json | unknown} handler returns a Json (plain data is answered with `Status.OK`)
    */
   get(path, handler, ...rest) {
-    return this.#add(Method.Get, path, handler, ...rest);
+    return this.#add(Method.GET, path, handler, ...rest);
   }
 
   /**
@@ -612,22 +612,22 @@ export class App {
    * @param {(request: Request, ctx: Context) => Json | unknown} [handler]
    */
   post(path, options, handler) {
-    return this.#add(Method.Post, path, options, handler);
+    return this.#add(Method.POST, path, options, handler);
   }
 
   /** What the app answers to a PUT request on this path. Same form as `post`. */
   put(path, options, handler) {
-    return this.#add(Method.Put, path, options, handler);
+    return this.#add(Method.PUT, path, options, handler);
   }
 
   /** What the app answers to a PATCH request on this path. Same form as `post`. */
   patch(path, options, handler) {
-    return this.#add(Method.Patch, path, options, handler);
+    return this.#add(Method.PATCH, path, options, handler);
   }
 
   /** What the app answers to a DELETE request on this path. Same form as `get`. */
   delete(path, handler, ...rest) {
-    return this.#add(Method.Delete, path, handler, ...rest);
+    return this.#add(Method.DELETE, path, handler, ...rest);
   }
 
   /** The routes declared, in order: `{ method, path }`. */
@@ -658,7 +658,7 @@ export class App {
     const method = String(event.method ?? "").toUpperCase();
     const path = String(event.path ?? "");
     const { route, params } = routeOf(this.#routes, method, path);
-    if (!route) return Json.error(Status.NotFound, `No route answers ${METHODS.includes(method) ? method : "this method on"} ${path.length > 100 ? "this path" : path}.`);
+    if (!route) return Json.error(Status.NOT_FOUND, `No route answers ${METHODS.includes(method) ? method : "this method on"} ${path.length > 100 ? "this path" : path}.`);
     let connect = {};
     if (raw?.technas) connect = { technas: raw.technas };
     else if (this.sdk) {
@@ -679,11 +679,11 @@ export class App {
       return Json.from(await route.handler(request, ctx), where);
     } catch (error) {
       if (error instanceof WebError && error.code === "unprocessable") {
-        return new Json({ error: STATUS_NAMES[Status.Unprocessable], message: error.message, fields: [...error.fields] }, { status: Status.Unprocessable });
+        return new Json({ error: STATUS_NAMES[Status.UNPROCESSABLE], message: error.message, fields: [...error.fields] }, { status: Status.UNPROCESSABLE });
       }
       // The trace goes to the journal of the run, never to the visitor.
       ctx.log(`${where} failed: ${error?.stack ?? error}`);
-      return new Json({ error: STATUS_NAMES[Status.ServerError] }, { status: Status.ServerError });
+      return new Json({ error: STATUS_NAMES[Status.SERVER_ERROR] }, { status: Status.SERVER_ERROR });
     }
   }
 
@@ -697,10 +697,10 @@ export class App {
 
   /**
    * Plays a request on this machine, as a visitor would send it: no network, no key, nothing sent.
-   * Gives the answer: `.status`, `.value`, `.ok`. A handler that throws gives `Status.ServerError`, as in
+   * Gives the answer: `.status`, `.value`, `.ok`. A handler that throws gives `Status.SERVER_ERROR`, as in
    * service: pass `{ log: console.log }` to read its trace.
    *
-   *   const answer = await app.testRequest(Method.Post, "/api/rendez-vous", { body: { service: "vidange", day: "2026-12-20", phone: "+22890000001" } });
+   *   const answer = await app.testRequest(Method.POST, "/api/rendez-vous", { body: { service: "vidange", day: "2026-12-20", phone: "+22890000001" } });
    *
    * @param {string} method a `Method` constant
    * @param {string} path the path asked, parameters filled in: "/api/tarifs/vidange"
@@ -711,7 +711,7 @@ export class App {
    */
   async testRequest(method, path, options = {}) {
     if (!METHODS.includes(method)) {
-      throw new WebError("invalid_event", `testRequest takes a Method constant first (${Object.keys(Method).map((key) => `Method.${key}`).join(", ")}), received ${show(method)}.`);
+      throw new WebError("invalid_event", `testRequest takes a Method constant first (${namesOf(Method).map((key) => `Method.${key}`).join(", ")}), received ${show(method)}.`);
     }
     if (typeof path !== "string" || !path.startsWith("/") || /[?#\s]/.test(path)) {
       throw new WebError("invalid_event", `testRequest takes the path asked, e.g. "/api/tarifs/vidange" (the query goes in { query: { … } }), received ${show(path)}.`);

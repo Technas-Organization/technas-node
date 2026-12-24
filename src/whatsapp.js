@@ -330,3 +330,17 @@ export function createTechnasWhatsApp(options = {}) {
     },
   };
 }
+
+/** What a step of a WhatsApp flow does (`type`). */
+export const ActionType = Object.freeze({
+  TEXT: "texte",
+  /** Buttons or a list. */
+  CHOICE: "choix",
+  MEDIA: "media",
+  LINK: "lien",
+  PAYMENT: "paiement",
+  /** A person of your team takes over. */
+  HUMAN: "humain",
+  /** The Technas AI answers. */
+  AI: "ia",
+});

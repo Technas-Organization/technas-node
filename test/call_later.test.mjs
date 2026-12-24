@@ -62,13 +62,13 @@ bot.onDue((due) => Reply.text(\`Votre commande \${due.data.commande} est expédi
 export const handle = bot.handle;
 `;
 
-test("Channel.Call, due.onCall and due.callId; a written reminder has no call", () => {
-  assert.equal(Channel.Call, "call");
-  const onCall = new Due({ channel: Channel.Call, callId: "abc" });
+test("Channel.CALL, due.onCall and due.callId; a written reminder has no call", () => {
+  assert.equal(Channel.CALL, "call");
+  const onCall = new Due({ channel: Channel.CALL, callId: "abc" });
   assert.ok(onCall.onCall && onCall.callId === "abc" && onCall.channel === "call");
   const written = new Due({ callId: "abc" });
-  assert.ok(!written.onCall && written.callId === null && written.channel === Channel.WhatsApp);
-  const result = new CallbackResult({ channel: Channel.Call, callId: "abc" });
+  assert.ok(!written.onCall && written.callId === null && written.channel === Channel.WHATSAPP);
+  const result = new CallbackResult({ channel: Channel.CALL, callId: "abc" });
   assert.ok(result.onCall && result.callId === "abc");
 });
 
@@ -94,7 +94,7 @@ test("a turn of a call without bot.onDue: ctx.later says what is missing", async
 
 test("played on the call: the voice says the texts, the link leaves by message; the same Reply is written after the call", async () => {
   const bot = orderBot();
-  const said = await bot.testDue({ commande: "42" }, { channel: Channel.Call });
+  const said = await bot.testDue({ commande: "42" }, { channel: Channel.CALL });
   assert.equal(said.say.sentence, "Votre commande 42 est expédiée.");
   assert.deepEqual(said.reply.links.map((one) => one.url), ["https://example.com/c/42"]);
   assert.ok(said.sent);
@@ -114,7 +114,7 @@ test("on the call: a Say with its messages, a hand-off, a hang-up, a string, not
     if (due.data === "string") return "Rien de neuf.";
     return undefined;
   });
-  const call = { channel: Channel.Call };
+  const call = { channel: Channel.CALL };
   const say = await bot.testDue("say", call);
   assert.ok(say.say.hangsUp && say.reply.attachments[0].name === "a.pdf");
   const handed = await bot.testDue("handoff", call);
@@ -132,12 +132,12 @@ test("the wrong type for the channel is a clear error", async () => {
   bot.onMessage(() => "ok");
   bot.onDue((due) => (due.data === "long" ? Reply.text("x".repeat(400)).text("y".repeat(400)) : new Say("Seulement à la voix.")));
   await refused(() => bot.testDue("say"), ReplyError, "returned a Say", "due.onCall is false", "Return a Reply");
-  await refused(() => bot.testDue("long", { channel: Channel.Call }), ReplyError, "the voice says them, 600 characters at most");
+  await refused(() => bot.testDue("long", { channel: Channel.CALL }), ReplyError, "the voice says them, 600 characters at most");
   const other = new Bot("autre");
   other.onMessage(() => "ok");
   other.onDue(() => 42);
-  await refused(() => other.testDue(null, { channel: Channel.Call }), ReplyError, "still on the call", "new Say");
-  await refused(() => other.testDue(null, { channel: "sms" }), BotError, "Channel.WhatsApp", "Channel.Call");
+  await refused(() => other.testDue(null, { channel: Channel.CALL }), ReplyError, "still on the call", "new Say");
+  await refused(() => other.testDue(null, { channel: "sms" }), BotError, "Channel.WHATSAPP", "Channel.CALL");
 });
 
 test("a return address asked during a call, played on the call", async () => {
@@ -154,7 +154,7 @@ test("a return address asked during a call, played on the call", async () => {
   const wire = await bot.handle({ type: "call.speech", text: "x", call: "c1", from: "1",
     callbacks: [{ id: "a".repeat(32), url: `https://bot.technas.fr/fonctions/retours/${"a".repeat(32)}`, token: "t".repeat(43) }] }, {});
   assert.deepEqual(wire.retours, [{ id: "a".repeat(32), expire_s: 60, data: { doc: "a1" } }]);
-  const said = await bot.testCallback({ ok: true }, { data: { doc: "a1" }, channel: Channel.Call });
+  const said = await bot.testCallback({ ok: true }, { data: { doc: "a1" }, channel: Channel.CALL });
   assert.ok(said.say.sentence === "Votre document arrive par message." && said.reply.attachments[0].url === "https://example.com/d.pdf");
   assert.equal((await bot.testCallback({ ok: true }, { data: { doc: "a1" } })).reply.texts[0], "Votre document.");
 });

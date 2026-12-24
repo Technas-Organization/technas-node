@@ -81,7 +81,7 @@ test("the question offers one button per persona, and the pick leaves in the ans
 
 test("on a call, a menu offers one key per persona, and the key typed gives the persona", () => {
   const bot = botWith();
-  const menu = bot.personaMenu("Who should talk with you?", { language: Language.En });
+  const menu = bot.personaMenu("Who should talk with you?", { language: Language.EN });
   assert.ok(menu instanceof Menu);
   assert.deepEqual([menu.intro, menu.choices.map((one) => [one.key, one.label])], ["Who should talk with you?", [["1", CAMILLE.name], ["2", MAX.name]]]);
   assert.ok(menu.say().sentence.includes("press 1") && bot.personaMenu().say().sentence.includes("faites le 1"));
