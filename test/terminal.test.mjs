@@ -261,7 +261,7 @@ test("init on a terminal, without argument: three questions, answered with the k
   assert.deepEqual([r.code, r.err], [0, ""]);
   const shown = r.out.split("\n").map((line) => line.split("\r").at(-1).replace(`${ESC}[2K`, ""));
   assert.deepEqual(shown.slice(0, 4), ["Technas · a new bot", "✓ Name of the bot · ma_boutique", "✓ Language · node", "✓ Model · complete"]);
-  assert.ok(r.out.includes(`! a lowercase letter, then 1 to 31 lowercase letters, digits or underscores`) && r.out.includes("? Model  [ simple ]  [▸complete ]"));
+  assert.ok(r.out.includes(`! a lowercase letter, then 1 to 31 lowercase letters, digits or underscores`) && r.out.includes("? Model  [ simple ]  [▸complete ]  [ menu ]"));
   assert.deepEqual(readdirSync(join(home, "ma_boutique")).sort(), ["bot.mjs", "bot.test.mjs", "boutique", "package.json", "technas.json"]);
   assert.ok(readFileSync(join(home, "ma_boutique", "bot.mjs"), "utf8").includes('new Bot("ma_boutique", {'));
   assert.ok(shown.includes("ma_boutique/") && shown.includes('│ Try it here: technas run ma_boutique --message "livraison"'));
@@ -427,7 +427,7 @@ test("the complete model: constants instead of strings, every parameter of Bot c
 
 test("docs: mon_bot_exhaustif everywhere, constants shown, the terminal and its rules, this version, nothing that must not be there", () => {
   const version = JSON.parse(read("package.json")).version;
-  assert.equal(version, "0.54.0");
+  assert.equal(version, "0.55.0");
   assert.equal(GUIDE.version, version);
   const guide = `${guideText()}\n${JSON.stringify(GUIDE)}`;
   for (const [name, text] of [["README.md", read("README.md")], ["README.fr.md", read("README.fr.md")], ["AGENTS.md", read("AGENTS.md")], ["llms.txt", read("llms.txt")], ["guide", guide]]) {

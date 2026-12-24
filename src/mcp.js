@@ -177,9 +177,9 @@ export const TOOLS = Object.freeze([
       + "messages, link, choices, memory, hand-off, typed tools, secret, a voice call, the steps into the Technas AI, a second file, tests), written with "
       + "constants (Timezone, Language) and no magic string.",
     { directory: DIRECTORY, runtime: text("node (default) or python", { enum: ["node", "python"] }),
-      name: { ...NAME, description: "The name of the bot (default: the name of the folder)" }, more: yes("Write the complete, commented model"),
+      name: { ...NAME, description: "The name of the bot (default: the name of the folder)" }, more: yes("Write the complete, commented model"), menu: yes("Write a menu instead: choices, a sub-menu, a number kept, its tests. Not with `more` or `web`"),
       web: yes("A JSON API instead of a bot (technas/web): web.mjs with three routes, a typed body and its tests. Not with `more`") },
-    (a) => ["init", word(a, "directory"), ...valued(a, "runtime"), ...valued(a, "name"), ...switched(a, "more"), ...switched(a, "web")], inFolder),
+    (a) => ["init", word(a, "directory"), ...valued(a, "runtime"), ...valued(a, "name"), ...switched(a, "more"), ...switched(a, "menu"), ...switched(a, "web")], inFolder),
   new Tool("technas_check",
     "Verify everything deploy verifies for the bot of a folder (it loads, manifest, limits, packages, archive) and send nothing. Run it after each change, "
       + "before technas_deploy.",

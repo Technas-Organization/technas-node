@@ -636,6 +636,36 @@ test("upgrade installs the latest version with npm: in the project, or with -g w
   assert.ok(r.code === 1 && r.err.includes("npm was not found on this machine"));
 });
 
+// ---- technas init --menu --------------------------------------------------------------------------
+
+test("init --menu: a menu with a sub-menu, that passes check and its own tests; it goes with no other model", async () => {
+  const project = join(tmp, "projet-menu");
+  mkdirSync(join(project, "node_modules"), { recursive: true });
+  symlinkSync(REPO, join(project, "node_modules/technas"));
+  const root = join(project, "salon");
+  let r = await technas(["init", root, "--menu"]);
+  assert.deepEqual([r.code, r.err], [0, ""]);
+  assert.ok(r.out.startsWith("Technas · bot salon · node, a menu\n") && r.out.includes('--message "bonjour"') && r.out.includes("Its tests:"));
+  assert.deepEqual(readdirSync(root).sort(), ["bot.mjs", "bot.test.mjs", "package.json", "technas.json"]);
+  const source = readFileSync(join(root, "bot.mjs"), "utf8");
+  assert.ok(source.includes('new Bot("salon"') && !source.includes("__NAME__") && !source.includes("\u2014"));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;                               // the tests of the bot run on their own
+  const played = spawnSync(process.execPath, ["--test"], { cwd: root, encoding: "utf8", env });
+  assert.ok(played.status === 0 && /pass 4/.test(played.stdout), played.stdout + played.stderr);
+  r = await technas(["check", root]);
+  assert.equal(r.code, 0, r.err);
+  r = await technas(["run", root, "--message", "bonjour"]);
+  assert.ok(r.code === 0 && r.out.includes("Que souhaitez-vous ?"), r.out + r.err);
+
+  for (const other of ["--more", "--web"]) {
+    r = await technas(["init", join(tmp, "m"), "--menu", other]);
+    assert.ok(r.code === 2 && r.err.includes("three models") && !existsSync(join(tmp, "m")));
+  }
+  r = await technas(["init", join(tmp, "m"), "--menu", "--runtime", "python"]);
+  assert.ok(r.code === 2 && r.err.includes("python command") && !existsSync(join(tmp, "m")));
+});
+
 // ---- technas init --more --------------------------------------------------------------------------
 
 test("init --more: a complete bot that passes check, plays a conversation in two turns, and its own tests", async () => {

@@ -77,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.54.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.55.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -286,7 +286,7 @@ Du dossier vide au bot qui répond :
 
 ```bash
 npx technas guide                                          # tout sur un écran, sans réseau (--json pour un programme)
-npx technas init suivi_commande                            # le bot ci-dessus (`npx technas init --more` : le modèle complet, dans mon_bot_exhaustif)
+npx technas init suivi_commande                            # le bot ci-dessus (`npx technas init --more` : le modèle complet, dans mon_bot_exhaustif ; `--menu` : un menu)
 npx technas run suivi_commande --message "42"              # le joue sur ce poste : ni clé, ni réseau, rien de déposé
 npx technas chat suivi_commande                            # une conversation en direct avec lui, sur ce poste
 npx technas check suivi_commande                           # tout ce que deploy vérifie, sans rien envoyer
@@ -1957,7 +1957,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | Commande | Ce qu'elle fait |
 |---|---|
 | `technas guide` | Tout le chemin, chaque commande, classe, limite et erreur, sur un écran. `--json` le donne en données. Sans réseau |
-| `technas init [dossier] [--more] [--runtime node\|python]` | Crée `technas.json` et un bot. `--more` : le modèle complet (mémoire, choix, outils, secret, SDK, un second fichier, un appel vocal et son clavier, les reprises sur l'IA, un fichier reçu et des fichiers envoyés, une citation, une position) avec ses essais ; sans dossier, il va dans `mon_bot_exhaustif`. Sur un terminal, `technas init` seul demande le nom, le langage et le modèle. Ne remplace jamais un fichier. `--name` fixe le nom (défaut : celui du dossier) |
+| `technas init [dossier] [--more\|--menu] [--runtime node\|python]` | Crée `technas.json` et un bot. `--menu` : un menu avec un sous-menu, un numéro gardé dans `ctx.db`, et ses essais, le départ le plus court. `--more` : le modèle complet (mémoire, choix, outils, secret, SDK, un second fichier, un appel vocal et son clavier, les reprises sur l'IA, un fichier reçu et des fichiers envoyés, une citation, une position) avec ses essais ; sans dossier, il va dans `mon_bot_exhaustif`. Sur un terminal, `technas init` seul demande le nom, le langage et le modèle. Ne remplace jamais un fichier. `--name` fixe le nom (défaut : celui du dossier) |
 | `technas run [dossier] --message "42"` | Joue le code sur ce poste et montre la conversation. Aussi `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. Un fichier, une citation, une position : `--media ./photo.jpg [--message "légende"]`, `--reply-to ID`, `--location 6.13,1.22`. Un appel vocal : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Autour de l'IA : `--before-reply "…"`, `--tool-call NOM --arg CLE=VALEUR`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw` : la réponse telle qu'elle voyage, et rien d'autre. La mémoire de la conversation est gardée dans `.technas/state.json` |
 | `technas chat [dossier]` | Une conversation en direct avec le bot sur ce poste : écrire, choisir un bouton avec les flèches, lire la mémoire et le journal à côté de chaque réponse. `/media FICHIER [légende]` envoie un fichier de votre poste, `/reset` oublie la mémoire. Demande un terminal. Après un renvoi le bot se tait, comme en production, jusqu'à `/handback` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer : sortie 0 ou 1. Sa ligne `team` dit qui est prévenu à chaque renvoi, ou, en jaune, que personne ne l'est |

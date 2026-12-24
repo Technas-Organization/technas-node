@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.54.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.55.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -279,7 +279,7 @@ From an empty folder to a bot that answers:
 
 ```bash
 npx technas guide                                          # everything on one screen, no network (--json for a program)
-npx technas init suivi_commande                            # the bot above (`npx technas init --more`: the complete model, in mon_bot_exhaustif)
+npx technas init suivi_commande                            # the bot above (`npx technas init --more`: the complete model, in mon_bot_exhaustif; `--menu`: a menu)
 npx technas run suivi_commande --message "42"              # runs it on this machine: no key, no network, nothing deployed
 npx technas chat suivi_commande                            # a live conversation with it, on this machine
 npx technas check suivi_commande                           # everything deploy checks, without sending anything
@@ -1926,7 +1926,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | Command | What it does |
 |---|---|
 | `technas guide` | The whole path, every command, class, limit and error, on one screen. `--json` gives it as data. No network |
-| `technas init [directory] [--more] [--runtime node\|python]` | Creates `technas.json` and a bot. `--more`: the complete model (state, choices, tools, secret, SDK, a second file, a voice call and its keypad, the steps around the AI, a file received and files sent, a quote, a place) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas init [directory] [--more\|--menu] [--runtime node\|python]` | Creates `technas.json` and a bot. `--menu`: a menu with a sub-menu, a number kept in `ctx.db`, and its tests, the shortest start. `--more`: the complete model (state, choices, tools, secret, SDK, a second file, a voice call and its keypad, the steps around the AI, a file received and files sent, a quote, a place) with its tests; without a directory it goes in `mon_bot_exhaustif`. On a terminal, `technas init` alone asks the name, the language and the model. Never replaces a file. `--name` sets the name (default: the folder's) |
 | `technas run [directory] --message "42"` | Runs the code on this machine and shows the conversation. Also `--choice oui`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=…`, `--state '{…}'`, `--sender 228…`. A file, a quote, a place: `--media ./photo.jpg [--message "caption"]`, `--reply-to ID`, `--location 6.13,1.22`. A voice call: `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Around the AI: `--before-reply "…"`, `--tool-call NAME --arg KEY=VALUE`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason off]`. `--raw`: the answer as it travels, and nothing else. The memory of the conversation is kept in `.technas/state.json` |
 | `technas chat [directory]` | A live conversation with the bot on this machine: write, pick a button with the arrows, read the memory and the logs beside each answer. `/media FILE [caption]` sends a file of your machine, `/reset` forgets the memory. After a hand-off the bot stays silent, as in production, until `/handback`. Needs a terminal |
 | `technas check [directory]` | Everything `deploy` checks, and nothing sent: exit 0 or 1. Its `team` line says who is told at each hand-off, or, in yellow, that nobody is |

@@ -52,6 +52,7 @@ const TEMPLATES = {
   node: [["node/bot.mjs", "bot.mjs"]],
   python: [["python/bot.py", "bot.py"]],
   "node more": [["node-more/bot.mjs", "bot.mjs"], ["node-more/boutique/livraison.mjs", "boutique/livraison.mjs"], ["node-more/bot.test.mjs", "bot.test.mjs"]],
+  "node menu": [["node-menu/bot.mjs", "bot.mjs"], ["node-menu/bot.test.mjs", "bot.test.mjs"]],
   "node web": [["node-web/web.mjs", "web.mjs"], ["node-web/web.test.mjs", "web.test.mjs"]],
 };
 /** The options that play one request of a web app, and the method each one sends. */
@@ -111,7 +112,7 @@ const FOLLOW_EVERY_MS = 2000;
 const GROUPS = [
   ["Write", "on this machine, no secret", [
     ["guide", "the whole guide: steps, classes, commands, limits, errors"],
-    ["init [directory] [--runtime node|python] [--name NAME] [--more]", "create technas.json and a bot (never replaces a file); --more: every case, commented.\nWithout argument, on a terminal: it asks\n--web: a web app instead of a bot (a request comes in, JSON goes out), with its tests"],
+    ["init [directory] [--runtime node|python] [--name NAME] [--more|--menu]", "create technas.json and a bot (never replaces a file); --more: every case, commented.\n--menu: a menu with a sub-menu and its tests, the shortest start\nWithout argument, on a terminal: it asks\n--web: a web app instead of a bot (a request comes in, JSON goes out), with its tests"],
   ]],
   ["Try", "on this machine, no secret (invoke: the version in service)", [
     ["run [directory] --message \"42\"", "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
@@ -212,7 +213,7 @@ const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings", "--add": "add" };
-const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
+const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--menu": "menu", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web",
   "--expired": "expired", "--dry-run": "dryRun" };
 // Options whose value may be left out: --callback alone is an empty body (null), --schedule alone the only task of the bot.
@@ -664,8 +665,8 @@ async function askInit(io, paint) {
       check: (answer) => (NAME_RE.test(answer) ? null : NAME_RULE) });
     const runtime = ["node", "python"][await tui.pick(keys, io.stdout, "Language", ["node", "python"], { paint })];
     // The complete python model is written by the python command: here it is not offered.
-    const more = runtime === "node" && await tui.pick(keys, io.stdout, "Model", ["simple", "complete"], { paint }) === 1;
-    return { name, runtime, more };
+    const model = runtime === "node" ? await tui.pick(keys, io.stdout, "Model", ["simple", "complete", "menu"], { paint }) : 0;
+    return { name, runtime, more: model === 1, menu: model === 2 };
   } catch (error) {
     if (error instanceof tui.Cancelled) throw new Usage("cancelled");
     throw error;
@@ -681,15 +682,20 @@ async function init(flags, args, out, io) {
   // Questions only when nothing was given, and only where they can be answered.
   const web = Boolean(flags.web);
   if (web && flags.more) throw new Usage("--web and --more are two models: a web app, or the complete bot. Choose one");
-  const bare = !args.length && flags.runtime === undefined && flags.name === undefined && !flags.more && !web;
+  if (flags.menu && (web || flags.more)) throw new Usage("--menu, --more and --web are three models: a menu, the complete bot, or a web app. Choose one");
+  const bare = !args.length && flags.runtime === undefined && flags.name === undefined && !flags.more && !flags.menu && !web;
   const answers = bare && out.ui.interactive ? (io.stdout.write(`${tui.state(paint.bold("Technas"), "a new bot")}\n`), await askInit(io, paint)) : null;
   const more = answers ? answers.more : Boolean(flags.more);
+  const menu = answers ? answers.menu : Boolean(flags.menu);
   const runtime = answers?.runtime ?? flags.runtime ?? "node";
   // The complete model without a name: its own folder, under its own name.
   const directory = answers?.name ?? args[0] ?? (more && flags.name === undefined ? COMPLETE_NAME : ".");
   if (!RUNTIMES.includes(runtime)) throw new Usage("--runtime is node or python");
   if (more && runtime !== "node") {
     throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.1\", then technas init --more");
+  }
+  if (menu && runtime !== "node") {
+    throw new Usage("--menu with --runtime python is written by the python command: pip install \"technas>=0.72.0\", then technas init --menu");
   }
   if (web && runtime !== "node") {
     throw new Usage("--web with --runtime python is written by the python command: pip install \"technas>=0.11.0\", then technas init --web");
@@ -699,14 +705,14 @@ async function init(flags, args, out, io) {
     if (flags.name !== undefined) throw new Usage(`--name is ${NAME_RULE}`);
     name = web ? WEB_NAME : "my_bot";
   }
-  const model = web ? `${runtime} web` : more ? `${runtime} more` : runtime;
+  const model = web ? `${runtime} web` : more ? `${runtime} more` : menu ? `${runtime} menu` : runtime;
   const entry = ENTRIES[model] ?? ENTRIES[runtime];
   const read = (template) => fs.readFileSync(new URL(`./templates/${template}`, import.meta.url), "utf8").replaceAll("__NAME__", name);
   // The manifest holds only what the code cannot say: everything else is read from the Bot object.
   const files = [[MANIFEST, `${JSON.stringify({ runtime, entree: entry }, null, 2)}\n`],
     ...TEMPLATES[model].map(([template, file]) => [file, read(template)])];
   // Where the packages of the bot are listed: deploy installs its `dependencies` in the archive.
-  if (more || web) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
+  if (more || web || menu) files.push(["package.json", `${JSON.stringify({ name, private: true, type: "module", scripts: { test: "node --test" }, dependencies: {} }, null, 2)}\n`]);
   const created = [];
   const kept = [];
   for (const [file, content] of files) {
@@ -722,10 +728,10 @@ async function init(flags, args, out, io) {
     }
   }
   const lines = [];
-  if (!answers) lines.push(tui.state(paint.bold("Technas"), `${web ? "web app" : "bot"} ${paint.bold(name)}`, `${runtime}${more ? ", the complete model" : ""}`));
+  if (!answers) lines.push(tui.state(paint.bold("Technas"), `${web ? "web app" : "bot"} ${paint.bold(name)}`, `${runtime}${more ? ", the complete model" : menu ? ", a menu" : ""}`));
   lines.push("", ...tui.tree(directory, files.map(([file]) => ({ path: file, note: kept.includes(file) ? "kept (already there)" : "" })), paint));
   if (created.length) {
-    const first = more ? "livraison" : "42";
+    const first = more ? "livraison" : menu ? "bonjour" : "42";
     const next = web ? [`Try it here: ${paint.bold(`technas run ${directory} --web`)}   ${paint.dim(`(then: curl http://127.0.0.1:${WEB_PORT}/api/tarifs)`)}`,
       `One request: ${paint.bold(`technas run ${directory} --get /api/tarifs`)}`,
       `Check it:    ${paint.bold(`technas check ${directory}`)}`,
@@ -737,7 +743,7 @@ async function init(flags, args, out, io) {
       `Talk to it:  ${paint.bold(`technas chat ${directory}`)}`,
       `Check it:    ${paint.bold(`technas check ${directory}`)}`,
       `Deploy it:   ${paint.bold(`technas deploy ${directory}`)}`,
-      ...(more ? [`Its tests:   ${paint.bold("node --test")}   ${paint.dim("(in the folder, with technas installed in the project)")}`] : []),
+      ...(more || menu ? [`Its tests:   ${paint.bold("node --test")}   ${paint.dim("(in the folder, with technas installed in the project)")}`] : []),
       `Everything:  ${paint.bold("technas guide")}`];
     lines.push("", ...tui.box("Next", next, paint));
   }

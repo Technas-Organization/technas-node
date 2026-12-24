@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.55.0
+
+- `technas init my_menu --menu`: a menu to start from, with a sub-menu, a number kept in `ctx.db` and its tests. technas-python 0.72.0 writes the same one.
+  Alone in a terminal, `technas init` offers it as the third model.
+
 ## 0.54.0
 
 - `new Menu(…, { sayLabels: true })` and `new CallSettings({ spoken: true, sayLabels: true })`: the menu of a call invites the caller to SAY the name of

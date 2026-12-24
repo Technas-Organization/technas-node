@@ -82,15 +82,16 @@ const COMMANDS = [
   command("guide", "print the whole guide, offline: classes, commands, limits, errors and what to do",
     { examples: ["technas guide", "technas guide --json"], secret: false }),
   command("init", "create a bot to start from: technas.json and its code (never replaces a file). Without any argument, on a terminal, it asks: "
-    + "the name, node or python, the simple or the complete model", {
+    + "the name, node or python, the simple model, the complete one or a menu", {
     args: [DIRECTORY("the folder to create or fill (default: here; with --more and no name: mon_bot_exhaustif)")],
     options: [option("--runtime", "node (default) or python", { value: "RUNTIME", choices: ["node", "python"] }),
       option("--name", "the name of the bot (default: the name of the folder)", { value: "NAME" }),
       option("--more", "the complete, commented model: several messages, link, choices, memory of the conversation, hand-off, typed tools, "
         + "secret, logs, outbound call, error caught, the SDK inside the bot, a second file imported, a voice call, the four steps around the AI and its "
         + "instructions, a file received and answered with a quote, an image and a document sent, a place, a long job that calls the bot back (ctx.later), a document a partner server sends back (ctx.callback), and its tests"),
+      option("--menu", "a menu: the person picks a choice, a function answers; a sub-menu, a number kept in ctx.db, and its tests"),
       option("--web", "a web app instead of a bot (technas/web): web.mjs, three routes commented for a beginner, a typed body, and its tests in web.test.mjs")],
-    examples: ["technas init my_bot", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python",
+    examples: ["technas init my_bot", "technas init my_bot --menu", "technas init --more", "technas init my_bot --more", "technas init . --name suivi_commande", "technas init my_bot --runtime python",
       "technas init my_api --web"],
     secret: false }),
   command("run", "play the bot of a folder on THIS machine: no key, no deploy", {
@@ -852,7 +853,7 @@ export const GUIDE = Object.freeze({
   summary: "Host the code of your bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
     + "Pilot: access opens on request. A web app (technas/web: a request comes in, JSON goes out) is hosted the same way: `technas init my_api --web`, and chapter 14.",
   steps: [
-    { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; "
+    { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; `technas init my_menu --menu` a menu with a sub-menu and its tests; "
       + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
     { do: "Write your logic in bot.mjs with Bot, Reply, bot.onMessage, bot.tool; the files people send with bot.onMedia; voice calls with Say, bot.onCallSpeech and bot.onCallKeys; "
       + "the steps around the AI with bot.beforeReply, bot.onToolCall, bot.afterReply, bot.onUnknown. The bot may be split over several files and folders: the whole folder travels. "
