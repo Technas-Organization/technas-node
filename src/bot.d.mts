@@ -1948,6 +1948,9 @@ export declare const Model: {
   readonly CLAUDE_HAIKU_4_5: "technas/claude-haiku-4-5";
   readonly CLAUDE_SONNET_4_6: "technas/claude-sonnet-4-6";
   readonly CLAUDE_OPUS_4_7: "technas/claude-opus-4-7";
+  /** These two think before they answer: their thinking is counted in the tokens of the answer. */
+  readonly CLAUDE_HAIKU_5_5: "technas/claude-haiku-5-5";
+  readonly CLAUDE_SONNET_5_6: "technas/claude-sonnet-5-6";
 };
 
 /** The voices of Technas, for `new Persona(id, name, { voice: Voice.CEDAR })`. The same names as `Voice` of the `technas` package. */

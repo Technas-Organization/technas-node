@@ -1,4 +1,4 @@
-// 0.59.0: the AI model of a whole bot, `new Bot(name, { model })`, or of one call. No test reaches a real network.
+// 0.58.0: the AI model of a whole bot, `new Bot(name, { model })`, or of one call. No test reaches a real network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
