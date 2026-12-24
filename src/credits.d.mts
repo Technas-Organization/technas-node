@@ -25,7 +25,7 @@ export declare class CreditsError extends BotError {
 
 export type CreditsLanguage = "fr" | "en" | "es" | "de";
 /** The currencies of a pack. */
-export type PackCurrency = "XOF" | "XAF" | "EUR";
+export type PackCurrency = "XOF" | "XAF" | "EUR" | "XTR";
 
 /** How often a free use comes back (UTC). */
 export declare const Period: { readonly EVER: "ever"; readonly DAY: "day"; readonly MONTH: "month" };
@@ -46,12 +46,13 @@ export declare class Free {
   static monthly(activity: string, options?: { uses?: number }): Free;
 }
 
-/** A pack of credits: `cfa` in the CFA franc zone (mobile money), `eur` elsewhere (card). One of the two at least. */
+/** A pack of credits: `cfa` in the CFA franc zone (mobile money), `eur` elsewhere (card), `stars` on Telegram (Telegram Stars). One at least. */
 export declare class Pack {
-  constructor(credits: number, prices: { cfa?: number | null; eur?: number | null });
+  constructor(credits: number, prices: { cfa?: number | null; eur?: number | null; stars?: number | null });
   readonly credits: number;
   readonly cfa: number | null;
   readonly eur: number | null;
+  readonly stars: number | null;
   /** The id of its button: "credits_pack_100". */
   get id(): string;
   /** The price for a buyer in this country (two letters), or null: not sold there. */
@@ -148,15 +149,15 @@ export declare class CreditsView {
   freeLeft(activity: string, options?: { key?: unknown }): number;
   /** Credits your code offers, once per `reference`. True if added. */
   grant(credits: number, reason: string, reference: string): boolean;
-  /** The packs sold in this person's country. */
+  /** The packs sold to this person: on Telegram, those with a price in Stars (currency "XTR"), once the Stars of the bot are open. */
   packs(): Array<{ pack: Pack; amount: number; currency: PackCurrency }>;
   balanceText(options?: { language?: string }): string;
   /** The packs of this country, one button each (`message.choice` = `pack.id`). */
   packsReply(options?: { language?: string }): Reply;
   /** The pack a button named, if it is sold in this country. */
   packOf(choice: string | null | undefined): Pack | null;
-  /** Ask Technas Pay for a payment link, and give the answer with it. Credited only by `settle`. */
-  checkout(pack: Pack, options: CheckoutOptions): Promise<Reply>;
+  /** Ask Technas Pay for a payment link, and give the answer with it. Credited only by `settle`. On Telegram: the invoice in Stars, credited by itself; no options needed. */
+  checkout(pack: Pack, options?: CheckoutOptions): Promise<Reply>;
   /** Payment links not paid yet, by reference. */
   pending(): Record<string, { credits: number; when: Date; amount: number; currency: PackCurrency }>;
   /** Credits the pack ONCE when the payment is completed, at the amount asked. The credits added, or null. */

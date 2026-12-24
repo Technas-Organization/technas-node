@@ -42,6 +42,9 @@
 // THIS FILE TRAVELS WITH YOUR CODE, next to bot.mjs, when the bot imports it. It imports bot.mjs and nothing else.
 
 import { BotError, Choice, Reply, Setting } from "./bot.mjs";
+import { Product } from "./sales.mjs";
+
+const SALES_MARK = Symbol.for("technas.sales");
 
 /** Where the balance lives in `ctx.profile`. */
 export const PROFILE_KEY = "_cr";
@@ -164,13 +167,14 @@ export class Free {
  * elsewhere (card). A pack without `eur` is sold in the CFA zone only.
  */
 export class Pack {
-  /** @param {number} credits @param {{ cfa?: number | null, eur?: number | null }} prices */
+  /** @param {number} credits @param {{ cfa?: number | null, eur?: number | null, stars?: number | null }} prices */
   constructor(credits, prices) {
-    const { cfa = null, eur = null } = optionsOf(prices, ["cfa", "eur"], "new Pack(credits, prices)");
+    const { cfa = null, eur = null, stars = null } = optionsOf(prices, ["cfa", "eur", "stars"], "new Pack(credits, prices)");
     if (!isWhole(credits, 1, CREDITS_MAX)) {
       throw new CreditsError("new Pack(credits, …): a whole number of credits from 1 to 1,000,000, e.g. new Pack(100, { cfa: 500 }).");
     }
-    if (cfa === null && eur === null) throw new CreditsError("new Pack(…) needs a price: new Pack(100, { cfa: 500, eur: 0.99 }).");
+    if (cfa === null && eur === null && stars === null) throw new CreditsError("new Pack(…) needs a price: new Pack(100, { cfa: 500, eur: 0.99, stars: 77 }).");
+    if (stars !== null && !isWhole(stars, 1, 100_000)) throw new CreditsError("new Pack(…, { stars }) is a whole number of Telegram Stars, e.g. stars: 77.");
     if (cfa !== null && !isWhole(cfa, 1)) throw new CreditsError("new Pack(…, { cfa }) is a whole number of CFA francs, e.g. cfa: 500.");
     if (eur !== null && !(typeof eur === "number" && Number.isFinite(eur) && eur > 0)) {
       throw new CreditsError("new Pack(…, { eur }) is a price in euros above 0, e.g. eur: 0.99.");
@@ -178,6 +182,7 @@ export class Pack {
     this.credits = credits;
     this.cfa = cfa;
     this.eur = eur;
+    this.stars = stars;
     Object.freeze(this);
   }
 
@@ -264,6 +269,12 @@ export class Credits {
       description: "Prix en crédits, « activité=prix » (pays=non : pas de plancher par pays)" })];
   }
 
+  /** @internal The packs with a price in Stars, as products of `technas/sales` (the bot adds them by itself). */
+  starProducts(language) {
+    const word = WORDS[String(language ?? this.language).slice(0, 2)] ?? WORDS.en;
+    return this.packs.filter((pack) => pack.stars !== null).map((pack) => new Product(pack.id, `${pack.credits} ${word}`, { stars: pack.stars }));
+  }
+
   /** @internal `ctx.credits`. */
   view(ctx) {
     return new CreditsView(ctx, this);
@@ -342,7 +353,10 @@ function twoDecimals(value) {
   return ((below % 2 === 0 ? below : below + 1) / 100).toFixed(2);
 }
 
+const WORDS = Object.freeze({ fr: "crédits", en: "credits", es: "créditos", pt: "créditos", de: "Credits", it: "crediti" });
+
 function moneyText(amount, currency) {
+  if (currency === "XTR") return `${amount} Stars`;
   if (currency === "EUR") return `${twoDecimals(amount).replace(".", ",")} €`;
   return `${String(Math.trunc(amount)).replace(/\B(?=(\d{3})+$)/g, " ")} FCFA`;
 }
@@ -471,7 +485,7 @@ export class CreditsView {
     // The ledger keeps only the last moves: the month is counted apart (bought, used per activity, offered, expired).
     const month = dateOf(now).toISOString().slice(0, 7);
     const m = c.m.k === month ? c.m : { k: month };
-    if (code === "purchase") m.a = wholeOf(m.a) + delta;
+    if (code === "purchase" || code === "returned") m.a = wholeOf(m.a) + delta;
     else if (code === "expired") m.e = wholeOf(m.e) - delta;
     else if (code !== "refund" && delta >= 0) m.o = wholeOf(m.o) + delta;
     else {                                                   // used (negative) or refunded (positive), per activity
@@ -621,7 +635,9 @@ export class CreditsView {
    * Stars for digital goods: a bot that sells there another way gets closed.
    */
   packs() {
-    if (onTelegram(this.#ctx)) return [];
+    if (onTelegram(this.#ctx)) {
+      return this.#ctx[SALES_MARK] ? this.#declared.packs.filter((pack) => pack.stars !== null).map((pack) => ({ pack, amount: pack.stars, currency: "XTR" })) : [];
+    }
     const country = this.#ctx.user?.country;
     return this.#declared.packs.flatMap((pack) => {
       const price = pack.priceIn(country);
@@ -668,13 +684,15 @@ export class CreditsView {
    */
   async checkout(pack, options) {
     if (!(pack instanceof Pack)) throw new CreditsError("ctx.credits.checkout(pack, …): a Pack, e.g. ctx.credits.packOf(message.choice).");
-    if (!isObject(options) || typeof options.pay?.payments?.create !== "function" || !options.customer) {
-      throw new CreditsError("ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email, name }) }): `pay` and `customer` are required.");
-    }
+    // On Telegram: the invoice in Stars of the pack, credited by itself once paid. `pay` and `customer` are not needed.
+    if (onTelegram(this.#ctx) && this.packs().some((one) => one.pack.id === pack.id)) return this.#ctx.sales.request(pack.id).reply;
     if (onTelegram(this.#ctx)) {
       throw new CreditsError("Nothing can be sold on Telegram: it only allows its own Stars for digital goods, and closes a bot that "
         + "takes another payment. ctx.credits.packs() is empty there: show no pack, no price and no payment link when "
-        + "message.channel is Channel.Telegram.");
+        + "message.channel is Channel.Telegram. To sell there: new Pack(…, { stars: 77 }), then open the Stars of the bot.");
+    }
+    if (!isObject(options) || typeof options.pay?.payments?.create !== "function" || !options.customer) {
+      throw new CreditsError("ctx.credits.checkout(pack, { pay: ctx.technas.pay, customer: new Customer({ email, name }) }): `pay` and `customer` are required.");
     }
     const { pay, customer, reference: given = null, language = null, ...more } = options;
     const price = pack.priceIn(this.#ctx.user?.country);
@@ -726,6 +744,23 @@ export class CreditsView {
     this.#move(c, wholeOf(credits), "purchase", reference);
     this.#write(c);
     return wholeOf(credits);
+  }
+
+  /** @internal A pack paid in Stars, or given back: moves the balance once. Its sentence, or null: not a pack. */
+  [SALES_MARK](sale, paid) {
+    const pack = this.#declared.packs.find((one) => one.stars !== null && one.id === sale.product);
+    if (!pack) return null;
+    const c = this.#read();
+    const reference = paid ? sale.id : `r-${sale.id}`;
+    if (!c.d.includes(reference)) {
+      const moved = paid ? pack.credits : -Math.min(pack.credits, c.s);      // never below zero
+      c.d.push(reference);
+      c.s += moved;
+      if (paid) c.x = nowOf(this.#ctx);
+      if (moved) this.#move(c, moved, paid ? "purchase" : "returned", reference);
+      this.#write(c);
+    }
+    return Reply.text(paid ? this.paidText(pack.credits) : this.balanceText());
   }
 
   /** « Payment received », with the new balance. */

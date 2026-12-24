@@ -1136,7 +1136,7 @@ export declare class Preload {
 // ---- Errors --------------------------------------------------------------------------------------
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
-  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_proof"
+  | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_sale" | "invalid_proof"
   | "invalid_profile" | "invalid_setting" | "invalid_later" | "invalid_callback" | "invalid_send" | "invalid_schedule" | IdentityErrorCode;
 /**
  * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
@@ -1803,6 +1803,8 @@ export declare class Context {
    * `ctx.credits.packsReply()`. Declare them first with `bot.credits(new Credits({ … }))`: it throws otherwise.
    */
   get credits(): import("./credits.mjs").CreditsView;
+  /** What the person of this turn may buy here (`technas/sales`): `ctx.sales.request("exam").reply`. Declare the products first with `bot.sell([…])`. */
+  get sales(): import("./sales.mjs").SalesView;
   set profile(value: Record<string, unknown>);
   /** Built by the bot for each event. You never build one. */
   constructor(raw?: { function?: string; version?: number; secrets?: Record<string, string>; deadline?: number; log?: (...values: unknown[]) => void },
@@ -2369,6 +2371,8 @@ export declare class Reply {
   readonly reports: Report[];
   /** The share cards Technas draws and sends, in order (`Reply.card`). */
   readonly cards: Card[];
+  /** The payment this reply asks (`ctx.sales.request(…).reply`), or null. */
+  readonly payment: PaymentAsked | null;
   /** The id of the message the reply quotes, or null. */
   readonly quoted: string | null;
   /** The key given to `.track(key)`, or null: not tracked. */
@@ -3156,6 +3160,32 @@ export declare class MessageResult {
     profile?: State, wire?: Record<string, unknown> | null, channel?: ChannelName, fallbacks?: readonly string[]);
 }
 
+/** The payment a reply asks (`reply.payment`). */
+export interface PaymentAsked {
+  readonly kind: "payment";
+  readonly product: string;
+  readonly data: Record<string, unknown> | null;
+  readonly text: string | null;
+  readonly button: string | null;
+  readonly url: string | null;
+}
+
+export interface TestSaleOptions {
+  data?: Record<string, unknown>;
+  /** "sale-test" by default: the same id is the same payment. */
+  id?: string;
+  state?: Record<string, unknown>;
+  profile?: Record<string, unknown>;
+  /** "telegram-7000000001" by default. */
+  sender?: string;
+  name?: string;
+  secrets?: Record<string, string>;
+  settings?: Record<string, unknown>;
+  now?: Date;
+  log?: (...said: unknown[]) => void;
+  technas?: unknown;
+}
+
 /** What `bot.testDue` gives back: one reminder, played as Technas would play it. */
 export declare class DueResult {
   /** What is written to the person, or null. During the call: the links, files and choices sent by message while the voice speaks. */
@@ -3651,6 +3681,15 @@ export declare class Bot {
    * turn then reads `ctx.credits`. Declares the setting of the prices (`credits_prix`). Once per bot.
    */
   credits(declared: import("./credits.mjs").Credits): import("./credits.mjs").Credits;
+  /** Declare what this bot sells (`technas/sales`). `support` and `terms` are required for Telegram Stars. Once per bot. */
+  sell(products: readonly import("./sales.mjs").Product[], options?: { support?: string | null; terms?: string | null }): this;
+  /** A payment in Telegram Stars is received: deliver here, once per `sale.id`. Answers like `onMessage`, or returns nothing. */
+  onPaid(handler: (sale: import("./sales.mjs").Sale, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>): this;
+  /** A payment in Telegram Stars was given back: take back what `onPaid` gave. */
+  onRefunded(handler: (sale: import("./sales.mjs").Sale, ctx: Context) => MaybePromise<Reply | string | null | undefined | void>): this;
+  /** Play a payment in Telegram Stars, without money: `bot.testPaid("exam", { data })`, or `bot.testPaid(asked.reply.payment)`. */
+  testPaid(product: string | PaymentAsked, options?: TestSaleOptions): Promise<DueResult>;
+  testRefunded(product: string | PaymentAsked, options?: TestSaleOptions): Promise<DueResult>;
   /** Declare the listing of this bot (`technas/listing`): what a store shows of it. Once per bot. A listing is born a draft. */
   listing(declared: import("./listing.mjs").Listing): import("./listing.mjs").Listing;
   /** `listing`, in French. */

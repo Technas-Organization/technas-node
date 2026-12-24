@@ -37,6 +37,8 @@ export declare const STATUSES: readonly ["sent", "delivered", "read", "failed"];
 export type FunctionEventType = (typeof EVENTS)[number];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 export declare const LIMIT_EVENTS: readonly ["envelope.threshold", "limit.reached", "limit.near"];
+/** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives. */
+export declare const SALE_EVENTS: readonly ["sale.paid", "sale.refunded"];
 export declare const LIMIT_EVENT: "limit.reached";
 export declare const LIMIT_NEAR_EVENT: "limit.near";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
@@ -524,6 +526,34 @@ export type FunctionTracks = Record<TrackName, number | null>;
 export declare const ListingStatus: { readonly DRAFT: "draft"; readonly PREVIEW: "preview" };
 export type ListingStatus = (typeof ListingStatus)[keyof typeof ListingStatus];
 
+/** What a hosted bot sells, and whether its Telegram Stars are on. `canEnable` false: Technas has not opened them yet. */
+export interface BotSales {
+  stars: boolean;
+  canEnable: boolean;
+  products: Array<{ id: string; name: string; description: string; kind: "digital" | "object" | "appointment"; stars: number | null; photo: string | null }>;
+  support: string | null;
+  terms: string | null;
+}
+
+/** A payment in Telegram Stars. `amount` is a number of Stars, never euros: they are on the balance of the Telegram bot. */
+export interface StarSale {
+  id: string;
+  product: string;
+  title: string;
+  amount: number;
+  currency: "XTR";
+  status: "completed" | "delivered" | "paid" | "refunded" | (string & {});
+  bot: string | null;
+  /** The id `bot.onPaid` received (`sale.id`): what `refund` takes. */
+  reference: string | null;
+  chargeId: string | null;
+  /** "client": your own Telegram bot; "technas": the shared one. */
+  heldBy: "client" | "technas" | null;
+  test: boolean;
+  paidAt: string | number | null;
+  refundedAt: string | number | null;
+}
+
 /** The listing of a bot in short, as `t.functions.list()` gives it. */
 export interface ListingSummary {
   slug: string | null;
@@ -850,6 +880,8 @@ export declare function callSpeechEvent(text: string, options?: TryOptions & { t
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "call" }): DueEvent;
+/** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */
+export declare function saleEvent(product: string, options?: TryOptions & { title?: string; stars?: number; data?: Record<string, unknown>; id?: string; refunded?: boolean }): Record<string, unknown>;
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
  * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 100.
@@ -1010,6 +1042,19 @@ export interface TechnasFunctions {
    * checks each value against the bot in service: an unknown setting or a value not allowed throws TechnasError
    * `invalid_function`, and nothing changes. Each method returns every setting of the bot.
    */
+  /** Payments taken in your bots (`technas/sales`): the switch of the Stars, the history, the receipts, refunds. */
+  sales: {
+    get(name: string): Promise<BotSales>;
+    /** Start selling in Telegram Stars in this bot. `stars_not_available`: Technas has not opened it yet. */
+    open(name: string): Promise<BotSales>;
+    /** Stop: no new invoice. What is already paid is still delivered. */
+    close(name: string): Promise<BotSales>;
+    /** Give the Stars of one sale back: `sale.id` in `bot.onPaid`, `reference` in the history. Asked twice, refunded once. */
+    refund(name: string, sale: string): Promise<StarSale>;
+    history(options?: { bot?: string; status?: "completed" | "refunded"; limit?: number; cursor?: string }): Promise<{ items: StarSale[]; nextCursor: string | null }>;
+    /** The bytes of a PDF. */
+    receipt(sale: string, options?: { language?: string }): Promise<Uint8Array>;
+  };
   /** The listing of a bot (`technas/listing`): what a store shows of it. Written here without deploying. */
   listing: {
     get(name: string): Promise<ListingState>;

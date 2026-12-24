@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.52.0
+
+- Take a payment in a bot, the same way on every channel (`technas/sales`). `bot.sell([new Product(…)])` says what is sold and whether it is digital;
+  `ctx.sales.request("exam")` gives the payment allowed where the person writes, or a reason: digital in Telegram Stars on Telegram, refused on
+  WhatsApp, Instagram and Messenger; an object or an appointment with Technas Pay everywhere. Technas checks again.
+- `bot.onPaid` runs once per payment in Stars, `bot.onRefunded` when it is given back. `bot.testPaid` and `bot.testRefunded` play them without money.
+- Credits: `new Pack(100, { cfa: 500, stars: 77 })` sells the pack on Telegram, credited once, taken back once.
+- `t.functions.sales`: `get`, `open`, `close`, `history`, `receipt`, `refund`. Off until Technas opens Stars for your account and you
+  call `open`. Stars are never counted as euros. The same cases as technas-python 0.69.0.
+
 ## 0.51.0
 
 - One person, one account on every channel. `bot.linkAccounts()`, then `ctx.account.proposeLink()` in an answer: Technas

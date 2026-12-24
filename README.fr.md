@@ -49,6 +49,7 @@ code, plusieurs découpes :
 | Un menu avec des sous-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"` : déclaré une seule fois, pour l'écrit (boutons, listes) et pour l'appel (touches) |
 | Une personne, un seul compte sur ses messageries, dans un test | `import { LinkAnswer } from "technas/linking"` : `await bot.testLinking()` joue le code, la confirmation et les refus |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
+| Encaisser dans un bot, quelle que soit la messagerie | `import { Kind, Product } from "technas/sales"` : dites ce que vous vendez, Technas choisit les Telegram Stars ou Technas Pay, ou refuse avec une raison |
 | Les crédits qu'un bot vend à ses utilisateurs | `import { Credits, Free, Pack } from "technas/credits"` : un solde par personne, un prix par activité, des gratuités, des paquets payés par mobile money ou par carte. Voir [Vendre des crédits](#vendre-des-crédits--ctxcredits) |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
 | Les documents d'un bot hébergé | `import { Where, Desc, Gte, Set, Push } from "technas/db"` : ce que `ctx.db` lit et écrit (documents, cache, SQL, graphe), tenu par Technas. Voir [Les documents d'un bot](#les-documents-dun-bot--ctxdb) |
@@ -76,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.51.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.52.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1382,6 +1383,75 @@ parrainage et les limites par pays. `technas handback` et `technas profile` pren
 rien ne part après les 24 heures qui suivent le dernier message de la personne. Dans le manifeste, un message
 d'Instagram ou de Messenger vient sous son propre type (`instagram.message`, `messenger.message`), de la même forme
 que `whatsapp.message` : le bot traite comme un message tout type qui finit par `.message`.
+
+**Encaisser dans un bot, quelle que soit la messagerie : `technas/sales`** (0.52.0)
+
+Dites ce que vous vendez, et si c'est numérique. Le SDK et Technas choisissent le moyen, ou refusent avec une raison : la
+même réponse sur votre machine, en production, en Python et en Node.
+
+| Ce que vous vendez | Telegram | WhatsApp | Instagram, Messenger |
+|---|---|---|---|
+| Du numérique (`Kind.DIGITAL`) : crédits, leçon, fichier | Telegram Stars | refusé | refusé |
+| Un objet (`Kind.OBJECT`) ou un rendez-vous (`Kind.APPOINTMENT`) | Technas Pay | Technas Pay | Technas Pay |
+
+**Un produit numérique, en Telegram Stars.** `bot.onPaid` est appelé une fois par paiement : c'est là qu'on livre.
+
+```js
+import { Bot, Channel, Reply } from "technas/bot";
+import { Kind, Product } from "technas/sales";
+
+const bot = new Bot("tutor", { channels: [Channel.WhatsApp, Channel.Telegram] });
+bot.sell([
+  new Product("exam", "Mock exam", { description: "A full exam, corrected.", stars: 77 }),
+  new Product("book", "Workbook", { description: "Printed, sent home.", kind: Kind.OBJECT }),
+], { support: "help@example.com", terms: "https://example.com/terms" });
+
+bot.onMessage((message, ctx) =>
+  ctx.sales.request("exam", { data: { level: "B1" } }).reply);      // the invoice, or a sentence that says no
+
+bot.onPaid((sale, ctx) => Reply.text(`Paid. Your ${sale.title} (${sale.data.level}) is ready.`));
+
+export const handle = bot.handle;
+```
+
+**Sur une messagerie qui refuse**, `.reply` est une courte phrase sans prix, et `.reason` dit pourquoi
+(`RefusalReason.DIGITAL_NOT_ALLOWED`, `STARS_OFF`, `SHARED_BOT`, `NO_STAR_PRICE`, `NO_PAYMENT_PAGE`, `UNKNOWN_PRODUCT`).
+`ctx.sales.products` ne liste que ce que cette personne peut payer ici.
+
+**Un objet ou un rendez-vous**, avec la page de Technas Pay (carte, mobile money) :
+
+```js
+async function order(ctx, customer) {
+  const payment = await ctx.technas.pay.payments.create({ amount: 5000, currency: "XOF", reference: "order-42", customer });
+  return ctx.sales.request("book", { payment, button: "Pay" }).reply;
+}
+```
+
+**Les crédits** : donnez au pack un prix en Stars, `new Pack(100, { cfa: 500, eur: 0.99, stars: 77 })`. Sur Telegram, les
+packs, la facture et le crédit sont alors faits pour vous, une fois par paiement, et un remboursement reprend le pack.
+
+**Hors du bot** : l'interrupteur, l'historique, le reçu (un PDF), le remboursement.
+
+```js
+import { Technas } from "technas";
+
+const t = new Technas();
+await t.functions.sales.open("tutor");                       // selling in Stars is off until you say so; close() stops it
+const page = await t.functions.sales.history({ bot: "tutor" });      // page.items, page.nextCursor
+const pdf = await t.functions.sales.receipt(page.items[0].id);
+await t.functions.sales.refund("tutor", page.items[0].reference);    // bot.onRefunded runs
+```
+
+`sales.get` dit si la vente est ouverte, et `sales.close` l'arrête.
+
+**Sans argent**, sur votre machine : `bot.testMessage("exam", { channel: Channel.Telegram })`, `bot.testPaid("exam")`, `bot.testRefunded("exam")`.
+
+- Les Stars ne sont pas des euros reçus. Elles restent sur le solde de **votre** bot Telegram et sortent par Fragment.
+  Technas Pay les liste à part (devise `XTR`) et ne les ajoute jamais à votre solde.
+- Technas ouvre les Stars compte par compte : d'ici là, `open` répond `stars_not_available` et le bot refuse poliment.
+  Un bot joint par le bot Telegram partagé de Technas ne peut pas vendre en Stars : reliez votre propre bot Telegram.
+- Technas vérifie encore au départ de la réponse : un code qui fabrique la réponse à la main reçoit le même refus.
+- Telegram exige un contact pour les paiements et des conditions de vente : Technas répond à `/paysupport` et `/terms` avec les vôtres.
 
 **Une personne, un seul compte partout : `bot.linkAccounts`, `ctx.account`** (0.51.0)
 

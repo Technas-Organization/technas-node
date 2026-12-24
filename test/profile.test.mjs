@@ -6,6 +6,7 @@
 // number: `t.functions.profiles`, `technas profile`. A test on this machine takes `{ profile }` and its result has
 // `.profile`; `technas run --profile` keeps it in `.technas/profile.json`. Same contract as technas-python 0.18.0.
 // No test reaches a real network.
+import { Product } from "../src/sales.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -159,7 +160,10 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     .onUnknown((message, ctx) => { ctx.profile.inconnu = true; })
     .limits(new PerUser({ messages: 3, per: Period.DAY }), new PerUser({ calls: 3, per: Period.DAY }), { callAlerts: [80] })
     .onLimit((hit, ctx) => { ctx.profile.limite = true; })
-    .onLimitNear((near, ctx) => { ctx.profile.alerte = true; });
+    .onLimitNear((near, ctx) => { ctx.profile.alerte = true; })
+    .sell([new Product("exam", "Mock exam", { description: "A full exam.", stars: 77 })], { support: "help@example.com", terms: "https://example.com/terms" })
+    .onPaid((sale, ctx) => { ctx.profile.paye = sale.product; })
+    .onRefunded((sale, ctx) => { ctx.profile.rendu = sale.product; });
   const profile = { niveau: "B1" };
   const media = join(tmp, "photo.jpg");
   writeFileSync(media, Buffer.from([0xff, 0xd8, 0xff]));
@@ -181,6 +185,8 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testLimit: [await bot.testLimit("encore", { profile }), { limite: true }],
     testCallLimit: [await bot.testCallLimit({ profile }), { limite: true }],
     testLimitNear: [await bot.testLimitNear(80, { profile }), { alerte: true }],
+    testPaid: [await bot.testPaid("exam", { profile }), { paye: "exam" }],
+    testRefunded: [await bot.testRefunded("exam", { profile }), { rendu: "exam" }],
   };
   // Every test… of the bot is here (a method: `bot.testIdentity` is the identity its turns read, not a turn).
   // But `bot.testSchedule`: nobody is behind a scheduled task, so there is no profile to give or to read.
@@ -368,6 +374,6 @@ test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.51.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.52.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

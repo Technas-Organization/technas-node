@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.51.0";
+export const VERSION = "0.52.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -48,6 +48,8 @@ export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messeng
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
+/** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
+export const SALE_EVENTS = ["sale.paid", "sale.refunded"];
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
 /** A reminder asked with `ctx.later`: what a bot with `bot.onDue` receives. */
 export const DUE_EVENT = "task.due";
@@ -204,6 +206,11 @@ export const ListingStatus = Object.freeze({ DRAFT: "draft", PREVIEW: "preview" 
 const statusOf = (raw) => (Object.values(ListingStatus).includes(raw) ? raw : null);
 const textOf = (raw) => (typeof raw === "string" && raw ? raw : null);
 const qrOf = (raw) => (Array.isArray(raw) ? raw.map(String) : []);
+const botSales = (d) => ({ stars: d?.stars === true, canEnable: d?.can_enable === true, products: Array.isArray(d?.products) ? d.products.filter(isObject) : [],
+  support: d?.support ?? null, terms: d?.terms ?? null });
+// A payment in Telegram Stars. `amount` is a number of Stars, never euros: they are on the balance of the Telegram bot.
+const starSale = (d) => ({ id: d.id, product: d.product, title: d.title, amount: d.amount, currency: d.currency ?? "XTR", status: d.status, bot: d.bot ?? null,
+  reference: d.reference ?? null, chargeId: d.charge_id ?? null, heldBy: d.held_by ?? null, test: d.test === true, paidAt: d.paid_at ?? null, refundedAt: d.refunded_at ?? null });
 const listingSummary = (d) => ({ slug: textOf(d.slug), name: textOf(d.name), status: statusOf(d.status), link: textOf(d.link), qr: qrOf(d.qr), page: textOf(d.page) });
 const listingState = (d) => ({ listing: isObject(d?.listing) ? Listing.fromWire(d.listing) : null, status: statusOf(d?.status), source: textOf(d?.source),
   updatedAt: Number.isInteger(d?.updated_at) ? d.updated_at : null, link: textOf(d?.link), qr: qrOf(d?.qr), page: textOf(d?.page) });
@@ -398,8 +405,8 @@ function manifestDefects(m) {
   } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
-  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && !LIMIT_EVENTS.includes(e)))) {
-    defects.push(`\`evenements\` is a list among ${[...EVENTS, ...LIMIT_EVENTS].map((e) => `"${e}"`).join(", ")}`);
+  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
+    defects.push(`\`evenements\` is a list among ${[...EVENTS, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
@@ -597,7 +604,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/menus": input.menus, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/menus": input.menus, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits, "technas/sales": input.sales }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -704,7 +711,7 @@ async function play(root, manifest, mode, more = {}) {
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
       pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, menus: new URL("./menus.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href,
-      files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, ...more });
+      files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, sales: new URL("./sales.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -731,6 +738,8 @@ const SOURCES = { node: [/\.(mjs|cjs|js|ts)$/, /["']technas\/(bot|web)["']/], py
 const LISTING_MARK = /["']technas\/listing["']/;
 /** The credits of a bot are written with `technas/credits`, which travels the same way, whatever file of the folder imports it. */
 const CREDITS_MARK = /["']technas\/credits["']/;
+/** What a bot sells is written with `technas/sales`: it travels when imported, and with `technas/credits`, which imports it. */
+const SALES_MARK = /["']technas\/sales["']/;
 /** The menus of a bot are written with `technas/menus`, which travels the same way. */
 const MENUS_MARK = /["']technas\/menus["']/;
 const WEB_MARKS = { node: /["']technas\/web["']/, python: /\btechnas\.web\b|from\s+technas\s+import\s+[^\n]*\bweb\b/ };
@@ -1022,12 +1031,13 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
       const web = usesWeb(fs, path, root, "node");
       const imports = (mark) => [...files].some(([name, from]) => !name.startsWith("node_modules/") && SOURCES.node[0].test(name)
         && mark.test(Buffer.isBuffer(from) ? from.toString("utf8") : fs.readFileSync(from, "utf8")));
-      const [listing, credits, menus] = [LISTING_MARK, CREDITS_MARK, MENUS_MARK].map(imports);
+      const [listing, credits, menus, sales] = [LISTING_MARK, CREDITS_MARK, MENUS_MARK, SALES_MARK].map(imports);
       files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
         exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}),
-          ...(credits ? { "./credits": "./credits.mjs" } : {}), ...(menus ? { "./menus": "./menus.mjs" } : {}) } }, null, 2)}\n`));
+          ...(credits ? { "./credits": "./credits.mjs" } : {}), ...(sales || credits ? { "./sales": "./sales.mjs" } : {}), ...(menus ? { "./menus": "./menus.mjs" } : {}) } }, null, 2)}\n`));
       if (menus) files.set("node_modules/technas/menus.mjs", fs.readFileSync(new URL("./menus.mjs", import.meta.url)));
       if (credits) files.set("node_modules/technas/credits.mjs", fs.readFileSync(new URL("./credits.mjs", import.meta.url)));
+      if (sales || credits) files.set("node_modules/technas/sales.mjs", fs.readFileSync(new URL("./sales.mjs", import.meta.url)));
       if (listing) files.set("node_modules/technas/listing.mjs", fs.readFileSync(new URL("./listing.mjs", import.meta.url)));
       files.set("node_modules/technas/bot.mjs", fs.readFileSync(new URL("./bot.mjs", import.meta.url)));
       // `ctx.db` and `ctx.media` travel with the bot module, which imports them: they import nothing themselves.
@@ -1164,6 +1174,9 @@ function actionDefect(actions, { least, most, kinds }) {
         && new Set(options.map((o) => o.id)).size === options.length;
       if (!fine) return `choix: the LAST action, { texte, options: 1 to ${MAX_CHOICES} of { id in lowercase, titre of ${MAX_BUTTON} characters at most } }`;
       speaks = true;
+    } else if (action.type === "paiement") {
+      if (typeof action.produit !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(action.produit)) return "paiement: { produit: the id of a product of bot.sell, donnees?, texte?, bouton?, url? }";
+      speaks = true;
     } else if (action.type === "lien") {
       if (!httpsLink(action)) return `lien: { texte, bouton of ${MAX_BUTTON} characters at most, url in https }`;
     } else if (action.type === "media") {
@@ -1288,7 +1301,7 @@ export function responseDefects(eventType, response, offered = null) {
     || Buffer.byteLength(JSON.stringify(response.profil), "utf8") > MAX_PROFILE_BYTES)) {
     return [`\`profil\` is an object of ${MAX_PROFILE_BYTES} bytes at most as JSON, or null (what the bot keeps of the person)`];
   }
-  if (eventType === "connector.tool" || (!EVENTS.includes(eventType) && !LIMIT_EVENTS.includes(eventType))) {
+  if (eventType === "connector.tool" || (!EVENTS.includes(eventType) && !LIMIT_EVENTS.includes(eventType) && !SALE_EVENTS.includes(eventType))) {
     if (typeof response.contenu !== "string" && (response.contenu === null || typeof response.contenu !== "object")) {
       return ["`contenu` is a text, an object or a list: what the AI reads"];
     }
@@ -1326,7 +1339,7 @@ export function responseDefects(eventType, response, offered = null) {
     return extra ? [`an account just connected answers {} or { etat } and nothing else: \`${extra}\` is not sent (nobody wrote)`] : [];
   }
   if (MESSAGE_EVENTS.includes(eventType)) {
-    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix"] }) ?? quoteDefect(response, true)
+    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix", "paiement"] }) ?? quoteDefect(response, true)
       ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
@@ -1335,14 +1348,14 @@ export function responseDefects(eventType, response, offered = null) {
   if (eventType === "envelope.threshold") return [];
   if (eventType === LIMIT_NEAR_EVENT) return response.passer === true ? [] : ["a limit nearly reached answers { passer: true }: nothing goes to the person"];
   // A limit reached answers as a reminder does: what is written to the person, or nothing.
-  if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT || eventType === LIMIT_EVENT) {
+  if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT || eventType === LIMIT_EVENT || SALE_EVENTS.includes(eventType)) {
     if ("dire" in response || "fin" in response) {
       if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) {
         return [`\`dire\` is what the voice says during the call, 1 to ${MAX_SAY} characters`];
       }
       if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     }
-    return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix"] })
+    return one(actionDefect(response.actions ?? [], { least: 0, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix", "paiement"] })
       ?? quoteDefect(response, true) ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
@@ -1497,6 +1510,8 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     && !("callbacks" in played)) {
     played.callbacks = localCallbacks();
   }
+  // A local trial moves no money: the Stars are open here, whatever the switch of the bot says.
+  if (isObject(manifest.ventes) && MESSAGE_EVENTS.includes(played.type)) played.sales = isObject(event.sales) ? event.sales : { stars: "open" };
   const timeout = manifest.delai_s ?? 3;
   const { out, output, timedOut } = await play(directory, manifest, "run", { event: played, secrets, function: manifest.nom, timeout });
   const hide = Object.values(secrets).filter((value) => typeof value === "string" && value.length >= 4).sort((a, b) => b.length - a.length);
@@ -1721,6 +1736,17 @@ export function callKeysEvent(keys, options = {}) {
     throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
   }
   return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed }, options);
+}
+
+/**
+ * A `sale.paid` event to give to `run`: a payment in Telegram Stars is received (`bot.onPaid`), or given back
+ * (`{ refunded: true }`, `bot.onRefunded`). No money moves.
+ */
+export function saleEvent(product, options = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const { title = "Test", stars = 1, data = {}, id = "0".repeat(32), refunded = false } = options;
+  return tried(refunded ? "sale.refunded" : "sale.paid", { channel: "telegram", payment: { id, charge_id: "test", product, title, amount: stars, currency: "XTR",
+    method: "telegram_stars", data, test: true, paid_at: now, refunded_at: refunded ? now : null } }, { ...options, sender: options.sender ?? "telegram-7000000001" });
 }
 
 /**
@@ -2207,7 +2233,7 @@ export function createTechnasFunctions(options = {}) {
   // The secret is read at the first call: importing without environment variables breaks nothing.
   const secret = () => (parsed ??= parseSecret(options.secret));
 
-  async function call(method, path, { body, timeoutMs } = {}) {
+  async function call(method, path, { body, timeoutMs, bytes = false } = {}) {
     const { apiKey } = secret();
     const doFetch = options.fetch ?? fetch;
     let response;
@@ -2222,6 +2248,7 @@ export function createTechnasFunctions(options = {}) {
     } catch {
       throw new TechnasError("unavailable", "Technas could not be reached");
     }
+    if (bytes && response.ok) return new Uint8Array(await response.arrayBuffer());
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       throw errorOf(response, data);
@@ -2459,6 +2486,42 @@ export function createTechnasFunctions(options = {}) {
     },
 
     settings: settingsClient,
+
+    /** Payments taken in your bots (`technas/sales`): the switch of the Stars, the history, the receipts, refunds. */
+    sales: Object.freeze({
+      /** What the bot sells, and whether its Stars are on. */
+      async get(name) {
+        return botSales(await call("GET", pathOf(name, "/sales")));
+      },
+      /** Start selling in Telegram Stars in this bot. `stars_not_available`: Technas has not opened it yet. */
+      async open(name) {
+        return botSales(await call("PUT", pathOf(name, "/sales"), { body: { stars: true } }));
+      },
+      /** Stop: no new invoice, open ones are refused. What is already paid is still delivered. */
+      async close(name) {
+        return botSales(await call("PUT", pathOf(name, "/sales"), { body: { stars: false } }));
+      },
+      /**
+       * Give the Stars of one sale back to the person: `sale.id` in `bot.onPaid`, `reference` in the history. Asked
+       * twice, the person is refunded once. The bot receives `bot.onRefunded`.
+       */
+      async refund(name, sale) {
+        const path = pathOf(name, "/sales");
+        if (typeof sale !== "string" || !/^[0-9a-f]{32}$/.test(sale)) throw new TechnasError("sale_not_found", "a sale is named by the 32 characters of sale.id");
+        return starSale(await call("POST", `${path}/${sale}/refund`, { body: {}, timeoutMs: 30_000 }));
+      },
+      /** The sales in Stars of this account, the latest first. `status`: "completed" or "refunded". */
+      async history({ bot, status, limit = 50, cursor } = {}) {
+        const query = new URLSearchParams(Object.entries({ bot, status, limit, cursor }).filter(([, value]) => value != null).map(([key, value]) => [key, String(value)]));
+        const d = await call("GET", `/v1/star-sales?${query}`);
+        return { items: (Array.isArray(d?.items) ? d.items : []).filter(isObject).map(starSale), nextCursor: d?.next_cursor ?? null };
+      },
+      /** The receipt of one sale (its `id` in the history), the bytes of a PDF. It says Stars, never euros. */
+      async receipt(sale, { language = "fr" } = {}) {
+        if (typeof sale !== "string" || !/^[0-9a-f-]{36}$/.test(sale)) throw new TechnasError("star_sale_not_found", "a receipt is asked with the id of a sale of the history");
+        return call("GET", `/v1/star-sales/${sale}/receipt.pdf?${new URLSearchParams({ lang: language })}`, { bytes: true });
+      },
+    }),
 
     /** The listing of a bot (`technas/listing`): what a store shows of it. Written here without deploying. */
     listing: Object.freeze({

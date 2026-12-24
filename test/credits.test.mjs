@@ -409,7 +409,7 @@ test("credits.mjs travels only when the bot imports it, whatever the file, and r
   const source = readFileSync(new URL("src/credits.mjs", REPO), "utf8");
   assert.equal(files["node_modules/technas/credits.mjs"].toString("utf8"), source);
   assert.equal(JSON.parse(files["node_modules/technas/package.json"]).exports["./credits"], "./credits.mjs");
-  assert.deepEqual(source.match(/^import .*$/gm), ['import { BotError, Choice, Reply, Setting } from "./bot.mjs";']);
+  assert.deepEqual(source.match(/^import .*$/gm), ['import { BotError, Choice, Reply, Setting } from "./bot.mjs";', 'import { Product } from "./sales.mjs";']);
   assert.ok(!/\bimport\(|\brequire\(|\bBuffer\b|\bprocess\b/.test(source));
   assert.equal((await check(root)).manifest.reglages[0].nom, "credits_prix");
   // Where no SDK is installed, as the hosted launcher does.

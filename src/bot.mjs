@@ -107,6 +107,8 @@ const ENVELOPE = "envelope.threshold";
 // A message or a call went past a limit: bot.onLimit receives it. A limit of calls is nearly reached: bot.onLimitNear.
 const LIMIT = "limit.reached";
 const LIMIT_NEAR = "limit.near";
+// A payment in Telegram Stars (technas/sales), received or given back: bot.onPaid, bot.onRefunded.
+const [SALE_PAID, SALE_REFUNDED] = ["sale.paid", "sale.refunded"];
 // How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps (seconds).
 const WINDOW_SECONDS = 24 * 3600 - 15 * 60;
 // One e-mail address: something, an @, a host with a dot. No space, no list, no "Name <address>".
@@ -3243,6 +3245,8 @@ export class MemoryIdentity extends PersonIdentity {
 
 // A Credits of technas/credits, which this file does not import: it travels only when the bot imports it.
 const CREDITS_MARK = Symbol.for("technas.credits");
+// The same for technas/sales: a Product, and a Credits with packs in Stars, carry its classes under this mark.
+const SALES_MARK = Symbol.for("technas.sales");
 
 export class Context {
   #bubbles = null;
@@ -3250,6 +3254,7 @@ export class Context {
   #db;
   #files;
   #credits;
+  #sales;
   #secrets;
   #log;
   #now;
@@ -3312,6 +3317,8 @@ export class Context {
     this.#files = raw.files instanceof Files ? raw.files : filesFromContext(raw.fichiers);
     // The credits the bot declared (bot.credits), or null.
     this.#credits = raw.credits?.[CREDITS_MARK] === true ? raw.credits : null;
+    // What the bot sells (bot.sell), and what Technas says of the Stars here: "open" or why not.
+    this.#sales = raw.sales ?? null;
     laterOf.set(this, { asked: [], refused: LATER_ELSEWHERE });
     referralOf.set(this, new ReferralLink(referral?.given, referral?.programme));
     accountOf.set(this, new AccountLink(account?.given, account?.declared === true));
@@ -3675,6 +3682,20 @@ export class Context {
   get credits() {
     if (this.#credits === null) throw new BotError("invalid_credits", "ctx.credits needs bot.credits(new Credits({ prices: { lesson: 5 } })) first.");
     return this.#credits.view(this);
+  }
+
+  /**
+   * What the person of this turn may buy here (`technas/sales`): `ctx.sales.request("exam").reply`. Declare the products
+   * first: `bot.sell([new Product(…)])`.
+   */
+  get sales() {
+    if (!this.#sales?.declared) throw new BotError("invalid_sale", 'ctx.sales needs bot.sell([new Product("exam", "Mock exam", { stars: 77 })], { support, terms }) first.');
+    return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars);
+  }
+
+  /** @internal True when a pack may be sold in Stars here (`technas/credits`). */
+  get [SALES_MARK]() {
+    return this.#sales?.declared != null && this.#sales.stars === "open";
   }
 
   set profile(value) {
@@ -4363,6 +4384,11 @@ export class Reply {
     return new Reply(BUILD, []).text(text);
   }
 
+  /** @internal A payment asked: `ctx.sales.request(…).reply` builds it. Technas sends the invoice or the button. */
+  static payment({ product, data = null, text = null, button = null, url = null }) {
+    return new Reply(BUILD, [Object.freeze({ kind: "payment", product, data, text, button, url })]);
+  }
+
   /**
    * Hands the conversation to a person of your team, with this sentence. Ends the reply.
    *
@@ -4660,7 +4686,7 @@ export class Reply {
 
   /** The texts the person reads, in order (messages, link texts, captions, the handoff sentence, the question). */
   get texts() {
-    return this.#actions.flatMap((action) => (isDrawn(action) ? [] : !isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
+    return this.#actions.flatMap((action) => (isDrawn(action) || action.kind === "payment" ? [] : !isSent(action) ? [action.text] : action.caption === null ? [] : [action.caption]));
   }
 
   /** The links of the reply. */
@@ -4676,6 +4702,11 @@ export class Reply {
   /** The PDF reports Technas draws and sends, in order (`Reply.report`). */
   get reports() {
     return this.#actions.filter((action) => action.kind === "report").map((action) => action.report);
+  }
+
+  /** The payment this reply asks (`ctx.sales.request(…).reply`): `{ product, data, text, button, url }`, or null. */
+  get payment() {
+    return this.#actions.find((action) => action.kind === "payment") ?? null;
   }
 
   /** The share cards Technas draws and sends, in order (`Reply.card`). */
@@ -4739,6 +4770,10 @@ function actionWire(action) {
   if (isSent(action)) return fileWire(action);
   if (action.kind === "report") return action.report.toWire();
   if (action.kind === "card") return action.card.toWire();
+  if (action.kind === "payment") {
+    const given = { donnees: action.data, texte: action.text, bouton: action.button, url: action.url };
+    return { type: "paiement", produit: action.product, ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)) };
+  }
   return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}) };
 }
 
@@ -5673,10 +5708,11 @@ const PAYMENT_LINK = new RegExp(`(?<![\\w.-])(?:${PAYMENT_PAGES.join("|")})(?![\
 
 /** A test refuses the reply Technas would have to mask: the developer learns it before anyone writes. */
 function noPaymentOnTelegram(channel, wire) {
-  if (channel === Channel.Telegram && PAYMENT_LINK.test(JSON.stringify(wire?.actions ?? []))) {
+  if (channel === Channel.Telegram && PAYMENT_LINK.test(JSON.stringify((wire?.actions ?? []).filter((action) => action.type !== "paiement")))) {
     throw new ReplyError("This reply has a payment link, and Telegram only allows its own Stars for digital goods: it closes a bot that "
       + "takes another payment. Technas hides the link there, and the bot can no longer join Telegram with this version. When "
-      + "message.channel is Channel.Telegram, send no price and no payment link.");
+      + "message.channel is Channel.Telegram, declare what you sell with bot.sell([new Product(…)]) and ask with ctx.sales.request(…): "
+      + "Technas then sends an invoice in Stars, or the page of an object.");
   }
 }
 
@@ -6719,6 +6755,9 @@ export class Bot {
   #linksAccounts = false;
   #listing = null;
   #credits = null;
+  #sold = null;                    // bot.sell(…): { products, support, terms, kit }
+  #onPaid = null;
+  #onRefunded = null;
   #tree = null;                    // bot.menu(…): the navigation of technas/menus
   #onReferralReward = null;
   #onCallback = null;
@@ -6996,6 +7035,126 @@ export class Bot {
     for (const setting of added) this.#settings.set(setting.name, setting);
     this.#credits = declared;
     return declared;
+  }
+
+  /**
+   * Declare what this bot sells (`technas/sales`), and whether each product is digital:
+   *
+   *   import { Kind, Product } from "technas/sales";
+   *   bot.sell([new Product("exam", "Mock exam", { description: "A full exam, corrected.", stars: 77 }),
+   *     new Product("book", "Workbook", { kind: Kind.OBJECT })], { support: "help@example.com", terms: "https://example.com/terms" });
+   *
+   * Then `ctx.sales.request("exam").reply` asks for the payment, with the means this channel allows. `support` and
+   * `terms` are required for Telegram Stars. The packs of `bot.credits` that have a price in Stars are products too:
+   * `bot.sell([], { support, terms })` is then enough. Once per bot.
+   */
+  sell(products, options) {
+    const { support = null, terms = null } = isObject(options) ? options : {};
+    if (!Array.isArray(products) || products.some((one) => !one?.[SALES_MARK])) {
+      throw new BotError("invalid_sale", 'bot.sell([new Product(…), …], { support, terms }) takes a list of Product: import { Product } from "technas/sales".');
+    }
+    if (this.#sold) throw new BotError("invalid_sale", `The bot ${this.name} already declares what it sells: one bot.sell([…]) with every product.`);
+    const kit = products[0]?.[SALES_MARK] ?? null;
+    if (kit) new kit.Sales(products, support, terms);      // a mistake throws here, not at the deploy
+    this.#sold = { products: [...products], support, terms, kit };
+    return this;
+  }
+
+  // Everything on sale, or null: the products of bot.sell and the packs of credits in Stars. { declared, kit }
+  #sales() {
+    const packs = this.#credits?.starProducts?.(this.language) ?? [];
+    const kit = this.#sold?.kit ?? packs[0]?.[SALES_MARK] ?? null;
+    if (!kit) return null;
+    return { kit, packs, declared: new kit.Sales([...(this.#sold?.products ?? []), ...packs], this.#sold?.support ?? null, this.#sold?.terms ?? null) };
+  }
+
+  // What ctx.sales reads. A local trial costs nothing: the switch of Technas is not needed (`handle` marks a real event).
+  #salesOf(event, raw) {
+    const sales = this.#sales();
+    return sales && { ...sales, stars: event?.sales?.stars ?? (raw?.callLabel === undefined ? "open" : "stars_off") };
+  }
+
+  /**
+   * A payment in Telegram Stars is received: deliver here. Answers like `bot.onMessage`, or returns nothing.
+   *
+   *   bot.onPaid((sale, ctx) => {
+   *     ctx.profile.exams = (ctx.profile.exams ?? 0) + 1;
+   *     return Reply.text(`Paid. ${sale.title} is yours.`);
+   *   });
+   *
+   * Called once per payment, and again (after 30 seconds, 2 minutes, then up to every hour) only when your code failed.
+   * A pack of `bot.credits` is credited before this runs, once: without `bot.onPaid` the person is told their new
+   * balance. `ctx.later` and `ctx.callback` do not work here.
+   */
+  onPaid(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onPaid takes a function (sale, ctx) => Reply or nothing, received ${show(handler)}.`);
+    if (this.#onPaid) throw new BotError("invalid_bot", "bot.onPaid is already set: a bot has one. Branch inside it on sale.product.");
+    this.#onPaid = handler;
+    return this;
+  }
+
+  /**
+   * A payment in Telegram Stars was given back (`t.functions.sales.refund(…)`, or by Telegram): take back what
+   * `bot.onPaid` gave. A pack of credits leaves the balance by itself, before this runs.
+   */
+  onRefunded(handler) {
+    if (typeof handler !== "function") throw new BotError("invalid_bot", `bot.onRefunded takes a function (sale, ctx) => Reply or nothing, received ${show(handler)}.`);
+    if (this.#onRefunded) throw new BotError("invalid_bot", "bot.onRefunded is already set: a bot has one.");
+    this.#onRefunded = handler;
+    return this;
+  }
+
+  // "sale.paid" or "sale.refunded": the pack moves the balance, then the handler answers.
+  async #answerSale(event, raw) {
+    const paid = event.type === SALE_PAID;
+    const sales = this.#sales();
+    const handler = paid ? this.#onPaid : this.#onRefunded;
+    if (!sales) throw new BotError("no_handler", `The bot ${this.name} received a payment and sells nothing: add bot.sell([new Product(…)], { support, terms }) and bot.onPaid.`);
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
+      { user: User.fromEvent(event), usage: event.usage, persona: event.persona, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now, replyWindowUntil: event.reply_window_until,
+        state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    const sale = new sales.kit.Sale(event);
+    const credited = this.#credits?.starProducts ? ctx.credits[SALES_MARK](sale, paid) : null;
+    if (!handler && credited === null && paid) {
+      throw new BotError("no_handler", `The bot ${this.name} received a payment and has no bot.onPaid: add one, it delivers.`);
+    }
+    const { reply, wire } = comeBack(handler ? await handler(sale, ctx) : credited, false, `The ${paid ? "onPaid" : "onRefunded"} handler`, "sale");
+    return { sale, reply, wire: this.#withLater(wire, [], [], { keys: [], all: false }, ctx), state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+  }
+
+  /**
+   * Play a payment in Telegram Stars, here, without money: what `bot.onPaid` answers.
+   *
+   *   const asked = await bot.testMessage("buy", { channel: Channel.Telegram });
+   *   const paid = await bot.testPaid(asked.reply.payment, { state: asked.state });     // or bot.testPaid("exam", { data })
+   *   const again = await bot.testPaid("exam", { profile: paid.profile });              // the same payment (same id): no effect
+   *   const back = await bot.testRefunded("exam", { profile: paid.profile });
+   *
+   * @returns {Promise<DueResult>}
+   */
+  async testPaid(product, options = {}) {
+    return this.#playSale(SALE_PAID, "testPaid", product, options);
+  }
+
+  /** Play a payment given back: what `bot.onRefunded` answers. Same options as `testPaid`. @returns {Promise<DueResult>} */
+  async testRefunded(product, options = {}) {
+    return this.#playSale(SALE_REFUNDED, "testRefunded", product, options);
+  }
+
+  async #playSale(type, method, product, options) {
+    if (!isObject(options)) throw new BotError("invalid_event", `${method}: the options are an object, e.g. { data: { level: "B1" } }, received ${show(options)}.`);
+    const { id = "sale-test", state = {}, sender = "telegram-7000000001", name = "Test", secrets = {}, now, log = () => {}, technas, settings, profile } = options;
+    if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
+    const wanted = product?.kind === "payment" ? product.product : product;
+    const data = options.data ?? (product?.kind === "payment" ? product.data : null) ?? {};
+    const found = this.#sales()?.declared.find(wanted) ?? null;
+    if (!found || found.stars === null) throw new BotError("invalid_sale", `${method}(${show(wanted)}): a product of bot.sell with a price in Stars (or the id of a pack).`);
+    const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
+    const answer = await this.#answerSale({ type, channel: Channel.Telegram, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
+      state, profile: testProfile(profile, method), payment: { id, charge_id: "test", product: found.id, title: found.name, amount: found.stars, currency: "XTR",
+        method: "telegram_stars", data, test: true, paid_at: moment, refunded_at: type === SALE_REFUNDED ? moment : null } },
+    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    return new DueResult(answer.reply, true, answer.state, [], [], null, undefined, answer.profiled.profile);
   }
 
   /** `bot.listing`, in French. */
@@ -7819,6 +7978,16 @@ export class Bot {
     if (this.#onEnvelope && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onEnvelope and nothing that answers a written message: the envelope counts the messages your bots answer. Add bot.onMessage(...).`);
     }
+    const sales = this.#sales();
+    if (this.#sold || sales || this.#onPaid || this.#onRefunded) {
+      if (!sales || !sales.declared.products.length || !hears) {
+        throw new BotError("invalid_bot", `The bot ${this.name} has bot.onPaid, bot.onRefunded or bot.sell(…) and nothing to sell in a conversation: declare `
+          + "bot.sell([new Product(…)], { support, terms }) and bot.onMessage.");
+      }
+      if (!this.#onPaid && this.#sold?.products.some((one) => one.stars !== null)) {
+        throw new BotError("invalid_bot", `The bot ${this.name} sells in Telegram Stars and has no bot.onPaid: nobody would deliver what is paid. Add bot.onPaid((sale, ctx) => …).`);
+      }
+    }
     const takesCalls = [CALL_START, CALL_SPEECH, CALL_KEYS, CALL_END].some((event) => hooked.includes(event));
     if (this.#onLimit && !hears && !takesCalls) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onLimit and nothing that answers a message or a call: a limit counts the messages `
@@ -7868,7 +8037,9 @@ export class Bot {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked,
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
-        ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : [])],
+        ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
+        ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
+      ...(sales ? { ventes: sales.declared.toWire() } : {}),
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
       ...(this.#referral ? { parrainage: this.#referral.toWire() } : {}),
@@ -7932,7 +8103,7 @@ export class Bot {
 
   async #answerMessage(event, raw) {
     const message = this.#message(event, event.language ?? this.language);
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, proofs: event.proofs, ...(await this.#sdk(raw)) });
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
@@ -7994,7 +8165,7 @@ export class Bot {
         : `The bot ${this.name} received ${LIMIT} and has no bot.onLimit: add bot.onLimit((hit, ctx) => Reply.text("...")).`);
     }
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     if (near) {
@@ -8029,7 +8200,7 @@ export class Bot {
     if (event.referral_reward && this.#onReferralReward) return this.#answerReward(event, raw);
     if (!this.#onDue) throw new BotError("no_handler", `The bot ${this.name} has no onDue handler: add bot.onDue((due, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = null;
@@ -8048,7 +8219,7 @@ export class Bot {
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
   async #answerReward(event, raw) {
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
@@ -8071,7 +8242,7 @@ export class Bot {
   async #answerCallback(event, raw) {
     if (!this.#onCallback) throw new BotError("no_handler", `The bot ${this.name} has no onCallback handler: add bot.onCallback((result, ctx) => Reply.text("...")).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     laterOf.get(ctx).refused = this.#onDue ? null
@@ -8098,7 +8269,7 @@ export class Bot {
       throw new BotError("no_handler", `The bot ${this.name} received the scheduled task ${show(run.name)} and declares ${[...this.#schedules.keys()].sort().join(", ") || "none"}: `
         + "deploy again (technas deploy) after renaming a task.");
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { timezone: event.timezone ? run.timezone : this.timezone, language, now: event.now, state: {}, settings: this.#settingsOf(event, raw), ...(await this.#sdk(raw)) });
     sendOf.get(ctx).refused = null;
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a scheduled task: nobody wrote.";
@@ -8124,7 +8295,7 @@ export class Bot {
   async #answerStatus(event, raw) {
     if (!this.#onStatus) throw new BotError("no_handler", `The bot ${this.name} received ${STATUS} and has no onStatus handler: add bot.onStatus((status, ctx) => { ... }).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
@@ -8160,7 +8331,7 @@ export class Bot {
     if (!tool) {
       throw new ToolError(`The bot ${this.name} has no tool ${show(name)}. Its tools: ${this.tools.join(", ") || "none"}. Declare it with bot.tool(...).`);
     }
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
@@ -8195,7 +8366,7 @@ export class Bot {
     }
     if (!handler) throw new BotError("no_handler", `The bot ${this.name} has no ${method} handler: add bot.${method}(${HOOKS[event.type][1]}).`);
     const language = event.language ?? this.language;
-    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits },
+    const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw) },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
@@ -8298,9 +8469,10 @@ export class Bot {
     // A scheduled task has no conversation: its answer carries the messages to send, never a memory or a profile.
     if (event.type === SCHEDULE) return (await this.#answerSchedule(event, raw)).wire;
     if (isMessageType(event.type) || event.type in HOOKS || event.type === DUE || event.type === CALLBACK || event.type === STATUS || event.type === CHANNEL_CONNECTED
-      || event.type === LIMIT || event.type === LIMIT_NEAR) {
+      || event.type === LIMIT || event.type === LIMIT_NEAR || event.type === SALE_PAID || event.type === SALE_REFUNDED) {
       const { wire, state, profiled } = await (isMessageType(event.type) ? this.#answerMessage(event, raw)
         : event.type === LIMIT || event.type === LIMIT_NEAR ? this.#answerLimit(event, raw)
+        : event.type === SALE_PAID || event.type === SALE_REFUNDED ? this.#answerSale(event, raw)
         : event.type === DUE ? this.#answerDue(event, raw) : event.type === CALLBACK ? this.#answerCallback(event, raw)
           : event.type === STATUS ? this.#answerStatus(event, raw) : event.type === CHANNEL_CONNECTED ? this.#answerConnected(event, raw) : this.#answerHook(event, raw));
       // The memory: an object replaces it, null erases it, and nothing is said when it was empty and still is.
@@ -8308,7 +8480,7 @@ export class Bot {
       if (Object.keys(state).length) return { ...wire, etat: state, ...profiled.wire };
       return isPlain(event.state) && Object.keys(event.state).length ? { ...wire, etat: null, ...profiled.wire } : { ...wire, ...profiled.wire };
     }
-    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, CHANNEL_CONNECTED, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR].map((type) => `"${type}"`).join(", ")}.`);
+    throw new BotError("invalid_event", `Unknown event type ${show(event.type)}: a bot receives ${[MESSAGE, TOOL, ...Object.keys(HOOKS), DUE, CALLBACK, STATUS, CHANNEL_CONNECTED, SCHEDULE, ENVELOPE, LIMIT, LIMIT_NEAR, SALE_PAID, SALE_REFUNDED].map((type) => `"${type}"`).join(", ")}.`);
   }
 
   /**

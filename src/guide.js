@@ -1104,8 +1104,13 @@ export const handle = bot.handle;
         + "every linked channel, a key for your database); ctx.account.unlink() leaves. ctx.account.available false means not opened by Technas, or not readable now, never not "
         + "linked: say nothing about accounts. Nothing is merged: profile, state and credits stay those of each channel. await bot.testLinking() plays the whole journey here "
         + "(technas/linking, for tests only).",
-      "Telegram forbids selling: it only allows its own Stars for digital goods. On Channel.Telegram, send no price and no payment link: bot.testMessage refuses the reply, "
-        + "Technas hides the link, ctx.credits.packs() is empty and checkout rejects.",
+      "Telegram only allows its own Stars for digital goods: never write a price or a payment link by hand on Channel.Telegram (bot.testMessage refuses the reply, Technas hides the link).",
+      "Take a payment (technas/sales): bot.sell([new Product(\"exam\", \"Mock exam\", { stars: 77 }), new Product(\"book\", \"Workbook\", { kind: Kind.OBJECT })], { support, terms }), "
+        + "then return ctx.sales.request(\"exam\", { data }).reply. Digital: Telegram Stars on Telegram, refused on WhatsApp, Instagram and Messenger. Object or appointment: Technas Pay "
+        + "everywhere, with { payment: await ctx.technas.pay.payments.create({ … }) }. .ok false: .reason is a RefusalReason and .reply a sentence without a price; never work around it "
+        + "with a link, never declare a digital product as an object. bot.onPaid receives a Sale once per payment in Stars: deliver there; bot.onRefunded when it is given back. "
+        + "new Pack(100, { cfa: 500, stars: 77 }) sells credits there. Test: bot.testPaid(\"exam\"), bot.testRefunded(\"exam\"). Outside: t.functions.sales.get, open, close, history, "
+        + "receipt, refund. Off until Technas opens Stars for the account and the owner calls open. Stars (XTR) are never euros received.",
     ],
     example: `import { Bot, Reply } from "technas/bot";
 

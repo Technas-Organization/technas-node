@@ -419,6 +419,8 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
       if (i === 1 && quoted) lines.push(replying(quoted, paint));
       if (!isObject(action)) return false;
       if (action.type === "lien") links([action]);
+      // Technas sends it: an invoice in Stars, or a button that opens the page of Technas Pay.
+      else if (action.type === "paiement") lines.push(...says(BOT, action.texte ?? "", paint), under + paint.dim(`payment ${action.produit} · ${action.url ? "Technas Pay" : "Telegram Stars"}`));
       else if (action.type === "media") {
         lines.push(...says(BOT, sent(action.genre ?? "file", action.nom, action.url ?? "", paint), paint),
           ...(typeof action.legende === "string" && action.legende ? action.legende.split(/\r?\n/).map((line) => under + line) : []));

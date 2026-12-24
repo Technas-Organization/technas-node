@@ -1,6 +1,6 @@
 {
   "name": "technas",
-  "version": "0.51.0",
+  "version": "0.52.0",
   "description": "Technas: payments, user accounts, WhatsApp flows, hosted bot code, hosted JSON web apps and AI behind one client and one secret. The full package; @technas/pay and @technas/accounts are the thin ones.",
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,7 @@
     "./db": { "types": "./src/db.d.mts", "default": "./src/db.mjs" },
     "./files": { "types": "./src/files.d.mts", "default": "./src/files.mjs" },
     "./credits": { "types": "./src/credits.d.mts", "default": "./src/credits.mjs" },
+    "./sales": { "types": "./src/sales.d.mts", "default": "./src/sales.mjs" },
     "./web": { "types": "./src/web.d.mts", "default": "./src/web.mjs" },
     "./channels": { "types": "./src/channels.d.ts", "default": "./src/channels.js" },
     "./menus": { "types": "./src/menus.d.mts", "default": "./src/menus.mjs" },

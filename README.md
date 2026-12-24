@@ -48,6 +48,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A menu with sub-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"`: declared once, for writing (buttons, lists) and for calls (keys) |
 | One person, one account on every channel, in a test | `import { LinkAnswer } from "technas/linking"`: `await bot.testLinking()` plays the code, the confirmation and the refusals |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
+| Payments in a bot, whatever the channel | `import { Kind, Product } from "technas/sales"`: say what you sell, Technas picks Telegram Stars or Technas Pay, or refuses with a reason |
 | Credits a bot sells to its users | `import { Credits, Free, Pack } from "technas/credits"`: a balance per person, prices per activity, free uses, packs paid by mobile money or card. See [Selling credits](#selling-credits-ctxcredits) |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
 | The documents of a hosted bot | `import { Where, Desc, Gte, Set, Push } from "technas/db"`: what `ctx.db` reads and writes (documents, cache, SQL, graph), kept by Technas. See [The documents of a bot](#the-documents-of-a-bot-ctxdb) |
@@ -75,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.51.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.52.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1379,6 +1380,75 @@ links and limits by country. `technas handback` and `technas profile` take that 
 leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
 Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
 `whatsapp.message`: the bot treats every type that ends in `.message` as a message.
+
+**Take a payment in a bot, whatever the channel: `technas/sales`** (0.52.0)
+
+Say what you sell and whether it is digital. The SDK and Technas choose the means, or refuse with a reason: the same
+answer on your machine, in production, in Python and in Node.
+
+| What you sell | Telegram | WhatsApp | Instagram, Messenger |
+|---|---|---|---|
+| Digital (`Kind.DIGITAL`): credits, a lesson, a file | Telegram Stars | refused | refused |
+| An object (`Kind.OBJECT`) or an appointment (`Kind.APPOINTMENT`) | Technas Pay | Technas Pay | Technas Pay |
+
+**A digital product, in Telegram Stars.** `bot.onPaid` runs once per payment: deliver there.
+
+```js
+import { Bot, Channel, Reply } from "technas/bot";
+import { Kind, Product } from "technas/sales";
+
+const bot = new Bot("tutor", { channels: [Channel.WhatsApp, Channel.Telegram] });
+bot.sell([
+  new Product("exam", "Mock exam", { description: "A full exam, corrected.", stars: 77 }),
+  new Product("book", "Workbook", { description: "Printed, sent home.", kind: Kind.OBJECT }),
+], { support: "help@example.com", terms: "https://example.com/terms" });
+
+bot.onMessage((message, ctx) =>
+  ctx.sales.request("exam", { data: { level: "B1" } }).reply);      // the invoice, or a sentence that says no
+
+bot.onPaid((sale, ctx) => Reply.text(`Paid. Your ${sale.title} (${sale.data.level}) is ready.`));
+
+export const handle = bot.handle;
+```
+
+**On a channel that refuses**, `.reply` is a short sentence without a price, and `.reason` says why
+(`RefusalReason.DIGITAL_NOT_ALLOWED`, `STARS_OFF`, `SHARED_BOT`, `NO_STAR_PRICE`, `NO_PAYMENT_PAGE`, `UNKNOWN_PRODUCT`).
+`ctx.sales.products` lists only what this person can pay for here.
+
+**An object or an appointment**, with the page of Technas Pay (card, mobile money):
+
+```js
+async function order(ctx, customer) {
+  const payment = await ctx.technas.pay.payments.create({ amount: 5000, currency: "XOF", reference: "order-42", customer });
+  return ctx.sales.request("book", { payment, button: "Pay" }).reply;
+}
+```
+
+**Credits**: give the pack a price in Stars, `new Pack(100, { cfa: 500, eur: 0.99, stars: 77 })`. On Telegram the
+packs, the invoice and the credit are then handled for you, once per payment, and a refund takes the pack back.
+
+**Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
+
+```js
+import { Technas } from "technas";
+
+const t = new Technas();
+await t.functions.sales.open("tutor");                       // selling in Stars is off until you say so; close() stops it
+const page = await t.functions.sales.history({ bot: "tutor" });      // page.items, page.nextCursor
+const pdf = await t.functions.sales.receipt(page.items[0].id);
+await t.functions.sales.refund("tutor", page.items[0].reference);    // bot.onRefunded runs
+```
+
+`sales.get` tells whether selling is on, and `sales.close` stops it.
+
+**Without money**, on your machine: `bot.testMessage("exam", { channel: Channel.Telegram })`, `bot.testPaid("exam")`, `bot.testRefunded("exam")`.
+
+- Stars are not euros received. They stay on the balance of **your** Telegram bot, and leave through Fragment. Technas Pay
+  lists them apart (currency `XTR`) and never adds them to your balance.
+- Technas opens Stars account by account: until then `open` answers `stars_not_available` and the bot refuses politely.
+  A bot reached through the shared Telegram bot of Technas cannot sell in Stars: connect your own Telegram bot.
+- Technas checks again when the reply leaves: code that builds the answer by hand gets the same refusal.
+- Telegram requires a contact for payments and terms of sale: Technas answers `/paysupport` and `/terms` with yours.
 
 **One person, one account on every channel: `bot.linkAccounts`, `ctx.account`** (0.51.0)
 
