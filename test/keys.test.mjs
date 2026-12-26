@@ -144,9 +144,9 @@ test("responseDefects: the answer to call.keys is checked as the answer to call.
 });
 
 test("callKeysEvent: the event of the wire, end by default, and keys that a phone cannot press refused before any call", () => {
-  assert.deepEqual(callKeysEvent("1234"), { type: "call.keys", keys: "1234", end: "terminator", from: "22890000000" });
+  assert.deepEqual(callKeysEvent("1234"), { type: "call.keys", keys: "1234", end: "terminator", channel: "whatsapp", from: "22890000000" });
   assert.deepEqual(callKeysEvent("", { end: KeysEnd.TIMEOUT, turn: 2, elapsed: 9, from: "33612345678", state: { vu: 1 } }),
-    { type: "call.keys", keys: "", end: "timeout", turn: 2, elapsed: 9, from: "33612345678", state: { vu: 1 } });
+    { type: "call.keys", keys: "", end: "timeout", turn: 2, elapsed: 9, channel: "whatsapp", from: "33612345678", state: { vu: 1 } });
   for (const wrong of ["12a", "1".repeat(33), 12, null]) {
     assert.throws(() => callKeysEvent(wrong), (error) => error instanceof TechnasError && error.code === "invalid_request" && error.message.includes("0-9, * and #"));
   }
@@ -220,7 +220,7 @@ test("invoke --call-keys: the event of the wire is sent, and the answer shown as
   const spoken = { ok: true, outcome: "ok", version: 3, ms: 12, response: { dire: "Votre commande 1234 part demain." }, logs: "" };
   const r = await technas(["invoke", "accueil", "--call-keys", "1234", "--keys-end", "timeout"], { reply: () => ({ status: 200, body: spoken }), env: { TECHNAS_SECRET: SECRET } });
   assert.deepEqual([r.code, r.out], [0, "Caller › [keys] 1234 · then 3 s without a key\nBot (voice) › Votre commande 1234 part demain.\nok · v3 · 12 ms\n"]);
-  assert.deepEqual(r.seen[0].body, { event: { type: "call.keys", keys: "1234", end: "timeout", from: "22890000000" } });
+  assert.deepEqual(r.seen[0].body, { event: { type: "call.keys", keys: "1234", end: "timeout", channel: "whatsapp", from: "22890000000" } });
 });
 
 test("chat /keys: keys of a call played live, said like a run; a bot without onCallKeys and a wrong line are said", async () => {

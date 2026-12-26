@@ -31,6 +31,7 @@ const image = await t.images.generate({ prompt: "A red bicycle against a blue wa
 await image.save("velo.png");                                                                  // the URL expires
 const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });           // does a name match an ID document?
 const insta = await t.social.account("user-42").connect({ returnUrl: "https://example.com/back" });   // their Instagram, once they agree
+const { numbers } = await t.phone.numbers.list();                                              // the real phone numbers your bot answers calls on
 ```
 
 ## Pick your package
@@ -57,10 +58,11 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
 | Social accounts only | `import { createTechnasSocial, SocialOutcome } from "technas/social"`: a person's own Instagram or TikTok account, read with their agreement. |
+| Phone numbers only | `import { createTechnasPhone, NumberMode } from "technas/phone"`: the real phone numbers your bot answers calls on. |
 | Images only | `import { createTechnasImages } from "technas/images"`: `ImageProvider.FLUX` today (on Technas' own graphics card, open by default), paid in AI credits. Describe what you want to see: a negative instruction makes the thing appear, and FLUX renders text and hands poorly. One image at a time per environment, a daily cap (`Limit.IMAGES_PER_DAY`) |
 
 The full package depends on the thin ones, never the reverse: a thin package pulls in nothing from
-another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity` and `technas/social` let a bundler keep only the product you import.
+another product. The entry points `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity`, `technas/social` and `technas/phone` let a bundler keep only the product you import.
 
 ## Install
 
@@ -76,7 +78,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.61.1`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.62.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -101,6 +103,7 @@ in `TECHNAS_SECRET`.
 | `t.llm` | `models`, `balance`, `chat` (the Technas AI, paid with prepaid AI credits) |
 | `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, the name read on the document, since when). In a hosted bot: `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 | `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram or TikTok), `status`, `profile` (bio and posts), `disconnect`. Read only. |
+| `t.phone.numbers` | `list` (the real phone numbers your bot answers calls on: `number`, `mode`). See [Phone calls](#phone-calls) |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-node#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-node#readme). The full API reference lives in the console
@@ -690,6 +693,31 @@ When your code is slow or crashes, Technas decides, and the caller never hears s
 | `onCallSpeech` or `onCallKeys` | The voice says the `fallback` of the bot, and the call goes on |
 | `onCallSpeech` or `onCallKeys`, twice in a row | The voice says the `fallback` and hangs up; `onCallEnd` receives the reason `"error"` |
 | `onCallEnd` | Nothing is sent: the call is already over |
+
+#### Phone calls
+
+A bot can also pick up on a real phone number. The call reaches the same four handlers, and `call.channel` says where it
+takes place:
+
+```js
+bot.onCallStart((call, ctx) => (call.channel === Channel.PHONE      // Channel.WHATSAPP, Channel.TECHNAS_CHAT
+  ? new Say("Bonjour, vous êtes bien chez Awa Couture.")
+  : new Say("Bonjour !")));
+```
+
+- `channel` is on `CallStart`, `CallTurn`, `CallKeys` and `CallEnd`. An older Technas does not say it: `Channel.WHATSAPP`.
+- Nothing to declare: `new Bot(name, { channels: [Channel.PHONE] })` is refused, `channels` lists where people WRITE.
+- Nothing can be written to the person during a phone call: no text, link or file. Say it, or write after the call
+  when you know the person elsewhere.
+- `call.sender` is the number of the caller, digits only, or `tel-anonyme-…` (then a fingerprint) when the number is hidden.
+- After your greeting, Technas itself says that an automatic assistant is speaking.
+- The numbers of your account: `const { numbers } = await t.phone.numbers.list()` (each has `number`, `"+33189310788"`,
+  and `mode`, `NumberMode.SHARED` for a number lent by Technas or `NumberMode.OWN` for yours;
+  `import { NumberMode } from "technas/phone"`), or `technas phone` (`--json` for the same data). A Technas that does not
+  serve phone numbers yet throws `PhoneError` (`not_found`).
+- Technas gives a number to an account for now: there is no call to ask for one. Without a number, the list is empty.
+- Try it: `bot.testCallStart({ channel: Channel.PHONE })`, the same on `testCallSpeech`, `testCallKeys` and `testCallEnd`;
+  `callStartEvent({ channel: Channel.PHONE })` for `invoke`.
 
 ### Answer now, come back later
 
@@ -2004,6 +2032,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |
 | `technas handoffs` | Who is with your team after a hand-off, most recent first: the number, when, by whom (`bot`, `AI`, `call`, `failure`), what the person wrote, then `with your team · bot silent for 1 h 30 more` or `bot answers` |
 | `technas handback <number>` / `technas handback --all` | Gives a conversation (or all of them) back to the bot: it answers again, without waiting for the end of the silence |
+| `technas phone` | The phone numbers your bot answers calls on, one per line: the number, then `shared` (lent by Technas) or `own` (yours). `--json` for the same data |
 | `technas invoke <name> --message "42"` | Runs the hosted version once and shows the conversation. Also `--choice`, `--tool … --arg …`, `--media https://…` (the hosted bot downloads the file from there), `--reply-to`, `--location`, the same `--call-*` and AI options as `run`, `--raw`, or the event as `'<json>'`. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the function, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with npm: in this project, or with `-g` where the command is installed globally. `--check` only says whether a newer one exists |

@@ -204,6 +204,9 @@ const COMMANDS = [
   command("handoffs", "who is with your team after a hand-off, most recent first: the number, when, by whom (bot, AI, call, failure), what the person wrote, "
     + "then `with your team` and how long the bot stays silent for this person, or `bot answers`; what the person wrote since is listed under it", {
     examples: ["technas handoffs", "technas handoffs --json"] }),
+  command("phone", "the real phone numbers your bot answers calls on, one per line: the number, then whose it is (shared: lent by Technas; own: yours). "
+    + "A call there reaches the call handlers of the bot (call.channel is Channel.PHONE). Technas gives a number to an account for now", {
+    examples: ["technas phone", "technas phone --json"] }),
   command("handback", "give a conversation back to the bot after a hand-off: it answers that person again, without waiting for the end of the silence", {
     args: [{ name: "number", help: "the number of the person, with its country code, with or without + (as `technas handoffs` lists it)", required: false }],
     options: [option("--all", "give every conversation back to the bot")],
@@ -871,6 +874,7 @@ export const GUIDE = Object.freeze({
     { do: "Put the bot in a WhatsApp flow, in a step that waits for free text: replyWithFunction(\"suivi_commande\") (your code answers) "
       + "or aiWithFunctions(\"suivi_commande\") (the AI calls your tools)", command: null },
     { do: "Watch the last runs (--follow keeps watching)", command: "technas logs suivi_commande -n 20" },
+    { do: "See the phone numbers your bot answers calls on", command: "technas phone" },
     { do: "Go back when a version misbehaves; see who is with your team after a hand-off with `technas handoffs`, and give a conversation back to the bot "
       + "with `technas handback <number>`", command: "technas rollback suivi_commande" },
   ],
@@ -951,6 +955,12 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
       "A call is not transferred to a phone. say.handoff() says the sentence, ends the call and tells your team, as a written hand-off does: "
         + "the bot then stays silent for the written messages of this person for silence (2 hours by default), or until `technas handback <number>`. Calls are still answered meanwhile.",
       "Silence is not an event during the call. A long silence ends the call, and onCallEnd receives it with the reason \"silence\".",
+      "A call on a real phone number reaches the same four handlers: call.channel is Channel.PHONE (Channel.WHATSAPP for a WhatsApp call, "
+        + "Channel.TECHNAS_CHAT for a call in Technas Chat). Nothing is declared in new Bot(name, { channels: [...] }). There, call.sender is the "
+        + "number of the caller, digits only, or tel-anonyme-… when the number is hidden; nothing can be written to the person during the call "
+        + "(no text, link or file); Technas itself says that an automatic assistant is speaking, after your greeting. t.phone.numbers.list() and "
+        + "`technas phone` give the numbers of the account (Technas gives a number to an account for now). Try it: "
+        + "bot.testCallStart({ channel: Channel.PHONE }).",
     ],
     example: `import { Bot, Reply, Say } from "technas/bot";
 
@@ -1622,8 +1632,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },
-      { event: { type: "call.start", call: "k3J9xQ2mZa", from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} },
-        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message." },
+      { event: { type: "call.start", call: "k3J9xQ2mZa", channel: "whatsapp | phone | technas_chat", from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} },
+        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message. "
+          + "channel, in the four call events: where the call takes place (left out by an older Technas: whatsapp). On phone, from is the number of the caller in digits, or "
+          + "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be written during a phone call." },
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
         rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most. "

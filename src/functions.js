@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.61.1";
+export const VERSION = "0.62.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1834,14 +1834,27 @@ const EVENT_DEFAULTS = {
 const tried = (type, fields, { from = "22890000000", state } = {}) =>
   ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
 
-/** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. */
+// Where a call takes place (`channel` of the four call events). An older Technas says nothing: whatsapp.
+const CALL_CHANNELS = Object.freeze(["whatsapp", "phone", "technas_chat"]);
+function callChannel(channel = "whatsapp") {
+  if (!CALL_CHANNELS.includes(channel)) {
+    throw new TechnasError("invalid_request", `channel is one of ${CALL_CHANNELS.join(", ")} (got ${JSON.stringify(channel)})`);
+  }
+  return channel;
+}
+
+/**
+ * A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. `channel`: where the call
+ * takes place, "whatsapp" (the default), "phone" (a real phone number) or "technas_chat", or a `Channel`. The same on
+ * the three other call events.
+ */
 export function callStartEvent(options = {}) {
-  return tried("call.start", {}, options);
+  return tried("call.start", { channel: callChannel(options.channel) }, options);
 }
 
 /** A `call.speech` event to give to `invoke` or `run`: the caller says this. */
 export function callSpeechEvent(text, options = {}) {
-  return tried("call.speech", { text, turn: options.turn, elapsed: options.elapsed }, options);
+  return tried("call.speech", { text, turn: options.turn, elapsed: options.elapsed, channel: callChannel(options.channel) }, options);
 }
 
 /**
@@ -1856,7 +1869,7 @@ export function callKeysEvent(keys, options = {}) {
   if (!Object.values(KeysEnd).includes(end)) {
     throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
   }
-  return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed }, options);
+  return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed, channel: callChannel(options.channel) }, options);
 }
 
 /**
@@ -2076,7 +2089,8 @@ export function scheduleEvent(name = null, options = {}) {
 
 /** A `call.end` event to give to `invoke` or `run`: the call is over. `reason`: hangup (default), silence, bot, handoff, limit or error. */
 export function callEndEvent(options = {}) {
-  return tried("call.end", { reason: options.reason, duration: options.duration, turns: options.turns, transcript: options.transcript }, options);
+  return tried("call.end", { reason: options.reason, duration: options.duration, turns: options.turns, transcript: options.transcript,
+    channel: callChannel(options.channel) }, options);
 }
 
 /** An `ai.before_reply` event to give to `invoke` or `run`: a person writes this to the Technas AI. */

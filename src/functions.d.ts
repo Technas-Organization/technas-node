@@ -208,6 +208,8 @@ export interface EventCommon {
 /** A person calls the number. Your code answers with `{ dire }`: the greeting, 3 to 400 characters. */
 export interface CallStartEvent extends EventCommon {
   type: "call.start";
+  /** Where the call takes place. Left out by an older Technas: "whatsapp". On "phone", `from` is the number in digits, or "tel-anonyme-…" when it is hidden. */
+  channel?: "whatsapp" | "phone" | "technas_chat" | (string & {});
   /** The id of the call, opaque. */
   call?: string;
 }
@@ -215,6 +217,8 @@ export interface CallStartEvent extends EventCommon {
 /** The caller said something. Your code answers with `CallSpeechReply`. */
 export interface CallSpeechEvent extends EventCommon {
   type: "call.speech";
+  /** Where the call takes place. Left out by an older Technas: "whatsapp". On "phone", `from` is the number in digits, or "tel-anonyme-…" when it is hidden. */
+  channel?: "whatsapp" | "phone" | "technas_chat" | (string & {});
   call?: string;
   /** What the caller just said, 1,000 characters at most. */
   text: string;
@@ -226,6 +230,8 @@ export interface CallSpeechEvent extends EventCommon {
 /** The caller pressed keys on the phone. Your code answers with `CallSpeechReply`, as for `call.speech`. */
 export interface CallKeysEvent extends EventCommon {
   type: "call.keys";
+  /** Where the call takes place. Left out by an older Technas: "whatsapp". On "phone", `from` is the number in digits, or "tel-anonyme-…" when it is hidden. */
+  channel?: "whatsapp" | "phone" | "technas_chat" | (string & {});
   call?: string;
   /** The keys pressed, among 0-9, * and #, without the # that ends them ("" for a # alone). 32 at most. */
   keys: string;
@@ -338,6 +344,8 @@ export interface StatusEvent extends EventCommon {
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
+  /** Where the call takes place. Left out by an older Technas: "whatsapp". On "phone", `from` is the number in digits, or "tel-anonyme-…" when it is hidden. */
+  channel?: "whatsapp" | "phone" | "technas_chat" | (string & {});
   call?: string;
   reason?: "hangup" | "silence" | "bot" | "handoff" | "limit" | "error";
   duration?: number;
@@ -989,12 +997,14 @@ export interface TryOptions {
   from?: string;
   state?: Record<string, unknown>;
 }
-/** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. */
-export declare function callStartEvent(options?: TryOptions): CallStartEvent;
+/** Where a call takes place: "whatsapp" (the default), "phone" (a real phone number) or "technas_chat". */
+export type CallChannel = "whatsapp" | "phone" | "technas_chat";
+/** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. `channel`: where, "whatsapp" by default. */
+export declare function callStartEvent(options?: TryOptions & { channel?: CallChannel }): CallStartEvent;
 /** A `call.speech` event: the caller says this. */
-export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number }): CallSpeechEvent;
+export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number; channel?: CallChannel }): CallSpeechEvent;
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
-export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number }): CallKeysEvent;
+export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number; channel?: CallChannel }): CallKeysEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */
@@ -1054,7 +1064,7 @@ export declare function statusEvent(status?: "sent" | "delivered" | "read" | "fa
  */
 export declare function scheduleEvent(name?: string | null, options?: { at?: number; retry?: number; late?: number }): ScheduleEvent;
 /** A `call.end` event: the call is over. `reason` defaults to "hangup". */
-export declare function callEndEvent(options?: TryOptions & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
+export declare function callEndEvent(options?: TryOptions & { channel?: CallChannel } & Pick<CallEndEvent, "reason" | "duration" | "turns" | "transcript">): CallEndEvent;
 /** An `ai.before_reply` event: a person writes this to the Technas AI. */
 export declare function beforeReplyEvent(text: string, options?: TryOptions): BeforeReplyEvent;
 /** An `ai.tool_call` event: the Technas AI wants to call this tool. `text`: what the person asked. */

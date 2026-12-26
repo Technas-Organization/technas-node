@@ -1560,6 +1560,10 @@ export const CardModel = Object.freeze({
  * `message.sender` is the account of the person there (`"tc-0b6e…"`, `tc-` then a UUID) and `message.country` is null.
  * No 24-hour window, no `bot.onStatus`, no calls there.
  *
+ * `Channel.PHONE`: a call on a real phone number. Nothing to declare: the call handlers answer it (`bot.onCallStart`,
+ * `bot.onCallSpeech`, `bot.onCallKeys`, `bot.onCallEnd`) and `call.channel === Channel.PHONE` says where the call came
+ * from. Never the channel of a written message, and nothing can be written to the person during such a call.
+ *
  * `Channel.CALL` is never the channel of a message: it is the one of a reminder (`due.channel`) or a return address
  * (`result.channel`) played while the person is still on the call that asked it; the voice says the answer.
  */
@@ -1574,6 +1578,8 @@ export const Channel = constants({
   Telegram: "telegram",
   /** The conversations of a bot on Technas Chat (chat.technas.fr). A person is their account there: `tc-` and a UUID. */
   TechnasChat: "technas_chat",
+  /** A call on a real phone number: where a call came from (`call.channel`). Never declared in `channels: [...]`. */
+  Phone: "phone",
   Call: "call",
 });
 
@@ -1620,7 +1626,9 @@ function channelsOf(given) {
     if (!WRITTEN.includes(channel)) {
       throw new BotError("invalid_bot", `\`channels\`: ${show(channel)} is not a channel people write on. Choose among `
         + WRITTEN.map((written) => `Channel.${written.toUpperCase()}`).join(", ")
-        + (channel === Channel.CALL ? " (calls are answered with bot.onCallSpeech or calls: Calls.AI)." : "."));
+        + (channel === Channel.CALL ? " (calls are answered with bot.onCallSpeech or calls: Calls.AI)."
+          : channel === Channel.PHONE ? " (phone calls are answered with the call handlers, bot.onCallSpeech or calls: Calls.AI: there is nothing to declare)."
+            : "."));
     }
   }
   if (!given.length || new Set(given).size !== given.length) {
@@ -1992,10 +2000,32 @@ export class Line {
   }
 }
 
-/** A person calls the number of the bot. Read only. `bot.onCallStart` receives one. */
+// Where a call takes place, as its event says it: a Technas of before says nothing, and means WhatsApp. A channel this
+// version does not know yet stays the text received.
+const callChannelOf = (channel) => (typeof channel === "string" && channel ? channel : Channel.WHATSAPP);
+const CALL_CHANNELS = Object.freeze([Channel.WHATSAPP, Channel.PHONE, Channel.TECHNAS_CHAT]);
+// The channel a call is played on, in a test: where calls take place.
+function testCallChannel(channel, method) {
+  if (channel === undefined || channel === null) return Channel.WHATSAPP;
+  if (!CALL_CHANNELS.includes(channel)) {
+    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WHATSAPP (the default), Channel.PHONE (a call on a real phone number) `
+      + `or Channel.TECHNAS_CHAT, received ${show(channel)}.`);
+  }
+  return channel;
+}
+
+/**
+ * A person calls the number of the bot. Read only. `bot.onCallStart` receives one.
+ *
+ *   call.channel === Channel.PHONE        // a call on a real phone number (Channel.WHATSAPP, Channel.TECHNAS_CHAT)
+ *
+ * On `Channel.PHONE`, `sender` is the number of the caller, digits only, or `"tel-anonyme-…"` (then a fingerprint) when
+ * the caller hides their number; nothing can be WRITTEN to the person during the call (no text, link or file), and
+ * Technas itself says that an automatic assistant is speaking, after your greeting.
+ */
 export class CallStart {
-  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null }} [fields] */
-  constructor({ id = "", sender = "", country = null, language = null } = {}) {
+  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string }} [fields] */
+  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP } = {}) {
     /** The id of the call: the same in every event of this call. */
     this.id = String(id ?? "");
     /** The caller's number, digits only: "22890000000". */
@@ -2004,6 +2034,11 @@ export class CallStart {
     this.country = country === undefined || country === null ? null : String(country);
     /** The language of the bot ("fr", "fr-FR"), or null. */
     this.language = language ?? null;
+    /**
+     * Where the call takes place: `Channel.WHATSAPP` (a WhatsApp call, and what an older Technas means when it says
+     * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
+     */
+    this.channel = callChannelOf(channel);
     Object.freeze(this);
   }
 }
@@ -2043,9 +2078,9 @@ export class CallUsage {
 export class CallTurn {
   /**
    * @param {{ id?: string, text?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null, usage?: CallUsage | null }} [fields]
+   *   language?: string | null, usage?: CallUsage | null, channel?: string }} [fields]
    */
-  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, channel = Channel.WHATSAPP } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /** What the caller just said, as text (1,000 characters at most). */
@@ -2062,6 +2097,11 @@ export class CallTurn {
     this.country = country === undefined || country === null ? null : String(country);
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /**
+     * Where the call takes place: `Channel.WHATSAPP` (a WhatsApp call, and what an older Technas means when it says
+     * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
+     */
+    this.channel = callChannelOf(channel);
     Object.freeze(this);
   }
 }
@@ -2073,9 +2113,9 @@ export class CallTurn {
 export class CallKeys {
   /**
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean }} [fields]
+   *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean, channel?: string }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false, channel = Channel.WHATSAPP } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -2101,6 +2141,11 @@ export class CallKeys {
     this.spoken = spoken === true;
     /** True when nobody answered: the `Menu` made its `default` choice after `silence` seconds. */
     this.silent = silent === true;
+    /**
+     * Where the call takes place: `Channel.WHATSAPP` (a WhatsApp call, and what an older Technas means when it says
+     * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
+     */
+    this.channel = callChannelOf(channel);
     Object.freeze(this);
   }
 
@@ -2114,9 +2159,9 @@ export class CallKeys {
 export class CallEnd {
   /**
    * @param {{ id?: string, reason?: string, duration?: number, turns?: number, transcript?: Array<Line | { who: string, text: string }>,
-   *   sender?: string, usage?: CallUsage | null }} [fields]
+   *   sender?: string, usage?: CallUsage | null, channel?: string }} [fields]
    */
-  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "", usage = null } = {}) {
+  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "", usage = null, channel = Channel.WHATSAPP } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -2135,6 +2180,11 @@ export class CallEnd {
     this.sender = String(sender ?? "");
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /**
+     * Where the call takes place: `Channel.WHATSAPP` (a WhatsApp call, and what an older Technas means when it says
+     * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
+     */
+    this.channel = callChannelOf(channel);
     Object.freeze(this);
   }
 }
@@ -8871,6 +8921,7 @@ export class Bot {
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language };
     const usage = CallUsage.fromEvent(event.usage);
+    const callChannel = callChannelOf(event.channel);
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
 
     if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
@@ -8879,10 +8930,10 @@ export class Bot {
         : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
       callbackOf.get(ctx).refused = this.#callbackRefused();
       cancelOf.get(ctx).refused = this.#cancelRefused();
-      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person })
+      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person, channel: callChannel })
         : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person,
-          spoken: event.spoken, silent: event.silent })
-          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person });
+          spoken: event.spoken, silent: event.silent, channel: callChannel })
+          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person, channel: callChannel });
       const say = Say.from(await handler(received, ctx), where);
       if (say.menu && !this.#hooked().includes(CALL_KEYS)) {
         throw new ReplyError("A Menu needs bot.onCallKeys: it is where the choice of the caller arrives, pressed or said. Add the handler, and read the choice with MENU.choice(entry).");
@@ -8921,7 +8972,7 @@ export class Bot {
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
-        transcript: event.transcript, sender: event.from, usage }), ctx);
+        transcript: event.transcript, sender: event.from, usage, channel: callChannel }), ctx);
       if (returned === undefined || returned === null) return done({}, { reply: null });
       const reply = Reply.from(returned, where);
       return done(afterCallWire(reply), { reply });
@@ -9513,11 +9564,14 @@ export class Bot {
    * Plays the start of a call on this machine: no network, no key, no call. Gives what the voice says first.
    *
    * @param {{ call?: string, state?: Record<string, unknown>, sender?: string, country?: string, secrets?: Record<string, string>,
-   *   now?: Date, log?: Function, technas?: object }} [options]
+   *   now?: Date, log?: Function, technas?: object, channel?: string }} [options]
+   *   channel: `Channel.PHONE` plays a call on a real phone number (`call.channel`); the same on `testCallSpeech`,
+   *   `testCallKeys` and `testCallEnd`. Default `Channel.WHATSAPP`
    * @returns {Promise<Spoken>}
    */
   async testCallStart(options = {}) {
-    const answer = await this.#play("testCallStart", { type: CALL_START, call: options?.call ?? "essai" }, options);
+    const answer = await this.#play("testCallStart", { type: CALL_START, call: options?.call ?? "essai",
+      channel: testCallChannel(options?.channel, "testCallStart") }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
@@ -9532,7 +9586,7 @@ export class Bot {
    */
   async testCallSpeech(text = "", options = {}) {
     const answer = await this.#play("testCallSpeech", { type: CALL_SPEECH, call: options?.call ?? "essai", text,
-      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
+      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0, channel: testCallChannel(options?.channel, "testCallSpeech") }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
@@ -9560,7 +9614,7 @@ export class Bot {
     }
     const answer = await this.#play("testCallKeys", { type: CALL_KEYS, call: options?.call ?? "essai", keys, end,
       ...(options?.spoken ? { spoken: true } : {}), ...(options?.silent ? { silent: true } : {}),
-      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0 }, options);
+      turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0, channel: testCallChannel(options?.channel, "testCallKeys") }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 
@@ -9581,7 +9635,7 @@ export class Bot {
       throw new BotError("invalid_event", `testCallEnd: \`transcript\` is a list of lines, e.g. [{ who: "caller", text: "Bonjour" }, { who: "bot", text: "Je vous écoute." }].`);
     }
     const answer = await this.#play("testCallEnd", { type: CALL_END, call: options?.call ?? "essai", reason, duration, turns,
-      transcript: transcript.map(({ who, text }) => ({ who, text })) }, options);
+      transcript: transcript.map(({ who, text }) => ({ who, text })), channel: testCallChannel(options?.channel, "testCallEnd") }, options);
     return new AfterCall(answer.reply, answer.state, answer.profiled.profile);
   }
 

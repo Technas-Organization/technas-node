@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.62.0
+
+- Phone calls are a channel: a bot picks up on a real phone number, and the call reaches the same `bot.onCallStart`,
+  `bot.onCallSpeech`, `bot.onCallKeys` and `bot.onCallEnd`. `Channel.PHONE` is new, and `channel` is new on `CallStart`,
+  `CallTurn`, `CallKeys` and `CallEnd`: `Channel.PHONE`, `Channel.TECHNAS_CHAT`, or `Channel.WHATSAPP` (also when an older
+  Technas does not say it).
+- Nothing to declare: `new Bot(name, { channels: [Channel.PHONE] })` is refused, and says why. During a phone call nothing
+  can be written to the person; `call.sender` is the number in digits, or `tel-anonyme-…` when it is hidden.
+- `t.phone.numbers.list()` (`technas/phone`: `createTechnasPhone`, `NumberMode.SHARED`, `NumberMode.OWN`, `PhoneError`)
+  reads the numbers of the account, and `technas phone` prints them. Technas gives a number to an account for now: there
+  is no call to ask for one.
+- Try it: `bot.testCallStart({ channel: Channel.PHONE })` (and `testCallSpeech`, `testCallKeys`, `testCallEnd`),
+  `callStartEvent({ channel: Channel.PHONE })`. The four `call…Event` now write `channel` (`whatsapp` by default).
+- Nothing changes for WhatsApp calls. technas-python 0.79.0 does the same.
+
 ## 0.61.1
 
 - `technas handback tc-…` (and `instagram-…`, `messenger-…`, `telegram-…`) names the person by their id: the command answered

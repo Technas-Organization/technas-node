@@ -556,7 +556,7 @@ test("ctx.technas: off by default, a fake client in a test, and the real SDK wit
       return "ok";
     });
     await bot.testMessage("a", { secrets: { TECHNAS_SECRET: "tps_test_pk_demo12345678.whsec_demo" } });
-    assert.deepEqual(Object.keys(Object.getOwnPropertyDescriptors(client)).sort(), ["accounts", "functions", "identity", "images", "llm", "pay", "social", "speech", "whatsapp"]);
+    assert.deepEqual(Object.keys(Object.getOwnPropertyDescriptors(client)).sort(), ["accounts", "functions", "identity", "images", "llm", "pay", "phone", "social", "speech", "whatsapp"]);
     assert.equal(seen.length, 1);
     assert.ok(seen[0].url.startsWith("https://pay-api.technas.fr/") && seen[0].auth === "Bearer pk_demo12345678");
     assert.ok(seen[0].signal instanceof AbortSignal, "the call is cut when the run is");
@@ -665,7 +665,7 @@ test("handle call.start: the greeting, 3 to 400 characters, and nothing else", a
   const reader = new Bot("lecture").onCallStart((call, ctx) => { seen = [call, ctx.timezone, ctx.now().isoDate]; return "Bonjour, je vous écoute."; }).onCallSpeech(() => "Oui.");
   assert.deepEqual(await reader.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, je vous écoute." });
   assert.ok(seen[0] instanceof CallStart && Object.isFrozen(seen[0]));
-  assert.deepEqual([{ ...seen[0] }, seen[1], seen[2]], [{ id: "k3J9xQ2mZa", sender: "22890000000", country: "TG", language: "fr" }, "Africa/Lome", "2026-12-11"]);
+  assert.deepEqual([{ ...seen[0] }, seen[1], seen[2]], [{ id: "k3J9xQ2mZa", sender: "22890000000", country: "TG", language: "fr", channel: "whatsapp" }, "Africa/Lome", "2026-12-11"]);
 
   const greeting = (returned) => new Bot("accueil").onCallStart(() => returned).onCallSpeech(() => "Oui.").handle({ type: "call.start" }, {});
   await rejected(greeting("Ah"), ReplyError, "3 to 400 characters", "this one has 2");
@@ -693,7 +693,7 @@ test("handle call.speech: what the voice says, the ending, the messages, and the
   // La mémoire vidée repart en null, comme pour un message écrit.
   assert.deepEqual(await reader.handle({ type: "call.speech", call: "c1", text: "Bonjour", turn: 2, elapsed: 7, ...PERSON, state: { step: "a" } }, {}), { dire: "Oui.", etat: null });
   assert.ok(seen instanceof CallTurn && Object.isFrozen(seen));
-  assert.deepEqual({ ...seen }, { id: "c1", text: "Bonjour", language: "fr", turn: 2, elapsed: 7, sender: "22890000000", country: "TG", usage: null });
+  assert.deepEqual({ ...seen }, { id: "c1", text: "Bonjour", language: "fr", turn: 2, elapsed: 7, sender: "22890000000", country: "TG", usage: null, channel: "whatsapp" });
 
   // Jamais de silence : ne rien rendre est une erreur claire, pas un tour muet.
   const silent = (returned) => new Bot("muet").onCallSpeech(() => returned).handle({ type: "call.speech", text: "a" }, {});
