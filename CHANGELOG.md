@@ -13,7 +13,7 @@
   is no call to ask for one.
 - Try it: `bot.testCallStart({ channel: Channel.PHONE })` (and `testCallSpeech`, `testCallKeys`, `testCallEnd`),
   `callStartEvent({ channel: Channel.PHONE })`. The four `call…Event` now write `channel` (`whatsapp` by default).
-- Nothing changes for WhatsApp calls. technas-python 0.79.0 does the same.
+- Nothing changes for WhatsApp calls. technas-python 0.80.0 does the same.
 
 ## 0.61.1
 

@@ -749,6 +749,8 @@ export declare const EventType: {
   readonly CALL_START: "call.start";
   readonly CALL_SPEECH: "call.speech";
   readonly CALL_KEYS: "call.keys";
+  /** An image of the caller's camera during a video call. The name only: `bot.onCallVideo` is not in this SDK yet (technas-python has it). */
+  readonly CALL_VIDEO: "call.video";
   readonly CALL_END: "call.end";
   readonly AI_BEFORE_REPLY: "ai.before_reply";
   readonly AI_TOOL_CALL: "ai.tool_call";

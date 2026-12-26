@@ -269,6 +269,8 @@ export const EventType = Object.freeze({
   CALL_START: "call.start",
   CALL_SPEECH: "call.speech",
   CALL_KEYS: "call.keys",
+  /** An image of the caller's camera during a video call. The name only: `bot.onCallVideo` is not in this SDK yet (technas-python has it). */
+  CALL_VIDEO: "call.video",
   CALL_END: "call.end",
   AI_BEFORE_REPLY: "ai.before_reply",
   AI_TOOL_CALL: "ai.tool_call",
