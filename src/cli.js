@@ -1722,7 +1722,8 @@ const COMMANDS = {
     }
     // A malformed number is refused by the client before any call, and is not echoed.
     const returned = await functions.handBack(number);
-    const whom = `+${number.replace(/^\+/, "")}`;
+    // A person of another channel has an id, not a number: no "+" in front of instagram-… or tc-….
+    const whom = /^[a-z]+-/.test(number) ? number : `+${number.replace(/^\+/, "")}`;
     out.say(returned ? `${paint.green(tui.CHECK)} The bot answers ${whom} again.` : `The bot was already answering ${whom}.`, { returned });
     return 0;
   },

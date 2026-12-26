@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.61.1
+
+- `technas handback tc-…` (and `instagram-…`, `messenger-…`, `telegram-…`) names the person by their id: the command answered
+  `+tc-…`. A phone number is still shown with its `+`.
+
 ## 0.61.0
 
 - Technas Chat is a channel: `Channel.TECHNAS_CHAT` in `new Bot(name, { channels: [...] })`, the event `EventType.TECHNAS_CHAT_MESSAGE`

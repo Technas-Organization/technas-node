@@ -386,6 +386,18 @@ test("technas handoffs --json: the answer of Technas as it is; an error is said 
   assert.deepEqual([r.code, r.seen.length], [2, 0]);
 });
 
+test("technas handback: a person of another channel is named by their id, without a +", async () => {
+  // 0.61.1: `technas handback tc-…` answered "+tc-…".
+  const back = (returned) => ({ reply: () => ({ status: 200, body: { returned } }) });
+  for (const person of ["tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", "instagram-17841400000000000", "messenger-24010000000000009", "telegram-5550001234"]) {
+    let r = await technas(["handback", person], back(true));
+    assert.deepEqual([r.code, r.out, r.err], [0, `✓ The bot answers ${person} again.\n`, ""]);
+    assert.deepEqual(r.seen.map((call) => [call.method, call.path]), [["DELETE", `/v1/handoffs/${person}`]]);
+    r = await technas(["handback", person], back(false));
+    assert.equal(r.out, `The bot was already answering ${person}.\n`);
+  }
+});
+
 test("technas handback: one person or everyone, said in one line, --json too", async () => {
   const back = (returned) => ({ reply: () => ({ status: 200, body: { returned } }) });
   let r = await technas(["handback", "+22890000001"], back(true));

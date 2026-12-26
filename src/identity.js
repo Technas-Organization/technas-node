@@ -26,7 +26,7 @@ export {
 };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.61.0";
+export const VERSION = "0.61.1";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const START_KEYS = new Set(["person", "declaredName", "returnUrl", "country"]);
 
