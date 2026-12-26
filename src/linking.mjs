@@ -13,7 +13,7 @@
 
 import { randomBytes, randomInt } from "node:crypto";
 
-import { AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError, constants } from "./bot.mjs";
+import { AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError, constants, testPerson } from "./bot.mjs";
 
 /** What Technas said to the person at this step. */
 export const LinkAnswer = constants({
@@ -199,7 +199,7 @@ export class LinkingRehearsal {
 
   #sender({ person, channel }) {
     const n = String(this.#people.indexOf(person)).padStart(4, "0");
-    return channel === "whatsapp" ? `2289000${n}` : `${channel}-1784000000${n}`;
+    return channel === "whatsapp" ? `2289000${n}` : testPerson(channel, `1784000000${n}`);
   }
 
   // What was waiting for this person, once: null when nothing was, or when it is too old.

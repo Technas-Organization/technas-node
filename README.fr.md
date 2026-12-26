@@ -77,7 +77,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.60.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.61.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1430,6 +1430,23 @@ parrainage et les limites par pays. `technas handback` et `technas profile` pren
 rien ne part après les 24 heures qui suivent le dernier message de la personne. Dans le manifeste, un message
 d'Instagram ou de Messenger vient sous son propre type (`instagram.message`, `messenger.message`), de la même forme
 que `whatsapp.message` : le bot traite comme un message tout type qui finit par `.message`.
+
+**Technas Chat** (0.61.0)
+
+```js
+const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+```
+
+Le même bot répond sur Technas Chat (chat.technas.fr) : mêmes `bot.onMessage`, `bot.onMedia` et `bot.onChoice`, même
+`Reply`. `message.channel` vaut `Channel.TECHNAS_CHAT`, l'événement `EventType.TECHNAS_CHAT_MESSAGE` (`technas_chat.message`).
+
+- Une personne y est son compte : `message.sender` vaut `tc-` puis un UUID (`tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b`),
+  jamais un numéro, et `message.country` vaut `null`. Demandez le numéro ou le pays quand il vous les faut.
+- Un texte prend 4 000 signes, le gras et l'italique s'affichent, jusqu'à 10 boutons, une liste jusqu'à 30 choix, une
+  légende jusqu'à 1 000 signes, tout document, les citations. Un sticker part en image.
+- Pas de fenêtre de 24 heures. N'existent pas là : `bot.onStatus`, les appels, les Telegram Stars.
+- Pour essayer : `(await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT })).fallbacks`, ou
+  `technas run . --message menu --channel technas_chat`.
 
 **Encaisser dans un bot, quelle que soit la messagerie : `technas/sales`** (0.52.0)
 

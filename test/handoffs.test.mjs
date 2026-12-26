@@ -415,7 +415,7 @@ test("technas handback: a wrong command line is said before any call, and the nu
   for (const wrong of ["abc", "0612", "228-9000-0001", "+228 90 00 00 01"]) {
     const r = await technas(["handback", wrong]);
     assert.deepEqual([r.code, r.out, r.seen.length], [1, "", 0]);
-    assert.ok(r.err.startsWith("error: invalid_request: a number is 6 to 15 digits, with its country code, with or without the +: +22890000001 (or the id of a person on another channel: instagram-17841400000000000)\n") && !r.err.includes(wrong), r.err);
+    assert.ok(r.err.startsWith("error: invalid_request: a number is 6 to 15 digits, with its country code, with or without the +: +22890000001 (or the id of a person on another channel: instagram-17841400000000000, tc- then a UUID on Technas Chat)\n") && !r.err.includes(wrong), r.err);
   }
   const r = await technas(["handback", "+22890000001"], { reply: () => ({ status: 422, body: { code: "invalid_request", message: "number is malformed" } }) });
   assert.deepEqual([r.code, r.out], [1, ""]);

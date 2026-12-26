@@ -30,7 +30,7 @@
 //
 // This file travels with your code (next to `technas/bot`), which it imports; nothing else.
 
-import { BotError, Reply } from "./bot.mjs";
+import { BotError, Reply, channelOfPerson } from "./bot.mjs";
 
 /** The currency of Telegram Stars. */
 export const STARS = "XTR";
@@ -170,7 +170,7 @@ export function choose(product, channel, stars, page = null) {
   return no(stars === RefusalReason.SHARED_BOT ? RefusalReason.SHARED_BOT : RefusalReason.STARS_OFF);
 }
 
-const CHANNEL_NAMES = Object.freeze({ whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", telegram: "Telegram" });
+const CHANNEL_NAMES = Object.freeze({ whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", telegram: "Telegram", technas_chat: "Technas Chat" });
 const NO = Object.freeze({
   fr: "On ne peut pas payer ici, sur {channel}.", en: "You can't pay here, on {channel}.", es: "No se puede pagar aquí, en {channel}.",
   pt: "Não é possível pagar aqui, no {channel}.", de: "Hier auf {channel} kannst du nicht bezahlen.", it: "Qui, su {channel}, non si può pagare.",
@@ -189,10 +189,9 @@ export class SalesView {
     this.#stars = stars;
   }
 
-  /** Where the person writes: their id says so ("telegram-…"), on every event. */
+  /** Where the person writes: their id says so ("telegram-…", "tc-…" on Technas Chat), on every event. */
   get channel() {
-    const found = String(this.#ctx.user?.phone ?? "").split("-", 1)[0];
-    return Object.hasOwn(CHANNEL_NAMES, found) ? found : "whatsapp";
+    return channelOfPerson(String(this.#ctx.user?.phone ?? ""));
   }
 
   /**

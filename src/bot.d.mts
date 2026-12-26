@@ -360,6 +360,11 @@ export declare const Channel: {
   readonly MESSENGER: "messenger";
   /** The private messages of a Telegram bot. Not open yet on Technas: a deploy that declares it is refused until it is. */
   readonly TELEGRAM: "telegram";
+  /**
+   * The conversations of a bot on Technas Chat (chat.technas.fr). `message.sender` is the account of the person there
+   * (`tc-` then a UUID), `message.country` is null. No 24-hour window, no `bot.onStatus`, no calls.
+   */
+  readonly TECHNAS_CHAT: "technas_chat";
   readonly CALL: "call";
   /** The same as `WHATSAPP`, the name of before 0.59.0. */
   readonly WhatsApp: "whatsapp";
@@ -369,6 +374,8 @@ export declare const Channel: {
   readonly Messenger: "messenger";
   /** The same as `TELEGRAM`, the name of before 0.59.0. */
   readonly Telegram: "telegram";
+  /** The same as `TECHNAS_CHAT`, written like the names of before 0.59.0. */
+  readonly TechnasChat: "technas_chat";
   /** The same as `CALL`, the name of before 0.59.0. */
   readonly Call: "call";
 };
@@ -3705,7 +3712,7 @@ export interface BotOptions {
 }
 
 /** A channel people write on. */
-export type WrittenChannel = "whatsapp" | "instagram" | "messenger" | "telegram";
+export type WrittenChannel = "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat";
 
 /**
  * The people behind the bot: who is told when it hands a conversation over.

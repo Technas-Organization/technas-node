@@ -163,7 +163,7 @@ test("the events of a try: dueEvent and callbackEvent on the call; a wrong chann
   assert.deepEqual([dueEvent(null, { channel: "call" }).channel, dueEvent(null, { channel: "call" }).call], ["call", "essai"]);
   assert.ok(!("channel" in dueEvent(null)));
   assert.equal(callbackEvent(null, { channel: "call" }).channel, "call");
-  assert.throws(() => dueEvent(null, { channel: "sms" }), /"telegram" or "call"/);
+  assert.throws(() => dueEvent(null, { channel: "sms" }), /"telegram", "technas_chat" or "call"/);
   assert.deepEqual(responseDefects("task.due", { dire: "", actions: [] }), ["`dire` is what the voice says during the call, 1 to 600 characters"]);
   assert.deepEqual(responseDefects("task.due", { dire: "x", fin: "plus tard" }), ["`fin` is \"raccrocher\" or \"humain\""]);
 });

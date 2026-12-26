@@ -94,7 +94,14 @@ test("one person of another channel: handBack and profiles take the id", async (
   const { functions, seen } = client({ returned: true, profile: {} });
   assert.equal(await functions.handBack("instagram-17841400000000000"), true);
   await functions.profiles.get("accueil", "telegram-5550001234");
-  assert.deepEqual(seen.map((x) => x.path), ["/v1/handoffs/instagram-17841400000000000", "/v1/functions/accueil/profiles/telegram-5550001234"]);
+  assert.equal(await functions.handBack("tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b"), true);
+  await functions.profiles.get("accueil", "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b");
+  assert.deepEqual(seen.map((x) => x.path), ["/v1/handoffs/instagram-17841400000000000", "/v1/functions/accueil/profiles/telegram-5550001234",
+    "/v1/handoffs/tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "/v1/functions/accueil/profiles/tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b"]);
+  for (const wrong of ["technas_chat-17841400000000000", "tc-17841400000000000", "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b/x", "tc-0b6e4f1a2c3d4e5f8a9b0c1d2e3f4a5b", "tc-"]) {
+    await assert.rejects(() => functions.handBack(wrong), TechnasError, wrong);
+    await assert.rejects(() => functions.profiles.get("accueil", wrong), TechnasError, wrong);
+  }
   await assert.rejects(() => functions.handBack("signal-17841400000000000"), TechnasError);
   await assert.rejects(() => functions.handBack("instagram-12/../x"), TechnasError);
 });

@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, localCallbacks } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, localCallbacks, testPerson } from "./bot.mjs";
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
@@ -29,7 +29,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.60.0";
+export const VERSION = "0.61.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -44,7 +44,7 @@ export const INSTALL_TIMEOUT_MS = 180_000;
 export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
-export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"];
+export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"];
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
@@ -264,6 +264,7 @@ export const EventType = Object.freeze({
   INSTAGRAM_MESSAGE: "instagram.message",
   MESSENGER_MESSAGE: "messenger.message",
   TELEGRAM_MESSAGE: "telegram.message",
+  TECHNAS_CHAT_MESSAGE: "technas_chat.message",
   CONNECTOR_TOOL: "connector.tool",
   CALL_START: "call.start",
   CALL_SPEECH: "call.speech",
@@ -1741,14 +1742,14 @@ export function webEvent(method, path, { query, body, headers, origin } = {}) {
  * `media`: the file the person sends (see `mediaFromFile` for `run`, `mediaFromUrl` for `invoke`);
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
  * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick (`text` is then the title).
- * `channel`: `Channel.INSTAGRAM` or `Channel.MESSENGER` for a bot that declares it (`new Bot(name, { channels: [...] })`).
+ * `channel`: `Channel.INSTAGRAM`, `Channel.MESSENGER`, `Channel.TELEGRAM` or `Channel.TECHNAS_CHAT` for a bot that declares it (`new Bot(name, { channels: [...] })`).
  */
 export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped, channel = "whatsapp" } = {}) {
   if (!MESSAGE_EVENTS.includes(`${channel}.message`)) {
     throw new TechnasError("invalid_request", `channel is one of ${MESSAGE_EVENTS.map((event) => event.split(".")[0]).join(", ")}`);
   }
   // As Technas names a person who has no phone number there.
-  if (channel !== "whatsapp" && from === "22890000000") from = `${channel}-17840000000000`;
+  if (channel !== "whatsapp" && from === "22890000000") from = testPerson(channel);
   if (media != null && !(media instanceof Media) && !isObject(media)) {
     throw new TechnasError("invalid_request", "media is a file: build it with await mediaFromFile(\"./photo.jpg\") for `run`, or mediaFromUrl(\"https://…\") for `invoke`");
   }
@@ -1901,10 +1902,10 @@ function attemptAndKey(options) {
   return { attempt, key };
 }
 
-// Where a reminder or a return address is played: written ("whatsapp", "instagram", "messenger"), or said during the call ("call").
+// Where a reminder or a return address is played: written ("whatsapp", "instagram", "messenger", "telegram", "technas_chat"), or said during the call ("call").
 function onChannel(channel = "whatsapp") {
-  if (!["whatsapp", "instagram", "messenger", "telegram", "call"].includes(channel)) {
-    throw new TechnasError("invalid_request", `channel is "whatsapp", "instagram", "messenger", "telegram" or "call", received ${JSON.stringify(channel)}`);
+  if (!["whatsapp", "instagram", "messenger", "telegram", "technas_chat", "call"].includes(channel)) {
+    throw new TechnasError("invalid_request", `channel is "whatsapp", "instagram", "messenger", "telegram", "technas_chat" or "call", received ${JSON.stringify(channel)}`);
   }
   return channel === "call" ? { channel: "call", call: "essai" } : channel !== "whatsapp" ? { channel } : {};
 }
@@ -2319,12 +2320,13 @@ export class Handoff {
 }
 
 // The number as it goes in the address of a call: digits only. Refused before any call, as the server would (422).
-// A person who writes on another channel has no number there: Technas gives them an id (`instagram-1784…`).
-const CHANNEL_PERSON = /^(?:instagram|messenger|telegram)-[0-9]{5,30}$/;
+// A person who writes on another channel has no number there: Technas gives them an id (`instagram-1784…`), and on
+// Technas Chat their account (`tc-` then a UUID).
+const CHANNEL_PERSON = /^(?:(?:instagram|messenger|telegram)-[0-9]{5,30}|tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 function numberOf(number) {
   if (typeof number === "string" && CHANNEL_PERSON.test(number)) return number;
   if (typeof number !== "string" || !NUMBER_RE.test(number)) {
-    throw new TechnasError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without the +: +22890000001 (or the id of a person on another channel: instagram-17841400000000000)");
+    throw new TechnasError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without the +: +22890000001 (or the id of a person on another channel: instagram-17841400000000000, tc- then a UUID on Technas Chat)");
   }
   return number.replace(/^\+/, "");
 }
@@ -2342,7 +2344,7 @@ function profileNumber(number) {
   if (typeof number === "string" && CHANNEL_PERSON.test(number)) return number;
   const written = String(number ?? "").replace(/[\s().-]/g, "");
   if (!PROFILE_NUMBER.test(written)) {
-    throw new TechnasError("invalid_request", "number is a phone number with its country code, e.g. +22890000000, or the id of a person on another channel, e.g. instagram-17841400000000000");
+    throw new TechnasError("invalid_request", "number is a phone number with its country code, e.g. +22890000000, or the id of a person on another channel, e.g. instagram-17841400000000000 (tc- then a UUID on Technas Chat)");
   }
   return written.replace(/^\+/, "");
 }

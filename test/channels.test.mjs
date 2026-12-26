@@ -9,6 +9,9 @@ import { test } from "node:test";
 import { Bot, BotError, Channel, Choice, MediaKind, MessageResult, Reply, StatusKind, t } from "../src/bot.mjs";
 import { MAX_BUTTON_BODY, MAX_INSTAGRAM_BYTES, MAX_MESSENGER_TEXT, SHEETS, fallbacks } from "../src/channels.js";
 import { EVENTS, MESSAGE_EVENTS, TechnasError, callbackEvent, check, dueEvent, messageEvent, readManifest, responseDefects, run } from "../src/functions.js";
+import { EventType } from "../src/functions.js";
+import { Country, channelOfPerson } from "../src/bot.mjs";
+import { Kind, Product, RefusalReason, SalesView, choose } from "../src/sales.mjs";
 import { technas } from "./helpers.mjs";
 
 const ALL = [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER];
@@ -65,8 +68,8 @@ test("without channels nothing changes", async () => {
 
 test("the constants of the channels, and the limits of each", () => {
   assert.deepEqual([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.CALL], ["whatsapp", "instagram", "messenger", "call"]);
-  assert.deepEqual(MESSAGE_EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message"]);
-  assert.deepEqual(EVENTS.slice(0, 5), [...MESSAGE_EVENTS, "connector.tool"]);
+  assert.deepEqual(MESSAGE_EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"]);
+  assert.deepEqual(EVENTS.slice(0, 6), [...MESSAGE_EVENTS, "connector.tool"]);
   assert.deepEqual([MAX_BUTTON_BODY, MAX_INSTAGRAM_BYTES, MAX_MESSENGER_TEXT], [640, 1000, 2000]);
 });
 
@@ -89,7 +92,7 @@ for (const [channels, said] of [[[], "at least one"], [Channel.INSTAGRAM, "a lis
 }
 
 test("an unknown channel names the ones a person writes on", () => {
-  const error = refused(() => new Bot("accueil", { channels: ["signal"] }), BotError, "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM.");
+  const error = refused(() => new Bot("accueil", { channels: ["signal"] }), BotError, "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT.");
   assert.ok(!error.message.includes("onCallSpeech"), error.message);
 });
 
@@ -113,7 +116,7 @@ test("a reminder goes with a bot of Instagram alone", async () => {
   assert.deepEqual((await bot.testDue(null, { channel: Channel.INSTAGRAM })).reply.texts, ["instagram"]);
   assert.deepEqual((await bot.testDue(null, { channel: Channel.MESSENGER })).reply.texts, ["messenger"]);
   await assert.rejects(() => bot.testDue(null, { channel: "signal" }), (error) => error instanceof BotError
-    && error.message.includes("Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL"));
+    && error.message.includes("Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT or Channel.CALL"));
   // As the manifest is read from a folder: a reminder, or a return address, needs a written channel, whichever.
   const plain = { "bot.mjs": "export const handle = async () => ({ actions: [] });\n" };
   const written = (evenements) => ({ nom: "accueil", runtime: "node", entree: "bot.mjs", evenements });
@@ -314,7 +317,7 @@ test("run plays it on Instagram and says what changes", async () => {
   r = await technas(["run", root, "--message", "menu", "--channel", "call"]);
   assert.ok(r.code === 2 && r.err.includes("--channel call goes with --due or --callback"), r.err);
   r = await technas(["run", root, "--message", "menu", "--channel", "signal"]);
-  assert.ok(r.code === 2 && r.err.includes("--channel is whatsapp (written, the default), instagram, messenger, telegram or call"), r.err);
+  assert.ok(r.code === 2 && r.err.includes("--channel is whatsapp (written, the default), instagram, messenger, telegram, technas_chat or call"), r.err);
   r = await technas(["run", root, "--tool", "etat", "--channel", "instagram"]);
   assert.ok(r.code === 2 && r.err.includes("--channel goes with --message, --due or --callback"), r.err);
   // --json stays what travels: the answer, with nothing added.
@@ -351,9 +354,9 @@ test("the events to play by hand", async () => {
   assert.equal(dueEvent(null, { channel: "instagram" }).channel, "instagram");
   assert.ok(!("call" in dueEvent(null, { channel: "instagram" })));
   assert.ok(!("channel" in dueEvent(null)) && !("channel" in dueEvent(null, { channel: "whatsapp" })));
-  assert.throws(() => messageEvent("menu", { channel: "signal" }), (error) => error instanceof TechnasError && error.message === "channel is one of whatsapp, instagram, messenger, telegram");
+  assert.throws(() => messageEvent("menu", { channel: "signal" }), (error) => error instanceof TechnasError && error.message === "channel is one of whatsapp, instagram, messenger, telegram, technas_chat");
   assert.throws(() => messageEvent("menu", { channel: "call" }), /channel is one of/);
-  assert.throws(() => dueEvent(null, { channel: "signal" }), /"whatsapp", "instagram", "messenger", "telegram" or "call"/);
+  assert.throws(() => dueEvent(null, { channel: "signal" }), /"whatsapp", "instagram", "messenger", "telegram", "technas_chat" or "call"/);
 });
 
 test("a photo of Instagram reaches onMedia", async () => {
@@ -381,8 +384,8 @@ test("the channel sheets are the file Technas reads", async () => {
   const { readFile } = await import("node:fs/promises");
   const raw = await readFile(new URL("../src/channel_sheets.json", import.meta.url));
   // The same bytes as technas-python (src/technas/channel_sheets.json): changing one is changing the three.
-  assert.equal(createHash("sha256").update(raw).digest("hex"), "7202877349f40586c90d3199b769bd840271c280688684c1390d1cb2dfd5fab9");
-  assert.deepEqual(Object.keys(SHEETS), ["whatsapp", "instagram", "messenger", "telegram"]);
+  assert.equal(createHash("sha256").update(raw).digest("hex"), "4d582544ca4917704892a5487244ca0340b7531de4a34c4760b751afcecea88c");
+  assert.deepEqual(Object.keys(SHEETS), ["whatsapp", "instagram", "messenger", "telegram", "technas_chat"]);
   assert.ok(Object.isFrozen(SHEETS) && Object.isFrozen(SHEETS.telegram.texte));
 });
 
@@ -435,4 +438,99 @@ for (const reply of [Reply.text(`Paie ici : ${PAY_PAGE}`), Reply.text("100 créd
 test("another link, and a price in a lesson, leave on Telegram", async () => {
   const reply = Reply.text("This shirt costs $20.").link("La leçon", { button: "Ouvrir", url: "https://technas.fr/lecon" });
   assert.equal((await seller(reply).testMessage("x", { channel: Channel.TELEGRAM })).reply.links.length, 1);
+});
+
+// ── 0.61.0: Technas Chat ─────────────────────────────────────────────────────
+
+const CHAT_PERSON = "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b";
+const CHAT_ID = /^tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function chatBot(seen = []) {
+  const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+  bot.onMessage((message) => { seen.push(message); return Reply.text(`${message.channel} ${message.text}`); });
+  return bot;
+}
+
+test("a bot declares Technas Chat like the others", async () => {
+  assert.deepEqual([Channel.TECHNAS_CHAT, EventType.TECHNAS_CHAT_MESSAGE], ["technas_chat", "technas_chat.message"]);
+  const bot = chatBot();
+  assert.deepEqual(bot.channels, [Channel.WHATSAPP, Channel.TECHNAS_CHAT]);
+  assert.deepEqual(bot.manifest().evenements.slice(0, 2), ["whatsapp.message", "technas_chat.message"]);
+  assert.ok(EVENTS.includes("technas_chat.message"));
+  const result = await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT });
+  assert.deepEqual([result.reply.texts, result.fallbacks], [["technas_chat menu"], []]);
+  const other = new Bot("accueil");
+  other.onMessage(() => Reply.text("ok"));
+  await assert.rejects(() => other.testMessage("menu", { channel: Channel.TECHNAS_CHAT }),
+    (error) => error instanceof BotError && error.message.includes("does not answer on Technas Chat: declare it") && error.message.includes("Channel.TECHNAS_CHAT"));
+});
+
+test("a person of Technas Chat is their account, never a number", async () => {
+  const event = messageEvent("menu", { channel: Channel.TECHNAS_CHAT });
+  assert.ok(event.type === "technas_chat.message" && CHAT_ID.test(event.from), event.from);
+  const seen = [];
+  const bot = chatBot(seen);
+  await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT });
+  await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT, sender: CHAT_PERSON });
+  assert.ok(CHAT_ID.test(seen[0].sender) && seen[1].sender === CHAT_PERSON, seen[0].sender);
+  assert.deepEqual(seen.map((m) => [m.channel, m.country]), [["technas_chat", null], ["technas_chat", null]]);
+  assert.deepEqual([Country.fromPhone(CHAT_PERSON), Country.fromPhone("tc-22890000-0000-4000-8000-000000000001")], [null, null]);
+  assert.deepEqual([channelOfPerson(CHAT_PERSON), channelOfPerson("22890000000"), channelOfPerson("telegram-5550001234"), channelOfPerson("technas_chat-5550001234")],
+    ["technas_chat", "whatsapp", "telegram", "whatsapp"]);
+});
+
+test("the hub gives the channel and no country on Technas Chat", async () => {
+  // As Technas sends it: under technas_chat.message for a bot that declares the channel, under whatsapp.message otherwise.
+  const seen = [];
+  const bot = chatBot(seen);
+  for (const type of ["technas_chat.message", "whatsapp.message"]) {
+    const out = await bot.handle({ type, text: "menu", from: CHAT_PERSON, name: "Awa", channel: "technas_chat", country: null, state: {} });
+    assert.equal(out.actions[0].texte, "technas_chat menu");
+  }
+  assert.deepEqual(seen.map((m) => [m.channel, m.sender, m.country]), [["technas_chat", CHAT_PERSON, null], ["technas_chat", CHAT_PERSON, null]]);
+});
+
+for (const [actions, plus, said] of [
+  [[{ type: "texte", texte: "*gras* et _italique_" }], {}, []],
+  [[{ type: "choix", texte: "Choisis", options: Array.from({ length: 12 }, (_, i) => ({ id: String(i), titre: String(i) })) }], {}, []],
+  [[{ type: "texte", texte: "x".repeat(4100) }], {},
+    ["Technas Chat takes 4,000 characters a message: the text leaves in several messages, cut between paragraphs."]],
+  [[{ type: "media", genre: "document", url: "https://x.fr/a.docx", legende: "Le devis" }], {}, []],
+  [[{ type: "media", genre: "image", url: "https://x.fr/a.jpg", legende: "L".repeat(1100) }], {},
+    ["Technas Chat takes 1,000 characters in a caption: a longer one is a message of its own, right after the file."]],
+  [[{ type: "media", genre: "sticker", url: "https://x.fr/bravo.webp" }], {},
+    ["Technas Chat has no sticker of your own: the file leaves as an image, or as its address when Technas Chat does not take it."]],
+  [[{ type: "texte", texte: "ok" }], { citer: "m-1" }, []],
+  [[{ type: "texte", texte: "ok" }], { suivre: "k" }, ["Technas Chat sends no status: bot.onStatus is not called for this reply."]]]) {
+  test(`what Technas Chat replaces: ${actions[0].type} ${actions[0].genre ?? ""} ${JSON.stringify(plus)} ${said.length}`, () => {
+    assert.deepEqual(fallbacks({ actions, ...plus }, Channel.TECHNAS_CHAT), said);
+  });
+}
+
+test("Technas Chat has no window, no status and no calls", () => {
+  const sheet = SHEETS.technas_chat;
+  assert.deepEqual([sheet.fenetre_h, sheet.accuses, sheet.appels, sheet.personne], [null, false, false, "compte"]);
+  const bot = new Bot("suivi", { channels: [Channel.TECHNAS_CHAT] });
+  bot.onMessage(() => Reply.text("ok"));
+  bot.onStatus(() => {});
+  assert.throws(() => bot.manifest(), /Messenger, Telegram and Technas Chat send no status/);
+});
+
+test("nothing is sold in Stars on Technas Chat, and a reminder is played there", () => {
+  assert.deepEqual(choose(new Product("exam", "Exam", { kind: Kind.DIGITAL, stars: 77 }), "technas_chat", "open"),
+    { method: null, reason: RefusalReason.DIGITAL_NOT_ALLOWED });
+  assert.equal(new SalesView({ user: { phone: CHAT_PERSON } }, null, null).channel, "technas_chat");
+  assert.equal(dueEvent(null, { channel: Channel.TECHNAS_CHAT }).channel, "technas_chat");
+  assert.equal(callbackEvent(null, { channel: Channel.TECHNAS_CHAT }).channel, "technas_chat");
+});
+
+test("the command line plays a message on Technas Chat", async () => {
+  const root = folder({ "bot.mjs": `import { Bot, Channel, Reply } from "technas/bot";
+const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+bot.onMessage((message) => Reply.text(\`\${message.channel} \${message.sender.slice(0, 3)} \${message.country}\`));
+export const handle = bot.handle;
+` });
+  const r = await technas(["run", root, "--message", "menu", "--channel", "technas_chat", "--state", "{}"], { env: { NO_COLOR: "1" } });
+  assert.equal(r.code, 0, r.err);
+  assert.ok(r.out.includes("technas_chat tc- null"), r.out);
 });

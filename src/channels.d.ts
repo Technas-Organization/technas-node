@@ -1,4 +1,4 @@
-// What changes when the same reply leaves on Instagram, Messenger or Telegram instead of WhatsApp.
+// What changes when the same reply leaves on Instagram, Messenger, Telegram or Technas Chat instead of WhatsApp.
 // Read on your machine only: it does not travel with the bot.
 
 /** What one channel takes, as Technas reads it when it sends. */
@@ -18,7 +18,7 @@ export interface ChannelSheet {
   readonly fenetre_h: number | null;
 }
 /** One sheet per channel. */
-export declare const SHEETS: Readonly<Record<"whatsapp" | "instagram" | "messenger" | "telegram", ChannelSheet>>;
+export declare const SHEETS: Readonly<Record<"whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat", ChannelSheet>>;
 
 /** The text above the buttons, on Instagram and Messenger. */
 export declare const MAX_BUTTON_BODY: 640;

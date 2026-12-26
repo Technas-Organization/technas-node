@@ -1,4 +1,4 @@
-// What changes when the same reply leaves on Instagram, Messenger or Telegram instead of WhatsApp.
+// What changes when the same reply leaves on Instagram, Messenger, Telegram or Technas Chat instead of WhatsApp.
 //
 // The bot is written once. Technas renders each reply for the channel of the person; what the channel does not have
 // is replaced, never dropped in silence. `result.fallbacks` (after `bot.testMessage(…, { channel: Channel.INSTAGRAM })`)
@@ -16,7 +16,7 @@ const frozen = (value) => {
   return Object.freeze(value);
 };
 /**
- * One sheet per channel ("whatsapp", "instagram", "messenger", "telegram"): the size of a text, buttons, lists,
+ * One sheet per channel ("whatsapp", "instagram", "messenger", "telegram", "technas_chat"): the size of a text, buttons, lists,
  * captions, quotes, documents. The very file Technas reads when it sends (`channel_sheets.json`); nothing about a
  * channel is written anywhere else in this module.
  */

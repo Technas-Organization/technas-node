@@ -395,10 +395,11 @@ const CLASSES = [
   { name: "Channel", summary: "Where a message comes from, as a constant: `message.channel === Channel.WHATSAPP`. A bot answers on WhatsApp; "
       + "new Bot(name, { channels: [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER] }) adds the direct messages of an Instagram account and of a Facebook page: "
       + "the same bot.onMessage, bot.onMedia and bot.onChoice answer them all. Channel.CALL is never the channel of a message: it is the one of a reminder (due.channel) or a return address "
-      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.CALL",
+      + "(result.channel) played while the person is still on the call that asked it.", constructor: "Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT, Channel.CALL",
     members: [attribute("WhatsApp", "\"whatsapp\"."), attribute("Instagram", "\"instagram\": the direct messages of an Instagram professional account."),
       attribute("Messenger", "\"messenger\": the messages of a Facebook page."),
-      attribute("Telegram", "\"telegram\": the private messages of a Telegram bot. Not open yet on Technas."), attribute("Call", "\"call\": the voice says the answer.")] },
+      attribute("Telegram", "\"telegram\": the private messages of a Telegram bot. Not open yet on Technas."), attribute("TechnasChat", "\"technas_chat\": the conversations of a bot on Technas Chat. message.sender is tc- then a UUID, message.country is null."),
+      attribute("Call", "\"call\": the voice says the answer.")] },
   { name: "Calls", summary: "Who answers when a person calls the number, as a constant: `new Bot(name, { calls: Calls.AI })`. Calls.AI: our AI leads the call with the tools "
       + "of the bot (declared once, for writing and for voice) and its instructions, ADDED to those of Technas; 8 tools at most, no bot.onCallSpeech (bot.onCallKeys stays possible). "
       + "Calls.CODE: your code answers each turn with bot.onCallSpeech, which is also what happens when `calls` is left out.", constructor: "Calls.AI, Calls.CODE",
@@ -1095,6 +1096,8 @@ export const handle = bot.handle;
         + "the same bot.onMessage, bot.onMedia and bot.onChoice, the same Reply. Technas opens these two channels account by account: until then, technas deploy refuses "
         + "instagram.message in evenements. message.channel says where the person wrote; message.sender is then an id (instagram-…, messenger-…), never a phone number, "
         + "and message.country is null.",
+      "Technas Chat: Channel.TECHNAS_CHAT in channels, same code. message.sender is the account of the person (tc- then a UUID), never a phone number; message.country is null. "
+        + "No 24-hour window, no bot.onStatus, no calls. (await bot.testMessage(\"menu\", { channel: Channel.TECHNAS_CHAT })).fallbacks and technas run . --message menu --channel technas_chat.",
       "What the channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its own, *bold* plain text, a long text several "
         + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.INSTAGRAM })).fallbacks and "
         + "technas run . --message menu --channel instagram list what changes for one reply.",
@@ -1611,6 +1614,11 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { actions: [{ type: "texte", texte: "…" }] },
         rules: "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same event and the same answer as whatsapp.message; "
           + "from is an id, never a phone number. suivre does nothing here." })),
+      { event: { type: "technas_chat.message", channel: "technas_chat", text: "42", from: "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b", name: "Awa", country: null, timezone: "UTC" },
+        answer: { actions: [{ type: "texte", texte: "…" }] },
+        rules: "A message of Technas Chat. A function whose manifest lists technas_chat.message receives it under this type; another one under whatsapp.message, channel being "
+          + "technas_chat either way. from is the account of the person (tc- then a UUID), never a phone number; country is null. No 24-hour window, no status (suivre does "
+          + "nothing here), no calls." },
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },

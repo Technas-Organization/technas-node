@@ -44,7 +44,7 @@ const PLAY = {
   expired: yes("With callback (null): nobody called the address in time"),
   channel: text("Where the person writes: whatsapp (default), instagram or messenger (a bot that declares them with new Bot(name, { channels: [...] })). "
     + "With due or callback, also call (the person is still on the call that asked it: the voice says the answer; technas_run only)",
-  { enum: ["whatsapp", "instagram", "messenger", "telegram", "call"] }),
+  { enum: ["whatsapp", "instagram", "messenger", "telegram", "technas_chat", "call"] }),
   reason: text("With call_end: hangup, silence, bot, handoff, limit or error. With unknown: unknown, unavailable, no_credits or off"),
   before_reply: text("A message is about to reach the Technas AI (bot.beforeReply). No model is called"),
   tool_call: text("The Technas AI is about to call this tool (bot.onToolCall decides). The tool is not run. `message` is then the question of the person"),

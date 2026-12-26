@@ -81,7 +81,8 @@ const LANGUAGE_RE = /^[a-z]{2}(-[A-Z]{2})?$/;
 const KEYS_RE = /^[0-9*#]*$/;
 const SDK_SECRET = "TECHNAS_SECRET";
 const MESSAGE = "whatsapp.message";
-// Every channel sends its messages under its own name: "whatsapp.message", "instagram.message", "messenger.message".
+// Every channel sends its messages under its own name: "whatsapp.message", "instagram.message", "messenger.message",
+// "telegram.message", "technas_chat.message".
 const MESSAGE_SUFFIX = ".message";
 const isMessageType = (type) => typeof type === "string" && type.length > MESSAGE_SUFFIX.length && type.endsWith(MESSAGE_SUFFIX);
 const TOOL = "connector.tool";
@@ -801,7 +802,7 @@ export const Country = (() => {
   for (const code of Object.keys(COUNTRY_DATA)) all[code] = new CountryCode(code, COUNTRY_BUILT_HERE);
   const fromPhone = (number) => {
     if (typeof number !== "string") throw new TypeError(`Country.fromPhone(number): the number as written, "+22890000000" (got ${JSON.stringify(number)}).`);
-    if (/\p{L}/u.test(number)) return null;   // "telegram-22890…": the id of a channel, not a number
+    if (/\p{L}/u.test(number)) return null;   // "telegram-22890…", "tc-0b6e…": the id of a channel, not a number
     const digits = number.replace(/\D/g, "");
     let best = null;
     let size = 0;
@@ -1555,6 +1556,10 @@ export const CardModel = Object.freeze({
  * account. `message.sender` is then an id (`"instagram-1784…"`), never a phone number, and `message.country` is null.
  * No calls, no `bot.onStatus`, no referral link there.
  *
+ * `Channel.TECHNAS_CHAT`: the conversations of a bot on Technas Chat (chat.technas.fr), same code again.
+ * `message.sender` is the account of the person there (`"tc-0b6e…"`, `tc-` then a UUID) and `message.country` is null.
+ * No 24-hour window, no `bot.onStatus`, no calls there.
+ *
  * `Channel.CALL` is never the channel of a message: it is the one of a reminder (`due.channel`) or a return address
  * (`result.channel`) played while the person is still on the call that asked it; the voice says the answer.
  */
@@ -1567,6 +1572,8 @@ export const Channel = constants({
   /** The private messages of a Telegram bot (groups and broadcast channels are not read). Not open yet on Technas:
    * a deploy that declares it is refused until it is. */
   Telegram: "telegram",
+  /** The conversations of a bot on Technas Chat (chat.technas.fr). A person is their account there: `tc-` and a UUID. */
+  TechnasChat: "technas_chat",
   Call: "call",
 });
 
@@ -1589,8 +1596,21 @@ function testTrack(track, method) {
 }
 
 // The channels a person writes on, in the order a manifest lists them.
-const WRITTEN = Object.freeze([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM]);
-const channelName = (value) => Object.keys(Channel).find((name) => Channel[name] === value);
+const WRITTEN = Object.freeze([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT]);
+const channelName = (value) => (value === Channel.TECHNAS_CHAT ? "Technas Chat" : Object.keys(Channel).find((name) => Channel[name] === value));
+// What starts the id of a person, by channel. A person of WhatsApp has none: their number. On Technas Chat a person is
+// the account they have there: "tc-" then its UUID, never "technas_chat-" and digits.
+const PERSON_PREFIXES = Object.freeze({ [Channel.INSTAGRAM]: "instagram-", [Channel.MESSENGER]: "messenger-", [Channel.TELEGRAM]: "telegram-",
+  [Channel.TECHNAS_CHAT]: "tc-" });
+/** The channel a person writes on, read on their id: "technas_chat" for `tc-…`, "whatsapp" for a number. Internal to the SDK. */
+export const channelOfPerson = (person) => Object.keys(PERSON_PREFIXES).find((channel) => typeof person === "string"
+  && person.startsWith(PERSON_PREFIXES[channel])) ?? Channel.WHATSAPP;
+/**
+ * The person of a test on `channel`, as Technas names them: `instagram-17840000000000`, and on Technas Chat a UUID that
+ * ends with the same digits. Internal to the SDK.
+ */
+export const testPerson = (channel, digits = "17840000000000") => (channel === Channel.TECHNAS_CHAT
+  ? `tc-00000000-0000-4000-8000-${digits.slice(-12).padStart(12, "0")}` : `${PERSON_PREFIXES[channel]}${digits}`);
 
 // `new Bot(name, { channels: [...] })`, checked: written channels, at least one, each once.
 function channelsOf(given) {
@@ -6410,7 +6430,7 @@ function afterCallWire(reply) {
 // The channel a reminder is played on, in a test: a written channel or Channel.CALL.
 function testChannel(channel, method) {
   if (!WRITTEN.includes(channel) && channel !== Channel.CALL) {
-    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL (the person is still on `
+    throw new BotError("invalid_event", `${method}: \`channel\` is Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT or Channel.CALL (the person is still on `
       + `the call that asked it), received ${show(channel)}.`);
   }
 }
@@ -8416,7 +8436,7 @@ export class Bot {
         + "sent with .track(key), in bot.onMessage. Add bot.onMessage((message, ctx) => Reply.text(\"...\")).");
     }
     if (this.#onStatus && !this.channels.includes(Channel.WHATSAPP)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WHATSAPP: Instagram, Messenger and Telegram send no status. `
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WHATSAPP: Instagram, Messenger, Telegram and Technas Chat send no status. `
         + "Add Channel.WHATSAPP to channels, or remove bot.onStatus.");
     }
     if (this.#onChannelConnected && !this.channels.includes(Channel.INSTAGRAM) && !this.channels.includes(Channel.MESSENGER)) {
@@ -8756,7 +8776,7 @@ export class Bot {
     if (!Object.values(AccountChangeKind).includes(kind)) throw new BotError("invalid_event", `testAccountChange(${show(kind)}): AccountChangeKind.LINKED, UNLINKED or CANCELLED.`);
     if (!this.channels.includes(channel)) throw new BotError("invalid_event", `testAccountChange({ channel: ${show(channel)} }): the bot ${this.name} does not answer there.`);
     if (!isPlain(state)) throw new StateError(`testAccountChange: \`state\` is a plain object, received ${show(state)}.`);
-    const sender = options.sender ?? (channel === Channel.WHATSAPP ? "22890000000" : `${channel}-17841400000001`);
+    const sender = options.sender ?? (channel === Channel.WHATSAPP ? "22890000000" : testPerson(channel, "17841400000001"));
     const account = localAccount(options.account ?? (kind === AccountChangeKind.LINKED ? this.channels : true), "testAccountChange");
     const logs = [];
     const kept = (...values) => {
@@ -9035,7 +9055,7 @@ export class Bot {
         throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${channelName(channel)}: declare it, `
           + `new Bot("${this.name}", { channels: [Channel.WHATSAPP, Channel.${channel.toUpperCase()}] }).`);
       }
-      if (sender === "22890000000") sender = `${channel}-17840000000000`;     // as Technas names a person who has no phone number here
+      if (sender === "22890000000") sender = testPerson(channel);     // as Technas names a person who has no phone number here
     }
     if (!isPlain(state)) throw new StateError(`testMessage: \`state\` is a plain object, received ${show(state)}.`);
     if (replyTo !== null && (typeof replyTo !== "string" || !replyTo)) {

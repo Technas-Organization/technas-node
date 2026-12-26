@@ -76,7 +76,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.60.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.61.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1429,6 +1429,23 @@ links and limits by country. `technas handback` and `technas profile` take that 
 leaves after the 24 hours that follow the last message of the person. In the manifest, a message of Instagram or
 Messenger comes under its own type (`instagram.message`, `messenger.message`) with the same shape as
 `whatsapp.message`: the bot treats every type that ends in `.message` as a message.
+
+**Technas Chat** (0.61.0)
+
+```js
+const bot = new Bot("accueil", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+```
+
+The same bot answers on Technas Chat (chat.technas.fr): same `bot.onMessage`, `bot.onMedia` and `bot.onChoice`, same
+`Reply`. `message.channel` is `Channel.TECHNAS_CHAT`, the event `EventType.TECHNAS_CHAT_MESSAGE` (`technas_chat.message`).
+
+- A person there is their account: `message.sender` is `tc-` then a UUID (`tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b`),
+  never a phone number, and `message.country` is `null`. Ask for the number or the country when you need it.
+- A text takes 4,000 characters, bold and italic are shown, up to 10 buttons, a list up to 30 choices, a caption up to
+  1,000 characters, any document, quotes. A sticker leaves as an image.
+- No 24-hour window. Not available there: `bot.onStatus`, voice calls, Telegram Stars.
+- Try it: `(await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT })).fallbacks`, or
+  `technas run . --message menu --channel technas_chat`.
 
 **Take a payment in a bot, whatever the channel: `technas/sales`** (0.52.0)
 

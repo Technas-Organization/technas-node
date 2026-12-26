@@ -28,7 +28,7 @@ import { createTechnasSocial } from "./social.js";
 import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 
-export const VERSION = "0.60.0";
+export const VERSION = "0.61.0";
 export { AudioFormat, ErrorCode, FinishReason, ImageProvider, Model, ResponseFormat, Role, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 
