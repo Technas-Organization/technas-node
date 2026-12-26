@@ -23,7 +23,7 @@ const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 
 /** Whose number it is: `number.mode === NumberMode.SHARED`. */
 export const NumberMode = Object.freeze({
-  /** A number Technas lends: other accounts may be answered on it too. */
+  /** A number Technas lends to your account: it stays with Technas. */
   SHARED: "shared",
   /** Your own number, brought to Technas. */
   OWN: "own",

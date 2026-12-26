@@ -7,7 +7,7 @@ export declare const VERSION: string;
 
 /** Whose number it is: `number.mode === NumberMode.SHARED`. */
 export declare const NumberMode: {
-  /** A number Technas lends: other accounts may be answered on it too. */
+  /** A number Technas lends to your account: it stays with Technas. */
   readonly SHARED: "shared";
   /** Your own number, brought to Technas. */
   readonly OWN: "own";
