@@ -39,6 +39,11 @@ const PLAY = {
   video_at: { type: "number", minimum: 0, description: "With call_video: seconds since the call started when the image was taken" },
   call_camera: text("A video call: the caller turns the camera off, or back on (bot.onCallCamera)", { enum: ["on", "off"] }),
   camera_at: { type: "number", minimum: 0, description: "With call_camera: seconds since the call started when the camera changed" },
+  call_stream: yes("technas_run only: a call starts and its live stream is served on this machine, as Technas sends it, for the reader of the person's server "
+    + "(bot.callStream). The bot receives call.stream; the secret is never printed. It waits for the reader, up to two minutes"),
+  stream_audio: text("With call_stream: the sound replayed, the path of a WAV file of this machine (16-bit PCM, mono, 16,000 Hz); silence without it"),
+  stream_video: text("With call_stream: the image repeated, the path of a JPEG file of this machine; a small grey image without it"),
+  stream_seconds: { type: "number", exclusiveMinimum: 0, maximum: 3600, description: "With call_stream: how long the stream plays once the reader connects (the length of the WAV file, else 10)" },
   call_end: yes("The call is over (bot.onCallEnd)"),
   due: { description: "A reminder asked with ctx.later is due (bot.onDue): its data, any JSON value, e.g. {\"job\": \"a1\"} (null for none)" },
   attempt: { type: "integer", minimum: 1, maximum: 100, description: "With due or callback: its place in the chain, 1 (default) to 100" },
@@ -63,7 +68,7 @@ const PLAY = {
   data: { description: "With post, put or patch: the body of the request, a JSON object or a list. With callback: what ctx.callback({ data }) gave" },
   origin: text("With a request of a web app: the site whose page asks, as a browser sends it, e.g. https://example.com"),
 };
-const TEXTS = ["message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "reason", "channel", "key",
+const TEXTS = ["message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "stream_audio", "stream_video", "reason", "channel", "key",
   "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"];
 
 const secretRefusal = (name, key) => "No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
@@ -104,14 +109,14 @@ function play(args) {
     if (typeof args[key] !== "string") throw new Refused(`\`${key}\` is a string.`);
     argv.push(flag(key), args[key]);
   }
-  for (const key of ["call_start", "call_end", "expired"]) {
+  for (const key of ["call_start", "call_stream", "call_end", "expired"]) {
     if (given(args, key) && typeof args[key] !== "boolean") throw new Refused(`\`${key}\` is true or false.`);
     if (args[key]) argv.push(flag(key));
   }
   // null is a value here: a reminder without data, a return address called with an empty body.
   for (const key of ["due", "callback"]) if (args[key] !== undefined) argv.push(flag(key), JSON.stringify(args[key]));
   if (given(args, "attempt")) argv.push("--attempt", whole(args, "attempt"));
-  for (const key of ["video_at", "camera_at"]) {
+  for (const key of ["video_at", "camera_at", "stream_seconds"]) {
     if (!given(args, key)) continue;
     if (typeof args[key] !== "number" || !Number.isFinite(args[key])) throw new Refused(`\`${key}\` is a number of seconds.`);
     argv.push(flag(key), String(args[key]));
@@ -196,7 +201,7 @@ export const TOOLS = Object.freeze([
   new Tool("technas_run",
     "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or `tool` with `arguments`; for a file a person "
       + "sends, `media` (a path here), with `reply_to` and `location` when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with "
-      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`) or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
+      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_stream` (the live stream of a call served here, with `stream_audio`, `stream_video`, `stream_seconds`) or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
       + "asked with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) with `data`, or `expired`. No call "
       + "is placed and no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` is given. Secrets are not taken "
       + "here: a bot that reads one is run by the person, with `technas run <folder> --secret KEY=test-value`. For a web app (technas/web): one request, with "

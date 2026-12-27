@@ -56,6 +56,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | The files a hosted bot makes | `import { FileType } from "technas/files"`: `ctx.media.put` keeps a synthesized audio or a drawn image for a few days and gives its https link. See [A file the bot makes](#a-file-the-bot-makes-ctxmediaput) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
+| The live stream of a call, on your server | `import { connect } from "technas/stream"`: the sound and the images of a call while it is on, read over a WebSocket; no dependency, no Technas secret. See `bot.callStream` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
 | Social accounts only | `import { createTechnasSocial, SocialOutcome } from "technas/social"`: a person's own Instagram or TikTok account, read with their agreement. |
 | Phone numbers only | `import { createTechnasPhone, NumberMode } from "technas/phone"`: the real phone numbers your bot answers calls on. |
@@ -78,7 +79,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.65.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.66.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -565,6 +566,69 @@ To know before you build on it:
   it) or `new Say("…").hangup()`; nothing else is accepted there. It needs `onCallSpeech` or `calls: Calls.AI`, and it does
   not need `onCallVideo`. Try it: `await bot.testCallCamera(false, { at: 12.5 })` returns a `Watched`, and
   `technas run . --call-camera off --camera-at 12.5` plays it.
+- **The live stream of a call, read by your server** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })` asks
+  for the sound of the caller and, in a video call, the images of the camera, as bytes, while the call is on: a server of
+  yours that transcribes, scores or records what is said. When a call is answered, `bot.onCallStart` receives `call.stream`
+  (`url`, `secret`, `audio`, `video`, `fps`; `null` for a bot that declares no stream), and your code gives `url` and `secret`
+  to your server, in the body of a request:
+
+  ```js
+  bot.callStream({ audio: true, video: true, fps: 5 });
+
+  bot.onCallStart(async (call, ctx) => {
+    if (call.stream) {
+      await fetch("https://api.example.com/calls", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: call.stream.url, secret: call.stream.secret }) });
+    }
+    return new Say("Bonjour, je vous écoute.");
+  });
+  ```
+
+  Your server (not the hosted bot) reads the stream with `technas/stream`, which needs no dependency:
+
+  ```js
+  import { connect } from "technas/stream";
+
+  export async function follow(url, secret) {
+    let seconds = 0;
+    let images = 0;
+    const stream = connect(url, secret);                 // the secret goes in Authorization: Bearer
+    for await (const frame of stream) {
+      if (frame.type === "audio") seconds += frame.pcm.length / 2 / stream.format.audio.rate;   // 16-bit PCM, mono, 16 kHz
+      else if (frame.type === "video") images += 1;                                             // frame.jpeg: one whole JPEG
+      else if (frame.type === "camera") console.log(frame.on ? "camera on" : "camera off", frame.atMs);
+    }
+    console.log(`call over: ${seconds.toFixed(1)} s of sound, ${images} images`);
+  }
+  ```
+
+  - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is listened
+    to. Technas says them itself, in the language of the call, before your greeting. `announce: "…"` only changes the words
+    (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it cannot be said, no sound is
+    streamed.
+  - At least one of `audio` and `video`; `fps` is the images a second, 1 to 15. `call.stream.video` is `true` only in a
+    video call on Technas Chat whose caller agreed that the bot sees the camera; otherwise no image is sent. Needs
+    `onCallStart`, and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is
+    refused.
+  - The secret is never shown: `console.log`, `String`, `JSON.stringify` and `ctx.log` write `***`, and `technas run` hides
+    it. It travels in the header `Authorization: Bearer` of the WebSocket, followed by the secret, never in an address;
+    `connect(url, secret)` refuses an address that holds it, and an address that is not `wss://`.
+  - `connect(url, secret)` yields `Audio` (`frame.pcm`), `Video` (`frame.jpeg`) and `Camera` (`frame.on`) frames, each with
+    `frame.type` and `frame.atMs` (milliseconds since the call started), until the call ends; `stream.format` is the first
+    message of the stream (`audio.rate`, `audio.frameMs`, `video.fps`); `StreamRefused` means an unknown or finished stream
+    or a wrong secret. On a real call: `call.stream` can be `null` even for a bot that declares a stream; the sound
+    starts after the announcement (its first instant is above 0); a `Camera` frame says the current state, said again
+    to each new reader; nothing is kept for a reader that connects late; a refused connection means no stream for this
+    call, never retry it in a loop. One reader at a time: a new connection replaces the old one. A reader too slow
+    loses frames, the images first. `decode(bytes)` reads one frame with no network (5 bytes: the type, then the
+    milliseconds since the call started, big-endian; then the payload), `encode(frame)` writes one.
+  - The sound and the images show a person: never log them, keep them no longer than you need.
+  - Try it without a call: `technas run . --call-stream` plays `onCallStart` with a stream served on this machine, in the
+    very format of Technas (`--stream-audio hello.wav` replays a WAV file, 16-bit PCM, mono, 16,000 Hz, else silence;
+    `--stream-video face.jpg` repeats a JPEG; `--stream-seconds 10`; `--stream-port 8788`). In a test,
+    `const played = await replay({ audio: "hello.wav", video: true, seconds: 2 })` serves the same and gives `played.url`
+    and `played.secret` (`await played.close()` when done); `await bot.testCallStart()` offers an address that nothing
+    serves.
 
 #### A menu with sub-menus
 

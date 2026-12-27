@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, localCallbacks, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.65.0";
+export const VERSION = "0.66.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -50,6 +50,11 @@ export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messeng
 export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
+/**
+ * In the manifest of a bot that asks for the live stream of its calls (`bot.callStream`). No bot receives it: the
+ * stream is offered in `call.start` (`call.stream`), and read by a server with `technas/stream`.
+ */
+export const STREAM_EVENT = "call.stream";
 /** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
 export const SALE_EVENTS = ["sale.paid", "sale.refunded"];
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
@@ -275,6 +280,8 @@ export const EventType = Object.freeze({
   CALL_VIDEO: "call.video",
   /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
   CALL_CAMERA: "call.camera",
+  /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
+  CALL_STREAM: "call.stream",
   CALL_END: "call.end",
   AI_BEFORE_REPLY: "ai.before_reply",
   AI_TOOL_CALL: "ai.tool_call",
@@ -506,8 +513,8 @@ function manifestDefects(m) {
   } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
-  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
-    defects.push(`\`evenements\` is a list among ${[...EVENTS, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
+  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
+    defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
@@ -521,6 +528,28 @@ function manifestDefects(m) {
     } else if (!Array.isArray(m.evenements) || !m.evenements.includes("call.video")) {
       defects.push("`camera` goes with \"call.video\" in `evenements`: add bot.onCallVideo((image, ctx) => { ... })");
     }
+  }
+  // flux: the live stream of each call, read by the server of the bot's owner (bot.callStream(...)).
+  const streamListed = Array.isArray(m.evenements) && m.evenements.includes(STREAM_EVENT);
+  if (!("flux" in m)) {
+    if (streamListed) defects.push("`evenements` lists \"call.stream\" without `flux`: say what the stream carries, bot.callStream({ audio: true, video: true, fps: 5 })");
+  } else if (!isObject(m.flux) || Object.keys(m.flux).some((key) => !["audio", "video", "images_par_s", "annonce"].includes(key))
+    || typeof (m.flux.audio ?? false) !== "boolean" || typeof (m.flux.video ?? false) !== "boolean") {
+    defects.push("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": \"…\"}: write bot.callStream({ audio: true, video: true, fps: 5 })");
+  } else {
+    if (m.flux.audio === false && !m.flux.video) defects.push("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true (bot.callStream({ audio: true }))");
+    const rate = "images_par_s" in m.flux ? m.flux.images_par_s : LIMITS.callStreamFpsMin;
+    if (!Number.isInteger(rate) || rate < LIMITS.callStreamFpsMin || rate > LIMITS.callStreamFpsMax) {
+      defects.push(`\`flux.images_par_s\` is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}: write bot.callStream({ fps: 5 })`);
+    }
+    if ("annonce" in m.flux) {
+      const length = typeof m.flux.annonce === "string" ? [...m.flux.annonce.trim().replace(/\s+/g, " ")].length : -1;
+      if (length < LIMITS.callStreamAnnounceMin || length > LIMITS.callStreamAnnounceMax) {
+        defects.push(`\`flux.annonce\` has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters: the caller is always told that the call is listened to, `
+          + "only the words are yours. Leave it out for the words of Technas");
+      }
+    }
+    if (!streamListed) defects.push("`flux` goes with \"call.stream\" in `evenements`: write bot.callStream(...) and let the manifest be built from the code");
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !hears(m.evenements)) {
     defects.push("`evenements`: \"task.due\" needs \"whatsapp.message\": a reminder follows a conversation, asked with ctx.later(...) in bot.onMessage");
@@ -1654,6 +1683,15 @@ export async function run(directory, event, { secrets = {}, remember = true, key
     && !("callbacks" in played)) {
     played.callbacks = localCallbacks();
   }
+  // As Technas offers it when a call is answered, to a bot with bot.callStream: here an address that nothing serves.
+  if (played.type === "call.start") {
+    if (isObject(manifest.flux)) {
+      if (!("stream" in played)) played.stream = localStream(manifest.flux);
+    } else if ("stream" in played) {
+      throw new TechnasError("invalid_request", "this bot declares no stream: add bot.callStream({ audio: true }) (node) or bot.call_stream(audio=True) (python), "
+        + "or leave `stream` out of the event");
+    }
+  }
   // A local trial moves no money: the Stars are open here, whatever the switch of the bot says.
   if (isObject(manifest.ventes) && MESSAGE_EVENTS.includes(played.type)) played.sales = isObject(event.sales) ? event.sales : { stars: "open" };
   const timeout = manifest.delai_s ?? 3;
@@ -1872,10 +1910,18 @@ function callChannel(channel = "whatsapp") {
 /**
  * A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. `channel`: where the call
  * takes place, "whatsapp" (the default), "phone" (a real phone number) or "technas_chat", or a `Channel`. The same on
- * the three other call events.
+ * the three other call events. `stream`: the live stream the bot is offered (`call.stream`), a `CallStream` or what
+ * `replay` of `technas/stream` gives with `toEvent()`; for `run` and a bot with `bot.callStream` only.
  */
 export function callStartEvent(options = {}) {
-  return tried("call.start", { channel: callChannel(options.channel) }, options);
+  let stream;
+  if (options.stream !== undefined && options.stream !== null) {
+    stream = options.stream instanceof CallStream ? options.stream.toEvent() : options.stream;
+    if (CallStream.fromEvent(stream) === null) {
+      throw new TechnasError("invalid_request", "stream is a CallStream, or the offer of a replay: callStartEvent({ stream: played.toEvent() }), with its url and its secret");
+    }
+  }
+  return tried("call.start", { channel: callChannel(options.channel), stream }, options);
 }
 
 /** A `call.speech` event to give to `invoke` or `run`: the caller says this. */

@@ -32,7 +32,7 @@
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { Track } from "./bot.mjs";
+import { Track, localStream } from "./bot.mjs";
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callCameraEvent, callEndEvent, callKeysEvent, callVideoEvent, callSpeechEvent, callStartEvent, check,
   ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
@@ -123,6 +123,8 @@ const GROUPS = [
       + "--call-end [--reason silence]\n"
       + "a video call, an image of the camera: --call-video FILE.jpg [--video-at 12.5]\n"
       + "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
+      + "the live stream of a call, served here for your reader (run only): --call-stream\n"
+      + "[--stream-audio hello.wav] [--stream-video face.jpg] [--stream-seconds 10] [--stream-port 8788]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
       + "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
       + "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call]\n"
@@ -212,14 +214,14 @@ const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: 
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
 const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--reason": "reason",
+  "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--reason": "reason",
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings", "--add": "add" };
 const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--menu": "menu", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
-  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-end": "callEnd", "--web": "web",
+  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-stream": "callStream", "--call-end": "callEnd", "--web": "web",
   "--expired": "expired", "--dry-run": "dryRun" };
 // Options whose value may be left out: --callback alone is an empty body (null), --schedule alone the only task of the bot.
 const OPTIONAL = { "--callback": "null", "--schedule": "" };
@@ -416,14 +418,14 @@ async function eventOf(flags, json, command) {
   // What a person sends besides words: a file, a place, an answer to one message. Each one makes a written message.
   const sent = flags.media !== undefined || flags.location !== undefined;
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
-    callStart: Boolean(flags.callStart), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callVideo: flags.callVideo !== undefined, callCamera: flags.callCamera !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
+    callStart: Boolean(flags.callStart), callStream: Boolean(flags.callStream), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callVideo: flags.callVideo !== undefined, callCamera: flags.callCamera !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined, due: flags.due !== undefined,
     callback: flags.callback !== undefined, status: flags.status !== undefined, channelConnected: flags.channelConnected !== undefined, schedule: flags.schedule !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
-    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-video FILE.jpg, --call-camera off, --call-end, `
+    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-video FILE.jpg, --call-camera off, --call-stream (run only), --call-end, `
       + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--key report] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}'], --status read [--key q1], --schedule ${command === "invoke" ? "NAME, or the event as JSON" : "[NAME]"}. `
       + `Try: technas ${command} --help`);
   }
@@ -442,6 +444,14 @@ async function eventOf(flags, json, command) {
   if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
   if (flags.videoAt !== undefined && kind !== "callVideo") throw new Usage("--video-at goes with --call-video: technas run . --call-video face.jpg --video-at 12.5");
   if (flags.cameraAt !== undefined && kind !== "callCamera") throw new Usage("--camera-at goes with --call-camera: technas run . --call-camera off --camera-at 12.5");
+  for (const [name, option, example] of [["streamAudio", "--stream-audio", "hello.wav"], ["streamVideo", "--stream-video", "face.jpg"],
+    ["streamSeconds", "--stream-seconds", "10"], ["streamPort", "--stream-port", "8788"]]) {
+    if (flags[name] !== undefined && kind !== "callStream") throw new Usage(`${option} goes with --call-stream: technas run . --call-stream ${option} ${example}`);
+  }
+  if (kind === "callStream" && command !== "run") {
+    throw new Usage("--call-stream serves the stream of a call on THIS machine, for a reader you write: it goes with technas run, e.g. technas run . --call-stream. "
+      + "In production the stream comes with each real call (call.stream in bot.onCallStart)");
+  }
   if (kind === "callCamera" && !["on", "off"].includes(flags.callCamera)) {
     throw new Usage("--call-camera is on (the caller turns the camera back on) or off (they turn it off), e.g. --call-camera off");
   }
@@ -482,7 +492,8 @@ async function eventOf(flags, json, command) {
       media: flags.media === undefined ? undefined : await mediaOf(flags.media, command), replyTo: flags.replyTo,
       location: flags.location === undefined ? undefined : locationOf(flags.location), channel: flags.channel ?? "whatsapp" });
   }
-  if (kind === "callStart") return callStartEvent(who);
+  // --call-stream: the run adds the stream it serves.
+  if (kind === "callStart" || kind === "callStream") return callStartEvent(who);
   if (kind === "callSpeech") return callSpeechEvent(flags.callSpeech, who);
   if (kind === "callKeys") return callKeysEvent(flags.callKeys, { ...who, end: flags.keysEnd });
   if (kind === "callVideo") {
@@ -594,7 +605,7 @@ function requestOf(flags, json, command, requested) {
     throw new Usage(requested.length ? "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"
       : `--data and --origin go with a request: ${example}`);
   }
-  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
+  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callStream", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
     "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel", "status", "schedule"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
@@ -655,6 +666,10 @@ function output(io, ui) {
     /** A text written as it is, with or without --json. */
     raw(text) {
       io.stdout.write(`${clean(text)}\n`);
+    },
+    /** What is said beside the result, on the error output: nothing with --json, whose output stays data. */
+    beside(text) {
+      if (!asJson) io.stderr.write(`${clean(text)}\n`);
     },
     /** Steps shown as they run; nothing with --json. `onlyLive`: nothing either when no line can be redrawn. */
     steps({ onlyLive = false } = {}) {
@@ -911,12 +926,82 @@ const personOf = (event) => String(event?.from ?? "").replace(/^\++/, "") || nul
 /** True when our AI leads the voice calls of this bot: it was built with `calls: Calls.AI`. */
 const ledByAi = (manifest) => manifest?.appels?.mode === "ia";
 
+// How long `technas run . --call-stream` waits for a reader before it gives up, in milliseconds.
+export const STREAM_WAIT = { ms: 120000 };
+
+/**
+ * `technas run . --call-stream`: a call starts, and its live stream is served on this machine, in the very format
+ * of Technas, for the reader your server runs. The bot receives call.stream as in a real call.
+ */
+async function runStream(flags, directory, out, event, play) {
+  const stream = await import("./stream.js");
+  const manifest = await readManifest(directory);
+  const declared = (manifest.evenements ?? []).includes("call.stream") && manifest.flux !== null && typeof manifest.flux === "object" ? manifest.flux : null;
+  if (declared === null) throw new Usage("this bot declares no stream: add bot.callStream({ audio: true }) (and video: true for the images), then technas run . --call-stream");
+  if (flags.streamAudio !== undefined && declared.audio === false) throw new Usage("--stream-audio: this bot asks for no sound, bot.callStream({ audio: false }). Write audio: true");
+  if (flags.streamVideo !== undefined && !declared.video) throw new Usage("--stream-video: this bot asks for no image. Write bot.callStream({ video: true })");
+  let seconds;
+  if (flags.streamSeconds !== undefined) {
+    seconds = Number(flags.streamSeconds);
+    if (!/^\d+(\.\d+)?$/.test(String(flags.streamSeconds).trim()) || !(seconds > 0) || seconds > 3600) {
+      throw new Usage("--stream-seconds is how long the stream plays, more than 0 and an hour at most, e.g. --stream-seconds 10");
+    }
+  }
+  let port = 0;
+  if (flags.streamPort !== undefined) {
+    port = Number(flags.streamPort);
+    if (!/^\d+$/.test(String(flags.streamPort).trim()) || port < 1 || port > 65535) throw new Usage("--stream-port is a port of this machine, e.g. --stream-port 8788");
+  }
+  let played;
+  try {
+    played = await stream.replay({ audio: declared.audio !== false ? flags.streamAudio ?? true : false, video: declared.video ? flags.streamVideo ?? true : false,
+      fps: declared.images_par_s ?? stream.DEFAULT_FPS, seconds, port });
+  } catch (error) {
+    if (!(error instanceof stream.StreamError)) throw error;
+    // What is wrong is said under the name of its option.
+    const option = /WAV|sound/.test(error.message) && flags.streamAudio !== undefined ? "--stream-audio: "
+      : /JPEG/.test(error.message) && flags.streamVideo !== undefined ? "--stream-video: " : /port/.test(error.message) ? "--stream-port: " : "";
+    throw new Usage(`${option}${error.message.replace(/^replay\(\{ port: \d+ \}\): /, "").replace(/\.$/, "")}`);
+  }
+  out.hide(played.secret);
+  out.hide(played.id);
+  const paint = out.ui.paintError;
+  try {
+    const code = await play({ ...event, stream: played.toEvent() });
+    if (code !== 0) return code;
+    const carried = [played.audio ? "the sound" : null, played.video ? `${played.fps} images a second` : null].filter(Boolean).join(" and ");
+    out.beside(`${tui.state(paint.bold("stream"), `served at ${played.url}`, "on this machine only")}\n`
+      + `${paint.dim(`It carries ${carried}, for ${played.seconds} s once your reader connects: connect(url, secret) of technas/stream, with the url and the secret `
+        + "your bot.onCallStart just received in call.stream. Ctrl-C stops.")}\n`);
+    const giveUp = Date.now() + STREAM_WAIT.ms;
+    let over = false;
+    played.finished.then(() => { over = true; });
+    while (!over) {
+      if (!played.reading && (played.connections || Date.now() > giveUp)) break;      // the reader left before the end, or none came
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    if (!played.connections) {
+      out.beside(`${paint.yellow(`no reader came${played.refused ? ` (${played.refused} refused: wrong address or secret)` : ""}: in bot.onCallStart, give call.stream.url and `
+        + "call.stream.secret to your server, which calls connect(url, secret) of technas/stream.")}\n`);
+      return 1;
+    }
+    out.beside(`${tui.state(over ? "stream ended" : "stream stopped", `${played.connections} reader${played.connections === 1 ? "" : "s"}, `
+      + `${played.audioFrames.toLocaleString("en-US")} frames of sound, ${played.images.toLocaleString("en-US")} image${played.images === 1 ? "" : "s"}`)}\n`);
+    return 0;
+  } finally {
+    await played.close();
+  }
+}
+
 /** What `check` and `deploy` say of voice calls: who answers the phone. No row for a bot that takes no call. */
 function callsRow(manifest) {
   const keys = (manifest?.evenements ?? []).includes("call.keys");
   const video = ((manifest?.evenements ?? []).includes("call.video")
     ? `; in a video call your code sees an image of the camera every ${manifest.camera?.intervalle_s ?? 5} s (onCallVideo)` : "")
-    + ((manifest?.evenements ?? []).includes("call.camera") ? "; your code is told when the caller turns the camera off or back on (onCallCamera)" : "");
+    + ((manifest?.evenements ?? []).includes("call.camera") ? "; your code is told when the caller turns the camera off or back on (onCallCamera)" : "")
+    + ((manifest?.evenements ?? []).includes("call.stream")
+      ? `; your server reads ${[manifest.flux?.audio !== false ? "the sound" : null, manifest.flux?.video ? `${manifest.flux?.images_par_s ?? 5} images a second` : null].filter(Boolean).join(" and ") || "the stream"} `
+        + "of each call live (callStream), and the caller is told first that the call is listened to" : "");
   if (ledByAi(manifest)) {
     const tools = (manifest.outils ?? []).length;
     const parts = [...(tools ? [`your ${tools} tool${tools === 1 ? "" : "s"}`] : []), ...(manifest.consignes ? ["your instructions"] : [])];
@@ -1303,15 +1388,32 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "due", "attempt", "key", "callback", "expired", "status", "schedule", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
-        .some((name) => flags[name] !== undefined) || flags.callStart || flags.callEnd || flags.raw;
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "due", "attempt", "key", "callback", "expired", "status", "schedule", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+        .some((name) => flags[name] !== undefined) || flags.callStart || flags.callStream || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);
     }
     if (flags.port !== undefined) throw new Usage("--port goes with --web: technas run . --web --port 8787");
-    const event = await eventOf(flags, undefined, "run");
+    const first = await eventOf(flags, undefined, "run");
     const secrets = pairs(flags.secrets, "--secret");
     for (const value of Object.values(secrets)) out.hide(value);
+    if (flags.callStream) return runStream(flags, directory, out, first, (event) => LOCAL_COMMANDS.runOnce(flags, directory, out, io, event, secrets));
+    let event = first;
+    if (event.type === "call.start" && !("stream" in event)) {
+      // As Technas offers it to a bot with bot.callStream: on example.com here. Its secret is never shown.
+      let declared = null;
+      try { declared = (await readManifest(directory)).flux; } catch { /* the run says what is wrong with the folder */ }
+      if (declared !== null && typeof declared === "object") {
+        const offer = localStream(declared);
+        out.hide(offer.secret);
+        out.hide(offer.id);
+        event = { ...event, stream: offer };
+      }
+    }
+    return LOCAL_COMMANDS.runOnce(flags, directory, out, io, event, secrets);
+  },
+  // One event played in the folder, and what it gave: the exit code.
+  async runOnce(flags, directory, out, io, event, secrets) {
     const settings = await settingsOf(flags, directory);
     // What the bot keeps of this person: given with --profile (and kept), else the one of the last run.
     const profile = await profileFor(directory, event, profileFlag(flags));

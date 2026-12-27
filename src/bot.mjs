@@ -95,6 +95,8 @@ const CALL_KEYS = "call.keys";
 const CALL_VIDEO = "call.video";
 // The caller turned the camera off, or back on, during a video call: bot.onCallCamera receives it.
 const CALL_CAMERA = "call.camera";
+// Never received: in the manifest, it says that the bot asks for the live stream of its calls (bot.callStream).
+const CALL_STREAM = "call.stream";
 // What an image of the camera is: a JPEG.
 const JPEG_MIME = "image/jpeg";
 const CALL_END = "call.end";
@@ -226,6 +228,13 @@ export const LIMITS = Object.freeze({
   callVideoEveryMin: 1,
   callVideoEveryMax: 60,
   callVideoEvery: 5,
+  /** Images a second of the live stream of a call (`bot.callStream({ fps })`): least, most, and when the bot sets nothing. */
+  callStreamFpsMin: 1,
+  callStreamFpsMax: 15,
+  callStreamFps: 5,
+  /** Characters of the announcement said before a call is streamed (`bot.callStream({ announce })`): least and most. */
+  callStreamAnnounceMin: 10,
+  callStreamAnnounceMax: 300,
   /** Seconds `ctx.later({ after })` waits: least and most (24 hours). Whole seconds. */
   laterMin: 5,
   laterMax: 24 * 3600,
@@ -2030,6 +2039,78 @@ function testCallChannel(channel, method) {
   return channel;
 }
 
+/** Where the stream of a run on this machine points: nothing serves it. `technas run . --call-stream` serves a real one. */
+export const LOCAL_STREAM_URL = "wss://example.com/technas/streams/";
+
+/**
+ * The live stream of a call, offered when the call is answered: `call.stream` in `bot.onCallStart`, for a bot that
+ * declared `bot.callStream(...)`. Read only.
+ *
+ *   bot.onCallStart(async (call, ctx) => {
+ *     if (call.stream) {                                          // your server reads the stream, not the hosted bot
+ *       await fetch("https://api.example.com/calls", { method: "POST", headers: { "content-type": "application/json" },
+ *         body: JSON.stringify({ url: call.stream.url, secret: call.stream.secret }) });
+ *     }
+ *     return new Say("Bonjour, je vous écoute.");
+ *   });
+ *
+ * The secret opens the stream: it goes in the header `Authorization: Bearer <secret>`, never in an address.
+ * console.log, String, JSON.stringify and `ctx.log` write it `***`: read `stream.secret` to hand it over.
+ */
+export class CallStream {
+  #secret;
+
+  /** @param {{ url?: string, secret?: string, audio?: boolean, video?: boolean, fps?: number, id?: string }} [fields] */
+  constructor({ url = "", secret = "", audio = false, video = false, fps = LIMITS.callStreamFps, id = "" } = {}) {
+    /** The address of the stream, `wss://…`: a WebSocket. It holds no secret. */
+    this.url = String(url ?? "");
+    this.#secret = String(secret ?? "");
+    /** The stream carries the sound of the caller: 16-bit PCM, mono, 16,000 Hz. */
+    this.audio = audio === true;
+    /** The stream carries the images of the camera: a video call whose caller agreed that the bot sees the camera. */
+    this.video = video === true;
+    /** Images a second, when the stream carries images. */
+    this.fps = Number.isInteger(fps) ? fps : LIMITS.callStreamFps;
+    /** The public name of the stream: the end of its address. */
+    this.id = String(id ?? "");
+    Object.freeze(this);
+  }
+
+  /** What opens the stream. Never log it; give it to your server in the body of a request. */
+  get secret() {
+    return this.#secret;
+  }
+
+  /** The offer of a `call.start` event, or null when it holds no stream. */
+  static fromEvent(raw) {
+    if (!isObject(raw) || typeof raw.url !== "string" || !raw.url || typeof raw.secret !== "string" || !raw.secret) return null;
+    return new CallStream({ url: raw.url, secret: raw.secret, audio: raw.audio, video: raw.video, fps: raw.images_par_s,
+      id: typeof raw.id === "string" ? raw.id : "" });
+  }
+
+  /** As Technas writes it in `call.start`: with the secret. For `callStartEvent({ stream })`, never for a journal. */
+  toEvent() {
+    return { id: this.id, url: this.url, secret: this.#secret, audio: this.audio, video: this.video, images_par_s: this.fps };
+  }
+
+  /** Without the secret. */
+  toJSON() {
+    return { url: this.url, secret: "***", audio: this.audio, video: this.video, fps: this.fps };
+  }
+
+  toString() {
+    return `CallStream ${JSON.stringify(this.toJSON())}`;
+  }
+
+  /** What console.log shows: the secret written ***. */
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    return this.toString();
+  }
+}
+
+// What ctx.log never writes during this run: the secret and the name of an offered stream.
+const concealedOf = new WeakMap();
+
 /**
  * A person calls the number of the bot. Read only. `bot.onCallStart` receives one.
  *
@@ -2040,8 +2121,13 @@ function testCallChannel(channel, method) {
  * Technas itself says that an automatic assistant is speaking, after your greeting.
  */
 export class CallStart {
-  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string }} [fields] */
-  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP } = {}) {
+  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string, stream?: CallStream | null }} [fields] */
+  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP, stream = null } = {}) {
+    /**
+     * The live stream of this call, for a bot that asked for one with `bot.callStream(...)`: give `stream.url` and
+     * `stream.secret` to your server, which reads it with `connect` of `technas/stream`. Null otherwise.
+     */
+    this.stream = stream instanceof CallStream ? stream : null;
     /** The id of the call: the same in every event of this call. */
     this.id = String(id ?? "");
     /** The caller's number, digits only: "22890000000". */
@@ -2668,6 +2754,13 @@ function randomId(bytes = 32) {
   if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(values);
   else for (let i = 0; i < values.length; i += 1) values[i] = Math.floor(Math.random() * 256);
   return btoa(String.fromCharCode(...values)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** The stream Technas would offer to a bot that declares `flux` in its manifest, for a run on this machine: nothing serves it. */
+export function localStream(declared) {
+  const id = randomId();
+  return { id, url: LOCAL_STREAM_URL + id, secret: randomId(), audio: declared?.audio !== false, video: declared?.video === true,
+    images_par_s: Number.isInteger(declared?.images_par_s) ? declared.images_par_s : LIMITS.callStreamFps };
 }
 
 /** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
@@ -4416,9 +4509,9 @@ export class Context {
     return value;
   }
 
-  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. The link of a return address (`ctx.callback`) is written …/***, its secret ***. */
+  /** Writes a line in the journal of the run: `technas logs` shows it. Never log a secret. The link of a return address (`ctx.callback`) is written …/***, its secret ***; so are the secret and the name of the stream of a call (`call.stream`). */
   log(...values) {
-    const hidden = (callbackOf.get(this)?.offers ?? []).flatMap((offer) => [offer.id, offer.secret]).filter(Boolean);
+    const hidden = [...(callbackOf.get(this)?.offers ?? []).flatMap((offer) => [offer.id, offer.secret]), ...(concealedOf.get(this) ?? [])].filter(Boolean);
     if (!hidden.length) return this.#log(...values);
     const masked = (text) => hidden.reduce((written, one) => written.split(one).join("***"), text);
     this.#log(...values.map((value) => {
@@ -7489,6 +7582,8 @@ export class Bot {
   #keypad = null;
   // bot.onCallVideo({ every }): seconds between two images, or null when the bot sets nothing.
   #videoEvery = null;
+  // bot.callStream(...): what the bot asks of the live stream of its calls, as the manifest writes it, or null.
+  #stream = null;
   #personas = [];
   #personaDefault = null;
   #personasLive = false;
@@ -8670,6 +8765,66 @@ export class Bot {
   }
 
   /**
+   * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller and,
+   * in a video call, the images of the camera, as bytes. A server that transcribes, scores or records what is said.
+   *
+   *   bot.callStream({ audio: true, video: true, fps: 5 });
+   *   bot.onCallStart(async (call, ctx) => {
+   *     if (call.stream) await handOver(call.stream.url, call.stream.secret);      // to your server, in the body of a request
+   *     return new Say("Bonjour, je vous écoute.");
+   *   });
+   *
+   * `audio` (true when you set nothing): the sound, 16-bit PCM, mono, 16,000 Hz. `video` (false): the images of the
+   * camera, JPEG, `fps` a second (1 to 15, 5 when you set nothing); they come only in a video call on Technas Chat
+   * whose caller agreed that the bot sees the camera. At least one of the two.
+   *
+   * The caller is always told: when the sound is streamed, the first words of the call say that the call is
+   * listened to. Technas says them itself, in the language of the call. `announce` only changes the words (10 to 300
+   * characters): the announcement is mandatory, an empty one is refused.
+   *
+   * Your server reads the stream with `connect(url, secret)` of `technas/stream`. Called once. Needs `onCallStart`,
+   * and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is refused.
+   *
+   * @param {{ audio?: boolean, video?: boolean, fps?: number, announce?: string }} [options]
+   */
+  callStream(options = {}) {
+    const example = "bot.callStream({ audio: true, video: false, fps: 5 })";
+    if (this.#stream) throw new BotError("invalid_bot", `bot.callStream is called once: a bot has one stream. ${example}.`);
+    if (!isPlain(options)) throw new BotError("invalid_bot", `bot.callStream takes its options: ${example}, received ${show(options)}.`);
+    const unknown = Object.keys(options).find((key) => !["audio", "video", "fps", "announce"].includes(key));
+    if (unknown !== undefined) {
+      throw new BotError("invalid_bot", `bot.callStream({ ${unknown} }): the options are audio, video, fps and announce, e.g. ${example}.`);
+    }
+    const { audio = true, video = false, fps = LIMITS.callStreamFps, announce } = options;
+    for (const [name, value] of [["audio", audio], ["video", video]]) {
+      if (typeof value !== "boolean") throw new BotError("invalid_bot", `bot.callStream({ ${name} }): true or false, received ${show(value)}.`);
+    }
+    if (!audio && !video) {
+      throw new BotError("invalid_bot", `bot.callStream({ audio: false, video: false }) asks for nothing: a stream carries the sound, the images, or both. ${example}.`);
+    }
+    if (!Number.isInteger(fps) || fps < LIMITS.callStreamFpsMin || fps > LIMITS.callStreamFpsMax) {
+      throw new BotError("invalid_bot", `bot.callStream({ fps }): fps is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax} `
+        + `(${LIMITS.callStreamFps} when you set nothing), received ${show(fps)}.`);
+    }
+    let words = null;
+    if (announce !== undefined && announce !== null) {
+      if (typeof announce !== "string") throw new BotError("invalid_bot", `bot.callStream({ announce }): a text, received ${show(announce)}.`);
+      words = announce.trim().replace(/\s+/g, " ");                 // as Technas keeps it: spaces folded, then measured
+      if (!words) {
+        throw new BotError("invalid_bot", "bot.callStream({ announce }) is empty. The announcement is mandatory: the caller is always told that the call is listened to, "
+          + "only its words are yours. Write them, or leave announce out and Technas says its own.");
+      }
+      const length = [...words].length;
+      if (length < LIMITS.callStreamAnnounceMin || length > LIMITS.callStreamAnnounceMax) {
+        throw new BotError("invalid_bot", `bot.callStream({ announce }): the announcement has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters, `
+          + `this one has ${length}.`);
+      }
+    }
+    this.#stream = { audio, video, images_par_s: fps, ...(words === null ? {} : { annonce: words }) };
+    return this;
+  }
+
+  /**
    * The call is over (the caller hung up, a long silence, your code hung up…): `call.reason` says why.
    * Return a Reply (or a string) to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
    *
@@ -8835,9 +8990,13 @@ export class Bot {
         : `The bot ${this.name} has bot.${HOOKS[alone][0]} but no bot.onCallSpeech: nobody would answer the caller. `
           + "Add bot.onCallSpeech((turn, ctx) => new Say(\"...\")).");
     }
+    if (this.#stream && !hooked.includes(CALL_START)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.callStream and no bot.onCallStart: the stream of a call is offered there (call.stream), and your code `
+        + "gives its url and its secret to your server. Add bot.onCallStart((call, ctx) => new Say(\"...\")).");
+    }
     return {
       nom: this.name,
-      evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked,
+      evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked, ...(this.#stream ? [CALL_STREAM] : []),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
         ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
@@ -8856,6 +9015,7 @@ export class Bot {
       ...(this.#keypad ? { clavier: this.#keypad.toWire() } : {}),
       // Left out when the bot sets nothing: an image every 5 seconds.
       ...(this.#videoEvery === null ? {} : { camera: { intervalle_s: this.#videoEvery } }),
+      ...(this.#stream ? { flux: { ...this.#stream } } : {}),
       ...(this.#personas.length ? { personas: { liste: this.#personas.map((one) => one.toWire()), defaut: this.#personaDefault, ...(this.#personasLive ? { en_appel: true } : {}) } } : {}),
       ...(this.#preloads.length ? { precharge: this.#preloads.map((one) => one.toWire()) } : {}),
       // Only the kinds named: left out, the four come.
@@ -9250,7 +9410,9 @@ export class Bot {
         : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
       callbackOf.get(ctx).refused = this.#callbackRefused();
       cancelOf.get(ctx).refused = this.#cancelRefused();
-      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person, channel: callChannel })
+      const offered = event.type === CALL_START ? CallStream.fromEvent(event.stream) : null;
+      if (offered) concealedOf.set(ctx, [offered.secret, offered.id].filter(Boolean));
+      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person, channel: callChannel, stream: offered })
         : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person,
           spoken: event.spoken, silent: event.silent, channel: callChannel })
           : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person, channel: callChannel });
@@ -9898,14 +10060,24 @@ export class Bot {
    * Plays the start of a call on this machine: no network, no key, no call. Gives what the voice says first.
    *
    * @param {{ call?: string, state?: Record<string, unknown>, sender?: string, country?: string, secrets?: Record<string, string>,
-   *   now?: Date, log?: Function, technas?: object, channel?: string }} [options]
+   *   now?: Date, log?: Function, technas?: object, channel?: string, stream?: CallStream }} [options]
    *   channel: `Channel.PHONE` plays a call on a real phone number (`call.channel`); the same on `testCallSpeech`,
-   *   `testCallKeys` and `testCallEnd`. Default `Channel.WHATSAPP`
+   *   `testCallKeys` and `testCallEnd`. Default `Channel.WHATSAPP`.
+   *   stream: the `call.stream` the bot receives, for a bot with `bot.callStream`; left out, an address that nothing
+   *   serves (`replay` of `technas/stream` serves a real one on this machine)
    * @returns {Promise<Spoken>}
    */
   async testCallStart(options = {}) {
+    const given = options?.stream;
+    if (given !== undefined && given !== null) {
+      if (!(given instanceof CallStream)) {
+        throw new BotError("invalid_event", `testCallStart({ stream }): a CallStream, e.g. new CallStream({ url, secret, audio: true }), received ${show(given)}.`);
+      }
+      if (!this.#stream) throw new BotError("invalid_event", `testCallStart({ stream }): the bot ${this.name} declares no stream. Add bot.callStream({ audio: true }).`);
+    }
+    const stream = given ? given.toEvent() : this.#stream ? localStream(this.#stream) : undefined;
     const answer = await this.#play("testCallStart", { type: CALL_START, call: options?.call ?? "essai",
-      channel: testCallChannel(options?.channel, "testCallStart") }, options);
+      channel: testCallChannel(options?.channel, "testCallStart"), ...(stream ? { stream } : {}) }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
   }
 

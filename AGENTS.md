@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.65.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.66.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -610,6 +610,70 @@ ok · local · 6 ms
   dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou `calls: Calls.AI`, et se passe de
   `onCallVideo`. À essayer : `await bot.testCallCamera(false, { at: 12.5 })` rend un `Watched`, et
   `technas run . --call-camera off --camera-at 12.5` le joue.
+- **Le flux d'un appel en direct, lu par votre serveur** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })`
+  demande le son de l'appelant et, en appel vidéo, les images de sa caméra, en octets, pendant l'appel : un serveur à vous
+  qui transcrit, note ou enregistre ce qui se dit. Au décroché, `bot.onCallStart` reçoit `call.stream` (`url`, `secret`,
+  `audio`, `video`, `fps` ; `null` pour un bot qui ne déclare pas de flux), et votre code donne `url` et `secret` à votre
+  serveur, dans le corps d'une requête :
+
+  ```js
+  bot.callStream({ audio: true, video: true, fps: 5 });
+
+  bot.onCallStart(async (call, ctx) => {
+    if (call.stream) {
+      await fetch("https://api.example.com/calls", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: call.stream.url, secret: call.stream.secret }) });
+    }
+    return new Say("Bonjour, je vous écoute.");
+  });
+  ```
+
+  Votre serveur (pas le bot hébergé) lit le flux avec `technas/stream`, sans dépendance :
+
+  ```js
+  import { connect } from "technas/stream";
+
+  export async function follow(url, secret) {
+    let seconds = 0;
+    let images = 0;
+    const stream = connect(url, secret);                 // le secret part dans Authorization: Bearer
+    for await (const frame of stream) {
+      if (frame.type === "audio") seconds += frame.pcm.length / 2 / stream.format.audio.rate;   // PCM 16 bits, mono, 16 kHz
+      else if (frame.type === "video") images += 1;                                             // frame.jpeg : un JPEG entier
+      else if (frame.type === "camera") console.log(frame.on ? "caméra allumée" : "caméra coupée", frame.atMs);
+    }
+    console.log(`appel fini : ${seconds.toFixed(1)} s de son, ${images} images`);
+  }
+  ```
+
+  - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est écouté.
+    Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce: "…"` ne change que les mots (10 à
+    300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être dite, aucun son ne part.
+  - Au moins un de `audio` et `video` ; `fps` est le nombre d'images par seconde, de 1 à 15. `call.stream.video` vaut `true`
+    seulement en appel vidéo sur Technas Chat, quand la personne a accepté que le bot voie sa caméra ; sinon aucune image ne
+    part. Exige `onCallStart`, et `onCallSpeech` ou `calls: Calls.AI`. Pas encore ouvert partout : là où il ne l'est pas, le
+    déploiement est refusé.
+  - Le secret ne s'affiche jamais : `console.log`, `String`, `JSON.stringify` et `ctx.log` écrivent `***`, et `technas run`
+    le cache. Il voyage dans l'en-tête `Authorization: Bearer` du WebSocket, suivi du secret, jamais dans une adresse ;
+    `connect(url, secret)` refuse une adresse qui le contient, et une adresse qui n'est pas en `wss://`.
+  - `connect(url, secret)` rend des trames `Audio` (`frame.pcm`), `Video` (`frame.jpeg`) et `Camera` (`frame.on`), chacune
+    avec `frame.type` et `frame.atMs` (millisecondes depuis le début de l'appel), jusqu'à la fin de l'appel ;
+    `stream.format` est le premier message du flux (`audio.rate`, `audio.frameMs`, `video.fps`) ; `StreamRefused` veut dire
+    un flux inconnu ou fini, ou un mauvais secret. Sur un vrai appel : `call.stream` peut valoir `null` même pour un
+    bot qui déclare un flux ; le son commence après l'annonce (son premier instant est au-dessus de 0) ; une trame
+    `Camera` dit l'état courant, redit à chaque nouveau lecteur ; rien n'est gardé pour un lecteur qui arrive tard ;
+    une connexion refusée veut dire pas de flux pour cet appel, ne jamais la réessayer en boucle. Un seul lecteur à la
+    fois : une nouvelle connexion remplace l'ancienne. Un lecteur trop lent perd des trames, les images d'abord.
+    `decode(bytes)` lit une trame sans réseau (5 octets : le type, puis les millisecondes depuis le début de l'appel,
+    gros-boutiste ; puis la charge), `encode(frame)` en écrit une.
+  - Le son et les images montrent une personne : ne les journalisez jamais, ne les gardez pas plus longtemps que
+    nécessaire.
+  - À essayer sans appel : `technas run . --call-stream` joue `onCallStart` avec un flux servi sur cette machine, au format
+    même de Technas (`--stream-audio hello.wav` rejoue un fichier WAV, PCM 16 bits, mono, 16 000 Hz, sinon du silence ;
+    `--stream-video face.jpg` répète un JPEG ; `--stream-seconds 10` ; `--stream-port 8788`). Dans un test,
+    `const played = await replay({ audio: "hello.wav", video: true, seconds: 2 })` sert le même flux et donne `played.url`
+    et `played.secret` (`await played.close()` à la fin) ; `await bot.testCallStart()` offre une adresse que personne ne
+    sert.
 
 #### Un menu avec des sous-menus (0.45.0)
 
