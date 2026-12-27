@@ -737,7 +737,7 @@ export class Cache {
    */
   async acquire(key, options) {
     const { ttl = 30 } = optionsOf(options, ["ttl"], "cache.acquire(key, options)");
-    const token = lockToken();
+    const token = await lockToken();
     const said = await this.#call({ op: "lock", key, ttl_s: ttlSeconds(ttl), token });
     return new Lock((demand) => this.#call(demand), key, token, Boolean(said.acquired));
   }
@@ -791,9 +791,9 @@ export class Cache {
   }
 }
 
-function lockToken() {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+async function lockToken() {          // node:crypto: Node 18 has no global `crypto`
+  const { randomBytes } = await import("node:crypto");
+  return randomBytes(8).toString("hex");
 }
 
 /**
