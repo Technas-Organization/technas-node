@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.63.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.64.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -592,8 +592,24 @@ ok · local · 6 ms
   écrit (voir « Le renvoi à l'équipe »).
 - Le silence n'est pas un événement pendant l'appel. Un long silence termine l'appel, et `onCallEnd`
   le reçoit avec la raison `"silence"`.
-- `onCallStart`, `onCallKeys` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
+- **La caméra, en appel vidéo** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
+  remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ; `bot.onCallVideo(handler)`
+  seul : 5) : `image.data` (les octets d'un JPEG, un `Uint8Array`), `image.width`, `image.height` et `image.at` (secondes depuis
+  le début de l'appel). Elle n'arrive qu'en appel vidéo, jamais en appel audio, sur un canal qui porte la caméra (Technas Chat
+  aujourd'hui), et seulement si la personne a accepté avant l'appel que le bot voie sa caméra. Une image à la fois : la suivante
+  est sautée tant que votre fonction n'a pas rendu. Ne rendez rien (le cas normal : la plupart des images ne demandent rien), un
+  `Say` (la voix le dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. L'image est une donnée personnelle : ne la
+  journalisez jamais, ne la gardez pas dans `ctx.state`, ni plus longtemps que nécessaire ; `console.log(image)` ne la montre
+  jamais. À essayer : `await bot.testCallVideo(readFileSync("face.jpg"), { at: 12.5 })` rend un `Watched` (`.say` vaut `null`
+  quand le bot n'a fait que regarder), et `technas run . --call-video face.jpg --video-at 12.5` joue un fichier.
+- **La caméra coupée, ou rallumée** (0.64.0). `bot.onCallCamera((camera, ctx) => …)` (`CallCamera`) prévient votre code quand
+  l'appelant coupe ou rallume sa caméra pendant un appel vidéo : `camera.on` (`false` : coupée ; `true` : rallumée) et
+  `camera.at` (secondes depuis le début de l'appel). Ce n'est pas un tour de conversation. Ne rendez rien, un `Say` (la voix le
+  dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou `calls: Calls.AI`, et se passe de
+  `onCallVideo`. À essayer : `await bot.testCallCamera(false, { at: 12.5 })` rend un `Watched`, et
+  `technas run . --call-camera off --camera-at 12.5` le joue.
 
 #### Un menu avec des sous-menus (0.45.0)
 

@@ -341,6 +341,33 @@ export interface StatusEvent extends EventCommon {
   name?: string;
 }
 
+/**
+ * An image of the camera of the caller, during a video call. Your code answers {} (nothing to say, the usual case) or
+ * `{ dire, fin? }`: `dire` is 1 to 600 characters, `fin` is "raccrocher" only.
+ */
+export interface CallVideoEvent extends EventCommon {
+  type: "call.video";
+  call?: string;
+  /** One JPEG of the camera: `data` in base64. */
+  image: { data: string; mime: string; width: number; height: number } | null;
+  /** Seconds since the call started when the image was taken. */
+  at?: number;
+  turn?: number;
+  elapsed?: number;
+}
+
+/** The caller turned the camera off, or back on, during a video call. Your code answers as for `call.video`. */
+export interface CallCameraEvent extends EventCommon {
+  type: "call.camera";
+  call?: string;
+  /** `on`: false when the caller turned the camera off, true when it is back on. */
+  camera: { on: boolean };
+  /** Seconds since the call started when the camera changed. */
+  at?: number;
+  turn?: number;
+  elapsed?: number;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -412,7 +439,7 @@ export interface ScheduleEvent {
   now?: number;
 }
 
-export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent | AccountChangedEvent;
 
 type MemoryKey = {
@@ -749,8 +776,10 @@ export declare const EventType: {
   readonly CALL_START: "call.start";
   readonly CALL_SPEECH: "call.speech";
   readonly CALL_KEYS: "call.keys";
-  /** An image of the caller's camera during a video call. The name only: `bot.onCallVideo` is not in this SDK yet (technas-python has it). */
+  /** An image of the caller's camera during a video call (`bot.onCallVideo`). */
   readonly CALL_VIDEO: "call.video";
+  /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
+  readonly CALL_CAMERA: "call.camera";
   readonly CALL_END: "call.end";
   readonly AI_BEFORE_REPLY: "ai.before_reply";
   readonly AI_TOOL_CALL: "ai.tool_call";
@@ -1007,6 +1036,13 @@ export declare function callStartEvent(options?: TryOptions & { channel?: CallCh
 export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number; channel?: CallChannel }): CallSpeechEvent;
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */
 export declare function callKeysEvent(keys: string, options?: TryOptions & { end?: CallKeysEvent["end"]; turn?: number; elapsed?: number; channel?: CallChannel }): CallKeysEvent;
+/**
+ * A `call.video` event: an image of the camera of the caller (`bot.onCallVideo`). `image`: the bytes of a JPEG, or the path of one
+ * on this machine. `at`: seconds since the call started; `width` and `height`: read in the file unless you give them.
+ */
+export declare function callVideoEvent(image: Uint8Array | string, options?: TryOptions & { at?: number; turn?: number; elapsed?: number; width?: number; height?: number }): CallVideoEvent;
+/** A `call.camera` event: the caller turned the camera off (`false`) or back on (`true`) (`bot.onCallCamera`). `at`: seconds since the call started. */
+export declare function callCameraEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallCameraEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */

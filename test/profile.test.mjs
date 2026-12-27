@@ -153,6 +153,8 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     .onCallStart((call, ctx) => { ctx.profile.debut = true; return "Bonjour, je vous écoute."; })
     .onCallSpeech((turn, ctx) => { ctx.profile.parole = true; return "Bien noté."; })
     .onCallKeys((turn, ctx) => { ctx.profile.touches = turn.keys; return "Bien noté."; })
+    .onCallVideo((image, ctx) => { ctx.profile.image = image.data.length; })
+    .onCallCamera((camera, ctx) => { ctx.profile.camera = camera.on; })
     .onCallEnd((call, ctx) => { ctx.profile.fin = true; })
     .beforeReply((message, ctx) => { ctx.profile.avant = true; })
     .onToolCall((call, ctx) => { ctx.profile.outil = true; })
@@ -177,6 +179,8 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testCallStart: [await bot.testCallStart({ profile }), { debut: true }],
     testCallSpeech: [await bot.testCallSpeech("allô", { profile }), { parole: true }],
     testCallKeys: [await bot.testCallKeys("12", { profile }), { touches: "12" }],
+    testCallVideo: [await bot.testCallVideo(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), { profile }), { image: 4 }],
+    testCallCamera: [await bot.testCallCamera(false, { profile }), { camera: false }],
     testCallEnd: [await bot.testCallEnd({ profile }), { fin: true }],
     testBeforeReply: [await bot.testBeforeReply("horaires", { profile }), { avant: true }],
     testToolCall: [await bot.testToolCall("rembourser", {}, { profile }), { outil: true }],
@@ -374,6 +378,6 @@ test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.63.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.64.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

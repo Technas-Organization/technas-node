@@ -353,6 +353,12 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "call.start") return [];
   if (event.type === "call.speech") return says(CALLER, text, paint);
   if (event.type === "call.keys") return says(CALLER, pressed(event, paint), paint);
+  // Never the image: its size and when it was taken, nothing of what it shows.
+  if (event.type === "call.video") {
+    const image = isObject(event.image) ? event.image : {};
+    return says(CALLER, `camera image ${image.width || 0}×${image.height || 0} at ${Number(event.at) || 0} s`, paint);
+  }
+  if (event.type === "call.camera") return says(CALLER, `camera ${isObject(event.camera) && event.camera.on === true ? "on" : "off"} at ${Number(event.at) || 0} s`, paint);
   if (event.type === "call.end") {
     return [state(paint.bold("Call ended"), event.reason ?? "hangup", `${event.duration ?? 0} s`, `${event.turns ?? 0} turns`)];
   }
@@ -461,6 +467,17 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
+    return kept();
+  }
+  if (type === "call.video" || type === "call.camera") {
+    if (!("dire" in response)) {
+      if (Object.keys(response).some((key) => key !== "etat" && key !== "profil")) return raw();
+      lines.push(under + paint.dim("nothing said: the call goes on"));
+      return kept();
+    }
+    if (typeof response.dire !== "string" || ![undefined, "raccrocher"].includes(response.fin)) return raw();
+    lines.push(...says(VOICE, response.dire, paint));
+    if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     return kept();
   }
   if (type === "call.end") {

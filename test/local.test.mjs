@@ -377,7 +377,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "upgrade", "mcp"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-video", "--video-at", "--call-camera", "--camera-at", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
   assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events, "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
@@ -390,9 +390,9 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallTurn", "CallKeys", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn",
-    "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
+    "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "Watched", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
   for (const method of ["onCallStart", "onCallSpeech", "onCallEnd", "beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions", "testCallStart", "testCallSpeech",
     "testCallEnd", "testBeforeReply", "testToolCall", "testAfterReply", "testUnknown"]) assert.ok(members("Bot").includes(method), method);
@@ -414,7 +414,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "profile", "tools", "fallback", "network", "network_sent", "secrets", "settings", "calls", "not_from_code",
-    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "call_keys", "call_keys_silence", "call_silence_wait",
+    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "call_keys", "call_keys_silence", "call_video_every", "call_silence_wait",
     "later_delay", "later_data", "later_per_reply", "later_chain", "later_chain_time", "later_interval", "later_per_person", "later_per_account",
     "schedules", "schedule_gap", "schedule_sends", "schedule_late",
     "callback_expires", "callback_data", "callback_body", "callback_per_reply", "callback_per_person", "callback_per_account", "key", "cancel_keys", "hook_timeout", "hook_reply", "deny_reason", "instructions",
@@ -436,7 +436,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(part.fallbacks.length, 4);
     assert.ok(part.example.includes("technas/bot") && part.example.includes("export const handle = bot.handle;") && !part.example.includes('"dire"') && !part.example.includes("passer"));
   }
-  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallKeys", "onCallEnd"]);
+  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallKeys", "onCallVideo", "onCallCamera", "onCallEnd"]);
   assert.deepEqual(guide.ai_hooks.handlers.map((h) => h.method), ["beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions"]);
   const honest = guide.calls.honest.join(" ");
   for (const word of ["opened account by account by Technas", "The voice is a model", "may rephrase", "not transferred to a phone", "onCallEnd receives it with the reason \"silence\""]) {
@@ -705,8 +705,8 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && event !== "account.changed" && !MESSAGE_EVENTS.slice(1).includes(event)),
-    "every event of a bot but a scheduled task; a web app is another function");
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && event !== "account.changed" && event !== "call.video" && event !== "call.camera" && !MESSAGE_EVENTS.slice(1).includes(event)),
+    "every event of a bot but a scheduled task and the camera of a video call; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);
