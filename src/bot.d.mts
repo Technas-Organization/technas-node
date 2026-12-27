@@ -7,7 +7,8 @@
 //
 // Files people send: bot.onMedia, with message.media. Files sent: Reply.image, Reply.document, Reply.audio, Reply.video.
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
-// Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallEnd, with Say.
+// Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallVideo (the camera of a
+// video call), bot.onCallCamera (the camera turned off or back on), bot.onCallEnd, with Say.
 // Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …).
 // A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …).
 // A key names what waits: ctx.later({ after, key }), ctx.callback({ key }), then ctx.cancel(key) or ctx.cancel().
@@ -104,6 +105,12 @@ export declare const LIMITS: Readonly<{
   callKeys: number;
   /** Seconds without a key that end what the caller presses: 3 (`KeysEnd.TIMEOUT`). */
   callKeysSilence: number;
+  /** Seconds between two images of the camera of a video call (`bot.onCallVideo({ every }, …)`): 1 at least. */
+  callVideoEveryMin: number;
+  /** Seconds between two images of the camera: 60 at most. */
+  callVideoEveryMax: number;
+  /** Seconds between two images of the camera when the bot sets nothing: 5. */
+  callVideoEvery: number;
   /** Seconds `ctx.later({ after })` waits: 5 at least. */
   laterMin: number;
   /** Seconds `ctx.later({ after })` waits: 86,400 (24 hours) at most. */
@@ -2374,6 +2381,82 @@ export declare class CallKeys {
   readonly silent: boolean;
 }
 
+/**
+ * An image of the camera of the caller, during a video call. Read only. `bot.onCallVideo` receives one.
+ * The image is personal data: never log it, never keep it in `ctx.state`. `console.log(image)`, `String(image)` and
+ * `JSON.stringify(image)` never show it.
+ */
+export declare class CallVideo {
+  /** The image, as the bytes of a JPEG. Empty when Technas sent none that could be read. */
+  readonly data: Uint8Array;
+  /** Its MIME type: "image/jpeg". */
+  readonly mime: string;
+  /** Its width, in pixels. */
+  readonly width: number;
+  /** Its height, in pixels. */
+  readonly height: number;
+  /** Seconds since the call started when the image was taken: 12.4. */
+  readonly at: number;
+  /** The id of the call: the same as in CallStart and CallEnd. */
+  readonly id: string;
+  /** The turn of the call the image was taken in, from 1. */
+  readonly turn: number;
+  /** Seconds since the call started, whole. */
+  readonly elapsed: number;
+  /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+  readonly sender: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** What the voice of the call has used so far, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
+  constructor(fields?: { data?: Uint8Array; mime?: string; width?: number; height?: number; at?: number; id?: string; turn?: number; elapsed?: number;
+    sender?: string; country?: string | null; language?: string | null; usage?: CallUsage | null });
+  /** What a `call.video` event says. You never need to call it. */
+  static fromEvent(event: Record<string, unknown>): CallVideo;
+  /** The `image` of a `call.video` event, as Technas sends it. */
+  toEvent(): { data: string; mime: string; width: number; height: number };
+  /** Never the image: its weight, its size and when it was taken. */
+  toJSON(): Record<string, unknown>;
+  toString(): string;
+}
+
+/** The caller turned the camera off, or back on, during a video call. Read only. `bot.onCallCamera` receives one. */
+export declare class CallCamera {
+  /** true when the camera is on again, false when the caller turned it off. */
+  readonly on: boolean;
+  /** Seconds since the call started when the camera changed: 12.4. */
+  readonly at: number;
+  /** The id of the call: the same as in CallStart and CallEnd. */
+  readonly id: string;
+  /** The turn of the call the camera changed in, from 1. */
+  readonly turn: number;
+  /** Seconds since the call started, whole. */
+  readonly elapsed: number;
+  /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+  readonly sender: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** What the voice of the call has used so far, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
+  constructor(fields?: { on?: boolean; at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
+    language?: string | null; usage?: CallUsage | null });
+  /** What a `call.camera` event says. You never need to call it. */
+  static fromEvent(event: Record<string, unknown>): CallCamera;
+  /** The `camera` of a `call.camera` event, as Technas sends it. */
+  toEvent(): { on: boolean };
+}
+
+/** The image a try plays, checked. Shared with `callVideoEvent`: you never need to call it. */
+export declare function cameraFrame(data: Uint8Array, options: { at?: number; width?: number; height?: number; turn?: number; elapsed?: number; sender?: string;
+  country?: string | null; call?: string; language?: string | null } | undefined, refuse: (said: string) => Error, example: string): CallVideo;
+/** The change of camera a try plays, checked. Shared with `callCameraEvent`: you never need to call it. */
+export declare function cameraChange(on: boolean, options: { at?: number; turn?: number; elapsed?: number; sender?: string; country?: string | null; call?: string;
+  language?: string | null } | undefined, refuse: (said: string) => Error, example: string): CallCamera;
+
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
 export declare class CallEnd {
   /** The id of the call. */
@@ -3978,6 +4061,13 @@ export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<S
 export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
 /** What `onCallKeys` returns: the same as `onCallSpeech`, a Say or a string. Never nothing. */
 export type CallKeysHandler = (turn: CallKeys, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
+/**
+ * What `onCallVideo` returns: nothing (the usual case), a Say or a string (the voice says it), or `new Say("…").hangup()`.
+ * Nothing else: no hand-off, menu, live talk, file, silence or written message.
+ */
+export type CallVideoHandler = (image: CallVideo, ctx: Context) => MaybePromise<Say | string | void | null>;
+/** What `onCallCamera` returns: the same as `onCallVideo`. */
+export type CallCameraHandler = (camera: CallCamera, ctx: Context) => MaybePromise<Say | string | void | null>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 /** A referral declared or used the wrong way: the message says how to write it. */
 export declare class ReferralError extends Error {}
@@ -4391,6 +4481,19 @@ export declare class Spoken {
   constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean });
 }
 
+/** What `bot.testCallVideo` and `bot.testCallCamera` give back. */
+export declare class Watched {
+  /** What the voice says, or null when the bot only looked (the usual case). `.say.hangsUp` ends the call. */
+  readonly say: Say | null;
+  /** The memory after the handler: give it to the next test as `{ state }`. */
+  readonly state: State;
+  /** The exact answer sent to Technas: {} when the bot says nothing. */
+  readonly wire: Record<string, unknown>;
+  /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
+  readonly profile: State;
+  constructor(say: Say | null, state: State, wire?: Record<string, unknown>, profile?: State);
+}
+
 /** What `bot.testCallEnd` gives back. */
 export declare class AfterCall {
   /** The WhatsApp messages sent after the call, or null when the handler sends nothing. */
@@ -4468,6 +4571,24 @@ export interface TestCallSpeechOptions extends TestCallOptions {
   turn?: number;
   /** Seconds since the call started. Default 0. */
   elapsed?: number;
+}
+
+export interface TestCallCameraOptions extends TestHookOptions {
+  /** The id of the call. Default "essai". */
+  call?: string;
+  /** Seconds since the call started (`camera.at`, `image.at`). Default 0. */
+  at?: number;
+  /** The number of the turn. Default 1. */
+  turn?: number;
+  /** Seconds since the call started, whole. Default: `at`, rounded down. */
+  elapsed?: number;
+}
+
+export interface TestCallVideoOptions extends TestCallCameraOptions {
+  /** The width of the image in pixels. Default: read in the file. */
+  width?: number;
+  /** The height of the image in pixels. Default: read in the file. */
+  height?: number;
 }
 
 export interface TestDueOptions extends TestHookOptions {
@@ -4835,6 +4956,22 @@ export declare class Bot {
    */
   onCallKeys(handler: CallKeysHandler): this;
   /**
+   * An image of the camera of the caller, during a VIDEO call: `bot.onCallVideo({ every: 5 }, (image, ctx) => { ... })`,
+   * or `bot.onCallVideo(handler)` for an image every 5 seconds. `every`: whole seconds between two images, 1 to 60.
+   * A video call only, on a channel that carries the camera (Technas Chat today), when the person agreed before the
+   * call that the bot sees their camera. One image at a time: the next one is skipped while your function has not
+   * returned. Return nothing, a Say (the voice says it) or `new Say("…").hangup()`. The image is personal data: never
+   * log it, never keep it in `ctx.state`. Needs `onCallSpeech`, or `calls: Calls.AI`.
+   */
+  onCallVideo(handler: CallVideoHandler): this;
+  onCallVideo(options: { every?: number }, handler: CallVideoHandler): this;
+  /**
+   * The caller turned the camera off (`camera.on` is false) or back on (true) during a VIDEO call; `camera.at`: seconds
+   * since the call started. It is not a turn of the conversation. Return nothing, a Say (the voice says it) or
+   * `new Say("…").hangup()`. Needs `onCallSpeech`, or `calls: Calls.AI`; it does not need `onCallVideo`.
+   */
+  onCallCamera(handler: CallCameraHandler): this;
+  /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
    * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.
    */
@@ -4873,7 +5010,7 @@ export declare class Bot {
   /**
    * What `technas deploy` sends with the code. Built from this object: you write none of it by hand.
    *
-   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart`, `onCallKeys` or `onCallEnd` without `onCallSpeech`
+   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` or `onCallEnd` without `onCallSpeech`
    *   (and without `calls: Calls.AI`)
    */
   manifest(): BotManifest;
@@ -4907,6 +5044,13 @@ export declare class Bot {
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
   /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.TERMINATOR })`. `.say` is what the voice answers. */
   testCallKeys(keys?: string, options?: TestCallKeysOptions): Promise<Spoken>;
+  /**
+   * Plays one image of the camera of the caller: `await bot.testCallVideo(readFileSync("face.jpg"), { at: 12.5 })`, or the path
+   * of a JPEG of this machine. `.say` is null when the bot only looked. No call is placed and no camera is opened.
+   */
+  testCallVideo(image: Uint8Array | string, options?: TestCallVideoOptions): Promise<Watched>;
+  /** Plays the caller turning the camera off (`false`) or back on (`true`): `await bot.testCallCamera(false, { at: 12.5 })`. `.say` is null when the bot says nothing. */
+  testCallCamera(on: boolean, options?: TestCallCameraOptions): Promise<Watched>;
   /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, key: "report", retry: 1, canReply: false })`. */
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.64.0
+
+- `bot.onCallVideo({ every: 5 }, (image, ctx) => …)`: during a VIDEO call, the bot receives an image of the camera of the
+  caller at a regular interval. `image.data` (the bytes of a JPEG, a `Uint8Array`), `image.width`, `image.height` and
+  `image.at` (seconds since the call started). `every`: seconds between two images, from 1 to 60 (5 when you set nothing, or
+  with `bot.onCallVideo(handler)`); a value outside is refused when the bot is declared. The manifest lists `call.video`,
+  and carries `camera: { intervalle_s: n }` only when `every` is set.
+- It comes in a video call only, on a channel that carries the camera (Technas Chat today), when the person agreed before
+  the call that the bot sees their camera. One image at a time: the next one is skipped while the handler has not returned.
+- `bot.onCallCamera((camera, ctx) => …)`: the bot is told when the caller turns the camera off, or back on. `camera.on`
+  (`false`: turned off; `true`: back on) and `camera.at`. It is not a turn of the conversation. The manifest lists
+  `call.camera` (`EventType.CALL_CAMERA`): Technas sends the event only to a bot that declares it.
+- The two handlers return nothing (the usual case), a `Say` or a string (the voice says it), or `new Say("…").hangup()`. A
+  hand-off, a menu, a live talk, a file, a silence or a written message is refused there. They need `bot.onCallSpeech`, or
+  `calls: Calls.AI`; `onCallCamera` does not need `onCallVideo`.
+- The image is personal data: `console.log(image)`, `String(image)` and `JSON.stringify(image)` never show it, and
+  `technas run` prints its size and its time, never the image.
+- Try it: `await bot.testCallVideo(jpeg, { at: 12.5 })` and `await bot.testCallCamera(false, { at: 12.5 })` return a
+  `Watched`; `technas run . --call-video face.jpg --video-at 12.5`, `technas run . --call-camera off --camera-at 12.5` (and
+  `technas invoke`); `callVideoEvent(jpeg)`, `callCameraEvent(false)`; the MCP tools take `call_video` and `call_camera`.
+  `technas check` says how often the code sees the camera.
+- Nothing changes for a bot without these handlers. technas-python has `@bot.on_call_video` (0.79.0) and
+  `@bot.on_call_camera` (0.82.0).
 ## 0.63.0
 
 - `ctx.history` (`technas/db`: `History`, `Entry`, `Author`, `NoConversation`): the conversation of one person with the

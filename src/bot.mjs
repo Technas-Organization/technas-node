@@ -27,6 +27,8 @@
 //
 //   bot.onCallSpeech((turn, ctx) => new Say("Votre commande part demain."));      // said aloud by the voice
 //   bot.onCallKeys((turn, ctx) => new Say(`Commande ${turn.digits} : elle part demain.`));   // the keys the caller pressed
+//   bot.onCallVideo({ every: 5 }, (image, ctx) => looks(image.data) ? null : new Say("Regardez l'écran."));   // a video call: the camera
+//   bot.onCallCamera((camera, ctx) => camera.on ? null : new Say("Merci de rallumer votre caméra."));         // camera off, or back on
 //   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
 //   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
 //
@@ -89,6 +91,12 @@ const TOOL = "connector.tool";
 const CALL_START = "call.start";
 const CALL_SPEECH = "call.speech";
 const CALL_KEYS = "call.keys";
+// An image of the caller's camera, during a video call: bot.onCallVideo receives it.
+const CALL_VIDEO = "call.video";
+// The caller turned the camera off, or back on, during a video call: bot.onCallCamera receives it.
+const CALL_CAMERA = "call.camera";
+// What an image of the camera is: a JPEG.
+const JPEG_MIME = "image/jpeg";
 const CALL_END = "call.end";
 const BEFORE_REPLY = "ai.before_reply";
 const TOOL_CALL = "ai.tool_call";
@@ -210,6 +218,10 @@ export const LIMITS = Object.freeze({
   callKeys: 32,
   /** Seconds without a key that end what the caller presses (`KeysEnd.TIMEOUT`). */
   callKeysSilence: 3,
+  /** Seconds between two images of the camera of a video call (`bot.onCallVideo({ every }, …)`): least, most, and when the bot sets nothing. */
+  callVideoEveryMin: 1,
+  callVideoEveryMax: 60,
+  callVideoEvery: 5,
   /** Seconds `ctx.later({ after })` waits: least and most (24 hours). Whole seconds. */
   laterMin: 5,
   laterMax: 24 * 3600,
@@ -2153,6 +2165,196 @@ export class CallKeys {
   get digits() {
     return this.keys.replace(/[^0-9]/g, "");
   }
+}
+
+const isBytes = (value) => value instanceof Uint8Array;
+const isJpeg = (data) => isBytes(data) && data.length >= 2 && data[0] === 0xff && data[1] === 0xd8;
+const secondsOf = (value) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
+const countOf = (value, least = 0) => (Number.isInteger(value) && value >= least ? value : least);
+
+// [width, height] of a JPEG, read in its header; [0, 0] when it does not say.
+function jpegSize(data) {
+  let at = 2;
+  while (isJpeg(data) && at + 9 <= data.length && data[at] === 0xff) {
+    const marker = data[at + 1];
+    const length = (data[at + 2] << 8) | data[at + 3];
+    // A start of frame: it holds the size.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return [(data[at + 7] << 8) | data[at + 8], (data[at + 5] << 8) | data[at + 6]];
+    }
+    if (length < 2) break;
+    at += 2 + length;
+  }
+  return [0, 0];
+}
+
+// The bytes a base64 text holds, or none when it is not base64: an image that cannot be read is no image.
+function bytesOf(text) {
+  if (typeof text !== "string" || text.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return new Uint8Array(0);
+  return Uint8Array.from(atob(text), (one) => one.charCodeAt(0));
+}
+
+function base64Of(data) {
+  let text = "";
+  for (let at = 0; at < data.length; at += 0x8000) text += String.fromCharCode(...data.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+/**
+ * An image of the camera of the caller, during a video call. Read only. `bot.onCallVideo` receives one.
+ *
+ *   image.data                    // the bytes of the JPEG, a Uint8Array
+ *   image.width, image.height     // its size, in pixels
+ *   image.at                      // seconds since the call started: 12.4
+ *
+ * The image is personal data: read it, decide, and let it go. Never log it, never keep it in `ctx.state`;
+ * `console.log(image)`, `String(image)` and `JSON.stringify(image)` never show it.
+ */
+export class CallVideo {
+  #data;
+
+  /**
+   * @param {{ data?: Uint8Array, mime?: string, width?: number, height?: number, at?: number, id?: string, turn?: number, elapsed?: number,
+   *   sender?: string, country?: string | null, language?: string | null, usage?: CallUsage | null }} [fields]
+   */
+  constructor({ data = new Uint8Array(0), mime = JPEG_MIME, width = 0, height = 0, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null,
+    language = null, usage = null } = {}) {
+    this.#data = isBytes(data) ? data : new Uint8Array(0);
+    /** Its MIME type: "image/jpeg". */
+    this.mime = String(mime || JPEG_MIME);
+    /** Its width and its height, in pixels. */
+    this.width = countOf(width);
+    this.height = countOf(height);
+    /** Seconds since the call started when the image was taken: 12.4. */
+    this.at = secondsOf(at);
+    /** The id of the call: the same as in CallStart and CallEnd. */
+    this.id = String(id ?? "");
+    /** The turn of the call the image was taken in, from 1. */
+    this.turn = countOf(turn, 1);
+    /** Seconds since the call started, whole. */
+    this.elapsed = countOf(elapsed);
+    /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country === undefined || country === null ? null : String(country);
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
+    Object.freeze(this);
+  }
+
+  /** The image, as the bytes of a JPEG. Empty when Technas sent none that could be read. @returns {Uint8Array} */
+  get data() {
+    return this.#data;
+  }
+
+  /** What an `image` of a `call.video` event says. You never need to call it. @returns {CallVideo} */
+  static fromEvent(event) {
+    const given = isObject(event) ? event : {};
+    const image = isObject(given.image) ? given.image : {};
+    return new CallVideo({ data: bytesOf(image.data), mime: image.mime, width: image.width, height: image.height, at: given.at, id: given.call,
+      turn: given.turn, elapsed: given.elapsed, sender: given.from, country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+  }
+
+  /** The `image` of a `call.video` event, as Technas sends it. */
+  toEvent() {
+    return { data: base64Of(this.#data), mime: this.mime, width: this.width, height: this.height };
+  }
+
+  // Never the image: it shows a person.
+  toJSON() {
+    return { data: `<${this.#data.length} bytes hidden>`, mime: this.mime, width: this.width, height: this.height, at: this.at, id: this.id, turn: this.turn,
+      elapsed: this.elapsed, sender: this.sender, country: this.country, language: this.language };
+  }
+
+  toString() {
+    return `CallVideo(data=<${this.#data.length} bytes hidden>, mime=${this.mime}, width=${this.width}, height=${this.height}, at=${this.at}, id=${this.id})`;
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    return this.toString();
+  }
+}
+
+/**
+ * The image a try plays: the bytes of a JPEG. `refuse` builds the error of the one who asked. Shared with `callVideoEvent`.
+ * @returns {CallVideo}
+ */
+export function cameraFrame(data, { at = 0, width, height, turn = 1, elapsed, sender = "", country = null, call = "essai", language = null } = {}, refuse, example) {
+  if (!isJpeg(data)) throw refuse(`An image of the camera is a JPEG: give its bytes or the path of a .jpg file, e.g. ${example}.`);
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) {
+    throw refuse(`at is the seconds since the call started when the image was taken, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
+  }
+  const found = jpegSize(data);
+  for (const [name, given] of [["width", width], ["height", height]]) {
+    if (given !== undefined && (!Number.isInteger(given) || given < 1)) {
+      throw refuse(`${name} is the ${name} of the image in pixels, a whole number from 1, received ${show(given)}.`);
+    }
+  }
+  return new CallVideo({ data: Uint8Array.from(data), width: width ?? found[0], height: height ?? found[1], at, id: call, turn,
+    elapsed: elapsed ?? Math.floor(at), sender, country, language });
+}
+
+/**
+ * The caller turned the camera off, or back on, during a video call. Read only. `bot.onCallCamera` receives one.
+ *
+ *   camera.on      // true: the camera is back on; false: the caller turned it off
+ *   camera.at      // seconds since the call started: 12.4
+ */
+export class CallCamera {
+  /**
+   * @param {{ on?: boolean, at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
+   *   language?: string | null, usage?: CallUsage | null }} [fields]
+   */
+  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+    /** true when the camera is on again, false when the caller turned it off. */
+    this.on = on === true;
+    /** Seconds since the call started when the camera changed: 12.4. */
+    this.at = secondsOf(at);
+    /** The id of the call: the same as in CallStart and CallEnd. */
+    this.id = String(id ?? "");
+    /** The turn of the call the camera changed in, from 1. */
+    this.turn = countOf(turn, 1);
+    /** Seconds since the call started, whole. */
+    this.elapsed = countOf(elapsed);
+    /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country === undefined || country === null ? null : String(country);
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
+    Object.freeze(this);
+  }
+
+  /** What a `call.camera` event says. You never need to call it. @returns {CallCamera} */
+  static fromEvent(event) {
+    const given = isObject(event) ? event : {};
+    const camera = isObject(given.camera) ? given.camera : {};
+    return new CallCamera({ on: camera.on === true, at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+  }
+
+  /** The `camera` of a `call.camera` event, as Technas sends it. */
+  toEvent() {
+    return { on: this.on };
+  }
+}
+
+/**
+ * The change of camera a try plays. `refuse` builds the error of the one who asked. Shared with `callCameraEvent`.
+ * @returns {CallCamera}
+ */
+export function cameraChange(on, { at = 0, turn = 1, elapsed, sender = "", country = null, call = "essai", language = null } = {}, refuse, example) {
+  if (typeof on !== "boolean") {
+    throw refuse(`on is true when the caller turns the camera back on, false when they turn it off, e.g. ${example}, received ${show(on)}.`);
+  }
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) {
+    throw refuse(`at is the seconds since the call started when the camera changed, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
+  }
+  return new CallCamera({ on, at, id: call, turn, elapsed: elapsed ?? Math.floor(at), sender, country, language });
 }
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
@@ -6406,6 +6608,29 @@ export class Spoken {
   }
 }
 
+/**
+ * What `bot.testCallVideo` and `bot.testCallCamera` give back: what the bot did with one image of the camera, or
+ * when the caller turned the camera off or back on.
+ */
+export class Watched {
+  /**
+   * @param {Say | null} say
+   * @param {Record<string, unknown>} state
+   * @param {Record<string, unknown>} [wire]
+   */
+  constructor(say, state, wire = {}, profile = {}) {
+    /** What the voice says, or null when the bot only looked (the usual case). `.say.hangsUp` ends the call. */
+    this.say = say;
+    /** The memory after the handler: give it to the next test as `{ state }`. */
+    this.state = state;
+    /** The exact answer sent to Technas: {} when the bot says nothing. */
+    this.wire = wire;
+    /** What the bot keeps of this person after the handler (`ctx.profile`), a plain object: give it to the next test as `{ profile }`. */
+    this.profile = profile;
+    Object.freeze(this);
+  }
+}
+
 /** What `bot.testCallEnd` gives back: the messages sent after the call (or null), and the memory. */
 export class AfterCall {
   /**
@@ -6469,6 +6694,8 @@ const HOOKS = Object.freeze({
   [CALL_START]: ["onCallStart", "(call, ctx) => new Say(\"Bonjour, je vous écoute.\")"],
   [CALL_SPEECH]: ["onCallSpeech", "(turn, ctx) => new Say(\"...\")"],
   [CALL_KEYS]: ["onCallKeys", "(turn, ctx) => new Say(\"...\")"],
+  [CALL_VIDEO]: ["onCallVideo", "(image, ctx) => new Say(\"...\") or nothing"],
+  [CALL_CAMERA]: ["onCallCamera", "(camera, ctx) => new Say(\"...\") or nothing"],
   [CALL_END]: ["onCallEnd", "(call, ctx) => Reply.text(\"Merci pour votre appel.\")"],
   [BEFORE_REPLY]: ["beforeReply", "(message, ctx) => Reply.text(\"...\") or nothing"],
   [TOOL_CALL]: ["onToolCall", "(call, ctx) => call.allow(), call.deny(\"...\") or call.replace({ ... })"],
@@ -7243,6 +7470,8 @@ export class Bot {
   #onLimitNear = null;
   #bursts = null;
   #keypad = null;
+  // bot.onCallVideo({ every }): seconds between two images, or null when the bot sets nothing.
+  #videoEvery = null;
   #personas = [];
   #personaDefault = null;
   #personasLive = false;
@@ -8366,6 +8595,64 @@ export class Bot {
   }
 
   /**
+   * An image of the camera of the caller, during a VIDEO call. Return nothing, or a Say.
+   *
+   *   bot.onCallVideo({ every: 5 }, (image, ctx) => {             // or bot.onCallVideo(handler): an image every 5 seconds
+   *     if (!candidateLooksAtTheScreen(image.data)) return new Say("Merci de regarder votre écran pendant le test.");
+   *   });                                                         // nothing returned: the call goes on
+   *
+   * When it comes: during a video call only, never an audio one, and only on a channel that carries the camera,
+   * which is Technas Chat today. The person agreed, before the call, that the bot sees their camera; without
+   * that agreement no image is sent. One image at a time: while your function has not returned, the next image is
+   * skipped, not queued. `every`: seconds between two images, a whole number from 1 to 60 (5 when you set nothing).
+   *
+   * The image is personal data: read it, decide, and do not keep it longer than you need. Never log it, never put it
+   * in `ctx.state`; `console.log(image)` never shows it.
+   *
+   * Return nothing (the usual case), a Say or a string (the voice says the sentence), or `new Say("…").hangup()`.
+   * Nothing else: no hand-off, menu, live talk, file, silence or written message here. Needs `onCallSpeech`, or
+   * `calls: Calls.AI`.
+   *
+   * @param {{ every?: number } | ((image: CallVideo, ctx: Context) => Say | string | void | Promise<Say | string | void>)} optionsOrHandler
+   * @param {(image: CallVideo, ctx: Context) => Say | string | void | Promise<Say | string | void>} [handler]
+   */
+  onCallVideo(optionsOrHandler, handler) {
+    const [options, declared] = handler === undefined && typeof optionsOrHandler === "function" ? [{}, optionsOrHandler] : [optionsOrHandler, handler];
+    const example = `bot.onCallVideo({ every: ${LIMITS.callVideoEvery} }, (image, ctx) => { ... })`;
+    if (!isPlain(options)) {
+      throw new BotError("invalid_bot", `bot.onCallVideo takes a function, or the options then the function: ${example}, received ${show(options)}.`);
+    }
+    const every = options.every;
+    if (every !== undefined && (!Number.isInteger(every) || every < LIMITS.callVideoEveryMin || every > LIMITS.callVideoEveryMax)) {
+      throw new BotError("invalid_bot", `bot.onCallVideo({ every }): every is a whole number of seconds between two images, from ${LIMITS.callVideoEveryMin} to `
+        + `${LIMITS.callVideoEveryMax} (${LIMITS.callVideoEvery} when you set nothing), e.g. ${example}, received ${show(every)}.`);
+    }
+    this.#hook(CALL_VIDEO, declared);
+    this.#videoEvery = every ?? null;
+    return this;
+  }
+
+  /**
+   * The caller turned the camera off, or back on, during a VIDEO call. Return nothing, or a Say.
+   *
+   *   bot.onCallCamera((camera, ctx) => {
+   *     if (!camera.on) return new Say("Merci de rallumer votre caméra pour continuer le test.");   // camera.at: seconds since the call started
+   *   });                                                                                           // back on: nothing to say
+   *
+   * When it comes: during a video call only, each time the caller turns the camera off (`camera.on` is false) or
+   * back on (true). It is not a turn of the conversation: nobody spoke.
+   *
+   * Return nothing, a Say or a string (the voice says the sentence), or `new Say("…").hangup()`. Nothing else: no
+   * hand-off, menu, live talk, file, silence or written message here. Needs `onCallSpeech`, or `calls: Calls.AI`.
+   * It does not need `onCallVideo`: a bot may follow the state of the camera without seeing its images.
+   *
+   * @param {(camera: CallCamera, ctx: Context) => Say | string | void | Promise<Say | string | void>} handler
+   */
+  onCallCamera(handler) {
+    return this.#hook(CALL_CAMERA, handler);
+  }
+
+  /**
    * The call is over (the caller hung up, a long silence, your code hung up…): `call.reason` says why.
    * Return a Reply (or a string) to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
    *
@@ -8523,7 +8810,7 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
         + "or bot.onMessage(...) and read message.media in it.");
     }
-    const alone = [CALL_START, CALL_KEYS, CALL_END].find((event) => hooked.includes(event));
+    const alone = [CALL_START, CALL_KEYS, CALL_VIDEO, CALL_CAMERA, CALL_END].find((event) => hooked.includes(event));
     if (alone && !byAi && !hooked.includes(CALL_SPEECH)) {
       throw new BotError("invalid_bot", alone === CALL_KEYS
         ? `The bot ${this.name} has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. `
@@ -8550,6 +8837,8 @@ export class Bot {
       ...(this.#countries ? { pays: this.#countries } : {}),
       ...(this.#bursts ? { regroupement: this.#bursts } : {}),
       ...(this.#keypad ? { clavier: this.#keypad.toWire() } : {}),
+      // Left out when the bot sets nothing: an image every 5 seconds.
+      ...(this.#videoEvery === null ? {} : { camera: { intervalle_s: this.#videoEvery } }),
       ...(this.#personas.length ? { personas: { liste: this.#personas.map((one) => one.toWire()), defaut: this.#personaDefault, ...(this.#personasLive ? { en_appel: true } : {}) } } : {}),
       ...(this.#preloads.length ? { precharge: this.#preloads.map((one) => one.toWire()) } : {}),
       // Only the kinds named: left out, the four come.
@@ -8983,6 +9272,20 @@ export class Bot {
       const callbacks = callbackOf.get(ctx).asked;
       const cancel = cancelOf.get(ctx);
       return done(this.#withLater(say.toWire(), later, callbacks, cancel, ctx), { say, later, callbacks, cancel });
+    }
+    if (event.type === CALL_VIDEO || event.type === CALL_CAMERA) {
+      const returned = await handler(event.type === CALL_VIDEO ? CallVideo.fromEvent({ ...event, language }) : CallCamera.fromEvent({ ...event, language }), ctx);
+      if (returned === undefined || returned === null) return done({}, { say: null });
+      const say = Say.from(returned, where);
+      const wrong = [[say.handsOff, ".handoff()"], [say.menu !== null && say.menu !== undefined, "a Menu"], [say.direct !== null, ".live(…) or .endLive()"],
+        [say.silent, "Say.silence()"], [say.plays.length > 0, ".play(…)"], [say.actions.length > 0, "a written message or a file"],
+        [say.noVoiceLine, ".withoutVoiceLine()"], [say.noSounds, ".withoutSounds()"]].find(([there]) => there);
+      if (wrong) {
+        throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${event.type === CALL_VIDEO ? "an image" : "the camera goes off or back on"}, the voice says a sentence `
+          + "(new Say(\"…\")), says it and hangs up (new Say(\"…\").hangup()), or the bot returns nothing and the call goes on. "
+          + "The rest belongs to bot.onCallSpeech and bot.onCallKeys.");
+      }
+      return done(say.toWire(), { say });
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
@@ -9630,6 +9933,64 @@ export class Bot {
       ...(options?.spoken ? { spoken: true } : {}), ...(options?.silent ? { silent: true } : {}),
       turn: options?.turn ?? 1, elapsed: options?.elapsed ?? 0, channel: testCallChannel(options?.channel, "testCallKeys") }, options);
     return new Spoken(answer.say, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile);
+  }
+
+  /**
+   * Plays one image of the camera of the caller, on this machine: no call is placed and no camera is opened.
+   *
+   *   const watched = await bot.testCallVideo(readFileSync("face.jpg"));          // the bytes of a JPEG
+   *   assert.equal(watched.say, null);                                            // the bot looked, and said nothing
+   *   const late = await bot.testCallVideo("empty_chair.jpg", { at: 42.5 });      // or the path of a JPEG of this machine
+   *
+   * @param {Uint8Array | string} image the bytes of a JPEG, or the path of one
+   * @param {{ at?: number, width?: number, height?: number, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>,
+   *   sender?: string, country?: string, secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options]
+   *   at: seconds since the call started (`image.at`); width and height: read in the file unless you give them
+   * @returns {Promise<Watched>}
+   */
+  async testCallVideo(image, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallVideo: the options are an object, e.g. { at: 12.5 }, received ${show(options)}.`);
+    let data = image;
+    if (typeof image === "string") {
+      const { readFile } = await import("node:fs/promises");
+      try {
+        data = await readFile(image);
+      } catch {
+        throw new BotError("invalid_event", `testCallVideo: ${image} is not a file of this machine: give the bytes of a JPEG or the path of one, e.g. bot.testCallVideo("face.jpg").`);
+      }
+    }
+    const frame = cameraFrame(data, { at: options.at, width: options.width, height: options.height, turn: options.turn, elapsed: options.elapsed,
+      call: options.call }, (said) => new BotError("invalid_event", `testCallVideo: ${said}`), "bot.testCallVideo(readFileSync(\"face.jpg\"))");
+    const answer = await this.#play("testCallVideo", { type: CALL_VIDEO, call: frame.id, image: frame.toEvent(), at: frame.at, turn: frame.turn,
+      elapsed: frame.elapsed }, options);
+    return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
+  }
+
+  /**
+   * Plays the caller turning the camera off, or back on, on this machine: no call is placed and no camera is opened.
+   *
+   *   const watched = await bot.testCallCamera(false, { at: 42.5 });              // the caller turned the camera off
+   *   assert.equal(watched.say.sentence, "Merci de rallumer votre caméra pour continuer le test.");
+   *   assert.equal((await bot.testCallCamera(true)).say, null);                   // back on: the bot says nothing
+   *
+   * @param {boolean} on true for a camera turned back on, false for one turned off (`camera.on`)
+   * @param {{ at?: number, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options] at: seconds since the call started (`camera.at`)
+   * @returns {Promise<Watched>}
+   */
+  async testCallCamera(on, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallCamera: the options are an object, e.g. { at: 12.5 }, received ${show(options)}.`);
+    const change = cameraChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed, call: options.call },
+      (said) => new BotError("invalid_event", `testCallCamera: ${said}`), "bot.testCallCamera(false)");
+    const answer = await this.#play("testCallCamera", { type: CALL_CAMERA, call: change.id, camera: change.toEvent(), at: change.at, turn: change.turn,
+      elapsed: change.elapsed }, options);
+    return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
+  }
+
+  // The exact answer of a try, as `handle` would give it: the memory rides along (null once emptied), and the profile.
+  #wired(answer, options) {
+    const before = isPlain(options?.state) && Object.keys(options.state).length > 0;
+    return { ...answer.wire, ...(Object.keys(answer.state).length ? { etat: answer.state } : before ? { etat: null } : {}), ...answer.profiled.wire };
   }
 
   /**

@@ -16,7 +16,9 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, localCallbacks, testPerson } from "./bot.mjs";
+import { Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, localCallbacks, testPerson } from "./bot.mjs";
+import { readFileSync } from "node:fs";
+
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
 import { resolveSecret } from "./secret.js";
 import { AutoTopUp, Threshold, countriesToWire } from "./limits.js";
@@ -29,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.63.0";
+export const VERSION = "0.64.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -45,7 +47,7 @@ export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"];
-export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 /** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
@@ -269,8 +271,10 @@ export const EventType = Object.freeze({
   CALL_START: "call.start",
   CALL_SPEECH: "call.speech",
   CALL_KEYS: "call.keys",
-  /** An image of the caller's camera during a video call. The name only: `bot.onCallVideo` is not in this SDK yet (technas-python has it). */
+  /** An image of the caller's camera during a video call (`bot.onCallVideo`). */
   CALL_VIDEO: "call.video",
+  /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
+  CALL_CAMERA: "call.camera",
   CALL_END: "call.end",
   AI_BEFORE_REPLY: "ai.before_reply",
   AI_TOOL_CALL: "ai.tool_call",
@@ -505,8 +509,18 @@ function manifestDefects(m) {
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${[...EVENTS, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
-    const alone = ["call.start", "call.keys", "call.end"].find((e) => m.evenements.includes(e));
+    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
+  }
+  // camera: how often the bot receives an image of the camera (bot.onCallVideo({ every }, …)).
+  if ("camera" in m) {
+    const every = isObject(m.camera) ? m.camera.intervalle_s : undefined;
+    if (!isObject(m.camera) || Object.keys(m.camera).join() !== "intervalle_s" || !Number.isInteger(every) || every < LIMITS.callVideoEveryMin || every > LIMITS.callVideoEveryMax) {
+      defects.push(`\`camera\` is { "intervalle_s": n }, the whole seconds between two images of the camera, from ${LIMITS.callVideoEveryMin} to ${LIMITS.callVideoEveryMax}: `
+        + "write bot.onCallVideo({ every: 5 }, (image, ctx) => { ... })");
+    } else if (!Array.isArray(m.evenements) || !m.evenements.includes("call.video")) {
+      defects.push("`camera` goes with \"call.video\" in `evenements`: add bot.onCallVideo((image, ctx) => { ... })");
+    }
   }
   if (Array.isArray(m.evenements) && m.evenements.includes(DUE_EVENT) && !hears(m.evenements)) {
     defects.push("`evenements`: \"task.due\" needs \"whatsapp.message\": a reminder follows a conversation, asked with ctx.later(...) in bot.onMessage");
@@ -1510,6 +1524,14 @@ export function responseDefects(eventType, response, offered = null) {
     if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   }
+  // An image of the camera, or the camera turned off or back on: nothing to say most of the time, else a sentence, then maybe the end.
+  if (eventType === "call.video" || eventType === "call.camera") {
+    const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil"].includes(key));
+    if (extra) return [`${eventType} answers {} or { dire, fin }: \`${extra}\` does not go there`];
+    if (!("dire" in response)) return "fin" in response ? ["`fin` goes with `dire`: the voice says a sentence, then hangs up"] : [];
+    if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) return [`\`dire\` is what the voice says, 1 to ${MAX_SAY} characters`];
+    return "fin" in response && response.fin !== "raccrocher" ? [`\`fin\` is "raccrocher" after ${eventType}: no hand-off there`] : [];
+  }
   if (eventType === "call.end") return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   if (eventType === "ai.tool_call") {
     if (response.decision === "permettre") return [];
@@ -1817,6 +1839,8 @@ const EVENT_DEFAULTS = {
   "call.start": { call: "essai" },
   "call.speech": { call: "essai", text: "", turn: 1, elapsed: 0 },
   "call.keys": { call: "essai", keys: "", end: KeysEnd.TERMINATOR, turn: 1, elapsed: 0 },
+  "call.video": { call: "essai", image: null, at: 0, turn: 1, elapsed: 0 },
+  "call.camera": { call: "essai", camera: { on: false }, at: 0, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
@@ -1872,6 +1896,36 @@ export function callKeysEvent(keys, options = {}) {
     throw new TechnasError("invalid_request", `end is a KeysEnd constant: ${Object.values(KeysEnd).map((value) => `"${value}"`).join(", ")}`);
   }
   return tried("call.keys", { keys, end, turn: options.turn, elapsed: options.elapsed, channel: callChannel(options.channel) }, options);
+}
+
+const refused = (said) => new TechnasError("invalid_request", said.replace(/\.$/, ""));
+
+/**
+ * A `call.video` event to give to `invoke` or `run`: an image of the camera of the caller (`bot.onCallVideo`).
+ * `image`: the bytes of a JPEG, or the path of one on this machine. `at`: seconds since the call started; `width` and
+ * `height`: read in the file unless you give them.
+ */
+export function callVideoEvent(image, options = {}) {
+  let data = image;
+  if (typeof image === "string") {
+    try {
+      data = readFileSync(image);
+    } catch {
+      throw refused(`${image} is not a file of this machine: give the bytes of a JPEG or the path of one, e.g. callVideoEvent("face.jpg")`);
+    }
+  }
+  const frame = cameraFrame(data, { at: options.at, width: options.width, height: options.height, turn: options.turn, elapsed: options.elapsed }, refused,
+    "callVideoEvent(readFileSync(\"face.jpg\"))");
+  return tried("call.video", { image: frame.toEvent(), at: frame.at, turn: frame.turn, elapsed: frame.elapsed }, options);
+}
+
+/**
+ * A `call.camera` event to give to `invoke` or `run`: the caller turned the camera off, or back on (`bot.onCallCamera`).
+ * `on`: true for a camera turned back on, false for one turned off. `at`: seconds since the call started.
+ */
+export function callCameraEvent(on, options = {}) {
+  const change = cameraChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed }, refused, "callCameraEvent(false)");
+  return tried("call.camera", { camera: change.toEvent(), at: change.at, turn: change.turn, elapsed: change.elapsed }, options);
 }
 
 /**

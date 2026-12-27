@@ -78,7 +78,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.63.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.64.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -547,8 +547,24 @@ To know before you build on it:
   `{ maxSeconds: 120, goodbye: "Your time is up." }` (0.57.0): after that time, counted from the start of the live part
   (15 to 3600), the voice says the sentence and hangs up by itself, without asking your code.
   If the account cannot pay for the voice, the request is ignored and `onCallSpeech` is called as before.
-- `onCallStart`, `onCallKeys` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
   (with `calls: Calls.AI`, `onCallKeys` goes alone). One bot per account answers the calls. Its `timeout` is 6 seconds at most.
+- **The camera, in a video call** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
+  gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `bot.onCallVideo(handler)` alone: 5):
+  `image.data` (the bytes of a JPEG, a `Uint8Array`), `image.width`, `image.height` and `image.at` (seconds since the call
+  started). It comes in a video call only, never an audio one, on a channel that carries the camera (Technas Chat today), and
+  only when the person agreed before the call that the bot sees their camera. One image at a time: the next one is skipped
+  while your function has not returned. Return nothing (the usual case: most images need no reaction), a `Say` (the voice says
+  it) or `new Say("…").hangup()`; nothing else is accepted there. The image is personal data: never log it, never keep it in
+  `ctx.state`, and do not keep it longer than you need; `console.log(image)` never shows it. Try it:
+  `await bot.testCallVideo(readFileSync("face.jpg"), { at: 12.5 })` returns a `Watched` (`.say` is `null` when the bot only
+  looked), and `technas run . --call-video face.jpg --video-at 12.5` plays a file.
+- **The camera turned off, or back on** (0.64.0). `bot.onCallCamera((camera, ctx) => …)` (`CallCamera`) tells your code when
+  the caller turns the camera off or back on during a video call: `camera.on` (`false`: turned off; `true`: back on) and
+  `camera.at` (seconds since the call started). It is not a turn of the conversation. Return nothing, a `Say` (the voice says
+  it) or `new Say("…").hangup()`; nothing else is accepted there. It needs `onCallSpeech` or `calls: Calls.AI`, and it does
+  not need `onCallVideo`. Try it: `await bot.testCallCamera(false, { at: 12.5 })` returns a `Watched`, and
+  `technas run . --call-camera off --camera-at 12.5` plays it.
 
 #### A menu with sub-menus
 

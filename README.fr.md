@@ -79,7 +79,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.63.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.64.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -535,8 +535,24 @@ ok · local · 6 ms
   dites vous-même une phrase d'attente.
 - **Ce que la voix a dépensé** (0.44.0) : `turn.usage` et `call.usage` (`CallUsage`, ou null) : `.total` jetons depuis le début,
   `.tokens` par genre, `.model`. La différence entre deux tours est ce que la partie entre les deux a coûté.
-- `onCallStart`, `onCallKeys` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
+- **La caméra, en appel vidéo** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
+  remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ; `bot.onCallVideo(handler)`
+  seul : 5) : `image.data` (les octets d'un JPEG, un `Uint8Array`), `image.width`, `image.height` et `image.at` (secondes depuis
+  le début de l'appel). Elle n'arrive qu'en appel vidéo, jamais en appel audio, sur un canal qui porte la caméra (Technas Chat
+  aujourd'hui), et seulement si la personne a accepté avant l'appel que le bot voie sa caméra. Une image à la fois : la suivante
+  est sautée tant que votre fonction n'a pas rendu. Ne rendez rien (le cas normal : la plupart des images ne demandent rien), un
+  `Say` (la voix le dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. L'image est une donnée personnelle : ne la
+  journalisez jamais, ne la gardez pas dans `ctx.state`, ni plus longtemps que nécessaire ; `console.log(image)` ne la montre
+  jamais. À essayer : `await bot.testCallVideo(readFileSync("face.jpg"), { at: 12.5 })` rend un `Watched` (`.say` vaut `null`
+  quand le bot n'a fait que regarder), et `technas run . --call-video face.jpg --video-at 12.5` joue un fichier.
+- **La caméra coupée, ou rallumée** (0.64.0). `bot.onCallCamera((camera, ctx) => …)` (`CallCamera`) prévient votre code quand
+  l'appelant coupe ou rallume sa caméra pendant un appel vidéo : `camera.on` (`false` : coupée ; `true` : rallumée) et
+  `camera.at` (secondes depuis le début de l'appel). Ce n'est pas un tour de conversation. Ne rendez rien, un `Say` (la voix le
+  dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou `calls: Calls.AI`, et se passe de
+  `onCallVideo`. À essayer : `await bot.testCallCamera(false, { at: 12.5 })` rend un `Watched`, et
+  `technas run . --call-camera off --camera-at 12.5` le joue.
 
 #### Un menu avec des sous-menus
 
