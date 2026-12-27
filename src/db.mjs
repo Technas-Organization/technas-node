@@ -737,7 +737,7 @@ export class Cache {
    */
   async acquire(key, options) {
     const { ttl = 30 } = optionsOf(options, ["ttl"], "cache.acquire(key, options)");
-    const token = await lockToken();
+    const token = lockToken();
     const said = await this.#call({ op: "lock", key, ttl_s: ttlSeconds(ttl), token });
     return new Lock((demand) => this.#call(demand), key, token, Boolean(said.acquired));
   }
@@ -791,9 +791,12 @@ export class Cache {
   }
 }
 
-async function lockToken() {          // node:crypto: Node 18 has no global `crypto`
-  const { randomBytes } = await import("node:crypto");
-  return randomBytes(8).toString("hex");
+// The token only tells two turns apart, it is no secret: this file loads nothing, and Node 18 has no global `crypto`.
+function lockToken() {
+  const bytes = new Uint8Array(8);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
