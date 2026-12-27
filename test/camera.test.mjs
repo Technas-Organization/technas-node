@@ -406,7 +406,7 @@ test("the docs tell the camera of a video call: the two handlers, their tries, a
       assert.ok(text.includes(word), `${name}: ${word}`);
     }
   }
-  assert.ok(read("CHANGELOG.md").startsWith("# Changelog\n\n## 0.64.0\n"));
+  assert.ok(read("CHANGELOG.md").includes("\n## 0.64.0\n"));
   for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallVideo`, `onCallCamera` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 

@@ -439,8 +439,10 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
       else if (action.type === "choix") {
         const titles = (Array.isArray(action.options) ? action.options : []).map((option) => String(option?.titre ?? option?.id ?? ""));
         // Beyond LIMITS.buttons WhatsApp shows a list: a button that opens one line per choice.
-        lines.push(...says(BOT, action.texte ?? "", paint), ...(titles.length > LIMITS.buttons
-          ? [under + paint.dim("list:"), ...titles.map((title, n) => `${under}  ${n + 1}. ${title}`)]
+        const notes = (Array.isArray(action.options) ? action.options : []).map((option) => String(option?.description ?? ""));
+        lines.push(...says(BOT, action.texte ?? "", paint), ...(titles.length > LIMITS.buttons || notes.some(Boolean)
+          ? [under + paint.dim(action.bouton ? `list (${action.bouton}):` : "list:"),
+            ...titles.map((title, n) => `${under}  ${n + 1}. ${title}${notes[n] ? paint.dim(`  ${notes[n]}`) : ""}`)]
           : [under + choices(titles, paint)]));
       } else if (action.type === "humain") {
         lines.push(...says(BOT, action.texte ?? "", paint), under + paint.yellow(HANDED_OVER), ...next());

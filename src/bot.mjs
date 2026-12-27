@@ -144,6 +144,10 @@ export const LIMITS = Object.freeze({
   buttons: 3,
   /** Characters of the question above the choices. */
   choicesTextLength: 1000,
+  /** Characters (UTF-16 units) of the grey line under a choice of a list. */
+  listDescription: 72,
+  /** Characters (UTF-16 units) of the button that opens a list, when the bot names it. */
+  listButton: 20,
   /** Tools on one bot. */
   tools: 8,
   /** Characters of a tool description: least and most. */
@@ -4490,20 +4494,27 @@ export class Choice {
   /**
    * @param {string} id lowercase letters, digits or underscores, 40 at most
    * @param {string} title 20 characters at most
+   * @param {string} [description] a grey line under the title, 72 characters at most. Only a list shows it: with a
+   *   description on any choice, the choices are sent as a list, even 3 or fewer.
    */
-  constructor(id, title) {
+  constructor(id, title, description) {
     if (typeof id !== "string" || !CHOICE_RE.test(id)) {
       throw new ReplyError(`The id of a choice is 1 to 40 lowercase letters, digits or underscores, e.g. "oui", received ${show(id)}.`);
     }
     textOf(ReplyError, `The title of the choice "${id}"`, title, LIMITS.buttonLength);
+    if (description !== undefined && description !== null
+      && (typeof description !== "string" || !description.trim() || description.trim().length > LIMITS.listDescription)) {
+      throw new ReplyError(`The description of the choice "${id}" is a text of 1 to ${LIMITS.listDescription} characters, or nothing, received ${show(description)}.`);
+    }
     this.id = id;
     this.title = title;
+    this.description = typeof description === "string" ? description.trim() : null;
     Object.freeze(this);
   }
 
   /** The choice as Technas receives it. */
   toWire() {
-    return { id: this.id, titre: this.title };
+    return { id: this.id, titre: this.title, ...(this.description ? { description: this.description } : {}) };
   }
 }
 
@@ -5302,12 +5313,18 @@ export class Reply {
    */
   choices(text, ...choices) {
     textOf(ReplyError, "The question above the choices", text, LIMITS.choicesTextLength);
-    // `{ freeText: true }`: an option of the question, never a choice (an id has no capital letter).
-    const options = choices.filter((choice) => isPlain(choice) && "freeText" in choice);
-    if (options.length > 1 || options.some((o) => Object.keys(o).length !== 1 || typeof o.freeText !== "boolean")) {
-      throw new ReplyError("{ freeText: true } is given once, alone in its object: .choices(\"…\", { terminer: \"Terminer\" }, { freeText: true }).");
+    // `{ freeText: true }`, `{ listButton: "…" }`: options of the question, never a choice (an id has no capital letter).
+    const options = choices.filter((choice) => isPlain(choice) && ("freeText" in choice || "listButton" in choice));
+    if (options.length > 1 || options.some((o) => Object.keys(o).some((key) => !["freeText", "listButton"].includes(key))
+      || ("freeText" in o && typeof o.freeText !== "boolean"))) {
+      throw new ReplyError("{ freeText: true } and { listButton: \"…\" } are given once, in one object of their own: .choices(\"…\", { terminer: \"Terminer\" }, { freeText: true }).");
     }
     const freeText = options[0]?.freeText === true;
+    const named = options[0] && "listButton" in options[0];
+    if (named && (typeof options[0].listButton !== "string" || !options[0].listButton.trim() || options[0].listButton.trim().length > LIMITS.listButton)) {
+      throw new ReplyError(`listButton is what the button that opens the list says: 1 to ${LIMITS.listButton} characters, received ${show(options[0].listButton)}.`);
+    }
+    const listButton = named ? options[0].listButton.trim() : null;
     const list = choices.filter((choice) => !options.includes(choice)).flatMap((choice) => {
       if (choice instanceof Choice) return [choice];
       if (isPlain(choice)) return Object.entries(choice).map(([id, title]) => new Choice(id, title));
@@ -5318,7 +5335,7 @@ export class Reply {
     }
     const twice = list.find((choice, i) => list.findIndex((other) => other.id === choice.id) !== i);
     if (twice) throw new ReplyError(`Two choices have the id "${twice.id}": each id is unique.`);
-    return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText });
+    return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText, listButton });
   }
 
   /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", "report" (`.report`: a Report), "card" (`.card`: a Card), or a `MediaKind` for a file. */
@@ -5416,7 +5433,7 @@ function actionWire(action) {
     const given = { donnees: action.data, texte: action.text, bouton: action.button, url: action.url };
     return { type: "paiement", produit: action.product, ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)) };
   }
-  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}) };
+  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}), ...(action.listButton ? { bouton: action.listButton } : {}) };
 }
 
 /**
