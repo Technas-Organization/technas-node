@@ -39,6 +39,10 @@ export declare const LIMITS: Readonly<{
   buttons: number;
   /** Characters of the question above the choices: 1,000. */
   choicesTextLength: number;
+  /** Characters of the grey line under a choice of a list: 72. */
+  listDescription: number;
+  /** Characters of the button that opens a list, when the bot names it: 20. */
+  listButton: number;
   /** Tools on one bot: 8. */
   tools: number;
   /** Characters of a tool description: 10 to 600. */
@@ -2904,9 +2908,15 @@ export declare class Link {
 export declare class Choice {
   readonly id: string;
   readonly title: string;
-  /** @param id 1 to 40 lowercase letters, digits or underscores  @param title 20 characters at most */
-  constructor(id: string, title: string);
-  toWire(): { id: string; titre: string };
+  /** The grey line under the title in a list, or null. */
+  readonly description: string | null;
+  /**
+   * @param id 1 to 40 lowercase letters, digits or underscores  @param title 20 characters at most
+   * @param description a grey line under the title, 72 characters at most. Only a list shows it: with a description
+   *   on any choice, the choices are sent as a list, even 3 or fewer.
+   */
+  constructor(id: string, title: string, description?: string | null);
+  toWire(): { id: string; titre: string; description?: string };
 }
 
 /** What a file sent may carry. `caption`: the text under it, 1,000 characters at most. */
@@ -3258,7 +3268,7 @@ export type WireAction =
   | { type: "lien"; texte: string; bouton: string; url: string }
   | WireMedia
   | { type: "humain"; texte: string }
-  | { type: "choix"; texte: string; options: Array<{ id: string; titre: string }> }
+  | { type: "choix"; texte: string; options: Array<{ id: string; titre: string; description?: string }>; libre?: true; bouton?: string }
   | WireReport
   | WireCard;
 
@@ -3268,7 +3278,11 @@ export type Choices = Choice | Readonly<Record<string, string>>;
  * Given once among the choices: `{ freeText: true }` says the answer to this question is WRITTEN (a conversation, a
  * dictation), so a text is never read as a typed pick of a button.
  */
-export interface ChoicesOptions { freeText: boolean }
+export interface ChoicesOptions {
+  freeText?: boolean;
+  /** What the button that opens the list says, 20 characters at most. Without it: « Choisir », in the language of the bot. */
+  listButton?: string;
+}
 
 /**
  * What the bot answers: 1 to 5 actions. Start with `Reply.text(...)`, `Reply.image(...)`, `Reply.handoff(...)` or

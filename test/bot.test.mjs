@@ -575,7 +575,7 @@ test("replyWithFunction and aiWithFunctions take the Bot object, or a name", () 
 });
 
 test("the limits are those of Technas", () => {
-  assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 10, buttons: 3, choicesTextLength: 1000, tools: 8,
+  assert.deepEqual({ ...LIMITS }, { actions: 5, textLength: 3500, links: 2, buttonLength: 20, choices: 10, buttons: 3, choicesTextLength: 1000, listDescription: 72, listButton: 20, tools: 8,
     descriptionMin: 10, descriptionMax: 600, schemaLength: 4000, timeoutMin: 1, timeoutMax: 30, toolsTimeoutMax: 6, fallbackLength: 300, settings: 20, settingChoices: 20, settingText: 500, settingDescription: 200, emailLength: 254, hosts: 20, stateBytes: 4096, profile: 4096,
     responseBytes: 65536, sayLength: 600, greetingMin: 3, greetingLength: 400, callActions: 3, plays: 3, wait: 900, liveInstructions: 4000, liveSecondsMin: 15, liveSecondsMax: 3600, playSeconds: 180, playBytes: 10485760, playUrlLength: 2048,
     menuChoices: 12, menuLabel: 120, menuWord: 60, menuWords: 7, menuPhrase: 200, menuSilenceMin: 3, menuSilenceMax: 120, menuReadings: 10, denyLength: 300, instructionsLength: 2000, hooksTimeoutMax: 6, callTools: 8, callToolCalls: 40, callKeys: 32, callKeysSilence: 3, callVideoEveryMin: 1, callVideoEveryMax: 60, callVideoEvery: 5,
@@ -1038,4 +1038,47 @@ test("each call on a Reply gives a NEW reply and leaves the one before as it was
   assert.ok(Object.isFrozen(one) && Object.isFrozen(one.actions));
   assert.deepEqual(two.toWire().actions, [{ type: "texte", texte: "Premier" }, { type: "texte", texte: "Second" }], "two messages, in the order written");
   assert.deepEqual(Reply.text("Ligne une\nLigne deux").toWire().actions, [{ type: "texte", texte: "Ligne une\nLigne deux" }], "one message on two lines");
+});
+
+// ── 0.65.0: a described line, a named list button ───────────────────────────
+
+test("a described choice makes a list and the bot names its button", () => {
+  const reply = Reply.choices("Pour aller vite :", new Choice("avancement", "Mon avancement", "  Où en est mon dossier \n"),
+    new Choice("solde", "Mon solde"), { listButton: " Voir les raccourcis " });
+  assert.deepEqual(reply.toWire(), { actions: [{ type: "choix", texte: "Pour aller vite :", bouton: "Voir les raccourcis",
+    options: [{ id: "avancement", titre: "Mon avancement", description: "Où en est mon dossier" }, { id: "solde", titre: "Mon solde" }] }] });
+  assert.equal(new Choice("solde", "Mon solde").description, null);
+  assert.deepEqual([LIMITS.listDescription, LIMITS.listButton], [72, 20]);
+});
+
+test("without a description nor a list button the wire is what it was", () => {
+  const [action] = Reply.choices("Alors ?", new Choice("oui", "Oui"), { non: "Non" }).toWire().actions;
+  assert.deepEqual(action, { type: "choix", texte: "Alors ?", options: [{ id: "oui", titre: "Oui" }, { id: "non", titre: "Non" }] });
+});
+
+test("a description or a list button out of bounds is refused before it leaves", () => {
+  for (const wrong of ["", "   ", "x".repeat(73), "🙂".repeat(37), 5]) {
+    assert.throws(() => new Choice("a", "A", wrong), /description/);
+  }
+  assert.equal(new Choice("a", "A", "x".repeat(72)).description.length, 72);
+  for (const wrong of ["", "  ", "x".repeat(21), "🙂".repeat(11), 3]) {
+    assert.throws(() => Reply.choices("?", new Choice("a", "A", "d"), { listButton: wrong }), /listButton/);
+  }
+  assert.equal(Reply.choices("?", { a: "A" }, { listButton: "x".repeat(20) }).toWire().actions[0].bouton, "x".repeat(20));
+});
+
+test("freeText and listButton go together, once, and nothing else with them", () => {
+  const [action] = Reply.choices("?", { a: "A" }, { freeText: true, listButton: "Ouvrir" }).toWire().actions;
+  assert.deepEqual([action.libre, action.bouton], [true, "Ouvrir"]);
+  assert.throws(() => Reply.choices("?", { a: "A" }, { freeText: true }, { listButton: "Ouvrir" }), /once/);
+  assert.throws(() => Reply.choices("?", { a: "A" }, { listButton: "Ouvrir", autre: "x" }), /once/);
+  assert.throws(() => Reply.choices("?", { a: "A" }, { freeText: "oui" }), /once/);
+});
+
+test("technas dev shows the described list and its button", async () => {
+  const { answered } = await import("../src/tui.js");
+  const wire = Reply.choices("Pour aller vite :", new Choice("solde", "Mon solde", "Messages et date de fin"), { listButton: "Voir les raccourcis" }).toWire();
+  const shown = answered(wire).join("\n");
+  assert.ok(shown.includes("list (Voir les raccourcis):") && shown.includes("1. Mon solde  Messages et date de fin"), shown);
+  assert.ok(!answered(Reply.choices("?", { oui: "Oui", non: "Non" }).toWire()).join("\n").includes("list"));
 });

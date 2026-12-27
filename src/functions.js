@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.64.0";
+export const VERSION = "0.65.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1184,7 +1184,7 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
     if ([...files].some(([name, from]) => /^[^/]+\.py$/.test(name) && !Buffer.isBuffer(from) && /\btechnas\.menus\b/.test(fs.readFileSync(from, "utf8")))) {
       const twin = path.join(path.dirname(module), "menus.py");
       if (!fs.existsSync(twin)) {
-        throw invalid(["this python bot imports `technas.menus`, which the python package of this machine does not have yet: run `pip install \"technas>=0.64.0\"`, or deploy with the python command"]);
+        throw invalid(["this python bot imports `technas.menus`, which the python package of this machine does not have yet: run `pip install \"technas>=0.65.0\"`, or deploy with the python command"]);
       }
       files.set("technas/menus.py", fs.readFileSync(twin));
     }

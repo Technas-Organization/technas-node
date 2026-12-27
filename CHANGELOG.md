@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.65.0
+
+- A line of a list can be described, and the bot names the button that opens its list:
+  `Reply.choices("Pour aller vite :", new Choice("solde", "Mon solde", "Messages et date de fin"), …,
+  { listButton: "Voir les raccourcis" })`. `new Choice(id, title, description)`: a grey line under the title,
+  `LIMITS.listDescription` (72) characters at most. `listButton`: `LIMITS.listButton` (20) at most; without it the
+  button says « Choisir » in the language of the bot. It goes in the same object as `freeText`.
+- Only a list shows a description: as soon as one choice has one, the choices are sent as a list, even 3 or fewer.
+  A list refused by the channel leaves as text, each line with its description. Without a description nor
+  `listButton`, nothing changes.
+- On the wire: `"description"` on an option, `"bouton"` on the action `choix`. `technas dev` shows both.
+
 ## 0.64.0
 
 - `bot.onCallVideo({ every: 5 }, (image, ctx) => …)`: during a VIDEO call, the bot receives an image of the camera of the
