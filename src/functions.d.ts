@@ -43,6 +43,8 @@ export declare const LIMIT_EVENT: "limit.reached";
 export declare const LIMIT_NEAR_EVENT: "limit.near";
 /** The event of a web app (`technas/web`): one request, answered with JSON. Never mixed with the events of a bot. */
 export declare const WEB_EVENT: "web.request";
+/** In the manifest of a bot that asks for the live stream of its calls (`bot.callStream`). No bot receives it. */
+export declare const STREAM_EVENT: "call.stream";
 /** The methods a route of a web app answers. */
 export declare const WEB_METHODS: readonly ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export type WebMethod = (typeof WEB_METHODS)[number];
@@ -212,6 +214,21 @@ export interface CallStartEvent extends EventCommon {
   channel?: "whatsapp" | "phone" | "technas_chat" | (string & {});
   /** The id of the call, opaque. */
   call?: string;
+  /**
+   * For a bot that declares `flux` (`bot.callStream`): the live stream of this call. The bot gives `url` and `secret`
+   * to its server, which opens the WebSocket with `Authorization: Bearer <secret>`. Never log the secret.
+   */
+  stream?: CallStreamOffer;
+}
+
+/** The live stream of a call, as `call.start` offers it. */
+export interface CallStreamOffer {
+  id: string;
+  url: string;
+  secret: string;
+  audio: boolean;
+  video: boolean;
+  images_par_s: number;
 }
 
 /** The caller said something. Your code answers with `CallSpeechReply`. */
@@ -780,6 +797,8 @@ export declare const EventType: {
   readonly CALL_VIDEO: "call.video";
   /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
   readonly CALL_CAMERA: "call.camera";
+  /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
+  readonly CALL_STREAM: "call.stream";
   readonly CALL_END: "call.end";
   readonly AI_BEFORE_REPLY: "ai.before_reply";
   readonly AI_TOOL_CALL: "ai.tool_call";
@@ -1031,7 +1050,7 @@ export interface TryOptions {
 /** Where a call takes place: "whatsapp" (the default), "phone" (a real phone number) or "technas_chat". */
 export type CallChannel = "whatsapp" | "phone" | "technas_chat";
 /** A `call.start` event to give to `invoke` or `run`: a person calls the number of the bot. `channel`: where, "whatsapp" by default. */
-export declare function callStartEvent(options?: TryOptions & { channel?: CallChannel }): CallStartEvent;
+export declare function callStartEvent(options?: TryOptions & { channel?: CallChannel; stream?: import("./bot.mjs").CallStream | CallStreamOffer }): CallStartEvent;
 /** A `call.speech` event: the caller says this. */
 export declare function callSpeechEvent(text: string, options?: TryOptions & { turn?: number; elapsed?: number; channel?: CallChannel }): CallSpeechEvent;
 /** A `call.keys` event: the caller pressed these keys ("1234", without the # that ends them). `end` defaults to "terminator". */

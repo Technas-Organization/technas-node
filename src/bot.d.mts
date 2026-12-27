@@ -115,6 +115,16 @@ export declare const LIMITS: Readonly<{
   callVideoEveryMax: number;
   /** Seconds between two images of the camera when the bot sets nothing: 5. */
   callVideoEvery: number;
+  /** Images a second of the live stream of a call (`bot.callStream({ fps })`): 1 at least. */
+  callStreamFpsMin: number;
+  /** Images a second of the live stream of a call: 15 at most. */
+  callStreamFpsMax: number;
+  /** Images a second of the live stream of a call when the bot sets nothing: 5. */
+  callStreamFps: number;
+  /** Characters of the announcement said before a call is streamed (`bot.callStream({ announce })`): 10 at least. */
+  callStreamAnnounceMin: number;
+  /** Characters of the announcement: 300 at most. */
+  callStreamAnnounceMax: number;
   /** Seconds `ctx.later({ after })` waits: 5 at least. */
   laterMin: number;
   /** Seconds `ctx.later({ after })` waits: 86,400 (24 hours) at most. */
@@ -631,6 +641,11 @@ export declare class Proofs {
 export declare const LOCAL_CALLBACK_URL: "https://example.com/technas/callbacks/";
 /** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
 export declare function localCallbacks(): { id: string; url: string; secret: string }[];
+/** Where the stream of a run on this machine points: nothing serves it. `technas run . --call-stream` serves a real one. */
+export declare const LOCAL_STREAM_URL: "wss://example.com/technas/streams/";
+/** The stream Technas would offer to a bot that declares `flux` in its manifest, for a run on this machine. */
+export declare function localStream(declared?: { audio?: boolean; video?: boolean; images_par_s?: number }):
+  { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number };
 
 /** The header a server sends with a signed result: `X-Technas-Signature: sha256=<hex>`. */
 export declare const CALLBACK_SIGNATURE_HEADER: "X-Technas-Signature";
@@ -2291,8 +2306,38 @@ export declare class Line {
   constructor(who: "caller" | "bot", text: string);
 }
 
+/**
+ * The live stream of a call, offered when the call is answered: `call.stream` in `bot.onCallStart`, for a bot that
+ * declared `bot.callStream(...)`. Your code gives `url` and `secret` to your server, which reads the stream with
+ * `connect(url, secret)` of `technas/stream`. console.log, String, JSON.stringify and `ctx.log` write the secret `***`.
+ */
+export declare class CallStream {
+  /** The address of the stream, `wss://…`: a WebSocket. It holds no secret. */
+  readonly url: string;
+  /** What opens the stream: it goes in `Authorization: Bearer <secret>`, never in an address. Never log it. */
+  readonly secret: string;
+  /** The stream carries the sound of the caller: 16-bit PCM, mono, 16,000 Hz. */
+  readonly audio: boolean;
+  /** The stream carries the images of the camera: a video call whose caller agreed that the bot sees the camera. */
+  readonly video: boolean;
+  /** Images a second, when the stream carries images. */
+  readonly fps: number;
+  /** The public name of the stream: the end of its address. */
+  readonly id: string;
+  constructor(fields?: { url?: string; secret?: string; audio?: boolean; video?: boolean; fps?: number; id?: string });
+  /** The offer of a `call.start` event, or null when it holds no stream. */
+  static fromEvent(raw: unknown): CallStream | null;
+  /** As Technas writes it in `call.start`, WITH the secret: for `callStartEvent({ stream })`, never for a journal. */
+  toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number };
+  /** Without the secret. */
+  toJSON(): { url: string; secret: "***"; audio: boolean; video: boolean; fps: number };
+  toString(): string;
+}
+
 /** A person calls the number of the bot. Read only. `bot.onCallStart` receives one. */
 export declare class CallStart {
+  /** The live stream of this call, for a bot with `bot.callStream(...)`; null otherwise. */
+  readonly stream: CallStream | null;
   /** The id of the call: the same in every event of this call. */
   readonly id: string;
   /** The caller's number, digits only: "22890000000". */
@@ -2306,7 +2351,7 @@ export declare class CallStart {
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
    */
   readonly channel: ChannelName;
-  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName });
+  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName; stream?: CallStream | null });
 }
 
 /**
@@ -4986,6 +5031,15 @@ export declare class Bot {
    */
   onCallCamera(handler: CallCameraHandler): this;
   /**
+   * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller
+   * (`audio`, true when you set nothing) and, in a video call on Technas Chat whose caller agreed, the images of the
+   * camera (`video`, false; `fps` a second, 1 to 15, 5 when you set nothing). At least one of the two. `bot.onCallStart`
+   * then receives `call.stream` (`url`, `secret`), which your code gives to your server (`technas/stream`).
+   * The caller is always told that the call is listened to: Technas says it first. `announce` only changes the words
+   * (10 to 300 characters); the announcement is mandatory, an empty one is refused. Called once. Needs `onCallStart`.
+   */
+  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string }): this;
+  /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
    * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.
    */
@@ -5053,7 +5107,7 @@ export declare class Bot {
   /** Calls a tool on this machine, as the AI would. Wrong arguments throw `ToolError`. */
   testTool(name: string, args?: Record<string, unknown>, options?: TestToolOptions): Promise<ToolResult & { readonly profile: State }>;
   /** Plays the start of a call on this machine: no network, no key, no call. `.say` is the greeting. */
-  testCallStart(options?: TestCallOptions): Promise<Spoken>;
+  testCallStart(options?: TestCallOptions & { stream?: CallStream }): Promise<Spoken>;
   /** Plays one turn of a call: the caller says `text`. `.say` is what the voice answers; pass `.state` to the next turn. */
   testCallSpeech(text?: string, options?: TestCallSpeechOptions): Promise<Spoken>;
   /** Plays keys the caller pressed: `bot.testCallKeys("1234", { end: KeysEnd.TERMINATOR })`. `.say` is what the voice answers. */
