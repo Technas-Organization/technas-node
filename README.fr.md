@@ -79,7 +79,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.62.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.63.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1154,6 +1154,37 @@ await sql.transaction((tx) => {                                   // tout ou rie
   il demande Node 22.13 ou plus (`await MemoryDatabase.sqlAvailable()` ; avant, `bot.testDb.sql` lève
   `DatabaseNotAvailable` et le dit), et la syntaxe propre à PostgreSQL s'essaie chez Technas. Une fois déployé,
   `ctx.db.sql` marche sur tout Node.
+
+### La conversation : `ctx.history` (0.63.0)
+
+```js
+import { Author, Entry } from "technas/db";
+
+bot.onMessage(async (message, ctx) => {
+  const avant = await ctx.history.read({ limit: 20 });           // des Entry, la plus ancienne d'abord
+  const texte = await monModele(avant, message.text);
+  await ctx.history.add(Entry.user(message.text), Entry.assistant(texte));
+  return Reply.text(texte);
+});
+```
+
+- `ctx.history` (`History`) garde ce que la personne et le bot se sont dit, pour CETTE personne et CE bot : un autre
+  bot ne le lit pas, et le bot ne lit pas la conversation d'une autre personne. Pour un bot qui parle à son propre
+  modèle, ou qui a besoin de ce qui s'est dit avant (`await ctx.history.last(Author.ASSISTANT)`,
+  `await ctx.history.isEmpty()` pour une personne qu'il n'a jamais vue).
+- `read({ limit })`, `last(author)`, `isEmpty()`, `add(...entries, { keep, ttl })` (un seul appel : deux messages
+  arrivés ensemble ne perdent rien), `replace(entries)` (un résumé à la place d'un long échange), `clear()`. Une
+  `Entry` a `author` (`Author.USER`, `Author.ASSISTANT`), `text` et `at`.
+- Une fenêtre glissante, pas une archive : les 50 dernières entrées restent (`keep` : 200 au plus), 7 jours après la
+  dernière écriture (`ttl` en secondes : 30 jours au plus). Une entrée fait 16 000 signes au plus, un appel 50 entrées
+  au plus : au-delà l'appel est refusé (`DocumentTooLarge`, `QueryError`), rien n'est coupé. Un tour que personne n'a
+  écrit (`bot.onSchedule`) n'en a pas : `NoConversation`.
+- Le cache gagne ce qui va avec : `const lock = await ctx.db.cache.acquire("rapport", { ttl: 15 })` rend un `Lock` que
+  seul son propriétaire rend (`lock.acquired`, `await lock.release()`, `lock.keep()`), `await ctx.db.cache.withLock(
+  "rapport", travail, { busy })` joue `travail` sous le verrou puis le rend, `incr(cle, 1, { ttl: 60, renew: true })`
+  fait repartir la durée d'un compteur à chaque appel, `ctx.db.cache.scoped(`personne:${message.sender}:`)` range
+  chaque clé sous un préfixe.
+- Essais : `await bot.testDb.historyOf("22890000000").read()`. Un bot déployé avant 0.63.0 se redéploie pour s'en servir.
 
 ### Un graphe : `ctx.db.graph`
 

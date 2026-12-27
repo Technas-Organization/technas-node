@@ -78,7 +78,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.62.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.63.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1157,6 +1157,36 @@ await sql.transaction((tx) => {                                   // all or noth
   needs Node 22.13 or later (`await MemoryDatabase.sqlAvailable()`; before, `bot.testDb.sql` throws
   `DatabaseNotAvailable` and says so), and PostgreSQL-only syntax is tried on Technas. Once deployed, `ctx.db.sql`
   works on every Node.
+
+### The conversation: `ctx.history` (0.63.0)
+
+```js
+import { Author, Entry } from "technas/db";
+
+bot.onMessage(async (message, ctx) => {
+  const before = await ctx.history.read({ limit: 20 });          // Entry objects, the oldest first
+  const text = await myModel(before, message.text);
+  await ctx.history.add(Entry.user(message.text), Entry.assistant(text));
+  return Reply.text(text);
+});
+```
+
+- `ctx.history` (`History`) keeps what the person and the bot said, for THIS person and THIS bot: another bot cannot
+  read it, and the bot cannot read the conversation of another person. For a bot that talks to its own model, or that
+  needs what was said before (`await ctx.history.last(Author.ASSISTANT)`, `await ctx.history.isEmpty()` for a person
+  it has not met).
+- `read({ limit })`, `last(author)`, `isEmpty()`, `add(...entries, { keep, ttl })` (one call: two messages at once
+  lose nothing), `replace(entries)` (a summary in place of a long exchange), `clear()`. An `Entry` has `author`
+  (`Author.USER`, `Author.ASSISTANT`), `text` and `at`.
+- A sliding window, not an archive: the 50 last entries stay (`keep`: 200 at most), 7 days after the last write (`ttl`
+  seconds: 30 days at most). An entry is 16,000 characters at most, a call 50 entries at most: past that the call is
+  refused (`DocumentTooLarge`, `QueryError`), nothing is cut. A turn nobody wrote (`bot.onSchedule`) has none:
+  `NoConversation`.
+- The cache gained what goes with it: `const lock = await ctx.db.cache.acquire("report", { ttl: 15 })` gives a `Lock`
+  only its owner releases (`lock.acquired`, `await lock.release()`, `lock.keep()`), `await ctx.db.cache.withLock("report",
+  work, { busy })` runs `work` under it and releases it, `incr(key, 1, { ttl: 60, renew: true })` starts the life of a
+  counter again at each call, `ctx.db.cache.scoped(`person:${message.sender}:`)` puts every key under a prefix.
+- Tests: `await bot.testDb.historyOf("22890000000").read()`. A bot deployed before 0.63.0 is deployed again to use it.
 
 ### A graph: `ctx.db.graph`
 

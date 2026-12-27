@@ -491,7 +491,7 @@ const CLASSES = [
         + "`.find(new Where({ student: message.sender }), { sort: new Desc(\"created_at\"), limit: 20 })`, `.first`, `.get`, `.count`, "
         + "`.update(new Where({ id: doc.id }), new Set({ reviewed: true }))`, `.delete`, `.drop`; `await ctx.db.forgetPerson()` deletes what this person left. "
         + "Objects from `technas/db` (Where, Or, Gt, Gte, Lt, Lte, Ne, In, NotIn, Exists, Asc, Desc, Set, Unset, Inc, Push), never operator strings; every call is awaited. "
-        + "32 KB a document, 20 collections, 10,000 documents per collection, 100 results. Also `ctx.db.cache` (get, set, incr, lock, unlock, delete, ttl), "
+        + "32 KB a document, 20 collections, 10,000 documents per collection, 100 results. Also `ctx.db.cache` (get, set, incr, lock, unlock, acquire, withLock, scoped, delete, ttl), `ctx.history` (the conversation with the person: read, add, last, replace, clear; `Entry.user(…)`, `Entry.assistant(…)`), "
         + "`ctx.db.sql` (query, execute, transaction, tables) and `ctx.db.graph` (mergeNode, mergeEdge, neighbors, shortestPath), opened account by account. "
         + "In a test: `bot.testDb`, in memory with the same rules.", "Database"),
       attribute("credits", "The credits of this person, after `bot.credits(…)`: `const charge = ctx.credits.charge(\"lesson\")` BEFORE the activity, then "

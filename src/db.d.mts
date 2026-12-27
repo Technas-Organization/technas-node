@@ -23,6 +23,12 @@ export declare const CACHE_TTL_MAX_S: number;
 export declare const CACHE_VALUE_MAX_BYTES: number;
 export declare const CACHE_KEY_MAX: number;
 export declare const CACHE_KEYS_PER_BOT: number;
+export declare const HISTORY_KEEP_DEFAULT: number;
+export declare const HISTORY_KEEP_MAX: number;
+export declare const HISTORY_TURNS_PER_CALL: number;
+export declare const HISTORY_TEXT_MAX: number;
+export declare const HISTORY_TTL_DEFAULT_S: number;
+export declare const HISTORY_TTL_MAX_S: number;
 export declare const SQL_ROWS_MAX: number;
 export declare const SQL_BATCH_MAX: number;
 export declare const SQL_TIMEOUT_MS: number;
@@ -178,14 +184,76 @@ export declare class Cache {
   /** Keep `value` (JSON) for `ttl` seconds; `onlyIfAbsent`: only a free key. Says whether it was kept. */
   set(key: string, value: unknown, options?: { ttl?: number | null; onlyIfAbsent?: boolean }): Promise<boolean>;
   delete(key: string): Promise<boolean>;
-  /** Add `by` atomically, give the new value; a new key starts at 0 with `ttl` seconds. */
-  incr(key: string, by?: number, options?: { ttl?: number | null }): Promise<number>;
-  /** Take a short lock: true for the one turn that gets it, until `unlock` or `ttl` seconds (30 by default). */
+  /** The same cache, every key under `prefix`. Scopes nest. */
+  scoped(prefix: string): Cache;
+  /** Add `by` atomically, give the new value; a new key starts at 0 with `ttl` seconds. `renew`: `ttl` starts again at each call. */
+  incr(key: string, by?: number, options?: { ttl?: number | null; renew?: boolean }): Promise<number>;
+  /** Take a short lock: true for the one turn that gets it, until `unlock` or `ttl` seconds (30 by default). Anyone can `unlock` it: see `acquire`. */
   lock(key: string, options?: { ttl?: number }): Promise<boolean>;
+  /** Take a named lock as an object: `lock.acquired`, `await lock.release()`. Only its owner releases it. */
+  acquire(key: string, options?: { ttl?: number }): Promise<Lock>;
+  /** Run `work` while holding the lock, then release it (also when it throws). Held by another turn: `work` is not run, the answer is `busy`. */
+  withLock<T, B = undefined>(key: string, work: (lock: Lock) => T | Promise<T>, options?: { ttl?: number; busy?: B }): Promise<T | B>;
+  /** Free a lock whoever holds it. Prefer `acquire` and `lock.release()`. */
   unlock(key: string): Promise<boolean>;
   /** Seconds left before the key expires; null when it is missing. */
   ttl(key: string): Promise<number | null>;
 }
+
+/** A named lock, as `await ctx.db.cache.acquire("report")` gives it. */
+export declare class Lock {
+  /** The name of the lock. */
+  readonly key: string;
+  /** What proves this turn owns it. Never shown to the person. */
+  readonly token: string;
+  /** Whether this turn holds the lock. */
+  acquired: boolean;
+  /** Whether `keep()` was asked. */
+  kept: boolean;
+  /** Give the lock back. True when it was still held by this turn. */
+  release(): Promise<boolean>;
+  /** Leave the lock held until its `ttl`, even at the end of `withLock`. */
+  keep(): Lock;
+}
+
+/** Who said an entry of the conversation. */
+export declare const Author: { readonly USER: "user"; readonly ASSISTANT: "assistant" };
+export type Author = (typeof Author)[keyof typeof Author];
+
+/** One thing said in the conversation: `Entry.user("Bonjour")`, `Entry.assistant("Bonjour Awa")`. */
+export declare class Entry {
+  readonly author: Author;
+  readonly text: string;
+  /** When Technas kept it; null on an entry you have just built. */
+  readonly at: Date | null;
+  constructor(author: Author, text: string, at?: Date | null);
+  /** What the person said. */
+  static user(text: string): Entry;
+  /** What the bot said. */
+  static assistant(text: string): Entry;
+}
+
+/**
+ * `ctx.history`: what the person and the bot said, kept by Technas for THIS person and THIS bot. A sliding window:
+ * the `keep` last entries (50 by default, 200 at most), 7 days after the last write (`ttl` seconds: 30 days at most).
+ */
+export declare class History {
+  /** The last entries kept, the oldest first (all of them, or the `limit` last). */
+  read(options?: { limit?: number }): Promise<Entry[]>;
+  /** The last entry kept, or the last one said by `author`; null when there is none. */
+  last(author?: Author): Promise<Entry | null>;
+  /** Whether nothing is kept: a person the bot has not met, or whose conversation expired. */
+  isEmpty(): Promise<boolean>;
+  /** Add entries at the end, in one go. The last argument may be `{ keep, ttl }`. Gives how many entries are kept. */
+  add(...entries: Array<Entry | { keep?: number; ttl?: number }>): Promise<number>;
+  /** Put these entries in place of the whole history. */
+  replace(entries: Entry[], options?: { keep?: number; ttl?: number }): Promise<number>;
+  /** Forget the conversation. True when there was one. */
+  clear(): Promise<boolean>;
+}
+
+/** This turn has no person (a scheduled task, a web request): no conversation to read or write. */
+export declare class NoConversation extends DatabaseError {}
 
 /** Rows as objects; `columns` in order; `truncated`: more matched than `limit`. */
 export declare class Rows<Row = Record<string, any>> extends Array<Row> {
@@ -282,6 +350,8 @@ export declare class Database {
   get document(): Database;
   /** The fast key → value store of the bot. */
   get cache(): Cache;
+  /** The conversation with the person of this turn (`ctx.history` is the same). */
+  get history(): History;
   /** The relational database of the bot (PostgreSQL at Technas). */
   get sql(): Sql;
   /** The graph of the bot: nodes, links, neighbours, shortest paths. */
@@ -304,8 +374,10 @@ export declare class MemoryDatabase extends Database {
   constructor();
   /** The clock of the database, in seconds since 1970; null follows the real time. */
   now: number | null;
-  /** Forget every document, every cache key, every table and the graph. */
+  /** Forget every document, every cache key, every history, every table and the graph. */
   clear(): void;
+  /** The history a person has with the bot in your tests. */
+  historyOf(person: string): History;
 }
 
 /** @internal The database of a run, from what the hosted function received. */

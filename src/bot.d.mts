@@ -18,7 +18,7 @@
 // On a schedule, with nobody behind it: bot.onSchedule(Schedule.daily({ at: TimeOfDay.at(8) }), { name: "morning" }, (run, ctx) => …),
 // and ctx.send(number, Reply.text("…")) to write from it. Try it: await bot.testSchedule("morning").
 
-import type { Database, Document, MemoryDatabase } from "./db.mjs";
+import type { Database, Document, History, MemoryDatabase } from "./db.mjs";
 import type { Files, MemoryFiles, StoredFile } from "./files.mjs";
 import type { CallSettings, MenuTree, Opening } from "./menus.mjs";
 
@@ -2705,6 +2705,12 @@ export declare class Context {
    * `ctx.db.cache`, `ctx.db.sql` and `ctx.db.graph`, opened account by account. In your tests: `bot.testDb`.
    */
   get db(): Database;
+  /**
+   * The conversation with the person of this turn, kept by Technas: `await ctx.history.add(Entry.user(message.text),
+   * Entry.assistant(answer))`, `await ctx.history.read({ limit: 20 })` (see `technas/db`). A sliding window: the 50
+   * last entries, 7 days after the last write. In your tests: `bot.testDb.historyOf("22890000000")`.
+   */
+  get history(): History;
   /** The id of the persona of this person: their pick, else the default; null when the bot declares none. */
   get persona(): string | null;
   /** Keeps a new pick in their profile; null forgets it. */
