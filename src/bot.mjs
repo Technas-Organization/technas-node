@@ -4081,6 +4081,20 @@ export class Context {
   }
 
   /**
+   * The conversation with the person of this turn, kept by Technas: `await ctx.history.add(Entry.user(message.text),
+   * Entry.assistant(answer))`, `await ctx.history.read({ limit: 20 })` (the oldest first),
+   * `await ctx.history.last(Author.ASSISTANT)`, `.replace([...])`, `.clear()` (see `technas/db`). For a bot that
+   * talks to its OWN model, or that needs what was said before. A sliding window: the 50 last entries (`keep`: 200
+   * at most), 7 days after the last write (`ttl`: 30 at most). Another bot cannot read it; this bot cannot read
+   * another person's. A turn nobody wrote has none (`NoConversation`). In your tests:
+   * `bot.testDb.historyOf("22890000000")`.
+   * @returns {History}
+   */
+  get history() {
+    return this.#db.history;
+  }
+
+  /**
    * The files the bot makes, kept by Technas: `const link = await ctx.media.put(audio, { contentType: FileType.MP3,
    * ttlDays: 3 })`, then `Reply.audio(link)` (see `technas/files`). For a file the bot built itself (a synthesized
    * audio, a drawn image): a bot sends a file by an https address only. 5 MB at most, MP3, OGG, PNG or JPEG, 1 to 7

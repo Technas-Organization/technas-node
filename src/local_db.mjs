@@ -16,7 +16,7 @@ export function localDatabase(file, person) {
     if (!fs.existsSync(path.join(folder, ".gitignore"))) fs.writeFileSync(path.join(folder, ".gitignore"), "*\n");
   };
   const id = ([label, key]) => `${label}\u0000${key}`;
-  const store = { rows: new Map(), keys: new Map(), nodes: new Map(), edges: new Map(), sqlite: null, ids: 0, now: null,
+  const store = { rows: new Map(), keys: new Map(), turns: new Map(), nodes: new Map(), edges: new Map(), sqlite: null, ids: 0, now: null,
     file: () => { ready(); return path.join(folder, "db.sqlite"); } };
   try {
     const kept = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -24,11 +24,12 @@ export function localDatabase(file, person) {
     const ids = Math.max(0, ...rows.flatMap(([, found]) => found.map((row) => parseInt(row.id.slice(8), 16))));
     const nodes = kept.nodes.map(([label, key, props]) => [id([label, key]), { label, key, props }]);
     const edges = kept.edges.map(([s, t, d, props]) => [`${id(s)}\u0001${t}\u0001${id(d)}`, { s: id(s), t, d: id(d), props }]);
-    Object.assign(store, { rows: new Map(rows), keys: new Map(Object.entries(kept.cache)), nodes: new Map(nodes), edges: new Map(edges), ids });
+    Object.assign(store, { rows: new Map(rows), keys: new Map(Object.entries(kept.cache)), turns: new Map(Object.entries(kept.history ?? {})), nodes: new Map(nodes), edges: new Map(edges), ids });
   } catch { /* nothing kept yet, or a file nobody can read: start empty */ }
   const written = () => JSON.stringify({
     documents: Object.fromEntries([...store.rows].filter(([, rows]) => rows.length)),
     cache: Object.fromEntries(store.keys),
+    history: Object.fromEntries(store.turns),
     nodes: [...store.nodes.values()].map(({ label, key, props }) => [label, key, props]),
     edges: [...store.edges.values()].map(({ s, t, d, props }) => [s.split("\u0000"), t, d.split("\u0000"), props]),
   }, null, 2);

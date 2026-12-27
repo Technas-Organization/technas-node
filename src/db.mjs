@@ -127,7 +127,13 @@ export class DatabaseNotAvailable extends DatabaseError {
   static code = "not_available";
 }
 
+/** This turn has no person (a scheduled task, a web request): there is no conversation to read or write. */
+export class NoConversation extends DatabaseError {
+  static code = "no_conversation";
+}
+
 const ERRORS = Object.freeze({
+  no_conversation: NoConversation,
   invalid_request: QueryError, document_too_large: DocumentTooLarge, limit_reached: LimitReached,
   quota_exceeded: QuotaExceeded, unavailable: DatabaseUnavailable, timeout: DatabaseUnavailable,
   unauthorized: DatabaseNotAvailable, not_found: DatabaseNotAvailable, request_too_large: DocumentTooLarge,
@@ -139,7 +145,7 @@ const ERRORS = Object.freeze({
 // ── JSON, as the database keeps it ───────────────────────────────────────────
 
 // What is never the content of a document: the objects of this module, and what JSON cannot write.
-const notData = (value) => [Condition, Where, Or, Sort, Change, Document, Collection, Database, Cache, Sql, Graph,
+const notData = (value) => [Condition, Where, Or, Sort, Change, Document, Collection, Database, Cache, Lock, History, Entry, Sql, Graph,
   globalThis.Set, WeakMap, WeakSet, Promise, RegExp, Error, ArrayBuffer].some((Kind) => value instanceof Kind) || ArrayBuffer.isView(value);
 
 // Plain JSON: an instance of a class becomes an object, a Map too, a Date its ISO text. A key left undefined is not written.
@@ -668,9 +674,21 @@ function given(demand) {
  */
 export class Cache {
   /** @internal Given by the database: `ctx.db.cache`. */
-  constructor(transport = null) {
+  constructor(transport = null, prefix = "") {
     /** @internal */
     this._transport = typeof transport === "function" ? transport : null;
+    /** @internal */
+    this._prefix = prefix;
+  }
+
+  /**
+   * The same cache, every key under `prefix`: `const mine = ctx.db.cache.scoped(`person:${message.sender}:`)`, then
+   * `await mine.get("step")` reads `person:…:step`. Scopes nest.
+   * @param {string} prefix @returns {Cache}
+   */
+  scoped(prefix) {
+    if (typeof prefix !== "string" || prefix === "") throw new QueryError(`A scope is a text that is not empty (got ${show(prefix)}).`);
+    return new Cache(this._transport, this._prefix + prefix);
   }
 
   /** The value, or `fallback` when the key is missing or expired. */
@@ -700,13 +718,47 @@ export class Cache {
   }
 
   /**
-   * Add `by` atomically, give the new value; a new key starts at 0 with `ttl` seconds.
-   * @param {string} key @param {number} [by] @param {{ ttl?: number | null }} [options] @returns {Promise<number>}
+   * Add `by` atomically, give the new value; a new key starts at 0 with `ttl` seconds. `renew`: `ttl` starts
+   * again at each call (a counter that lives as long as it is used), not only at the first.
+   * @param {string} key @param {number} [by] @param {{ ttl?: number | null, renew?: boolean }} [options] @returns {Promise<number>}
    */
   async incr(key, by = 1, options) {
     if (!Number.isInteger(by)) throw new QueryError(`cache.incr(key, by): by is a whole number, e.g. incr("minute", 1, { ttl: 60 }), received ${show(by)}.`);
-    const { ttl } = optionsOf(options, ["ttl"], "cache.incr(key, by, options)");
-    return Number((await this.#call({ op: "incr", key, by, ttl_s: ttlSeconds(ttl) })).value);
+    const { ttl, renew = false } = optionsOf(options, ["ttl", "renew"], "cache.incr(key, by, options)");
+    if (typeof renew !== "boolean") throw new QueryError(`cache.incr(key, by, { renew }): renew is true or false, received ${show(renew)}.`);
+    return Number((await this.#call({ op: "incr", key, by, ttl_s: ttlSeconds(ttl), renew: renew ? true : null })).value);
+  }
+
+  /**
+   * Take a named lock and get it as an object: `const lock = await ctx.db.cache.acquire("report", { ttl: 15 })`,
+   * `lock.acquired` says whether THIS turn holds it, `await lock.release()` gives it back. Only its owner releases
+   * it: a turn that ran past `ttl` does not free the lock another turn took since.
+   * @param {string} key @param {{ ttl?: number }} [options] @returns {Promise<Lock>}
+   */
+  async acquire(key, options) {
+    const { ttl = 30 } = optionsOf(options, ["ttl"], "cache.acquire(key, options)");
+    const token = lockToken();
+    const said = await this.#call({ op: "lock", key, ttl_s: ttlSeconds(ttl), token });
+    return new Lock((demand) => this.#call(demand), key, token, Boolean(said.acquired));
+  }
+
+  /**
+   * Run `work` while holding the lock, then release it (also when `work` throws). When another turn holds it,
+   * `work` is not run and the answer is `busy` (undefined by default).
+   * @template T, B
+   * @param {string} key @param {(lock: Lock) => T | Promise<T>} work @param {{ ttl?: number, busy?: B }} [options]
+   * @returns {Promise<T | B | undefined>}
+   */
+  async withLock(key, work, options) {
+    const { ttl = 30, busy } = optionsOf(options, ["ttl", "busy"], "cache.withLock(key, work, options)");
+    if (typeof work !== "function") throw new QueryError(`cache.withLock(key, work): work is a function, received ${show(work)}.`);
+    const lock = await this.acquire(key, { ttl });
+    if (!lock.acquired) return busy;
+    try {
+      return await work(lock);
+    } finally {
+      if (!lock.kept) await lock.release();
+    }
   }
 
   /**
@@ -718,7 +770,7 @@ export class Cache {
     return Boolean((await this.#call({ op: "lock", key, ttl_s: ttlSeconds(ttl) })).acquired);
   }
 
-  /** Give the lock back. @returns {Promise<boolean>} */
+  /** Free a lock whoever holds it. Prefer `acquire` and `lock.release()`: only the owner frees its lock. @returns {Promise<boolean>} */
   async unlock(key) {
     return Boolean((await this.#call({ op: "unlock", key })).deleted);
   }
@@ -731,10 +783,184 @@ export class Cache {
 
   async #call(demand) {
     const { key } = demand;
-    if (typeof key !== "string" || key.length < 1 || [...key].length > CACHE_KEY_MAX) {
-      throw new QueryError(`A cache key is a text of 1 to ${CACHE_KEY_MAX} characters (got ${show(key)}).`);
+    if (typeof key !== "string" || key.length < 1 || [...this._prefix].length + [...key].length > CACHE_KEY_MAX) {
+      throw new QueryError(`A cache key is a text of 1 to ${CACHE_KEY_MAX} characters, its scope included (got ${show(key)}).`);
     }
     if (this._transport === null) throw new DatabaseNotAvailable("This run has no cache: deploy the bot again, or ask Technas to open it.");
+    return this._transport(given({ ...demand, key: this._prefix + key }));
+  }
+}
+
+function lockToken() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A named lock, as `await ctx.db.cache.acquire("report")` gives it. `acquired`: whether THIS turn holds it.
+ * `release()` gives it back; `keep()` leaves it held until its `ttl` (a message sent: nobody sends it again before).
+ */
+export class Lock {
+  #call;
+
+  /** @internal Given by the cache: `ctx.db.cache.acquire(key)`. */
+  constructor(call, key, token, acquired) {
+    this.#call = call;
+    /** @type {string} The name of the lock. */
+    this.key = key;
+    /** @type {string} What proves this turn owns it. Never shown to the person. */
+    this.token = token;
+    /** @type {boolean} Whether this turn holds the lock. */
+    this.acquired = acquired;
+    /** @type {boolean} Whether `keep()` was asked. */
+    this.kept = false;
+  }
+
+  /** Give the lock back. True when it was still held by this turn. @returns {Promise<boolean>} */
+  async release() {
+    if (!this.acquired) return false;
+    this.acquired = false;
+    return Boolean((await this.#call({ op: "unlock", key: this.key, token: this.token })).deleted);
+  }
+
+  /** Leave the lock held until its `ttl`, even at the end of `withLock`. @returns {Lock} */
+  keep() {
+    this.kept = true;
+    return this;
+  }
+}
+
+
+// ── The history of the conversation (`ctx.history`) ──────────────────────────
+
+export const HISTORY_KEEP_DEFAULT = 50;
+export const HISTORY_KEEP_MAX = 200;
+export const HISTORY_TURNS_PER_CALL = 50;
+export const HISTORY_TEXT_MAX = 16_000;
+export const HISTORY_TTL_DEFAULT_S = 7 * 86_400;
+export const HISTORY_TTL_MAX_S = 30 * 86_400;
+
+/** Who said an entry of the conversation. */
+export const Author = Object.freeze({
+  /** The person who writes to the bot. */
+  USER: "user",
+  /** The bot. */
+  ASSISTANT: "assistant",
+});
+
+/**
+ * One thing said in the conversation: `Entry.user("Bonjour")`, `Entry.assistant("Bonjour Awa")`. `at` is when
+ * Technas kept it (a Date; null on an entry you have just built).
+ */
+export class Entry {
+  /** @param {string} author `Author.USER` or `Author.ASSISTANT` @param {string} text @param {Date | null} [at] */
+  constructor(author, text, at = null) {
+    if (!Object.values(Author).includes(author)) throw new QueryError(`An entry is said by Author.USER or Author.ASSISTANT (got ${show(author)}).`);
+    if (typeof text !== "string") throw new QueryError(`The text of an entry is a string (got ${kindOf(text)}).`);
+    if (text.length > HISTORY_TEXT_MAX) {
+      throw new DocumentTooLarge(`The text of an entry is ${thousands(HISTORY_TEXT_MAX)} characters at most (got ${thousands(text.length)}): keep a summary, or put the long text in ctx.db.`, "too_large");
+    }
+    /** @type {string} */
+    this.author = author;
+    /** @type {string} */
+    this.text = text;
+    /** @type {Date | null} */
+    this.at = at;
+    Object.freeze(this);
+  }
+
+  /** What the person said. @returns {Entry} */
+  static user(text) {
+    return new Entry(Author.USER, text);
+  }
+
+  /** What the bot said. @returns {Entry} */
+  static assistant(text) {
+    return new Entry(Author.ASSISTANT, text);
+  }
+}
+
+function keepOf(keep, name = "keep") {
+  if (keep === null || keep === undefined) return null;
+  if (!Number.isInteger(keep) || keep < 1 || keep > HISTORY_KEEP_MAX) throw new QueryError(`${name} is from 1 to ${HISTORY_KEEP_MAX} entries (got ${show(keep)}).`);
+  return keep;
+}
+
+/**
+ * `ctx.history`: what the person and the bot said, entry after entry, kept by Technas for THIS person and THIS
+ * bot. Another bot cannot read it, and this bot cannot read the conversation of another person.
+ *
+ *     await ctx.history.add(Entry.user(message.text), Entry.assistant(answer));
+ *     for (const entry of await ctx.history.read({ limit: 20 })) …      // the 20 last, the oldest first
+ *     if (await ctx.history.isEmpty()) …                                 // a person the bot has not met
+ *
+ * A sliding window, not an archive: the `keep` last entries stay (50 by default, 200 at most), 7 days after the
+ * last write (`ttl` seconds: 30 days at most). An entry is 16,000 characters at most, a call 50 entries at most:
+ * past that the call is refused, nothing is cut. A turn nobody wrote (`bot.onSchedule`, a web request) has no
+ * history: `NoConversation`. In your tests: `bot.testDb.historyOf("22890000000")`.
+ */
+export class History {
+  /** @internal Given by the database: `ctx.history`. */
+  constructor(transport = null) {
+    /** @internal */
+    this._transport = typeof transport === "function" ? transport : null;
+  }
+
+  /** The last entries kept, the oldest first (all of them, or the `limit` last). @param {{ limit?: number }} [options] @returns {Promise<Entry[]>} */
+  async read(options) {
+    const { limit } = optionsOf(options, ["limit"], "history.read(options)");
+    const said = await this.#call({ op: "read", limit: keepOf(limit, "limit") });
+    return said.turns.map((turn) => new Entry(turn.role, turn.text, typeof turn.at === "number" ? new Date(turn.at * 1000) : null));
+  }
+
+  /** The last entry kept, or the last one said by `author`; null when there is none. @param {string} [author] @returns {Promise<Entry | null>} */
+  async last(author) {
+    if (author !== undefined && !Object.values(Author).includes(author)) throw new QueryError(`history.last(author): Author.USER or Author.ASSISTANT (got ${show(author)}).`);
+    const entries = await this.read();
+    return entries.reverse().find((entry) => author === undefined || entry.author === author) ?? null;
+  }
+
+  /** Whether nothing is kept: a person the bot has not met, or whose conversation expired. @returns {Promise<boolean>} */
+  async isEmpty() {
+    return (await this.read({ limit: 1 })).length === 0;
+  }
+
+  /**
+   * Add entries at the end, in one go (two written by two messages at once are both kept). The last argument may
+   * be the options `{ keep, ttl }`. Gives how many entries the history holds.
+   * @param {...(Entry | { keep?: number, ttl?: number })} entries @returns {Promise<number>}
+   */
+  async add(...entries) {
+    const options = entries.length && !(entries.at(-1) instanceof Entry) && isObject(entries.at(-1)) ? entries.pop() : undefined;
+    return this.#write("append", entries, options, "history.add(...entries, options)");
+  }
+
+  /**
+   * Put these entries in place of the whole history (a summary in place of a long exchange).
+   * @param {Entry[]} entries @param {{ keep?: number, ttl?: number }} [options] @returns {Promise<number>}
+   */
+  async replace(entries, options) {
+    if (!Array.isArray(entries)) throw new QueryError(`history.replace(entries): an array of Entry, received ${kindOf(entries)}.`);
+    return this.#write("replace", entries, options, "history.replace(entries, options)");
+  }
+
+  /** Forget the conversation. True when there was one. @returns {Promise<boolean>} */
+  async clear() {
+    return Boolean((await this.#call({ op: "clear" })).deleted);
+  }
+
+  async #write(op, entries, options, where) {
+    const { keep, ttl } = optionsOf(options, ["keep", "ttl"], where);
+    if (entries.some((entry) => !(entry instanceof Entry))) throw new QueryError('The history takes Entry objects: Entry.user("…"), Entry.assistant("…").');
+    if (entries.length > HISTORY_TURNS_PER_CALL) throw new QueryError(`${HISTORY_TURNS_PER_CALL} entries at most in one call (got ${entries.length}).`);
+    const turns = entries.map((entry) => ({ role: entry.author, text: entry.text }));
+    return Number((await this.#call({ op, turns, keep: keepOf(keep), ttl_s: ttlSeconds(ttl) })).count);
+  }
+
+  async #call(demand) {
+    if (this._transport === null) {
+      throw new DatabaseNotAvailable("This run has no history: the turn has no person, or the bot was deployed before ctx.history existed (deploy it again), or Technas has not opened it.");
+    }
     return this._transport(given(demand));
   }
 }
@@ -1057,9 +1283,11 @@ function incOf(inc) {
  */
 export class Database {
   /** @internal Given by the context: `ctx.db`. In a test: `bot.testDb`, or `new MemoryDatabase()`. */
-  constructor(transport = null, cache = null, sql = null, graph = null) {
+  constructor(transport = null, cache = null, sql = null, graph = null, history = null) {
     /** @internal */
     this._transport = typeof transport === "function" ? transport : null;
+    /** @internal */
+    this._history = new History(history);
     /** @internal */
     this._cache = new Cache(cache);
     /** @internal */
@@ -1076,6 +1304,11 @@ export class Database {
   /** The fast key → value store of the bot. @returns {Cache} */
   get cache() {
     return this._cache;
+  }
+
+  /** The conversation with the person of this turn (`ctx.history` is the same). @returns {History} */
+  get history() {
+    return this._history;
   }
 
   /** The relational database of the bot (PostgreSQL at Technas). @returns {Sql} */
@@ -1152,7 +1385,7 @@ function overHttp(url, token) {
 /** @internal The database of a run, from what the hosted function received (`ctx.documents`), or one that says why not. */
 export function databaseFromContext(access) {
   if (isObject(access) && typeof access.url === "string" && typeof access.jeton === "string") {
-    const more = ["cache", "sql", "graph"].map((kind) => (typeof access[kind] === "string" ? overHttp(access[kind], access.jeton) : null));
+    const more = ["cache", "sql", "graph", "historique"].map((kind) => (typeof access[kind] === "string" ? overHttp(access[kind], access.jeton) : null));
     return new Database(overHttp(access.url, access.jeton), ...more);
   }
   return new Database(null);
@@ -1340,10 +1573,11 @@ export class MemoryDatabase extends Database {
   constructor(view = null) {
     super(null);
     // What every view shares: the documents by collection, the cache, the graph, SQLite, the ids, the clock.
-    this.#store = view?.[STORE] ?? { rows: new Map(), keys: new Map(), nodes: new Map(), edges: new Map(), sqlite: null, ids: 0, now: null };
+    this.#store = view?.[STORE] ?? { rows: new Map(), keys: new Map(), turns: new Map(), nodes: new Map(), edges: new Map(), sqlite: null, ids: 0, now: null };
     this.#person = view?.[STORE] ? String(view.person ?? "") : "";
     this._transport = async (demand) => this.#serve(demand);
     this._cache = new Cache(async (demand) => this.#serveCache(demand));
+    this._history = new History(async (demand) => this.#serveHistory(demand));
     this._sql = new Sql(async (demand) => this.#serveSql(demand));
     this._graph = new Graph(async (demand) => this.#serveGraph(demand));
   }
@@ -1365,6 +1599,7 @@ export class MemoryDatabase extends Database {
     const store = this.#store;
     store.rows.clear();
     store.keys.clear();
+    store.turns?.clear();
     store.nodes.clear();
     store.edges.clear();
     store.sqlite?.close();
@@ -1374,6 +1609,11 @@ export class MemoryDatabase extends Database {
   /** @internal The database of a run on this machine, over what the last one left (`local_db.mjs`). */
   static _over(store, person) {
     return new MemoryDatabase({ [STORE]: store, person });
+  }
+
+  /** The history a person has with the bot in your tests: `await bot.testDb.historyOf("22890000000").read()`. @returns {History} */
+  historyOf(person) {
+    return this._for(String(person)).history;
   }
 
   /** @internal The same documents, seen by the turn of one person (`forgetPerson` forgets hers). */
@@ -1486,6 +1726,11 @@ export class MemoryDatabase extends Database {
     }
     if (op === "get") return { found: keys.has(key), value: keys.has(key) ? clone(keys.get(key).value) : null };
     if (op === "ttl") return { found: keys.has(key), ttl_s: keys.has(key) ? Math.trunc(keys.get(key).end - now) : null };
+    if (op === "unlock" && demand.token !== undefined) {
+      const mine = keys.has(key) && keys.get(key).value?.lock === demand.token;
+      if (mine) keys.delete(key);
+      return { deleted: mine, released: mine };
+    }
     if (op === "delete" || op === "unlock") return { deleted: keys.delete(key) };
     if (op === "set") {
       const value = demand.value ?? null;
@@ -1496,14 +1741,38 @@ export class MemoryDatabase extends Database {
     }
     if (op === "lock") {
       if (keys.has(key)) return { acquired: false };
-      keys.set(key, { value: true, end: now + ttl });
+      keys.set(key, { value: demand.token ? { lock: demand.token } : true, end: now + ttl });
       return { acquired: true };
     }
     if (op !== "incr") throw new QueryError(`unknown operation ${show(op)}`);
     const kept = keys.get(key) ?? { value: 0, end: now + ttl };
     if (!Number.isInteger(kept.value)) throw new QueryError("incr: the value of this key is not a whole number", "conflict");
-    keys.set(key, { value: kept.value + Math.trunc(demand.by ?? 1), end: kept.end });
+    keys.set(key, { value: kept.value + Math.trunc(demand.by ?? 1), end: demand.renew ? now + ttl : kept.end });
     return { value: keys.get(key).value };
+  }
+
+  // `ctx.history` in memory, with the same limits as Technas. turns: person → { turns: […], end }.
+  #serveHistory(asked) {
+    const demand = clone(asked);
+    const kept = (this.#store.turns ??= new Map());
+    const person = this.#person;
+    const now = this.#time();
+    if (!person || person === "schedule") {
+      throw new NoConversation("this turn has no person (a scheduled task, a web request): no history", "no_conversation");
+    }
+    if (kept.has(person) && kept.get(person).end <= now) kept.delete(person);
+    const { op } = demand;
+    const turns = () => kept.get(person)?.turns ?? [];
+    if (op === "read") return { turns: clone(turns().slice(-(demand.limit ?? HISTORY_KEEP_MAX))) };
+    if (op === "clear") return { deleted: kept.delete(person) };
+    if (op === "replace") kept.delete(person);
+    else if (op !== "append") throw new QueryError(`unknown operation ${show(op)}`);
+    const added = (demand.turns ?? []).map((turn) => ({ role: turn.role, text: turn.text, at: Math.trunc(now) }));
+    if (added.length) {
+      kept.set(person, { turns: [...turns(), ...added].slice(-(demand.keep ?? HISTORY_KEEP_DEFAULT)),
+        end: now + (demand.ttl_s ?? HISTORY_TTL_DEFAULT_S) });
+    }
+    return { count: turns().length };
   }
 
   async #sqlite() {
