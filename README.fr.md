@@ -31,6 +31,7 @@ const image = await t.images.generate({ prompt: "A red bicycle against a blue wa
 await image.save("velo.png");                                                                  // l'adresse expire
 const v = await t.identity.start({ person: "user-42", declaredName: "Awa Mensah" });           // ce nom est-il celui de la pièce ?
 const insta = await t.social.account("user-42").connect({ returnUrl: "https://example.com/retour" }); // son Instagram, avec son accord
+const { numbers } = await t.phone.numbers.list();                                              // les vrais numéros de téléphone où votre bot décroche
 ```
 
 ## Choisir son paquet
@@ -58,10 +59,11 @@ code, plusieurs découpes :
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
 | Les comptes sociaux seuls | `import { createTechnasSocial, SocialOutcome } from "technas/social"` : le compte Instagram ou TikTok d'une personne, lu avec son accord. |
+| Les numéros de téléphone seuls | `import { createTechnasPhone, NumberMode } from "technas/phone"` : les vrais numéros de téléphone où votre bot décroche. |
 | Les images seules | `import { createTechnasImages } from "technas/images"` : `ImageProvider.FLUX` aujourd'hui (sur la carte graphique de Technas, ouvert par défaut), payé en crédits IA. Décrivez ce que vous voulez voir : une consigne négative fait apparaître ce qu'elle nomme, et FLUX rend mal le texte et les mains. Une image à la fois par environnement, un plafond par jour (`Limit.IMAGES_PER_DAY`) |
 
 Le paquet complet dépend des paquets minces, jamais l'inverse : un paquet mince ne tire rien d'un
-autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity` et `technas/social` laissent un empaqueteur ne garder que le produit que vous importez.
+autre produit. Les entrées `technas/pay`, `technas/accounts`, `technas/whatsapp`, `technas/functions`, `technas/llm`, `technas/speech`, `technas/images`, `technas/identity`, `technas/social` et `technas/phone` laissent un empaqueteur ne garder que le produit que vous importez.
 
 ## Installer
 
@@ -77,7 +79,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.61.1`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.62.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -102,6 +104,7 @@ pour la production. Posez-le dans `TECHNAS_SECRET`.
 | `t.llm` | `models`, `balance`, `chat` (l'IA de Technas, payée en crédits IA prépayés) |
 | `t.identity` | `start` (un lien où la personne montre sa pièce d'identité), `status` (`IdentityStatus` : vérifiée, le nom lu sur la pièce, depuis quand). Dans un bot hébergé : `ctx.identity.start(declaredName)`, `ctx.identity.status()` |
 | `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram ou TikTok), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
+| `t.phone.numbers` | `list` (les vrais numéros de téléphone où votre bot décroche : `number`, `mode`). Voir [Appels au téléphone](#appels-au-téléphone) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-node#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-node/blob/main/README.fr.md). La référence complète de l'API est dans
@@ -679,6 +682,32 @@ Quand votre code est lent ou tombe, Technas décide, et l'appelant n'entend jama
 | `onCallSpeech` ou `onCallKeys` | La voix dit le `fallback` du bot (le `repli`), et l'appel continue |
 | `onCallSpeech` ou `onCallKeys`, deux fois de suite | La voix dit le `fallback` et raccroche ; `onCallEnd` reçoit la raison `"error"` |
 | `onCallEnd` | Rien n'est envoyé : l'appel est déjà fini |
+
+#### Appels au téléphone
+
+Un bot peut aussi décrocher sur un vrai numéro de téléphone. L'appel arrive dans les quatre mêmes fonctions, et
+`call.channel` dit où il a lieu :
+
+```js
+bot.onCallStart((call, ctx) => (call.channel === Channel.PHONE      // Channel.WHATSAPP, Channel.TECHNAS_CHAT
+  ? new Say("Bonjour, vous êtes bien chez Awa Couture.")
+  : new Say("Bonjour !")));
+```
+
+- `channel` existe sur `CallStart`, `CallTurn`, `CallKeys` et `CallEnd`. Un Technas plus ancien ne le dit pas : `Channel.WHATSAPP`.
+- Rien à déclarer : `new Bot(name, { channels: [Channel.PHONE] })` est refusé, `channels` liste les canaux où l'on ÉCRIT.
+- Rien ne peut être écrit à la personne pendant un appel au téléphone : ni texte, ni lien, ni fichier. Dites-le à la
+  voix, ou écrivez après l'appel si vous connaissez la personne ailleurs.
+- `call.sender` est le numéro de l'appelant, en chiffres, ou `tel-anonyme-…` (suivi d'une empreinte) quand le numéro est masqué.
+- Après votre accueil, Technas dit lui-même qu'un assistant automatique parle.
+- Les numéros de votre compte : `const { numbers } = await t.phone.numbers.list()` (chacun a `number`, `"+33189310788"`,
+  et `mode`, `NumberMode.SHARED` pour un numéro prêté par Technas ou `NumberMode.OWN` pour le vôtre ;
+  `import { NumberMode } from "technas/phone"`), ou `technas phone` (`--json` pour les mêmes données). Un Technas qui ne
+  sert pas encore les numéros lève `PhoneError` (`not_found`).
+- C'est Technas qui attribue un numéro à un compte pour l'instant : aucun appel ne permet d'en demander un. Sans numéro,
+  la liste est vide.
+- Essai : `bot.testCallStart({ channel: Channel.PHONE })`, pareil sur `testCallSpeech`, `testCallKeys` et `testCallEnd` ;
+  `callStartEvent({ channel: Channel.PHONE })` pour `invoke`.
 
 ### Répondre tout de suite, revenir plus tard
 
@@ -2034,6 +2063,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas logs <nom> [-n 20] [--follow]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit. `--follow` relit toutes les 2 secondes et affiche ce qui est nouveau, jusqu'à Ctrl-C |
 | `technas handoffs` | Qui est avec votre équipe après un renvoi, le plus récent d'abord : le numéro, quand, par qui (`bot`, `AI`, `call`, `failure`), ce que la personne a écrit, puis `with your team · bot silent for 1 h 30 more` ou `bot answers` |
 | `technas handback <numéro>` / `technas handback --all` | Rend une conversation (ou toutes) au bot : il répond de nouveau, sans attendre la fin du silence |
+| `technas phone` | Les numéros de téléphone où votre bot décroche, un par ligne : le numéro, puis `shared` (prêté par Technas) ou `own` (le vôtre). `--json` pour les mêmes données |
 | `technas invoke <nom> --message "42"` | Joue une fois la version hébergée et montre la conversation. Aussi `--choice`, `--tool … --arg …`, `--media https://…` (le bot hébergé télécharge le fichier depuis cette adresse), `--reply-to`, `--location`, les mêmes options `--call-*` et d'IA que `run`, `--raw`, ou l'événement en `'<json>'`. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime la fonction, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec npm : dans ce projet, ou avec `-g` là où la commande est installée pour toute la machine. `--check` dit seulement s'il en existe une plus récente |

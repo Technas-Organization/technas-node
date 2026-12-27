@@ -363,13 +363,13 @@ test("messageEvent and toolEvent: the events of the wire, without writing them",
 
 test("the events of a call and of the steps around the AI, without writing them; what is left out, Technas fills in", async () => {
   assert.deepEqual(EVENTS, ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"]);
-  assert.deepEqual(callStartEvent(), { type: "call.start", from: "22890000000" });
-  assert.deepEqual(callSpeechEvent("Bonjour"), { type: "call.speech", text: "Bonjour", from: "22890000000" });
+  assert.deepEqual(callStartEvent(), { type: "call.start", channel: "whatsapp", from: "22890000000" });
+  assert.deepEqual(callSpeechEvent("Bonjour"), { type: "call.speech", text: "Bonjour", channel: "whatsapp", from: "22890000000" });
   assert.deepEqual(callSpeechEvent("Bonjour", { turn: 3, elapsed: 42, from: "33612345678", state: { etape: 2 } }),
-    { type: "call.speech", text: "Bonjour", turn: 3, elapsed: 42, from: "33612345678", state: { etape: 2 } });
-  assert.deepEqual(callEndEvent(), { type: "call.end", from: "22890000000" });
+    { type: "call.speech", text: "Bonjour", turn: 3, elapsed: 42, channel: "whatsapp", from: "33612345678", state: { etape: 2 } });
+  assert.deepEqual(callEndEvent(), { type: "call.end", channel: "whatsapp", from: "22890000000" });
   assert.deepEqual(callEndEvent({ reason: "silence", duration: 30, turns: 0, transcript: [{ who: "bot", text: "Bonjour" }] }),
-    { type: "call.end", reason: "silence", duration: 30, turns: 0, transcript: [{ who: "bot", text: "Bonjour" }], from: "22890000000" });
+    { type: "call.end", reason: "silence", duration: 30, turns: 0, transcript: [{ who: "bot", text: "Bonjour" }], channel: "whatsapp", from: "22890000000" });
   assert.deepEqual(beforeReplyEvent("horaires"), { type: "ai.before_reply", text: "horaires", from: "22890000000" });
   assert.deepEqual(toolCallEvent("rembourser", { montant: 150 }, { text: "Remboursez-moi" }),
     { type: "ai.tool_call", tool: "rembourser", arguments: { montant: 150 }, text: "Remboursez-moi", from: "22890000000" });
@@ -381,7 +381,7 @@ test("the events of a call and of the steps around the AI, without writing them;
   const answer = { ok: true, outcome: "ok", version: 3, ms: 9, response: { dire: "Oui.", fin: "raccrocher" }, logs: "" };
   const s = server(() => ({ status: 200, body: answer }));
   assert.deepEqual(await functions(s.fetch).invoke(NAME, callSpeechEvent("Au revoir")), answer);
-  assert.deepEqual(s.seen[0].body, { event: { type: "call.speech", text: "Au revoir", from: "22890000000" } });
+  assert.deepEqual(s.seen[0].body, { event: { type: "call.speech", text: "Au revoir", channel: "whatsapp", from: "22890000000" } });
 });
 
 // ---- Les deux actions à poser dans un parcours ---------------------------------------------------

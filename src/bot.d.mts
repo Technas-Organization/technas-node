@@ -365,6 +365,11 @@ export declare const Channel: {
    * (`tc-` then a UUID), `message.country` is null. No 24-hour window, no `bot.onStatus`, no calls.
    */
   readonly TECHNAS_CHAT: "technas_chat";
+  /**
+   * A call on a real phone number: where a call came from (`call.channel === Channel.PHONE`). Nothing to declare: the
+   * call handlers answer it. Never the channel of a written message, never in `channels: [...]`.
+   */
+  readonly PHONE: "phone";
   readonly CALL: "call";
   /** The same as `WHATSAPP`, the name of before 0.59.0. */
   readonly WhatsApp: "whatsapp";
@@ -2285,7 +2290,12 @@ export declare class CallStart {
   readonly country: string | null;
   /** The language of the bot, or null. */
   readonly language: string | null;
-  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null });
+  /**
+   * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
+   * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
+   */
+  readonly channel: ChannelName;
+  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName });
 }
 
 /**
@@ -2320,8 +2330,13 @@ export declare class CallTurn {
   readonly country: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /**
+   * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
+   * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
+   */
+  readonly channel: ChannelName;
   constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null });
+    language?: string | null; usage?: CallUsage | null; channel?: ChannelName });
 }
 
 /** The keys a caller pressed on the phone during a call. Read only. `bot.onCallKeys` receives one. */
@@ -2347,7 +2362,12 @@ export declare class CallKeys {
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean });
+    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName });
+  /**
+   * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
+   * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
+   */
+  readonly channel: ChannelName;
   /** True when the caller SAID a choice of the `Menu` being read, instead of pressing its key. */
   readonly spoken: boolean;
   /** True when nobody answered: the `Menu` made its `default` choice after `silence` seconds. */
@@ -2370,8 +2390,13 @@ export declare class CallEnd {
   readonly sender: string;
   /** What the voice of the whole call has used, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /**
+   * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
+   * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
+   */
+  readonly channel: ChannelName;
   constructor(fields?: { id?: string; reason?: string; duration?: number; turns?: number;
-    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string; usage?: CallUsage | null });
+    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string; usage?: CallUsage | null; channel?: ChannelName });
 }
 
 /** A moment, read in a time zone. `ctx.now()` gives one. */
@@ -4428,6 +4453,8 @@ export interface TestHookOptions {
 export interface TestCallOptions extends TestHookOptions {
   /** The id of the call. Default "essai". */
   call?: string;
+  /** Where the call takes place: `Channel.PHONE` plays a call on a real phone number. Default `Channel.WHATSAPP`. */
+  channel?: "whatsapp" | "phone" | "technas_chat";
 }
 
 export interface TestCallSpeechOptions extends TestCallOptions {

@@ -22,6 +22,7 @@
 //   technas logs my_bot -n 20                # --follow keeps watching
 //   technas rollback my_bot
 //   technas handoffs                         # who is with your team after a hand-off
+//   technas phone                            # the phone numbers your bot answers calls on
 //   technas handback +22890000001            # the bot answers that person again (--all: everyone)
 //   technas init my_api --web                # a web app instead of a bot: a request comes in, JSON goes out
 //   technas run my_api --web                 # serve it on this machine (--port 8787), one line per request
@@ -35,6 +36,7 @@ import { Track } from "./bot.mjs";
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callEndEvent, callKeysEvent, callSpeechEvent, callStartEvent, check,
   ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
+import { NumberMode, PhoneError, createTechnasPhone } from "./phone.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
 import { fallbacks as channelFallbacks } from "./channels.js";
@@ -160,6 +162,7 @@ const GROUPS = [
     ["logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"],
     ["handoffs", "who the bot handed over to your team, and whether it is silent for them"],
     ["handback <number> | --all", "give a conversation back to the bot: it answers this person again"],
+    ["phone", "the phone numbers your bot answers calls on"],
     ["upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"],
     ["mcp", "serve these commands to a coding agent, as an MCP server"],
   ]],
@@ -201,7 +204,7 @@ class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
 const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], tracks: [1, 1], promote: [1, 1], rollback: [1, 2],
-  logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
+  logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], phone: [0, 0], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
   "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
@@ -1762,6 +1765,33 @@ export async function main(argv, io = {}) {
   return code;
 }
 
+const NUMBER_MODES = { [NumberMode.SHARED]: "shared (lent by Technas)", [NumberMode.OWN]: "own (your number)" };
+
+// `technas phone`: the phone numbers of the account, one per line.
+async function phoneCommand(phone, out) {
+  const { paint } = out;
+  const found = await phone.numbers.list();
+  const lines = found.numbers.map((one) => `${paint.bold(one.number)}  ${NUMBER_MODES[one.mode] ?? one.mode}`);
+  if (lines.length) {
+    lines.push(paint.dim(lines.length === 1 ? "A call to this number reaches the call handlers of your bot (call.channel is Channel.PHONE)."
+      : "A call to one of these numbers reaches the call handlers of your bot (call.channel is Channel.PHONE)."));
+  } else {
+    lines.push("No phone number on this account. Technas gives a number to an account for now: ask Technas for one.");
+  }
+  out.say(lines.join("\n"), found);
+  return 0;
+}
+
+// What to do about an error of `technas phone`: the remedies of the guide speak of hosted bots, not of numbers.
+function phoneRemedy(error) {
+  if (error.code === "not_found") return "Ask Technas to open phone numbers for your account.";
+  if (error.code === "unavailable") {
+    return error.status ? "Phone numbers could not be read at Technas. Run the same command again in a moment."
+      : "Check your connection, then run the same command again.";
+  }
+  return remedy(error.code, error.status);
+}
+
 async function command(argv, io) {
   const ui = tui.createTui({ stdout: io.stdout, stderr: io.stderr, stdin: io.stdin, env: io.env, json: argv.includes("--json"),
     noColor: argv.includes("--no-color"), platform: io.platform });
@@ -1796,6 +1826,10 @@ async function command(argv, io) {
       return await serveAgent(io);
     }
     if (LOCAL.has(command)) return await LOCAL_COMMANDS[command](flags, args, out, io);
+    if (command === "phone") {
+      // Its own client: the numbers are not read through the hosted bots.
+      return await phoneCommand(io.phone ?? createTechnasPhone({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" }), out);
+    }
     const functions = io.functions ?? createTechnasFunctions({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });
     return await COMMANDS[command](functions, flags, args, out, io);
   } catch (error) {
@@ -1807,6 +1841,7 @@ async function command(argv, io) {
       if (named === undefined && !ui.json && !argv.length) io.stderr.write(`\n${help(ui.paintError)}`);
       return 2;
     }
+    if (error instanceof PhoneError) return out.fail(error.code, error.message, [], phoneRemedy(error));
     if (error instanceof TechnasError) return out.fail(error.code, error.message, error.defects, remedy(error.code, error.status));
     if (error?.code && typeof error.code === "string" && error.syscall) {
       return out.fail("io", `the file or folder could not be read or written (${error.code})`, [], remedy("io"));

@@ -7,6 +7,7 @@ import type { TechnasIdentity } from "./identity.js";
 import type { TechnasSocial } from "./social.js";
 import type { TechnasFunctions } from "./functions.js";
 import type { TechnasWhatsApp } from "./whatsapp.js";
+import type { TechnasPhone } from "./phone.js";
 
 export declare const VERSION: string;
 export { AudioFormat, ErrorCode, FinishReason, ImageProvider, Model, ResponseFormat, Role, Voice } from "./names.js";
@@ -44,6 +45,8 @@ export interface Technas {
   readonly identity: TechnasIdentity;
   /** A person's own Instagram account, read with their agreement. Server side only. */
   readonly social: TechnasSocial;
+  /** The real phone numbers your bot answers calls on: `numbers.list()`. Server side only. */
+  readonly phone: TechnasPhone;
 }
 
 export declare function createTechnas(options?: TechnasOptions): Technas;

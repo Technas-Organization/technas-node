@@ -13,10 +13,10 @@ const url = (path) => new URL(`../${path}`, import.meta.url);
 const read = (path) => readFileSync(url(path), "utf8");
 const CONTRACT = JSON.parse(read("test/constants.json"));
 /** The same in tests/test_constants_contract.py of technas-python: changing the file means changing both repositories. */
-const CONTRACT_SHA256 = "67e6ba8864f1b8ef75d3528cb56a8ca057074670ea2d61708c258eaaaa474498";
+const CONTRACT_SHA256 = "f1f559f94fe16491853d6d156d32a385071940b67ec528ddcd1c97c7a5243a4f";
 /** The module of the Python SDK, then the file of this one. */
 const FILES = { bot: "bot.mjs", credits: "credits.mjs", db: "db.mjs", files: "files.mjs", functions: "functions.js", identity: "identity.js", limits: "limits.js", linking: "linking.mjs",
-  listing: "listing.mjs", names: "names.js", pay: "pay.js", referral: "bot.mjs", sales: "sales.mjs", social: "social.js", web: "web.mjs", whatsapp: "whatsapp.js" };
+  listing: "listing.mjs", names: "names.js", pay: "pay.js", phone: "phone.js", referral: "bot.mjs", sales: "sales.mjs", social: "social.js", web: "web.mjs", whatsapp: "whatsapp.js" };
 /** What travels alone with a hosted bot carries its own copy of the names of the AI. */
 const COPIES = ["ErrorCode", "FinishReason", "Model", "ResponseFormat", "Role", "Voice"];
 const DOCS = ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"];
@@ -112,7 +112,7 @@ test("the names of before 0.59.0 and the strings still work", async () => {
   const { LinkAnswer } = await import("../src/linking.mjs");
   assert.deepEqual([Channel.WhatsApp, KeysEnd.Terminator, Language.FrFR, MediaKind.Image, Timezone.AfricaLome, Weekday.Monday, Method.Get, Status.NotFound, HandoffBy.Failure, PaymentMethod.MobileMoney, LinkAnswer.CodeSent],
     [Channel.WHATSAPP, KeysEnd.TERMINATOR, Language.FR_FR, MediaKind.IMAGE, Timezone.AFRICA_LOME, Weekday.MONDAY, Method.GET, Status.NOT_FOUND, HandoffBy.FAILURE, PaymentMethod.MOBILE_MONEY, LinkAnswer.CODE_SENT]);
-  assert.deepEqual(Object.keys(Channel), ["WhatsApp", "Instagram", "Messenger", "Telegram", "TechnasChat", "Call"], "each constant is still listed once");
+  assert.deepEqual(Object.keys(Channel), ["WhatsApp", "Instagram", "Messenger", "Telegram", "TechnasChat", "Phone", "Call"], "each constant is still listed once");
   assert.equal(Timezone.UTC_PLUS_1, Timezone.offset(1));
   for (const options of [{ language: "fr", timezone: "Africa/Lome" }, { language: Language.Fr, timezone: Timezone.AfricaLome }, { language: Language.FR, timezone: Timezone.AFRICA_LOME }]) {
     const bot = new Bot("essai", options);

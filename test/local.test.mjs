@@ -364,10 +364,10 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(Object.keys(guide), ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions", "tool_parameters", "flow",
     "calls", "ai_hooks", "media", "handoffs", "web", "server", "limits", "errors", "outcomes", "wire", "mcp", "update"]);
   assert.equal(guide.version, JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version);
-  assert.equal(guide.steps.length, 12);
+  assert.equal(guide.steps.length, 13);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "promote", "tracks", "rollback", "secrets set", "secrets unset",
-    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "handback", "invoke", "remove", "upgrade", "mcp"]);
+    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "phone", "handback", "invoke", "remove", "upgrade", "mcp"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
     assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
@@ -867,7 +867,7 @@ test("{ sdk: true }: the whole SDK travels, and ctx.technas works where nothing 
 
   const secrets = { TECHNAS_SECRET: SECRET };
   let r = hosted(found.archive, { type: "whatsapp.message", text: "produits", from: "228", name: "Awa" }, secrets);
-  assert.equal(r.answer.actions[0].texte, "accounts,functions,identity,images,llm,pay,social,speech,whatsapp");
+  assert.equal(r.answer.actions[0].texte, "accounts,functions,identity,images,llm,pay,phone,social,speech,whatsapp");
   r = hosted(found.archive, { type: "whatsapp.message", text: "ia", from: "228", name: "Awa" }, secrets);
   assert.equal(r.answer.actions[0].texte, "de l'IA");
   assert.ok(r.lines.some((l) => l.startsWith("FETCH https://pay-api.technas.fr/") && l.endsWith("Bearer pk_demo12345678")), r.lines.join("\n"));
@@ -907,7 +907,7 @@ test("deploy stores the key of the account as the secret TECHNAS_SECRET of an SD
 test("run gives ctx.technas the TECHNAS_SECRET of this machine, and only to a bot built with the SDK", async () => {
   const root = folder({ "bot.mjs": SDK_BOT });
   let r = await technas(["run", root, "--message", "produits", "--json"], { env: { TECHNAS_SECRET: SECRET } });
-  assert.deepEqual([r.code, JSON.parse(r.out).response.actions[0].texte], [0, "accounts,functions,identity,images,llm,pay,social,speech,whatsapp"]);
+  assert.deepEqual([r.code, JSON.parse(r.out).response.actions[0].texte], [0, "accounts,functions,identity,images,llm,pay,phone,social,speech,whatsapp"]);
   assert.ok(!r.out.includes(SECRET));
   r = await technas(["run", root, "--message", "produits"]);
   assert.ok(r.code === 1 && r.out.includes("MissingSecret") && r.out.includes("TECHNAS_SECRET is not set on avec_sdk"));
