@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.66.0";
+export const VERSION = "0.67.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -192,7 +192,7 @@ const excludedDir = (name) => EXCLUDED_DIRS.has(name) || name.startsWith(".env")
 function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
   // Never quote the value received: it would end up in logs.
-  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the TECHNAS_SECRET variable.");
   return { mode: match[1], apiKey: match[2] };
 }
 

@@ -439,7 +439,7 @@ test("the help and the guide: both commands, the chapter on hand-offs, what hand
   assert.ok(help.includes("\n  handoffs                        who the bot handed over to your team, and whether it is silent for them\n") && help.includes("\n  handback <number> | --all       give a conversation back to the bot: it answers this person again\n"));
   assert.ok(help.includes("  technas handoffs\n  technas handback +22890000001\n"));
   assert.ok((await technas([])).err.includes("  handoffs  "), "`technas` alone shows them too");
-  for (const name of ["handoffs", "handback"]) assert.ok(commandHelp(name).includes(`usage: technas ${name} [-h] [--json] [--no-color]`) && commandHelp(name).includes("Reads the secret from TECHNAS_SECRET."));
+  for (const name of ["handoffs", "handback"]) assert.ok(commandHelp(name).includes(`usage: technas ${name} [-h] [--json] [--no-color]`) && commandHelp(name).includes("Reads the secret from TECHNAS_SECRET, else the key kept by `technas login`."));
   assert.ok(commandHelp("handback").includes("[--all] [number]") && commandHelp("chat").includes("/handback"));
   assert.deepEqual(Object.keys(GUIDE.handoffs), ["summary", "what_happens", "honest", "example", "commands", "sdk"]);
   assert.equal(GUIDE.handoffs.what_happens.length, 4);

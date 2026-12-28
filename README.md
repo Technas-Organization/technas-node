@@ -55,6 +55,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | The documents of a hosted bot | `import { Where, Desc, Gte, Set, Push } from "technas/db"`: what `ctx.db` reads and writes (documents, cache, SQL, graph), kept by Technas. See [The documents of a bot](#the-documents-of-a-bot-ctxdb) |
 | The files a hosted bot makes | `import { FileType } from "technas/files"`: `ctx.media.put` keeps a synthesized audio or a drawn image for a few days and gives its https link. See [A file the bot makes](#a-file-the-bot-makes-ctxmediaput) |
 | AI only | `import { createTechnasLlm } from "technas/llm"` |
+| The login of this machine | `import { Session, SecretSource } from "technas/login"`: what `technas login` keeps (`Session.current()`, `session.app`, `session.testMode`), `Session.open(code)`, `Session.close()`. Node only |
 | Voice only | `import { createTechnasSpeech } from "technas/speech"` |
 | The live stream of a call, on your server | `import { connect } from "technas/stream"`: the sound and the images of a call while it is on, read over a WebSocket; no dependency, no Technas secret. See `bot.callStream` |
 | Identity verification only | `import { createTechnasIdentity, IdentityState } from "technas/identity"`: the name on a person's ID document, verified once, paid in Technas credits. See [Identity](#identity-identity) |
@@ -79,11 +80,19 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.66.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.67.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
-in `TECHNAS_SECRET`.
+in `TECHNAS_SECRET` on a server or in a CI.
+
+On your own machine, you do not copy the secret at all. The same page shows one line, `technas login
+4821-7391-0264`, whose code changes every 30 seconds: copy it, paste it in your terminal. The code is not
+your secret, lasts less than a minute and works once. `technas` exchanges it for a new key, named after
+your machine, and keeps it in `~/.technas/credentials.json`, readable by you alone (mode 600). `deploy`,
+`logs`, `secrets` and `createTechnas()` in a local script (Node 20.16 and later) then read it by themselves.
+`TECHNAS_SECRET` always wins when it is set. `technas logout` revokes that key and forgets it; you also see
+it, with the name of the machine, in the Console. The Python command reads the same file: one login serves both.
 
 ## What is inside
 
@@ -321,7 +330,7 @@ npx technas init suivi_commande                            # the bot above (`npx
 npx technas run suivi_commande --message "42"              # runs it on this machine: no key, no network, nothing deployed
 npx technas chat suivi_commande                            # a live conversation with it, on this machine
 npx technas check suivi_commande                           # everything deploy checks, without sending anything
-export TECHNAS_SECRET=tps_test_…                           # the same secret as the rest of the SDK
+npx technas login 4821-7391-0264                           # the line shown in the Console (Developers › Keys); in a CI: export TECHNAS_SECRET=tps_test_…
 npx technas deploy suivi_commande                          # puts version 1 in service
 npx technas secrets set suivi_commande CLE_API < cle.txt   # the value comes on standard input, never as an argument
 npx technas invoke suivi_commande --message "42"           # runs the hosted version once: the answer and the logs

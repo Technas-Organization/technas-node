@@ -56,6 +56,7 @@ code, plusieurs découpes :
 | Les documents d'un bot hébergé | `import { Where, Desc, Gte, Set, Push } from "technas/db"` : ce que `ctx.db` lit et écrit (documents, cache, SQL, graphe), tenu par Technas. Voir [Les documents d'un bot](#les-documents-dun-bot--ctxdb) |
 | Les fichiers qu'un bot hébergé fabrique | `import { FileType } from "technas/files"` : `ctx.media.put` garde quelques jours un audio synthétisé ou une image dessinée, et rend son lien https. Voir [Un fichier que le bot fabrique](#un-fichier-que-le-bot-fabrique--ctxmediaput) |
 | L'IA seule | `import { createTechnasLlm } from "technas/llm"` |
+| La connexion de cette machine | `import { Session, SecretSource } from "technas/login"` : ce que `technas login` garde (`Session.current()`, `session.app`, `session.testMode`), `Session.open(code)`, `Session.close()`. Node seulement |
 | La voix seule | `import { createTechnasSpeech } from "technas/speech"` |
 | Le flux d'un appel en direct, sur votre serveur | `import { connect } from "technas/stream"` : le son et les images d'un appel pendant qu'il a lieu, lus par un WebSocket ; sans dépendance, sans secret Technas. Voir `bot.callStream` |
 | La vérification d'identité seule | `import { createTechnasIdentity, IdentityState } from "technas/identity"` : le nom écrit sur la pièce d'identité d'une personne, vérifié une fois, payé en crédits Technas. Voir [Identité](#identité-identity) |
@@ -80,11 +81,20 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.66.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.67.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
-pour la production. Posez-le dans `TECHNAS_SECRET`.
+pour la production. Posez-le dans `TECHNAS_SECRET` sur un serveur ou dans une CI.
+
+Sur votre machine, vous ne recopiez plus le secret. La même page affiche une ligne, `technas login
+4821-7391-0264`, dont le code change toutes les 30 secondes : copiez-la, collez-la dans votre terminal.
+Ce code n'est pas votre secret, vit moins d'une minute et ne sert qu'une fois. `technas` l'échange contre
+une clé neuve, au nom de votre machine, rangée dans `~/.technas/credentials.json`, lisible par vous seul
+(droits 600). `deploy`, `logs`, `secrets` et `createTechnas()` dans un script local (Node 20.16 ou plus
+récent) la lisent ensuite d'eux-mêmes. `TECHNAS_SECRET` garde toujours la priorité. `technas logout` révoque
+cette clé et l'oublie ; vous la voyez aussi, avec le nom de la machine, dans la Console. La commande Python
+lit le même fichier : une seule connexion sert aux deux.
 
 ## Ce qu'il y a dedans
 
@@ -328,7 +338,7 @@ npx technas init suivi_commande                            # le bot ci-dessus (`
 npx technas run suivi_commande --message "42"              # le joue sur ce poste : ni clé, ni réseau, rien de déposé
 npx technas chat suivi_commande                            # une conversation en direct avec lui, sur ce poste
 npx technas check suivi_commande                           # tout ce que deploy vérifie, sans rien envoyer
-export TECHNAS_SECRET=tps_test_…                           # le même secret que le reste du SDK
+npx technas login 4821-7391-0264                           # la ligne affichée dans la Console (Développeurs › Clés) ; en CI : export TECHNAS_SECRET=tps_test_…
 npx technas deploy suivi_commande                          # met la version 1 en service
 npx technas secrets set suivi_commande CLE_API < cle.txt   # la valeur arrive sur l'entrée standard, jamais en argument
 npx technas invoke suivi_commande --message "42"           # joue une fois la version hébergée : la réponse et les journaux

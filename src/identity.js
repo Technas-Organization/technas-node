@@ -26,7 +26,7 @@ export {
 };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.66.0";
+export const VERSION = "0.67.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const START_KEYS = new Set(["person", "declaredName", "returnUrl", "country"]);
 
@@ -54,7 +54,7 @@ export function createTechnasIdentity(options = {}) {
   const secret = () => {
     if (parsed) return parsed;
     const match = SECRET_RE.exec(resolveSecret(options.secret) ?? "");
-    if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+    if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the TECHNAS_SECRET variable.");
     return (parsed = { mode: match[1], apiKey: match[2] });
   };
   const doFetch = (...args) => (options.fetch ?? fetch)(...args);

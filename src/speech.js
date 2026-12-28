@@ -35,7 +35,7 @@ const RECORDING = { channels: 1, bits: 16, rate: 24000, seconds: 6 };
 function parseSecret(secret) {
   const match = SECRET_RE.exec(resolveSecret(secret) ?? "");
   // Ne jamais citer la valeur reçue : elle finirait dans les journaux.
-  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+  if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the TECHNAS_SECRET variable.");
   return { mode: match[1], apiKey: match[2] };
 }
 
