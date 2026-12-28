@@ -2063,12 +2063,15 @@ export const LOCAL_STREAM_URL = "wss://example.com/technas/streams/";
  *
  * The secret opens the stream: it goes in the header `Authorization: Bearer <secret>`, never in an address.
  * console.log, String, JSON.stringify and `ctx.log` write it `***`: read `stream.secret` to hand it over.
+ *
+ * `send` says what your server may SEND into this call (`send.audio`, `send.video`): both false unless the bot
+ * declared `bot.callStream({ sendAudio: true })` or `sendVideo`, and Technas grants it for this call.
  */
 export class CallStream {
   #secret;
 
-  /** @param {{ url?: string, secret?: string, audio?: boolean, video?: boolean, fps?: number, id?: string }} [fields] */
-  constructor({ url = "", secret = "", audio = false, video = false, fps = LIMITS.callStreamFps, id = "" } = {}) {
+  /** @param {{ url?: string, secret?: string, audio?: boolean, video?: boolean, fps?: number, id?: string, sendAudio?: boolean, sendVideo?: boolean }} [fields] */
+  constructor({ url = "", secret = "", audio = false, video = false, fps = LIMITS.callStreamFps, id = "", sendAudio = false, sendVideo = false } = {}) {
     /** The address of the stream, `wss://…`: a WebSocket. It holds no secret. */
     this.url = String(url ?? "");
     this.#secret = String(secret ?? "");
@@ -2080,6 +2083,11 @@ export class CallStream {
     this.fps = Number.isInteger(fps) ? fps : LIMITS.callStreamFps;
     /** The public name of the stream: the end of its address. */
     this.id = String(id ?? "");
+    /**
+     * What your server may send into this call: `send.audio` (its sound is played as the voice of the assistant),
+     * `send.video` (its images are shown as the video of the assistant; a video call on Technas Chat only).
+     */
+    this.send = Object.freeze({ audio: sendAudio === true, video: sendVideo === true });
     Object.freeze(this);
   }
 
@@ -2091,18 +2099,21 @@ export class CallStream {
   /** The offer of a `call.start` event, or null when it holds no stream. */
   static fromEvent(raw) {
     if (!isObject(raw) || typeof raw.url !== "string" || !raw.url || typeof raw.secret !== "string" || !raw.secret) return null;
+    const send = isObject(raw.send) ? raw.send : {};               // absent: nothing may be sent
     return new CallStream({ url: raw.url, secret: raw.secret, audio: raw.audio, video: raw.video, fps: raw.images_par_s,
-      id: typeof raw.id === "string" ? raw.id : "" });
+      id: typeof raw.id === "string" ? raw.id : "", sendAudio: send.audio, sendVideo: send.video });
   }
 
   /** As Technas writes it in `call.start`: with the secret. For `callStartEvent({ stream })`, never for a journal. */
   toEvent() {
-    return { id: this.id, url: this.url, secret: this.#secret, audio: this.audio, video: this.video, images_par_s: this.fps };
+    return { id: this.id, url: this.url, secret: this.#secret, audio: this.audio, video: this.video, images_par_s: this.fps,
+      ...(this.send.audio || this.send.video ? { send: { audio: this.send.audio, video: this.send.video } } : {}) };   // as Technas: no "send" for a stream that takes nothing
   }
 
   /** Without the secret. */
   toJSON() {
-    return { url: this.url, secret: "***", audio: this.audio, video: this.video, fps: this.fps };
+    return { url: this.url, secret: "***", audio: this.audio, video: this.video, fps: this.fps,
+      ...(this.send.audio || this.send.video ? { send: { audio: this.send.audio, video: this.send.video } } : {}) };
   }
 
   toString() {
@@ -2767,7 +2778,9 @@ function randomId(bytes = 32) {
 export function localStream(declared) {
   const id = randomId();
   return { id, url: LOCAL_STREAM_URL + id, secret: randomId(), audio: declared?.audio !== false, video: declared?.video === true,
-    images_par_s: Number.isInteger(declared?.images_par_s) ? declared.images_par_s : LIMITS.callStreamFps };
+    images_par_s: Number.isInteger(declared?.images_par_s) ? declared.images_par_s : LIMITS.callStreamFps,
+    // As Technas: "send" only for a bot that declares it.
+    ...(isObject(declared?.entrant) ? { send: { audio: declared.entrant.audio === true, video: declared.entrant.video === true } } : {}) };
 }
 
 /** Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called. */
@@ -8778,8 +8791,11 @@ export class Bot {
   /**
    * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller and,
    * in a video call, the images of the camera, as bytes. A server that transcribes, scores or records what is said.
+   * With `sendAudio` or `sendVideo`, your server may also talk and show images in the call, on the same connection.
    *
    *   bot.callStream({ audio: true, video: true, fps: 5 });
+   *   bot.callStream({ sendAudio: true });                        // your server listens AND talks
+   *   bot.callStream({ audio: false, sendAudio: true });          // your server only talks: audio: false, in full
    *   bot.onCallStart(async (call, ctx) => {
    *     if (call.stream) await handOver(call.stream.url, call.stream.secret);      // to your server, in the body of a request
    *     return new Say("Bonjour, je vous écoute.");
@@ -8789,6 +8805,14 @@ export class Bot {
    * camera, JPEG, `fps` a second (1 to 15, 5 when you set nothing); they come only in a video call on Technas Chat
    * whose caller agreed that the bot sees the camera. At least one of the two.
    *
+   * `sendAudio` (false): your server may send sound, played as the voice of the assistant (`stream.sendAudio(pcm)`,
+   * `stream.flush()`). `sendVideo` (false): it may send images, shown as the video of the assistant, in a video
+   * call on Technas Chat (`stream.sendVideo(jpeg)`). `call.stream.send` says, for each call, what Technas grants.
+   *
+   * `audio` is true when you leave it out, with `sendAudio` too: the bot then LISTENS to the caller, and the call
+   * opens with the announcement. A bot whose server only talks writes `audio: false` in full: nothing is listened
+   * to, nothing is announced, and `call.stream` is null on a call where Technas grants nothing to send.
+   *
    * The caller is always told: when the sound is streamed, the first words of the call say that the call is
    * listened to. Technas says them itself, in the language of the call. `announce` only changes the words (10 to 300
    * characters): the announcement is mandatory, an empty one is refused.
@@ -8796,22 +8820,23 @@ export class Bot {
    * Your server reads the stream with `connect(url, secret)` of `technas/stream`. Called once. Needs `onCallStart`,
    * and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is refused.
    *
-   * @param {{ audio?: boolean, video?: boolean, fps?: number, announce?: string }} [options]
+   * @param {{ audio?: boolean, video?: boolean, fps?: number, announce?: string, sendAudio?: boolean, sendVideo?: boolean }} [options]
    */
   callStream(options = {}) {
     const example = "bot.callStream({ audio: true, video: false, fps: 5 })";
     if (this.#stream) throw new BotError("invalid_bot", `bot.callStream is called once: a bot has one stream. ${example}.`);
     if (!isPlain(options)) throw new BotError("invalid_bot", `bot.callStream takes its options: ${example}, received ${show(options)}.`);
-    const unknown = Object.keys(options).find((key) => !["audio", "video", "fps", "announce"].includes(key));
+    const unknown = Object.keys(options).find((key) => !["audio", "video", "fps", "announce", "sendAudio", "sendVideo"].includes(key));
     if (unknown !== undefined) {
-      throw new BotError("invalid_bot", `bot.callStream({ ${unknown} }): the options are audio, video, fps and announce, e.g. ${example}.`);
+      throw new BotError("invalid_bot", `bot.callStream({ ${unknown} }): the options are audio, video, fps, announce, sendAudio and sendVideo, e.g. ${example}.`);
     }
-    const { audio = true, video = false, fps = LIMITS.callStreamFps, announce } = options;
-    for (const [name, value] of [["audio", audio], ["video", video]]) {
+    const { audio = true, video = false, fps = LIMITS.callStreamFps, announce, sendAudio = false, sendVideo = false } = options;
+    for (const [name, value] of [["audio", audio], ["video", video], ["sendAudio", sendAudio], ["sendVideo", sendVideo]]) {
       if (typeof value !== "boolean") throw new BotError("invalid_bot", `bot.callStream({ ${name} }): true or false, received ${show(value)}.`);
     }
-    if (!audio && !video) {
-      throw new BotError("invalid_bot", `bot.callStream({ audio: false, video: false }) asks for nothing: a stream carries the sound, the images, or both. ${example}.`);
+    if (!audio && !video && !sendAudio && !sendVideo) {
+      throw new BotError("invalid_bot", `bot.callStream({ audio: false, video: false }) asks for nothing: a stream carries the sound, the images, or both. ${example} `
+        + "(or { audio: false, sendAudio: true } for a server that only talks).");
     }
     if (!Number.isInteger(fps) || fps < LIMITS.callStreamFpsMin || fps > LIMITS.callStreamFpsMax) {
       throw new BotError("invalid_bot", `bot.callStream({ fps }): fps is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax} `
@@ -8831,7 +8856,9 @@ export class Bot {
           + `this one has ${length}.`);
       }
     }
-    this.#stream = { audio, video, images_par_s: fps, ...(words === null ? {} : { annonce: words }) };
+    // entrant: absent when the server sends nothing, so that nothing changes for a bot that only listens.
+    this.#stream = { audio, video, images_par_s: fps, ...(words === null ? {} : { annonce: words }),
+      ...(sendAudio || sendVideo ? { entrant: { audio: sendAudio, video: sendVideo } } : {}) };
     return this;
   }
 

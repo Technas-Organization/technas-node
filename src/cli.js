@@ -961,10 +961,12 @@ async function runStream(flags, directory, out, event, play) {
     port = Number(flags.streamPort);
     if (!/^\d+$/.test(String(flags.streamPort).trim()) || port < 1 || port > 65535) throw new Usage("--stream-port is a port of this machine, e.g. --stream-port 8788");
   }
+  const sendAudio = declared.entrant?.audio === true;
+  const sendVideo = declared.entrant?.video === true;
   let played;
   try {
     played = await stream.replay({ audio: declared.audio !== false ? flags.streamAudio ?? true : false, video: declared.video ? flags.streamVideo ?? true : false,
-      fps: declared.images_par_s ?? stream.DEFAULT_FPS, seconds, port });
+      fps: declared.images_par_s ?? stream.DEFAULT_FPS, seconds, port, sendAudio, sendVideo });
   } catch (error) {
     if (!(error instanceof stream.StreamError)) throw error;
     // What is wrong is said under the name of its option.
@@ -979,9 +981,10 @@ async function runStream(flags, directory, out, event, play) {
     const code = await play({ ...event, stream: played.toEvent() });
     if (code !== 0) return code;
     const carried = [played.audio ? "the sound" : null, played.video ? `${played.fps} images a second` : null].filter(Boolean).join(" and ");
+    const taken = [sendAudio ? "sound (stream.sendAudio, stream.flush)" : null, sendVideo ? "images (stream.sendVideo)" : null].filter(Boolean).join(" and ");
     out.beside(`${tui.state(paint.bold("stream"), `served at ${played.url}`, "on this machine only")}\n`
-      + `${paint.dim(`It carries ${carried}, for ${played.seconds} s once your reader connects: connect(url, secret) of technas/stream, with the url and the secret `
-        + "your bot.onCallStart just received in call.stream. Ctrl-C stops.")}\n`);
+      + `${paint.dim(`It ${carried ? `carries ${carried}` : "carries nothing, your server only sends"}, for ${played.seconds} s once your reader connects: connect(url, secret) of technas/stream, with the url and the secret `
+        + `your bot.onCallStart just received in call.stream. ${taken ? `It takes the ${taken} your server sends, with the bounds of Technas, and counts them; it plays none. ` : ""}Ctrl-C stops.`)}\n`);
     const giveUp = Date.now() + STREAM_WAIT.ms;
     let over = false;
     played.finished.then(() => { over = true; });
@@ -996,10 +999,26 @@ async function runStream(flags, directory, out, event, play) {
     }
     out.beside(`${tui.state(over ? "stream ended" : "stream stopped", `${played.connections} reader${played.connections === 1 ? "" : "s"}, `
       + `${played.audioFrames.toLocaleString("en-US")} frames of sound, ${played.images.toLocaleString("en-US")} image${played.images === 1 ? "" : "s"}`)}\n`);
+    if (sendAudio || sendVideo) {
+      out.beside(`${tui.state("received", `${played.receivedAudioSeconds.toFixed(2)} s of sound in ${played.receivedAudioFrames.toLocaleString("en-US")} `
+        + `frame${played.receivedAudioFrames === 1 ? "" : "s"}, ${played.receivedImages.toLocaleString("en-US")} image${played.receivedImages === 1 ? "" : "s"}, `
+        + `${played.receivedFlushes.toLocaleString("en-US")} flush${played.receivedFlushes === 1 ? "" : "es"}`,
+      `${played.receivedIgnored.toLocaleString("en-US")} ignored, ${played.receivedDropped.toLocaleString("en-US")} sent too fast`)}\n`);
+    }
     return 0;
   } finally {
     await played.close();
   }
+}
+
+// What `check` says of the stream of a call: what your server reads, and what it may send.
+function streamRow(manifest) {
+  if (!(manifest?.evenements ?? []).includes("call.stream")) return "";
+  const flux = manifest.flux ?? {};
+  const carried = [flux.audio !== false ? "the sound" : null, flux.video ? `${flux.images_par_s ?? 5} images a second` : null].filter(Boolean).join(" and ");
+  const sent = [flux.entrant?.audio === true ? "sound" : null, flux.entrant?.video === true ? "images" : null].filter(Boolean).join(" and ");
+  return (carried || !sent ? `; your server reads ${carried || "the stream"} of each call live (callStream)${flux.audio !== false ? ", and the caller is told first that the call is listened to" : ""}` : "")
+    + (sent ? `; your server may send ${sent} into each call (callStream)` : "");
 }
 
 /** What `check` and `deploy` say of voice calls: who answers the phone. No row for a bot that takes no call. */
@@ -1008,9 +1027,7 @@ function callsRow(manifest) {
   const video = ((manifest?.evenements ?? []).includes("call.video")
     ? `; in a video call your code sees an image of the camera every ${manifest.camera?.intervalle_s ?? 5} s (onCallVideo)` : "")
     + ((manifest?.evenements ?? []).includes("call.camera") ? "; your code is told when the caller turns the camera off or back on (onCallCamera)" : "")
-    + ((manifest?.evenements ?? []).includes("call.stream")
-      ? `; your server reads ${[manifest.flux?.audio !== false ? "the sound" : null, manifest.flux?.video ? `${manifest.flux?.images_par_s ?? 5} images a second` : null].filter(Boolean).join(" and ") || "the stream"} `
-        + "of each call live (callStream), and the caller is told first that the call is listened to" : "");
+    + streamRow(manifest);
   if (ledByAi(manifest)) {
     const tools = (manifest.outils ?? []).length;
     const parts = [...(tools ? [`your ${tools} tool${tools === 1 ? "" : "s"}`] : []), ...(manifest.consignes ? ["your instructions"] : [])];

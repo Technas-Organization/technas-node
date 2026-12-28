@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.68.0";
+export const VERSION = "0.69.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -533,11 +533,16 @@ function manifestDefects(m) {
   const streamListed = Array.isArray(m.evenements) && m.evenements.includes(STREAM_EVENT);
   if (!("flux" in m)) {
     if (streamListed) defects.push("`evenements` lists \"call.stream\" without `flux`: say what the stream carries, bot.callStream({ audio: true, video: true, fps: 5 })");
-  } else if (!isObject(m.flux) || Object.keys(m.flux).some((key) => !["audio", "video", "images_par_s", "annonce"].includes(key))
+  } else if (!isObject(m.flux) || Object.keys(m.flux).some((key) => !["audio", "video", "images_par_s", "annonce", "entrant"].includes(key))
     || typeof (m.flux.audio ?? false) !== "boolean" || typeof (m.flux.video ?? false) !== "boolean") {
-    defects.push("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": \"…\"}: write bot.callStream({ audio: true, video: true, fps: 5 })");
+    defects.push("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": \"…\", "
+      + "\"entrant\": {\"audio\": true or false, \"video\": true or false}}: write bot.callStream({ audio: true, video: true, fps: 5 })");
+  } else if ("entrant" in m.flux && (!isObject(m.flux.entrant) || Object.keys(m.flux.entrant).some((key) => !["audio", "video"].includes(key))
+    || Object.values(m.flux.entrant).some((value) => typeof value !== "boolean"))) {
+    defects.push("`flux.entrant` is {\"audio\": true or false, \"video\": true or false}, what your server may send into the call: "
+      + "write bot.callStream({ sendAudio: true, sendVideo: true })");
   } else {
-    if (m.flux.audio === false && !m.flux.video) defects.push("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true (bot.callStream({ audio: true }))");
+    if (m.flux.audio === false && !m.flux.video && m.flux.entrant?.audio !== true && m.flux.entrant?.video !== true) defects.push("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true (bot.callStream({ audio: true }))");
     const rate = "images_par_s" in m.flux ? m.flux.images_par_s : LIMITS.callStreamFpsMin;
     if (!Number.isInteger(rate) || rate < LIMITS.callStreamFpsMin || rate > LIMITS.callStreamFpsMax) {
       defects.push(`\`flux.images_par_s\` is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}: write bot.callStream({ fps: 5 })`);

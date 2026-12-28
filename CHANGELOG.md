@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.69.0
+
+- Your server may now SEND into a call, on the stream it already reads.
+  `bot.callStream({ ..., sendAudio: false, sendVideo: false })`: with `sendAudio: true` the sound your server sends
+  is played as the voice of the assistant; with `sendVideo: true` its images are shown as the video of the
+  assistant, in a video call on Technas Chat only. The manifest carries `flux.entrant: { audio, video }` only when
+  one of the two is true: nothing changes for a bot that only listens.
+- `audio` is still `true` when you leave it out, with `sendAudio` too: the bot then listens and the caller hears
+  the announcement. A bot whose server only talks writes `audio: false` in full,
+  `bot.callStream({ audio: false, sendAudio: true })`: nothing is listened to, nothing is announced, and
+  `call.stream` is `null` on a call where nothing is granted. `bot.callStream({ audio: false })` alone is refused,
+  as before.
+- `call.stream.send` (`.audio`, `.video`) says what Technas grants for each call; both are `false` when the event
+  says nothing. `stream.format.send` (`.audio`, `.video`, `null` for what is not taken) says it again on the
+  connection: the format object has this new key, always.
+- On the connection: `await stream.sendAudio(pcm)`, `await stream.sendVideo(jpeg)`, `await stream.flush()`.
+  `sendAudio` takes 16-bit PCM, mono, 16,000 Hz, 640 bytes (20 ms) at least and an even number of bytes; a longer
+  buffer is cut in frames of 20 ms (the last one carries what is left) and sent at the pace of a call, one second
+  ahead at most (`SEND_AUDIO_AHEAD`), because Technas drops without a word what comes faster than 1.5 times the
+  pace of a call with 3 seconds ahead. `sendVideo` takes one JPEG (it starts with `FF D8`) of 300,000 bytes at
+  most. `flush` (a frame of type 4, `Flush`, `FrameType.FLUSH`) drops the sound not played yet and stops a
+  `sendAudio` in progress.
+- Refused on your server before anything is sent, with a `StreamError`: `not_granted` (a new code: the stream does
+  not take it for this call), `invalid_frame` (half a sample, less than 20 ms, not a JPEG, an image too big),
+  `closed`, `invalid_request` (the stream is not open yet).
+- What you cannot count on when you send: the very first frames can be lost (nothing is kept before the voice of
+  the call is there, nor while a new connection replaces yours); sound sent right before a `flush` may never be
+  played; sound sent while the assistant says something else waits for the end of its sentence, 3 seconds at
+  most; the sound stops when the caller cuts in.
+- Try it without a call: `replay({ sendAudio: true, sendVideo: true })` takes what a reader sends with the bounds
+  of Technas and counts it (`played.receivedAudioFrames`, `played.receivedAudioSeconds`, `played.receivedImages`,
+  `played.receivedFlushes`, `played.receivedIgnored`, `played.receivedDropped`); a message past the bound closes
+  the connection with 1009 (1 KB for a text and for a stream that takes nothing, 5 + 3,200 bytes with the sound,
+  5 + 300,000 with the images). `replay({ audio: false, sendAudio: true })` is a stream your server only talks on,
+  open for its `seconds`. `technas run . --call-stream` does the same for a bot that declares it, and prints what
+  it received; `technas check` says what your server may send.
+- Not in this version: the addresses a stream may be read from. Technas does not take them yet.
+- Sending is not open on every Technas yet: where it is not, `call.stream.send` is `false` and `false`, and
+  `sendAudio` throws `not_granted`. technas-python 0.87.0 has `send_audio`, `send_video` and `flush` too; its new
+  error code `certificates` (a Python without a certificate store) has no equivalent here, Node carries its own
+  certificates.
+
 ## 0.68.0
 
 - `Bubbles.PER_TEXT`: one WhatsApp bubble per text of a reply, in the order written, then the links, files and

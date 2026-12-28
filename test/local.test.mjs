@@ -416,7 +416,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual([guide.server.python, guide.server.node, guide.server.memory_mb], ["3.13", "22", 128]);
   assert.deepEqual(guide.limits.map((l) => l.name), ["archive", "archive_unzipped", "archive_files", "functions", "versions", "timeout", "timeout_with_tools", "memory",
     "answer", "actions", "text", "links", "button", "choices", "state", "profile", "tools", "fallback", "network", "network_sent", "secrets", "settings", "calls", "not_from_code",
-    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "call_keys", "call_keys_silence", "call_video_every", "call_stream_fps", "call_stream_announce", "call_silence_wait",
+    "call_say", "call_greeting", "call_messages", "call_functions", "call_tools", "call_tool_calls", "call_keys", "call_keys_silence", "call_video_every", "call_stream_fps", "call_stream_announce", "call_stream_send_audio", "call_stream_send_image", "call_silence_wait",
     "later_delay", "later_data", "later_per_reply", "later_chain", "later_chain_time", "later_interval", "later_per_person", "later_per_account",
     "schedules", "schedule_gap", "schedule_sends", "schedule_late",
     "callback_expires", "callback_data", "callback_body", "callback_per_reply", "callback_per_person", "callback_per_account", "key", "cancel_keys", "hook_timeout", "hook_reply", "deny_reason", "instructions",

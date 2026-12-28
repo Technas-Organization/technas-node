@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.68.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.69.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -642,6 +642,49 @@ To know before you build on it:
     `const played = await replay({ audio: "hello.wav", video: true, seconds: 2 })` serves the same and gives `played.url`
     and `played.secret` (`await played.close()` when done); `await bot.testCallStart()` offers an address that nothing
     serves.
+  - **Your server may also talk and show images in the call** (0.69.0), on the same connection.
+    `bot.callStream({ sendAudio: true })`: the sound your server sends is played as the voice of the assistant.
+    `bot.callStream({ sendVideo: true })`: its images are shown as the video of the assistant, in a video call on
+    Technas Chat only. `call.stream.send` (`.audio`, `.video`) says what Technas grants for each call, and
+    `stream.format.send` says it again on the connection (`null` for what is not taken); both are `false` for a
+    bot that declares neither.
+
+    ```js
+    bot.callStream({ sendAudio: true });                 // your server listens AND talks
+    bot.callStream({ audio: false, sendAudio: true });   // your server only talks: audio: false, in full
+    ```
+
+    ```js
+    const stream = await connect(url, secret).open();
+    await stream.sendAudio(pcm);                         // 16-bit PCM, mono, 16,000 Hz, any length from 20 ms
+    await stream.sendVideo(jpeg);                        // one whole JPEG, 300,000 bytes at most
+    await stream.flush();                                // the caller cut in: drop the sound not played yet
+    ```
+
+    - **`audio` is `true` when you leave it out**, with `sendAudio` too: the bot then listens to the caller, and
+      the call opens with the announcement. A bot whose server only talks writes `audio: false` in full: nothing
+      is listened to, nothing is announced, and `call.stream` is `null` on a call where nothing is granted.
+    - `stream.sendAudio(pcm)`: 640 bytes (20 ms) at least, an even number of bytes, as long as you like. A longer
+      buffer is cut for you in frames of 20 ms (the last one carries what is left) and sent at the pace of a
+      call, one second ahead at most: Technas drops, without a word, what comes faster than 1.5 times the pace
+      of a call with 3 seconds ahead. One `sendAudio` at a time.
+    - `stream.sendVideo(jpeg)`: one whole JPEG (it starts with `FF D8`), 300,000 bytes at most, 15 a second at
+      most; Technas brings it down to 640 pixels. Two seconds without an image and the face of the assistant
+      comes back.
+    - `stream.flush()` drops the sound sent and not played yet. It stops a `sendAudio` in progress and takes
+      with it the sound that waits at Technas: sound sent right before a flush may never be played.
+    - What Technas would not take is refused on your server, before anything is sent, with a `StreamError`:
+      `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
+      20 ms, not a JPEG, an image too big), `closed`.
+    - What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
+      is there, nor while a new connection replaces yours); sound sent while the assistant says something else
+      waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in. Technas
+      tells your server none of this.
+    - Try it without a call: for a bot that declares `sendAudio` or `sendVideo`, `technas run . --call-stream`
+      takes what your server sends with the bounds of Technas, plays none of it and counts it (`received`:
+      seconds of sound, images, flushes, ignored, sent too fast). In a test,
+      `replay({ sendAudio: true, sendVideo: true })` then `played.receivedAudioFrames`, `played.receivedImages`,
+      `played.receivedFlushes`, `played.receivedIgnored` and `played.receivedDropped`.
 
 #### A menu with sub-menus
 
