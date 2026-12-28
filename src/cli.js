@@ -28,7 +28,11 @@
 //   technas run my_api --web                 # serve it on this machine (--port 8787), one line per request
 //   technas invoke my_api --get /api/tarifs  # play a request on the hosted version (--post PATH --data '{…}')
 //
-// The secret comes from TECHNAS_SECRET, like the rest of the SDK. --json prints data, for a program.
+//   technas login 4821-7391-0264             # once per machine: the line shown in the Console (Developers › Keys)
+//   technas logout                           # revoke the key of this machine and forget it
+//
+// The secret comes from TECHNAS_SECRET when it is set (a CI, a server), else from the key kept by
+// `technas login` (~/.technas/credentials.json, readable by you alone). --json prints data, for a program.
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
@@ -36,6 +40,7 @@ import { Track, localStream } from "./bot.mjs";
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callCameraEvent, callEndEvent, callKeysEvent, callVideoEvent, callSpeechEvent, callStartEvent, check,
   ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
+import * as login from "./login.js";
 import { NumberMode, PhoneError, createTechnasPhone } from "./phone.js";
 import * as tui from "./tui.js";
 import { match as matchTyped } from "./typed_choice.js";
@@ -141,7 +146,11 @@ const GROUPS = [
     ["invoke <name> --message \"42\"", "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\nand the same options as run, --due, --callback, --status and --schedule NAME included; --media takes an https address)\n"
       + "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"],
   ]],
-  ["Ship", "at Technas, with TECHNAS_SECRET", [
+  ["Connect", "this machine to your app, once", [
+    ["login <code>", "paste the line shown in the Console (Developers › Keys): the code works once, for 30 seconds.\nThe key of this machine is kept in ~/.technas/credentials.json, readable by you alone;\na CI sets TECHNAS_SECRET instead, and it always wins"],
+    ["logout [--keep-key|--revoke]", "revoke the key of this machine and forget it (--keep-key: only forget it here)"],
+  ]],
+  ["Ship", "at Technas, once connected", [
     ["deploy [directory] [--note TEXT] [--track TRACK]", "put the code of a folder in service, as a new version;\n--track internal or external: for the people of a test only"],
     ["secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"],
     ["secrets unset <name> <KEY>", "remove a secret"],
@@ -159,7 +168,7 @@ const GROUPS = [
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
     ["remove <name>", "delete a bot, its versions and its secrets"],
   ]],
-  ["Watch", "at Technas, with TECHNAS_SECRET", [
+  ["Watch", "at Technas, once connected", [
     ["list", "your bots"],
     ["versions <name>", "the versions kept for a bot"],
     ["tracks <name> [--add NUMBER]", "the tests of a bot: versions, testers, link, what the testers wrote"],
@@ -171,7 +180,7 @@ const GROUPS = [
     ["mcp", "serve these commands to a coding agent, as an MCP server"],
   ]],
 ];
-const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
+const EXAMPLES = ["technas init my_bot --more", "technas chat my_bot", "technas login 4821-7391-0264", "technas run my_bot --message \"42\"", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
   "technas run my_bot --call-speech \"Où est ma commande ?\"",
   "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot", "technas logs my_bot --follow", "technas handoffs",
   "technas handback +22890000001", "technas init my_api --web", "technas run my_api --web", "technas invoke my_api --get /api/tarifs"];
@@ -207,20 +216,20 @@ function help(paint = tui.PLAIN) {
 class Usage extends Error {}
 
 // How many arguments each command takes: [least, most].
-const ARITY = { upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], tracks: [1, 1], promote: [1, 1], rollback: [1, 2],
+const ARITY = { login: [0, 1], logout: [0, 0], upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], tracks: [1, 1], promote: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], phone: [0, 0], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
   "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
-const VALUED = { "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
+const VALUED = { "--device": "device", "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--reason": "reason",
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings", "--add": "add" };
-const SWITCHES = { "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--menu": "menu", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
+const SWITCHES = { "--keep-key": "keepKey", "--revoke": "revoke", "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--menu": "menu", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
   "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-stream": "callStream", "--call-end": "callEnd", "--web": "web",
   "--expired": "expired", "--dry-run": "dryRun" };
 // Options whose value may be left out: --callback alone is an empty body (null), --schedule alone the only task of the bot.
@@ -880,7 +889,7 @@ async function serveWeb(flags, directory, out, io) {
   const { paint } = out;
   const write = (text, data) => io.stdout.write(`${out.clean(out.asJson ? JSON.stringify(data) : text)}\n`);
   const served = await serve(directory, { port: flags.port === undefined ? WEB_PORT : Number(flags.port), secrets,
-    key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined,
+    key: secretOf(io),
     onRequest(request) {
       const { logs, ...told } = request;
       const lines = [tui.state(`${paint.bold(request.method)} ${request.path}`, statusPaint(request.status, paint), request.note, paint.dim(`${request.ms} ms`)),
@@ -1150,7 +1159,7 @@ async function chat(flags, [directory = "."], out, io) {
   for (const value of Object.values(secrets)) out.hide(value);
   const { from = "22890000000" } = senderOf(flags);
   const who = flags.senderName ?? "Test";
-  const key = io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined;
+  const key = secretOf(io);
   // Read once before the first word: a bot that does not load says so now.
   const manifest = await readManifest(directory);
   const settings = await settingsOf(flags, directory);
@@ -1419,7 +1428,7 @@ const LOCAL_COMMANDS = {
     const profile = await profileFor(directory, event, profileFlag(flags));
     // A bot built with { sdk: true } connects ctx.technas with the secret of this machine.
     const before = await databaseMarks(directory);
-    const result = await run(directory, event, { secrets, key: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || undefined, settings, profile });
+    const result = await run(directory, event, { secrets, key: secretOf(io), settings, profile });
     if (event.type === WEB_EVENT) {
       return showRequest(result, "local", out, { event, raw: flags.raw,
         more: result.ok || out.asJson ? [] : [`${out.paint.bold("fix:")} read the last line above, correct the code, run the same command again.`] });
@@ -1497,7 +1506,7 @@ const LOCAL_COMMANDS = {
     if (!baseUrl.startsWith("https://")) {
       throw new Usage("--base-url is missing: the public https address of the folder where you put the files, e.g. --base-url https://media.example.com/menus");
     }
-    const speech = io.speech ?? (await import("./speech.js")).createTechnasSpeech({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });
+    const speech = io.speech ?? (await import("./speech.js")).createTechnasSpeech({ secret: secretOf(io) || "" });
     const done = await record(sentences, speech, { ...where, baseUrl: baseUrl.replace(/\/+$/, ""), maxCredits,
       tell: (line) => { if (!out.asJson) io.stdout.write(`${line}\n`); } });
     out.say(`${done.recorded.length} menu(s) recorded in ${folder} for ${done.credits} AI credits. Now put these files at ${baseUrl}, then \`technas deploy ${directory}\`.`,
@@ -1929,12 +1938,86 @@ function phoneRemedy(error) {
   return remedy(error.code, error.status);
 }
 
+/** The secret of a command: TECHNAS_SECRET first (a CI), else the key kept by `technas login`. */
+const secretOf = (io) => login.resolveSecret(io.env);
+
+const LOGIN_REMEDIES = {
+  invalid_code: "Copy a new line from the Console (Developers › Keys) and paste it right away: a code lasts 30 seconds and works once.",
+  rate_limited: "Wait a minute, then copy a new line from the Console.",
+  too_many_codes: "Wait a minute, then copy a new line from the Console.",
+  key_unrestricted: "A production key must be limited first: in the Console, open API access and add an IP address or a domain. Or log in with the test mode.",
+  unreachable: "Check your connection, then copy a new line from the Console.",
+  unavailable: "Run the same command in a moment, with a new line from the Console.",
+  last_live_key: "This is the last production key of the app: create another one in the Console first, or run: technas logout --keep-key",
+  not_a_login_key: "Revoke it in the Console (Developers › Keys).",
+  no_home: "Set TECHNAS_CONFIG_DIR to a folder only you can read, then run the same command with a new line from the Console.",
+};
+const loginFail = (out, error) => out.fail(error.code, error.message, [], LOGIN_REMEDIES[error.code] ?? LOGIN_REMEDIES.unavailable);
+
+async function loginCommand(flags, [code], out, io) {
+  out.hide(code);                                          // never printed back, whatever comes next
+  if (!code) throw new Usage("the code is missing. Copy the whole line from the Console (Developers › Keys): technas login 4821-7391-0264");
+  const session = await login.Session.open(code, { device: flags.device, fetch: io.loginFetch, env: io.env });
+  out.hide(session.secret);
+  const place = login.credentialsPath(io.env);
+  const lines = [`${out.paint.green(tui.CHECK)} Connected to ${session.app || "your app"} (${session.mode})${session.account ? `, account ${session.account}` : ""}`,
+    `The key of this machine (${session.device}) is kept in ${place}, readable by you alone.`,
+    "Revoke it: technas logout, or the Console (Developers › Keys)."];
+  if (login.secretSource(io.env) === login.SecretSource.ENVIRONMENT) {
+    lines.push(`${out.paint.yellow(tui.WARNING)} TECHNAS_SECRET is set in this terminal and wins over the login: unset TECHNAS_SECRET`);
+  }
+  out.say(lines.join("\n"), { app: session.app, account: session.account, mode: session.mode, device: session.device, key_id: session.keyId, stored_in: place });
+  return 0;
+}
+
+async function logoutCommand(flags, out, io) {
+  const session = login.Session.current(io.env);
+  if (!session) {
+    out.say("Nobody is logged in on this machine: nothing to do.", { logged_out: false, revoked: false });
+    return 0;
+  }
+  out.hide(session.secret);
+  const result = { logged_out: true, revoked: false, app: session.app, mode: session.mode, device: session.device, bots: [] };
+  let bots = [];
+  if (!flags.keepKey && !flags.revoke) {
+    // Read with the key itself, whatever the environment holds: it is THIS key we are about to revoke.
+    try {
+      const functions = io.functions ?? createTechnasFunctions({ secret: session.secret });
+      bots = (await functions.list()).filter((fn) => fn.secrets.includes("TECHNAS_SECRET")).map((fn) => fn.name).sort();
+    } catch (error) {
+      if (!(error instanceof TechnasError)) throw error;
+      bots = [];                                           // no access to hosted bots: no bot can hold the key
+    }
+  }
+  const where = `${session.app || "your app"} (${session.mode})`;
+  if (flags.keepKey || bots.length) {
+    login.Session.forget(io.env);
+    result.bots = bots;
+    const why = bots.length
+      ? `${bots.join(", ")} may run with it (TECHNAS_SECRET of a bot with sdk: true). Once they have another key, revoke it in the Console (Developers › Keys), or: technas login <code>, then technas logout --revoke`
+      : "Revoke it in the Console (Developers › Keys) when you want.";
+    out.say(`${out.paint.green(tui.CHECK)} Logged out of ${where} on this machine.\n${out.paint.yellow(tui.WARNING)} The key is still valid. ${why}`, result);
+    return 0;
+  }
+  try {
+    await login.Session.close({ fetch: io.loginFetch, env: io.env });
+  } catch (error) {
+    if (!(error instanceof login.LoginError)) throw error;
+    out.beside("Logged out on this machine, but the key is not revoked.");   // the file is gone already
+    return loginFail(out, error);
+  }
+  result.revoked = true;
+  out.say(`${out.paint.green(tui.CHECK)} Logged out of ${where}: the key of this machine (${session.device}) is revoked and forgotten.`, result);
+  return 0;
+}
+
 async function command(argv, io) {
   const ui = tui.createTui({ stdout: io.stdout, stderr: io.stderr, stdin: io.stdin, env: io.env, json: argv.includes("--json"),
     noColor: argv.includes("--no-color"), platform: io.platform });
   const out = output(io, ui);
   out.hide(io.env.TECHNAS_SECRET);
   out.hide(io.env.TECHNAS_PAY_SECRET);
+  out.hide(login.Session.current(io.env)?.secret);
   try {
     const { flags, command, args } = parse(argv);
     if (flags.version) {
@@ -1962,12 +2045,14 @@ async function command(argv, io) {
       const { serve: serveAgent } = await import("./mcp.js");          // loaded here: only an agent needs it
       return await serveAgent(io);
     }
+    if (command === "login") return await loginCommand(flags, args, out, io);
+    if (command === "logout") return await logoutCommand(flags, out, io);
     if (LOCAL.has(command)) return await LOCAL_COMMANDS[command](flags, args, out, io);
     if (command === "phone") {
       // Its own client: the numbers are not read through the hosted bots.
-      return await phoneCommand(io.phone ?? createTechnasPhone({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" }), out);
+      return await phoneCommand(io.phone ?? createTechnasPhone({ secret: secretOf(io) || "" }), out);
     }
-    const functions = io.functions ?? createTechnasFunctions({ secret: io.env.TECHNAS_SECRET || io.env.TECHNAS_PAY_SECRET || "" });
+    const functions = io.functions ?? createTechnasFunctions({ secret: secretOf(io) || "" });
     return await COMMANDS[command](functions, flags, args, out, io);
   } catch (error) {
     if (error instanceof Usage) {
@@ -1978,6 +2063,7 @@ async function command(argv, io) {
       if (named === undefined && !ui.json && !argv.length) io.stderr.write(`\n${help(ui.paintError)}`);
       return 2;
     }
+    if (error instanceof login.LoginError) return loginFail(out, error);
     if (error instanceof PhoneError) return out.fail(error.code, error.message, [], phoneRemedy(error));
     if (error instanceof TechnasError) return out.fail(error.code, error.message, error.defects, remedy(error.code, error.status));
     if (error?.code && typeof error.code === "string" && error.syscall) {

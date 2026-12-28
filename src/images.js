@@ -20,7 +20,7 @@ import { ImageProvider } from "./names.js";
 export { LimitReached, TechnasError, ImageProvider };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.66.0";
+export const VERSION = "0.67.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 const KEYS = new Set(["prompt", "width", "height", "steps", "seed", "provider"]);
 const SIDE_MIN = 256, SIDE_MAX = 1536, PIXELS_MAX = 1024 * 1024, STEPS_MAX = 8, PROMPT_MAX = 2000;
@@ -58,7 +58,7 @@ export function createTechnasImages(options = {}) {
   const secret = () => {
     if (parsed) return parsed;
     const match = SECRET_RE.exec(resolveSecret(options.secret) ?? "");
-    if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+    if (!match) throw new TechnasError("invalid_secret", "Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the TECHNAS_SECRET variable.");
     return (parsed = { mode: match[1], apiKey: match[2] });
   };
   const doFetch = (...args) => (options.fetch ?? fetch)(...args);

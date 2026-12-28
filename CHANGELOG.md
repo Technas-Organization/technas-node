@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.67.0
+
+- `technas login <code>`: connect your machine with one line copied from the Console (Developers › Keys). The
+  page shows `technas login 4821-7391-0264`; its code changes every 30 seconds, works once, and is never your
+  secret. The command exchanges it for a NEW key, named after the machine (`--device NAME` to choose the name),
+  kept in `~/.technas/credentials.json`, readable by you alone (mode 600, folder at 700). You see that key in
+  the Console, with the name of the machine. The Python command reads the same file: one login serves both.
+- Every command (`deploy`, `logs`, `secrets`, `settings`, `invoke`, `phone`…) reads the secret in this order:
+  `TECHNAS_SECRET` (a CI, a server: it always wins), then the key of `technas login`. So does every client
+  (`createTechnas()`, `createTechnasFunctions()`…) after the `secret` given in your code, on Node 20.16 and
+  later; on an older Node, pass it: `createTechnas({ secret: Session.current()?.secret })`.
+  `export TECHNAS_SECRET=…` still works as before.
+- `technas logout` revokes the key of this machine at Technas and forgets it. When a hosted bot may run with it
+  (a bot with `{ sdk: true }` keeps `TECHNAS_SECRET`), the key is only forgotten here and the command names the
+  bots; `--revoke` revokes it anyway, `--keep-key` never calls Technas.
+- From your code, Node only: `technas/login` gives `Session` (`Session.open(code)`, `Session.current()`,
+  `Session.close()`, `session.app`, `session.testMode`, `session.device`), `resolveSecret()`, `secretSource()`
+  (a `SecretSource`), and `LoginError` (`invalid_code`, `rate_limited`, `unreachable`, `key_unrestricted`).
+- Neither the code nor the key is printed, logged or put in an address: the code travels in the body of one
+  POST, and what is not twelve digits never leaves the machine (a secret pasted by mistake is not echoed).
+  A session never shows its secret when it is printed or turned into JSON.
+- `TECHNAS_CONFIG_DIR` moves `~/.technas` elsewhere (a container, a test). `npm test` never reads the login of
+  the machine it runs on.
+- `technas guide`, `technas --help` and the `invalid_secret` error now teach `technas login` first; the
+  variable stays described for a CI.
+
 ## 0.66.0
 
 - `bot.callStream({ audio: true, video: false, fps: 5, announce })`: the live stream of each call, read by YOUR server

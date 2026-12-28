@@ -18,7 +18,7 @@ import { LimitReached, TechnasError } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.66.0";
+export const VERSION = "0.67.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 
 /** Whose number it is: `number.mode === NumberMode.SHARED`. */
@@ -65,7 +65,7 @@ export function createTechnasPhone(options = {}) {
     if (parsed) return parsed;
     const match = SECRET_RE.exec(resolveSecret(options.secret) ?? "");
     // Never quote the value received: it would end up in logs.
-    if (!match) throw new PhoneError("invalid_secret", "Technas secret missing or malformed. Check the TECHNAS_SECRET variable.");
+    if (!match) throw new PhoneError("invalid_secret", "Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the TECHNAS_SECRET variable.");
     return (parsed = { mode: match[1], apiKey: match[2] });
   };
   const doFetch = (...args) => (options.fetch ?? fetch)(...args);

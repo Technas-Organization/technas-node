@@ -16,10 +16,10 @@ const PRODUCTS = Object.keys(Object.getOwnPropertyDescriptors(createTechnas({ se
 const CONSTANTS = Object.keys(entry).filter((k) => /^[A-Z][a-z]/.test(k)).sort();
 
 test("the guard sees the six modules, the bot entry and the constants", () => {
-  assert.deepEqual(ENTRIES, ["accounts", "bot", "channels", "credits", "db", "files", "functions", "identity", "images", "linking", "listing", "llm", "menus", "pay", "phone", "sales", "social", "speech", "stream", "web", "whatsapp"]);
+  assert.deepEqual(ENTRIES, ["accounts", "bot", "channels", "credits", "db", "files", "functions", "identity", "images", "linking", "listing", "llm", "login", "menus", "pay", "phone", "sales", "social", "speech", "stream", "web", "whatsapp"]);
   // `technas/bot` et `technas/web` sont des entrées du paquet, pas des produits du client : c'est ce avec quoi on écrit le code hébergé.
   // `technas/stream` non plus : le lecteur du flux d'un appel tourne sur le serveur du client, sans le secret Technas.
-  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "channels" && e !== "credits" && e !== "db" && e !== "files" && e !== "web" && e !== "listing" && e !== "linking" && e !== "menus" && e !== "sales" && e !== "stream"));
+  assert.deepEqual(PRODUCTS, ENTRIES.filter((e) => e !== "bot" && e !== "channels" && e !== "credits" && e !== "db" && e !== "files" && e !== "web" && e !== "listing" && e !== "linking" && e !== "menus" && e !== "sales" && e !== "stream" && e !== "login"));
   assert.deepEqual(CONSTANTS, ["AudioFormat", "ErrorCode", "FinishReason", "ImageProvider", "Limit", "LimitReached", "Model", "Period", "ResponseFormat", "Role", "Voice"]);
 });
 

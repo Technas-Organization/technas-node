@@ -274,6 +274,16 @@ const COMMANDS = [
       "technas invoke my_api --get /api/tarifs", "technas invoke my_api --get \"/api/tarifs?jour=2026-12-20\"",
       "technas invoke my_api --post /api/rendez-vous --data '{\"service\":\"vidange\",\"day\":\"2026-12-20\",\"phone\":\"90000001\"}'"] }),
   command("remove", "delete a bot, its versions and its secrets", { args: [NAME], examples: ["technas remove my_bot"] }),
+  command("login", "connect this machine to your app with the line shown in the Console (Developers › Keys). The code changes every 30 seconds, works once, and is never "
+    + "your secret: it is exchanged for a new key named after this machine, kept in ~/.technas/credentials.json (readable by you alone) and read by every command "
+    + "when TECHNAS_SECRET is not set", {
+    args: [{ name: "code", help: "the code of the Console, as pasted: 4821-7391-0264", required: true }],
+    options: [option("--device", "the name of this machine in the Console (default: its host name)", { value: "NAME" })],
+    examples: ["technas login 4821-7391-0264", "technas login 4821-7391-0264 --device ci-runner"], secret: false }),
+  command("logout", "revoke the key of this machine at Technas and forget it here. When a hosted bot runs with this key (TECHNAS_SECRET of a bot with sdk: true), "
+    + "the key is only forgotten here, and the command says which bots hold it", {
+    options: [option("--keep-key", "only forget the key on this machine: it stays valid"), option("--revoke", "revoke the key even when a hosted bot runs with it")],
+    examples: ["technas logout", "technas logout --keep-key"], secret: false }),
   command("upgrade", "install the latest version of the technas package with npm (in this project, or with -g where the command is installed globally)", {
     options: [option("--check", "only say whether a newer version exists")],
     examples: ["technas upgrade", "technas upgrade --check"], secret: false }),
@@ -966,7 +976,9 @@ export const GUIDE = Object.freeze({
       + "--location, a call with --call-speech or --call-keys, a step around the AI with --before-reply, --tool-call, --after-reply, --unknown), or a live conversation with `technas chat suivi_commande`",
       command: "technas run suivi_commande --message \"42\"" },
     { do: "Verify everything deploy verifies, without sending anything", command: "technas check suivi_commande" },
-    { do: "Set your Technas secret (tps_test_… for the sandbox)", command: "export TECHNAS_SECRET=tps_test_…" },
+    { do: "Connect this machine, once: copy the line shown in the Console (Developers › Keys) and paste it. The code works once, for 30 seconds; the key of this machine is kept "
+      + "in ~/.technas/credentials.json, readable by you alone (technas logout revokes it). In a CI, set the secret instead, and it always wins: export TECHNAS_SECRET=tps_test_…",
+      command: "technas login 4821-7391-0264" },
     { do: "Put it in service, as a new version", command: "technas deploy suivi_commande" },
     { do: "Give a version to your team first, production not moving (then: technas promote suivi_commande --from internal)", command: "technas deploy suivi_commande --track internal" },
     { do: "Set the secrets the code reads with ctx.secret (the value on standard input, never an argument)", command: "technas secrets set suivi_commande CLE_API < cle.txt" },
@@ -1701,8 +1713,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
   limits: LIMIT_LIST,
   errors: [
     { code: "usage", where: "command", meaning: "The command line is wrong (exit code 2).", fix: "Read the examples: technas <command> --help" },
-    { code: "invalid_secret", where: "command, SDK", meaning: "TECHNAS_SECRET is missing or malformed.",
-      fix: "Set it: export TECHNAS_SECRET=tps_test_… (the secret of your app, from your Technas space)" },
+    { code: "invalid_secret", where: "command, SDK", meaning: "No secret on this machine, or a malformed one.",
+      fix: "Run: technas login <code> (the line is in the Console, Developers › Keys). In a CI: export TECHNAS_SECRET=tps_test_…" },
+    { code: "invalid_code", where: "command", meaning: "The login code is unknown, older than 30 seconds, or already used.",
+      fix: "Copy a new line from the Console (Developers › Keys) and paste it right away" },
     { code: "invalid_function", where: "command, SDK, server",
       meaning: "The folder cannot be deployed: read each defect (bot that does not load, manifest, limits, packages).", fix: "Fix each line listed, then run: technas check" },
     { code: "runtime_missing", where: "command", meaning: "What the command needs to run the bot (npm, or Python for a python bot) is not installed on this machine.",
@@ -1927,7 +1941,7 @@ export function commandHelp(name, paint = NO_STYLE) {
   return [`${paint.bold("usage:")} ${found.usage}`, "", wrap(found.summary, ""),
     "", paint.bold("arguments and options:"), ...rows.map(([left, help]) => wrap(help, " ".repeat(width + 4)).replace(/^ +/, `  ${left.padEnd(width)}  `)),
     "", paint.bold("examples:"), ...found.examples.map((e) => paint.dim(`  ${e}`)), "",
-    found.needs_secret ? "Reads the secret from TECHNAS_SECRET." : "Works without a secret.", ""].join("\n");
+    found.needs_secret ? "Reads the secret from TECHNAS_SECRET, else the key kept by `technas login`." : "Works without a secret.", ""].join("\n");
 }
 
 // One of the two chapters that share a shape: voice calls, and the steps around the AI.
