@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. Sur la machine du développeur, `technas login <code>` le remplace (0.67.0) : la clé est rangée dans `~/.technas/credentials.json` (droits 600), lue quand `TECHNAS_SECRET` est absent, et `TECHNAS_SECRET` garde toujours la priorité. **Le code vient de la Console (Développeurs › Clés) et change toutes les 30 secondes : vous, l'agent, ne pouvez pas le lire.** S'il manque, demandez à l'utilisateur de copier la ligne `technas login …` affichée dans la Console et de la lancer lui-même ; ne lisez pas ce fichier, ne l'affichez pas, ne le commitez pas. `technas logout` révoque la clé (sauf si un bot `{ sdk: true }` tourne avec : la commande le dit ; `--revoke` force, `--keep-key` oublie seulement). Depuis le code, Node seulement : `import { Session, SecretSource, LoginError } from "technas/login"` (`Session.open(code)`, `Session.current()`, `Session.close()`, `secretSource()` rend `SecretSource.ENVIRONMENT`, `SecretSource.LOGIN` ou `SecretSource.NONE`). **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.68.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.69.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -674,6 +674,49 @@ ok · local · 6 ms
     `const played = await replay({ audio: "hello.wav", video: true, seconds: 2 })` sert le même flux et donne `played.url`
     et `played.secret` (`await played.close()` à la fin) ; `await bot.testCallStart()` offre une adresse que personne ne
     sert.
+  - **Votre serveur peut aussi parler et montrer des images dans l'appel** (0.69.0), sur la même connexion.
+    `bot.callStream({ sendAudio: true })` : le son que votre serveur envoie est joué comme la voix de l'assistant.
+    `bot.callStream({ sendVideo: true })` : ses images sont montrées comme la vidéo de l'assistant, en appel vidéo
+    sur Technas Chat seulement. `call.stream.send` (`.audio`, `.video`) dit ce que Technas accorde pour chaque
+    appel, et `stream.format.send` le redit sur la connexion (`null` pour ce qui n'est pas pris) ; les deux valent
+    `false` pour un bot qui ne déclare ni l'un ni l'autre.
+
+    ```js
+    bot.callStream({ sendAudio: true });                 // votre serveur écoute ET parle
+    bot.callStream({ audio: false, sendAudio: true });   // votre serveur ne fait que parler : audio: false, en toutes lettres
+    ```
+
+    ```js
+    const stream = await connect(url, secret).open();
+    await stream.sendAudio(pcm);                         // PCM 16 bits, mono, 16 000 Hz, toute longueur à partir de 20 ms
+    await stream.sendVideo(jpeg);                        // un JPEG entier, 300 000 octets au plus
+    await stream.flush();                                // l'appelant coupe la parole : jeter le son pas encore joué
+    ```
+
+    - **`audio` vaut `true` quand vous ne l'écrivez pas**, avec `sendAudio` aussi : le bot écoute alors
+      l'appelant, et l'appel s'ouvre sur l'annonce. Un bot dont le serveur ne fait que parler écrit `audio: false`
+      en toutes lettres : rien n'est écouté, rien n'est annoncé, et `call.stream` vaut `null` sur un appel où
+      rien n'est accordé.
+    - `stream.sendAudio(pcm)` : 640 octets (20 ms) au moins, un nombre pair d'octets, aussi long que vous voulez.
+      Un tampon plus long est découpé pour vous en trames de 20 ms (la dernière porte le reste) et envoyé à la
+      cadence d'un appel, avec une seconde d'avance au plus : Technas jette, sans rien dire, ce qui arrive plus
+      vite que 1,5 fois la cadence d'un appel avec 3 secondes d'avance. Un seul `sendAudio` à la fois.
+    - `stream.sendVideo(jpeg)` : un JPEG entier (il commence par `FF D8`), 300 000 octets au plus, 15 par seconde
+      au plus ; Technas le ramène à 640 points. Deux secondes sans image et le visage de l'assistant revient.
+    - `stream.flush()` jette le son envoyé et pas encore joué. Il arrête un `sendAudio` en cours et emporte le son
+      qui attend chez Technas : du son envoyé juste avant un `flush` peut ne jamais être joué.
+    - Ce que Technas ne prendrait pas est refusé sur votre serveur, avant tout envoi, par une `StreamError` :
+      `not_granted` (ce flux ne le prend pas pour cet appel), `invalid_frame` (un demi-échantillon, moins de
+      20 ms, pas un JPEG, une image trop lourde), `closed`.
+    - Ce sur quoi vous ne pouvez pas compter : les toutes premières trames peuvent se perdre (rien n'est gardé
+      avant que la voix de l'appel soit là, ni pendant qu'une nouvelle connexion remplace la vôtre) ; le son envoyé
+      pendant que l'assistant dit autre chose attend la fin de sa phrase, 3 secondes au plus ; le son se tait
+      quand l'appelant coupe la parole. Technas n'en dit rien à votre serveur.
+    - À essayer sans appel : pour un bot qui déclare `sendAudio` ou `sendVideo`, `technas run . --call-stream`
+      prend ce que votre serveur envoie avec les bornes de Technas, n'en joue rien et le compte (`received` :
+      secondes de son, images, `flush`, ignorés, envoyés trop vite). Dans un test,
+      `replay({ sendAudio: true, sendVideo: true })` puis `played.receivedAudioFrames`, `played.receivedImages`,
+      `played.receivedFlushes`, `played.receivedIgnored` et `played.receivedDropped`.
 
 #### Un menu avec des sous-menus (0.45.0)
 

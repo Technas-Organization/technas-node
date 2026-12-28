@@ -229,6 +229,11 @@ export interface CallStreamOffer {
   audio: boolean;
   video: boolean;
   images_par_s: number;
+  /**
+   * What the server of the bot may send into this call, for a bot whose manifest carries `flux.entrant`
+   * (`bot.callStream({ sendAudio, sendVideo })`). Left out for a bot that declares neither: read it as false and false.
+   */
+  send?: { audio: boolean; video: boolean };
 }
 
 /** The caller said something. Your code answers with `CallSpeechReply`. */

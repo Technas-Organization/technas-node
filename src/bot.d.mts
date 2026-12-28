@@ -653,8 +653,8 @@ export declare function localCallbacks(): { id: string; url: string; secret: str
 /** Where the stream of a run on this machine points: nothing serves it. `technas run . --call-stream` serves a real one. */
 export declare const LOCAL_STREAM_URL: "wss://example.com/technas/streams/";
 /** The stream Technas would offer to a bot that declares `flux` in its manifest, for a run on this machine. */
-export declare function localStream(declared?: { audio?: boolean; video?: boolean; images_par_s?: number }):
-  { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number };
+export declare function localStream(declared?: { audio?: boolean; video?: boolean; images_par_s?: number; entrant?: { audio?: boolean; video?: boolean } }):
+  { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number; send?: { audio: boolean; video: boolean } };
 
 /** The header a server sends with a signed result: `X-Technas-Signature: sha256=<hex>`. */
 export declare const CALLBACK_SIGNATURE_HEADER: "X-Technas-Signature";
@@ -2333,13 +2333,19 @@ export declare class CallStream {
   readonly fps: number;
   /** The public name of the stream: the end of its address. */
   readonly id: string;
-  constructor(fields?: { url?: string; secret?: string; audio?: boolean; video?: boolean; fps?: number; id?: string });
+  /**
+   * What your server may SEND into this call: `send.audio` (its sound is played as the voice of the assistant),
+   * `send.video` (its images are shown as the video of the assistant; a video call on Technas Chat only). Both false
+   * unless the bot declared `bot.callStream({ sendAudio: true })` or `sendVideo`, and Technas grants it for this call.
+   */
+  readonly send: { readonly audio: boolean; readonly video: boolean };
+  constructor(fields?: { url?: string; secret?: string; audio?: boolean; video?: boolean; fps?: number; id?: string; sendAudio?: boolean; sendVideo?: boolean });
   /** The offer of a `call.start` event, or null when it holds no stream. */
   static fromEvent(raw: unknown): CallStream | null;
   /** As Technas writes it in `call.start`, WITH the secret: for `callStartEvent({ stream })`, never for a journal. */
-  toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number };
+  toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number; send?: { audio: boolean; video: boolean } };
   /** Without the secret. */
-  toJSON(): { url: string; secret: "***"; audio: boolean; video: boolean; fps: number };
+  toJSON(): { url: string; secret: "***"; audio: boolean; video: boolean; fps: number; send?: { audio: boolean; video: boolean } };
   toString(): string;
 }
 
@@ -5049,8 +5055,15 @@ export declare class Bot {
    * then receives `call.stream` (`url`, `secret`), which your code gives to your server (`technas/stream`).
    * The caller is always told that the call is listened to: Technas says it first. `announce` only changes the words
    * (10 to 300 characters); the announcement is mandatory, an empty one is refused. Called once. Needs `onCallStart`.
+   *
+   * `sendAudio`, `sendVideo` (false): your server may also SEND on the same connection, sound played as the voice of
+   * the assistant (`stream.sendAudio`, `stream.flush`) and images shown as its video (`stream.sendVideo`, in a video
+   * call on Technas Chat); `call.stream.send` says what Technas grants for each call.
+   *
+   * `audio` is true when you leave it out, with `sendAudio` too: the bot then listens, and the caller hears the
+   * announcement. A bot whose server only talks writes `{ audio: false, sendAudio: true }`, in full.
    */
-  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string }): this;
+  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
    * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.

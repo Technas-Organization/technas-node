@@ -46,6 +46,22 @@ export async function follow(url, secret) {
   console.log(\`call over: \${seconds.toFixed(1)} s of sound, \${images} images\`);
 }
 `;
+const STREAM_SENDER = `import { StreamError, connect } from "technas/stream";
+
+export async function talk(url, secret, pcm) {         // pcm: 16-bit PCM, mono, 16 kHz, any length
+  const stream = await connect(url, secret).open();
+  try {
+    if (stream.format.send.audio === null) return;     // not declared by the bot, or not granted for this call
+    await stream.sendAudio(pcm);                       // cut in frames of 20 ms, sent at the pace of a call
+    // await stream.flush();                           // the caller cut in: stop talking
+  } catch (error) {
+    if (!(error instanceof StreamError)) throw error;
+    console.log("not sent:", error.code);              // not_granted, invalid_frame, closed
+  } finally {
+    await stream.close();
+  }
+}
+`;
 const option = (flag, help, { value = false, repeatable = false, choices } = {}) =>
   ({ flags: [flag], help, takes_value: value !== false, repeatable, ...(choices ? { choices } : {}), ...(value ? { value } : {}) });
 const NAME = { name: "name", help: "the name of the bot", required: true };
@@ -377,12 +393,15 @@ const CLASSES = [
       method("onCallCamera", "onCallCamera((camera, ctx) => Say | string | nothing)", "The caller turned the camera off, or back on, in a VIDEO call: `camera.on` "
         + "(true: back on; false: turned off) and `camera.at` (seconds since the call started). It is not a turn of the conversation. Return nothing, a `Say` or "
         + "`new Say(…).hangup()`; nothing else. Needs onCallSpeech, or calls: Calls.AI; it does not need onCallVideo."),
-      method("callStream", "callStream({ audio, video, fps, announce })", "Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller "
+      method("callStream", "callStream({ audio, video, fps, announce, sendAudio, sendVideo })", "Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller "
         + "(`audio`, true when you set nothing: 16-bit PCM, mono, 16,000 Hz) and, in a video call on Technas Chat whose caller agreed that the bot sees the camera, the images "
         + `(\`video\`, false; JPEG, \`fps\` a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}, ${LIMITS.callStreamFps} when you set nothing). At least one of the two. `
         + "onCallStart then receives `call.stream` (`url`, `secret`): give them to your server, which reads the stream with `connect(url, secret)` of technas/stream. "
         + "The caller is always told that the call is listened to: Technas says it first, in the language of the call. "
         + `\`announce\` only changes the words (${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters): the announcement is mandatory, an empty one is refused. `
+        + "`sendAudio`, `sendVideo` (false): your server may also send on the same connection, sound played as the voice of the assistant and images shown as its video "
+        + "(a video call on Technas Chat); `call.stream.send` says what is granted for each call. `audio` is true when you leave it out, with `sendAudio` too: a bot whose "
+        + "server only talks writes `{ audio: false, sendAudio: true }` in full, else it listens and the announcement is said. "
         + "Called once. Needs onCallStart, and onCallSpeech or calls: Calls.AI."),
       method("onCallEnd", "onCallEnd((call, ctx) => Reply | string | nothing)", "The call is over; `call.reason` says why (a long silence arrives here, as \"silence\"). "
         + "Return up to 3 texts and links sent on WhatsApp, or nothing. Needs onCallSpeech."),
@@ -698,7 +717,9 @@ const CLASSES = [
       attribute("secret", "What opens the stream: it goes in the header Authorization: Bearer, never in an address. Never log it.", "string"),
       attribute("audio", "The stream carries the sound of the caller.", "boolean"),
       attribute("video", "The stream carries the images of the camera: a video call whose caller agreed.", "boolean"),
-      attribute("fps", "Images a second, when the stream carries images.", "number"), attribute("id", "The public name of the stream: the end of its address.", "string")] },
+      attribute("fps", "Images a second, when the stream carries images.", "number"), attribute("id", "The public name of the stream: the end of its address.", "string"),
+      attribute("send", "What your server may send into this call: send.audio, send.video. Both false unless the bot declared sendAudio or sendVideo and Technas grants it.",
+        "{ audio: boolean, video: boolean }")] },
   { name: "CallTurn", summary: "What the caller just said.", constructor: "(given to bot.onCallSpeech)",
     members: [attribute("id", "", "string"), attribute("text", "What the caller said, 1,000 characters at most.", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
@@ -904,6 +925,9 @@ const LIMIT_LIST = [
   { name: "call_stream_announce", value: [LIMITS.callStreamAnnounceMin, LIMITS.callStreamAnnounceMax], unit: "characters",
     text: `bot.callStream({ announce }): ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters, the words that tell the caller the call is listened to. `
       + "The announcement itself is mandatory: left out, Technas says its own." },
+  { name: "call_stream_send_audio", value: [640, 3200], unit: "bytes",
+    text: "stream.sendAudio(pcm): one frame of sound Technas takes is 20 to 100 ms of 16-bit PCM, mono, 16,000 Hz (640 to 3,200 bytes); a longer buffer is cut for you, a shorter one is refused." },
+  { name: "call_stream_send_image", value: 300000, unit: "bytes", text: "stream.sendVideo(jpeg): one JPEG of 300,000 bytes at most, 15 a second at most." },
   { name: "call_silence_wait", value: LIMITS.wait, unit: "seconds", text: `Say.silence({ wait }): 1 to ${LIMITS.wait} seconds for an answer written on WhatsApp, in a call without the voice line.` },
   { name: "later_delay", value: [LIMITS.laterMin, LIMITS.laterMax], unit: "seconds", text: `ctx.later({ after }): ${LIMITS.laterMin} seconds to 24 hours, whole seconds.` },
   { name: "later_data", value: LIMITS.laterDataBytes, unit: "bytes", text: `ctx.later({ data }): ${LIMITS.laterDataBytes.toLocaleString("en")} bytes of JSON at most, given back in due.data.` },
@@ -1120,9 +1144,10 @@ export const handle = bot.handle;
       status: "Not open on every Technas yet: where it is not, the deploy of a bot that declares a stream is refused.",
       example: STREAM_BOT,
       reader: STREAM_READER,
+      sender: STREAM_SENDER,
       manifest: { evenements: ["call.start", "call.speech", "call.stream"], flux: { audio: true, video: true, images_par_s: 5 } },
       rules: [
-        `bot.callStream({ audio: true, video: false, fps: 5, announce }): at least one of audio and video; fps, the images a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}. `
+        `bot.callStream({ audio: true, video: false, fps: 5, announce, sendAudio: false, sendVideo: false }): at least one of audio, video, sendAudio and sendVideo; fps, the images a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}. `
           + "Called once. Needs onCallStart, and onCallSpeech or calls: Calls.AI.",
         "The caller is always told: when the sound is streamed, the first words of the call say that the call is listened to. Technas says them itself, in the language of the "
           + `call, before your greeting. announce only changes the words (${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters): the announcement is not optional, `
@@ -1142,10 +1167,32 @@ export const handle = bot.handle;
         "The sound and the images show a person: never log them, keep them no longer than you need.",
         "Try it without a call: technas run my_bot --call-stream serves the same stream on this machine and plays onCallStart with it; "
           + "in a test, const played = await replay({ video: true, seconds: 2 }) of technas/stream (played.url, played.secret, await played.close()).",
+        "Your server may also SEND into the call, on the same connection. sendAudio: true: its sound is played as the voice of the assistant. sendVideo: true: its images "
+          + "are shown as the video of the assistant, in a video call on Technas Chat only. call.stream.send (.audio, .video) says what Technas grants for each call, "
+          + "stream.format.send says it again on the connection (null for what is not taken); both are false when the event says nothing.",
+        "audio is true when you leave it out, with sendAudio too: the bot then listens and the caller hears the announcement. A bot whose server only talks writes "
+          + "audio: false in full: bot.callStream({ audio: false, sendAudio: true }). Nothing is listened to, nothing is announced, and call.stream is null on a call "
+          + "where nothing is granted.",
+        "await stream.sendAudio(pcm): 16-bit signed PCM, little-endian, mono, 16,000 Hz, 640 bytes (20 ms) at least, an even number of bytes, as long as you like. A longer "
+          + "buffer is cut for you in frames of 20 ms and sent at the pace of a call, one second ahead at most: Technas drops, without a word, what comes faster than "
+          + "1.5 times the pace of a call with 3 seconds ahead. One sendAudio at a time.",
+        "await stream.sendVideo(jpeg): one whole JPEG (it starts with FF D8), 300,000 bytes at most, 15 a second at most; Technas brings it down to 640 pixels. Two seconds "
+          + "without an image and the face of the assistant comes back.",
+        "await stream.flush(): drop the sound sent and not played yet, when the caller cuts in. It stops a sendAudio in progress, and takes with it the sound that waits "
+          + "at Technas: sound sent right before a flush may never be played.",
+        "What is refused is refused on your server, before anything is sent, with a StreamError: not_granted (this stream does not take it for this call), invalid_frame "
+          + "(half a sample, less than 20 ms, not a JPEG, an image too big), closed.",
+        "What you cannot count on when you send. The very first frames can be lost: nothing is kept before the voice of the call is there, nor while a new connection "
+          + "replaces yours. Sound sent while the assistant says something else waits for the end of its sentence, 3 seconds at most. The sound stops when the caller cuts in. "
+          + "Technas tells your server none of this.",
+        "Try what you send without a call: for a bot that declares sendAudio or sendVideo, technas run my_bot --call-stream takes what your server sends with the bounds of "
+          + "Technas, plays none of it and counts it (received: seconds of sound, images, flushes, ignored, sent too fast); in a test, "
+          + "replay({ sendAudio: true, sendVideo: true }) and played.receivedAudioFrames, played.receivedImages, played.receivedFlushes, played.receivedIgnored, "
+          + "played.receivedDropped.",
       ],
       frame: "The first message is one text, the format: {\"v\": 1, \"audio\": {\"format\": \"s16le\", \"rate\": 16000, \"channels\": 1, \"frame_ms\": 20}, \"video\": {\"format\": \"jpeg\", \"fps\": 5} or null}. "
         + "Then only binary frames: byte 0, the type (1 sound, 2 image, 3 camera, 0 end of the call); bytes 1 to 4, the milliseconds since the call started (4 bytes, unsigned, big-endian); "
-        + "then the payload. decode(bytes) of technas/stream reads one.",
+        + "then the payload. decode(bytes) of technas/stream reads one. What your server sends has the same shape: 1 the sound, 2 an image, 4 a flush (no payload).",
     },
     modes: {
       summary: "Two ways to answer the phone. new Bot(name, { calls: Calls.CODE }), or nothing: your code answers each turn, with bot.onCallSpeech. "
@@ -1792,7 +1839,8 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           + "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be written during a phone call. "
           + "For a bot whose manifest lists call.stream (with flux: { audio, video, images_par_s: 1 to 15, annonce: 10 to 300 characters, optional }), the event also carries "
           + "stream: { id, url: \"wss://bot.technas.fr/fonctions/flux/<id>\", secret, audio, video, images_par_s }: the live stream of the call, read by a WebSocket that sends "
-          + "the secret in its Authorization header. call.stream is never sent as an event." },
+          + "the secret in its Authorization header. call.stream is never sent as an event. When flux carries entrant: { audio, video } (what the server of the bot may send "
+          + "into the call), stream also carries send: { audio, video }, what is granted for this call." },
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
         rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most. "
@@ -2002,6 +2050,7 @@ export function guideText(paint = NO_STYLE) {
   out.push("", paint.bold("The live stream of a call, read by your server"), wrap(stream.summary, ""), wrap(stream.status, ""),
     "", ...stream.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
     "Your server (not the hosted bot):", "", ...stream.reader.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    "Your server talks in the call (bot.callStream({ sendAudio: true })):", "", ...stream.sender.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
     ...stream.rules.map((rule) => wrap(rule, "    ").replace(/^ {4}/, "  - ")), wrap(stream.frame, ""));
   out.push("", paint.bold("Your code, or our AI with your tools"), wrap(modes.summary, ""),
     ...modes.choose.map((one) => wrap(`${one.mode}: choose it when ${one.when}.`, "    ").replace(/^ {4}/, "  ")),

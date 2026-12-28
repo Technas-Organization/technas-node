@@ -18,6 +18,14 @@
 // (1 sound, 2 image, 3 camera, 0 end), bytes 1 to 4 the milliseconds since the call started (unsigned, big-endian),
 // then the payload. `decode(bytes)` reads one frame with no network; `encode(frame)` writes one.
 //
+// Your server may also SEND on the same connection, when the bot declared it
+// (`bot.callStream({ sendAudio: true, sendVideo: true })`) and Technas granted it for this call (`call.stream.send`,
+// `stream.format.send`): the sound is played in the call as the voice of the assistant, the images are shown as its video.
+//
+//   await stream.sendAudio(pcm);            // 16-bit PCM, little-endian, mono, 16,000 Hz, any length from 20 ms
+//   await stream.sendVideo(jpeg);           // one whole JPEG, 300,000 bytes at most
+//   await stream.flush();                   // drop the sound not played yet: the caller cut in
+//
 // To write a reader without a call: `const played = await replay({ audio: "hello.wav", video: true, seconds: 5 })`
 // serves the same stream on this machine (`played.url`, `played.secret`, `await played.close()`), and
 // `technas run . --call-stream` plays `bot.onCallStart` with it.
@@ -28,10 +36,10 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 
-export const VERSION = "0.68.0";
+export const VERSION = "0.69.0";
 
 /** The type of a frame: its first byte. */
-export const FrameType = Object.freeze({ END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3 });
+export const FrameType = Object.freeze({ END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4 });
 /** Bytes before the payload of a frame: the type, then the instant on four bytes. */
 export const HEADER_BYTES = 5;
 /** The sound of a stream: signed 16-bit PCM, little-endian, mono, 16,000 Hz, 20 ms a frame (640 bytes). */
@@ -50,13 +58,32 @@ export const STREAM_PATH = "/fonctions/flux/";
 export const REPLACED_CLOSE = 4000;
 /** How long `replay` plays when nothing says it, in seconds. */
 export const REPLAY_SECONDS = 10;
+/**
+ * What your server may send. One frame of sound: 20 to 100 ms (640 to 3,200 bytes, whole samples);
+ * `stream.sendAudio` cuts a longer buffer for you. One image: a JPEG of 300,000 bytes at most, 15 a second at most.
+ */
+export const SEND_AUDIO_MIN_BYTES = 640;
+export const SEND_AUDIO_MAX_BYTES = 3200;
+export const SEND_IMAGE_MAX_BYTES = 300000;
+export const SEND_MAX_FPS = 15;
+/**
+ * Seconds of sound `stream.sendAudio` lets you be ahead of the clock: past it, it waits. Technas takes the sound at
+ * 1.5 times the pace of a call with 3 seconds ahead at most, and drops the rest without a word.
+ */
+export const SEND_AUDIO_AHEAD = 1;
+// What Technas takes of the sound and the images sent to it (`replay` counts the rest as dropped).
+const TAKEN_AUDIO_PACE = 1.5;
+const TAKEN_AUDIO_AHEAD = 3;
+const TAKEN_IMAGES_BURST = 3;
+// What a JPEG starts with, for an image your server sends: what Technas itself looks at.
+const SENT_JPEG_START = Buffer.from([0xff, 0xd8]);
 
 const MAX_AT_MS = 0xffffffff;
 const JPEG_START = Buffer.from([0xff, 0xd8, 0xff]);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 // A message of the stream is small (20 ms of sound, one image of 640 px): anything above this is not a stream.
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
-// What a reader may send, at most: it has nothing to say.
+// What a reader that may send nothing may send, at most; and any text, whatever the stream takes.
 const MAX_READER_BYTES = 1024;
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const inspect = Symbol.for("nodejs.util.inspect.custom");
@@ -64,8 +91,9 @@ const inspect = Symbol.for("nodejs.util.inspect.custom");
 /**
  * What went wrong with a stream. `code`: `invalid_request` (a wrong address, secret or option, before any network),
  * `refused` (see `StreamRefused`), `unavailable` (the stream could not be reached or opened), `closed` (the
- * connection ended before the end of the call; `closeCode` says how), `invalid_frame` (bytes that are not a frame).
- * The message never holds the secret.
+ * connection ended before the end of the call; `closeCode` says how), `invalid_frame` (bytes that are not a frame,
+ * or a sound or an image Technas would not take), `not_granted` (`sendAudio`, `sendVideo` or `flush` on a stream that
+ * does not take it for this call). The message never holds the secret.
  */
 export class StreamError extends Error {
   constructor(code, message, closeCode = null) {
@@ -163,6 +191,23 @@ export class End extends Frame {
   }
 }
 
+/**
+ * What `stream.flush()` sends: drop the sound sent and not played yet. Your server sends it, Technas never does
+ * (`replay` reads it). `atMs`: milliseconds since the stream opened, for information.
+ */
+export class Flush extends Frame {
+  constructor(atMs) {
+    super();
+    this.type = "flush";
+    this.atMs = atMs;
+    Object.freeze(this);
+  }
+
+  [inspect]() {
+    return `Flush { atMs: ${this.atMs} }`;
+  }
+}
+
 /** A frame of a type this version does not know (`code`, its first byte): a newer Technas. A reader skips it. */
 export class Unknown extends Frame {
   constructor(code, data, atMs) {
@@ -221,6 +266,7 @@ export function decode(frame) {
     return new Camera(payload[0] === 1, atMs);
   }
   if (kind === FrameType.END) return new End(atMs);
+  if (kind === FrameType.FLUSH && !payload.length) return new Flush(atMs);
   return new Unknown(kind, payload, atMs);
 }
 
@@ -232,6 +278,7 @@ export function encode(frame) {
   else if (frame instanceof Video) [kind, payload] = [FrameType.VIDEO, bufferOf(frame.jpeg)];
   else if (frame instanceof Camera) [kind, payload] = [FrameType.CAMERA, Buffer.from([frame.on ? 1 : 0])];
   else if (frame instanceof End) [kind, payload] = [FrameType.END, Buffer.alloc(0)];
+  else if (frame instanceof Flush) [kind, payload] = [FrameType.FLUSH, Buffer.alloc(0)];
   else if (frame instanceof Unknown) [kind, payload] = [frame.code, bufferOf(frame.data)];
   else throw new StreamError("invalid_frame", `encode takes an Audio, a Video, a Camera or an End, received ${named(frame)}.`);
   if (!Number.isInteger(frame.atMs) || frame.atMs < 0 || frame.atMs > MAX_AT_MS) {
@@ -246,10 +293,17 @@ export function encode(frame) {
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const whole = (found, key, fallback) => (Number.isInteger(found[key]) ? found[key] : fallback);
 
+const trackOf = (raw) => (isObject(raw) ? Object.freeze({ format: String(raw.format || AUDIO_FORMAT), rate: whole(raw, "rate", AUDIO_RATE),
+  channels: whole(raw, "channels", AUDIO_CHANNELS), frameMs: whole(raw, "frame_ms", AUDIO_FRAME_MS) }) : null);
+const trackToWire = (track) => (track ? { format: track.format, rate: track.rate, channels: track.channels, frame_ms: track.frameMs } : null);
+const NOTHING_SENT = Object.freeze({ audio: null, video: null });
+
 /**
- * What the first message of a stream says, the only one that is text: `{ version, audio, video }`, with
- * `audio: { format: "s16le", rate: 16000, channels: 1, frameMs: 20 }` or null, and `video: { format: "jpeg", fps }`
- * or null. Throws a `StreamError` (`invalid_frame`) when the text is not the format.
+ * What the first message of a stream says, the only one that is text: `{ version, audio, video, send }`, with
+ * `audio: { format: "s16le", rate: 16000, channels: 1, frameMs: 20 }` or null, `video: { format: "jpeg", fps }`
+ * or null, and `send: { audio, video }`, what your server may send: `audio` like the one above or null,
+ * `video: { format: "jpeg", maxFps: 15 }` or null (both null when the message says nothing of it). Throws a
+ * `StreamError` (`invalid_frame`) when the text is not the format.
  */
 export function parseFormat(text) {
   let raw;
@@ -257,19 +311,26 @@ export function parseFormat(text) {
   if (!isObject(raw) || !Number.isInteger(raw.v)) {
     throw new StreamError("invalid_frame", "A stream opens with one text message, its format: {\"v\": 1, \"audio\": {…}, \"video\": {…} or null}. This one is something else.");
   }
+  const send = isObject(raw.send) ? raw.send : {};                 // absent, or null: nothing may be sent
   return Object.freeze({
     version: raw.v,
-    audio: isObject(raw.audio) ? Object.freeze({ format: String(raw.audio.format || AUDIO_FORMAT), rate: whole(raw.audio, "rate", AUDIO_RATE),
-      channels: whole(raw.audio, "channels", AUDIO_CHANNELS), frameMs: whole(raw.audio, "frame_ms", AUDIO_FRAME_MS) }) : null,
+    audio: trackOf(raw.audio),
     video: isObject(raw.video) ? Object.freeze({ format: String(raw.video.format || "jpeg"), fps: whole(raw.video, "fps", DEFAULT_FPS) }) : null,
+    send: Object.freeze({
+      audio: trackOf(send.audio),
+      video: isObject(send.video) ? Object.freeze({ format: String(send.video.format || "jpeg"), maxFps: whole(send.video, "max_fps", SEND_MAX_FPS) }) : null,
+    }),
   });
 }
 
-/** A format as Technas sends it: the text `parseFormat` reads. */
+/** A format as Technas sends it: the text `parseFormat` reads. `send` is there only when your server may send something. */
 export function formatToWire(format) {
+  const send = format.send ?? NOTHING_SENT;
   return { v: format.version,
-    audio: format.audio ? { format: format.audio.format, rate: format.audio.rate, channels: format.audio.channels, frame_ms: format.audio.frameMs } : null,
-    video: format.video ? { format: format.video.format, fps: format.video.fps } : null };
+    audio: trackToWire(format.audio),
+    video: format.video ? { format: format.video.format, fps: format.video.fps } : null,
+    ...(send.audio || send.video ? { send: { audio: trackToWire(send.audio),
+      video: send.video ? { format: send.video.format, max_fps: send.video.maxFps } : null } } : {}) };
 }
 
 // ── A WebSocket, the little a stream needs (RFC 6455), over a socket already upgraded ───────────────────────────────
@@ -300,6 +361,7 @@ class Peer {
   #socket;
   #client;
   #limit;
+  #textLimit;
   #pending = Buffer.alloc(0);
   #parts = [];
   #partsOpcode = 0;
@@ -310,10 +372,11 @@ class Peer {
   /** The close code once the connection is over: 1006 when it broke without one. */
   closeCode = null;
 
-  constructor(socket, { client, limit, head = null }) {
+  constructor(socket, { client, limit, textLimit = limit, head = null }) {
     this.#socket = socket;
     this.#client = client;
     this.#limit = limit;
+    this.#textLimit = textLimit;
     socket.setNoDelay?.(true);
     socket.on("data", (chunk) => this.#read(chunk));
     socket.on("close", () => this.#over(1006));
@@ -379,6 +442,8 @@ class Peer {
       if (opcode === 0x9) this.#send(0xa, payload);
       else if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
         if (opcode !== 0x0) this.#partsOpcode = opcode;
+        // A text stays bounded to its own limit, whatever a binary message may weigh.
+        if (this.#partsOpcode === 0x1 && payload.length + this.#partsBytes > this.#textLimit) return this.close(1009, "too big");
         this.#parts.push(payload);
         this.#partsBytes += payload.length;
         if (fin) {
@@ -474,6 +539,11 @@ export class Stream {
   #format = null;
   #opening = null;
   #done = false;
+  // When the stream opened, and until when the sound already sent lasts (milliseconds of the clock of the process).
+  #openedAt = 0;
+  #audioUntil = 0;
+  // How many times flush() was called: a sendAudio in progress stops when it changes.
+  #flushes = 0;
   /** True once the end frame came: the call is over. False when the reader left, or was replaced, before. */
   ended = false;
   /** The close code of the WebSocket once it is over (1000: a clean end; 1006: it broke), else null. */
@@ -551,7 +621,121 @@ export class Stream {
     } catch (error) {
       throw fail(error);
     }
+    this.#openedAt = performance.now();
     return this;
+  }
+
+  // The open connection, when this stream takes `what` ("audio", "video") from your server; else a StreamError.
+  #granted(what, call) {
+    if (this.#peer === null || this.#format === null || this.#done) {
+      if (this.#done) throw new StreamError("closed", `stream.${call}: the stream is closed, nothing can be sent any more.`, this.closeCode);
+      throw new StreamError("invalid_request", `stream.${call}: the stream is not open yet. \`await stream.open()\` first, or send inside the loop.`);
+    }
+    if (this.#format.send[what] === null) {
+      throw new StreamError("not_granted", `stream.${call}: this stream does not take ${what === "audio" ? "sound" : "images"} from your server `
+        + `(stream.format.send.${what} is null). The bot declares it with bot.callStream({ ${what === "audio" ? "sendAudio" : "sendVideo"}: true }), and `
+        + `call.stream.send.${what} says, for each call, whether Technas grants it. ${what === "video" ? "Technas takes the images only in a video call on Technas Chat. " : ""}`
+        + "Nothing was sent.");
+    }
+    return this.#peer;
+  }
+
+  async #send(kind, payload) {
+    const peer = this.#peer;
+    const head = Buffer.alloc(HEADER_BYTES);
+    head[0] = kind;
+    head.writeUInt32BE(Math.min(MAX_AT_MS, Math.max(0, Math.floor(performance.now() - this.#openedAt))), 1);
+    if (peer === null || !peer.open || !await peer.send(Buffer.concat([head, payload]))) {
+      const code = peer?.closeCode ?? this.closeCode ?? 1006;
+      throw new StreamError("closed", `The stream closed: nothing can be sent any more (code ${code}).`, code);
+    }
+  }
+
+  /**
+   * Sends sound into the call: it is played as the voice of the assistant, in the order sent.
+   *
+   *   await stream.sendAudio(pcm);        // 16-bit signed PCM, little-endian, mono, 16,000 Hz
+   *
+   * `pcm`: 20 ms at least (640 bytes), whole samples (an even number of bytes), as long as you like. A buffer longer
+   * than 20 ms is cut for you in frames of 20 ms (the last one carries what is left, less than 40 ms) and sent at the
+   * pace of a call: the promise resolves once the last frame left, about one second (`SEND_AUDIO_AHEAD`) before the
+   * sound ends in the call. Sent faster, Technas would drop the excess without a word. One `sendAudio` at a time.
+   *
+   * `stream.flush()` stops it: what was not sent yet is not sent.
+   *
+   * What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call is
+   * there, nor while another connection replaces this one); what is sent while the assistant says something else
+   * waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in.
+   *
+   * Throws a `StreamError`: `not_granted` (this stream takes no sound from you), `invalid_frame` (half a sample, or
+   * less than 20 ms), `closed`. Nothing is sent when it throws `not_granted` or `invalid_frame`.
+   */
+  async sendAudio(pcm) {
+    this.#granted("audio", "sendAudio(pcm)");
+    if (!isBytes(pcm)) {
+      throw new StreamError("invalid_frame", `stream.sendAudio(pcm): pcm is bytes (a Buffer or a Uint8Array), 16-bit signed PCM, little-endian, mono, 16,000 Hz, received ${named(pcm)}.`);
+    }
+    const data = bufferOf(pcm);
+    if (data.length % 2) {
+      throw new StreamError("invalid_frame", `stream.sendAudio(pcm): ${data.length.toLocaleString("en-US")} bytes is half a sample. The sound is 16-bit PCM, 2 bytes a sample: `
+        + "send an even number of bytes. Nothing was sent.");
+    }
+    if (data.length < SEND_AUDIO_MIN_BYTES) {
+      throw new StreamError("invalid_frame", `stream.sendAudio(pcm): ${data.length.toLocaleString("en-US")} bytes is less than ${AUDIO_FRAME_MS} ms of sound `
+        + `(${SEND_AUDIO_MIN_BYTES} bytes at 16,000 Hz), the least Technas takes. Gather ${AUDIO_FRAME_MS} ms or more, then send. Nothing was sent.`);
+    }
+    const flushes = this.#flushes;
+    for (const chunk of _cut(data)) {
+      const now = performance.now();
+      this.#audioUntil = Math.max(this.#audioUntil, now);
+      const ahead = this.#audioUntil - now;
+      if (ahead > SEND_AUDIO_AHEAD * 1000) await sleep(ahead - SEND_AUDIO_AHEAD * 1000);
+      if (this.#flushes !== flushes) return;          // flush() was called meanwhile: the rest is not sent
+      await this.#send(FrameType.AUDIO, chunk);
+      this.#audioUntil += chunk.length / (AUDIO_RATE * 2) * 1000;
+    }
+  }
+
+  /**
+   * Sends one image into the call: it is shown as the video of the assistant.
+   *
+   *   await stream.sendVideo(jpeg);       // one whole JPEG, 300,000 bytes at most
+   *
+   * Technas takes 15 images a second at most and drops the excess, the oldest first; it brings the image down to 640
+   * pixels. Two seconds without an image, and the face of the assistant comes back. Granted only in a video call
+   * on Technas Chat (`call.stream.send.video`).
+   *
+   * Throws a `StreamError`: `not_granted`, `invalid_frame` (not a JPEG, or more than 300,000 bytes), `closed`.
+   * Nothing is sent when it throws `not_granted` or `invalid_frame`.
+   */
+  async sendVideo(jpeg) {
+    this.#granted("video", "sendVideo(jpeg)");
+    if (!isBytes(jpeg)) throw new StreamError("invalid_frame", `stream.sendVideo(jpeg): jpeg is the bytes of one whole JPEG (a Buffer or a Uint8Array), received ${named(jpeg)}.`);
+    const data = bufferOf(jpeg);
+    if (data.length < SENT_JPEG_START.length || !data.subarray(0, SENT_JPEG_START.length).equals(SENT_JPEG_START)) {
+      throw new StreamError("invalid_frame", `stream.sendVideo(jpeg): these ${data.length.toLocaleString("en-US")} bytes are not a JPEG (a JPEG starts with FF D8). `
+        + "Encode the image as JPEG, then send. Nothing was sent.");
+    }
+    if (data.length > SEND_IMAGE_MAX_BYTES) {
+      throw new StreamError("invalid_frame", `stream.sendVideo(jpeg): this image has ${data.length.toLocaleString("en-US")} bytes, Technas takes `
+        + `${SEND_IMAGE_MAX_BYTES.toLocaleString("en-US")} at most. Make it smaller (640 pixels wide is all the call shows) or lower its quality. Nothing was sent.`);
+    }
+    await this.#send(FrameType.VIDEO, data);
+  }
+
+  /**
+   * Drops the sound sent and not played yet: the assistant stops talking. For when the caller cuts in.
+   *
+   * It also stops a `sendAudio` in progress, and drops the sound that waits at Technas: sound sent right before a
+   * flush may never be played. Never count on "what came before a flush was heard".
+   *
+   * Throws a `StreamError` (`not_granted`) on a stream that takes no sound from you.
+   */
+  async flush() {
+    this.#granted("audio", "flush()");
+    this.#flushes += 1;
+    this.#audioUntil = 0;
+    await this.#send(FrameType.FLUSH, Buffer.alloc(0));
   }
 
   #upgrade() {
@@ -651,6 +835,14 @@ export class Stream {
       [Symbol.asyncIterator]() { return this; },
     };
   }
+}
+
+// A buffer of sound (640 bytes or more, whole samples) in frames of 20 ms; the last one carries what is left, so that
+// none is shorter than 20 ms nor longer than 100 ms.
+/** @internal */
+export function _cut(pcm) {
+  const count = Math.floor(pcm.length / AUDIO_FRAME_BYTES);
+  return Array.from({ length: count }, (_, index) => pcm.subarray(index * AUDIO_FRAME_BYTES, index < count - 1 ? (index + 1) * AUDIO_FRAME_BYTES : pcm.length));
 }
 
 /**
@@ -769,6 +961,24 @@ export class Replay {
   /** Frames of sound and images sent so far, to every reader. */
   audioFrames = 0;
   images = 0;
+  /**
+   * What readers SENT and Technas would take (`replay({ sendAudio: true, sendVideo: true })`): frames of sound, their
+   * length in seconds, images, and flushes.
+   */
+  receivedAudioFrames = 0;
+  receivedAudioSeconds = 0;
+  receivedImages = 0;
+  receivedFlushes = 0;
+  /**
+   * Messages Technas would ignore: a sound or an image this stream does not take, a sound outside 20 to 100 ms or
+   * with half a sample, an image that is not a JPEG, a text, a type it does not know.
+   */
+  receivedIgnored = 0;
+  /**
+   * Sound and images sent too fast, that Technas would drop: sound past 1.5 times the pace of a call with 3 seconds
+   * ahead, images past 15 a second.
+   */
+  receivedDropped = 0;
 
   constructor(server, url, secret, format, seconds) {
     this.#server = server;
@@ -805,16 +1015,28 @@ export class Replay {
     return this.format.video ? this.format.video.fps : DEFAULT_FPS;
   }
 
+  /** True when this replay takes the sound a reader sends. */
+  get sendAudio() {
+    return this.format.send.audio !== null;
+  }
+
+  /** True when this replay takes the images a reader sends. */
+  get sendVideo() {
+    return this.format.send.video !== null;
+  }
+
   /**
    * The `stream` of a `call.start` event that offers this replay, as Technas writes it. It holds the secret: for an
    * event you play (`callStartEvent({ stream: played.toEvent() })`), never for a journal.
    */
   toEvent() {
-    return { id: this.id, url: this.url, secret: this.#secret, audio: this.audio, video: this.video, images_par_s: this.fps };
+    return { id: this.id, url: this.url, secret: this.#secret, audio: this.audio, video: this.video, images_par_s: this.fps,
+      ...(this.sendAudio || this.sendVideo ? { send: { audio: this.sendAudio, video: this.sendVideo } } : {}) };
   }
 
   toJSON() {
-    return { url: this.url, secret: "***", seconds: this.seconds, connections: this.connections, audioFrames: this.audioFrames, images: this.images };
+    return { url: this.url, secret: "***", seconds: this.seconds, connections: this.connections, audioFrames: this.audioFrames, images: this.images,
+      ...(this.sendAudio || this.sendVideo ? { receivedAudioFrames: this.receivedAudioFrames, receivedImages: this.receivedImages, receivedFlushes: this.receivedFlushes } : {}) };
   }
 
   toString() {
@@ -853,16 +1075,29 @@ export class Replay {
  * each reader (the length of the WAV file when one is given, else 10). `cameraOff: [2, 3]`: the caller turns the
  * camera off at 2 s and back on at 3 s. `speed: 0` sends everything at once (a test). `port`: 0 picks a free one.
  *
+ * `sendAudio: true`, `sendVideo: true`: the replay takes what the reader SENDS (`stream.sendAudio`,
+ * `stream.sendVideo`, `stream.flush`), with the bounds of Technas, and counts it: `played.receivedAudioFrames`,
+ * `played.receivedAudioSeconds`, `played.receivedImages`, `played.receivedFlushes`, `played.receivedIgnored` (what
+ * Technas would ignore) and `played.receivedDropped` (sent too fast). It plays none of it. `audio: false` with
+ * `sendAudio: true` is a stream your server only talks on: it stays open for `seconds`.
+ *
  * As at Technas: the address is `…/fonctions/flux/<id>`, the secret goes in `Authorization: Bearer`, a wrong one is
  * answered 404, one reader at a time (a new one replaces the old), one text message then frames, the end frame then
- * a close 1000, and a reader that sends more than 1 KB is closed. It listens on this machine only.
+ * a close 1000; a message too big closes the connection (1009): more than 1 KB for a reader that may send nothing
+ * and for any text, 5 + 3,200 bytes when only the sound is taken, 5 + 300,000 with the images. It listens on this
+ * machine only.
  */
 export async function replay(options = {}) {
   if (!isObject(options)) throw invalid("replay({ audio, video, fps, seconds }): the options are an object.");
-  const { audio = true, video = false, fps = DEFAULT_FPS, cameraOff = null, host = "127.0.0.1", port = 0, speed = 1 } = options;
+  const { audio = true, video = false, fps = DEFAULT_FPS, cameraOff = null, host = "127.0.0.1", port = 0, speed = 1, sendAudio = false, sendVideo = false } = options;
   let { seconds = null } = options;
   const none = (source) => source === false || source === null || source === undefined;
-  if (none(audio) && none(video)) throw invalid("replay(...): a stream carries the sound, the images, or both: { audio: true }, or { video: true }.");
+  for (const [name, value] of [["sendAudio", sendAudio], ["sendVideo", sendVideo]]) {
+    if (typeof value !== "boolean") throw invalid(`replay({ ${name} }): true or false, received ${named(value) === "string" ? JSON.stringify(value) : String(value)}.`);
+  }
+  if (none(audio) && none(video) && !sendAudio && !sendVideo) {
+    throw invalid("replay(...): a stream carries the sound, the images, or both: { audio: true }, or { video: true } (or { sendAudio: true } for a stream your server only talks on).");
+  }
   if (!Number.isInteger(fps) || fps < MIN_FPS || fps > MAX_FPS) throw invalid(`replay({ fps }): images a second, a whole number from ${MIN_FPS} to ${MAX_FPS}, received ${String(fps)}.`);
   const pcm = none(audio) ? null : audio === true ? Buffer.alloc(0) : wavPcm(audio);
   const jpeg = none(video) ? null : video === true ? TEST_JPEG : jpegOf(video);
@@ -879,7 +1114,12 @@ export async function replay(options = {}) {
   const path = STREAM_PATH + id;
   const format = Object.freeze({ version: 1,
     audio: pcm === null ? null : Object.freeze({ format: AUDIO_FORMAT, rate: AUDIO_RATE, channels: AUDIO_CHANNELS, frameMs: AUDIO_FRAME_MS }),
-    video: jpeg === null ? null : Object.freeze({ format: "jpeg", fps }) });
+    video: jpeg === null ? null : Object.freeze({ format: "jpeg", fps }),
+    send: Object.freeze({
+      audio: sendAudio ? Object.freeze({ format: AUDIO_FORMAT, rate: AUDIO_RATE, channels: AUDIO_CHANNELS, frameMs: AUDIO_FRAME_MS }) : null,
+      video: sendVideo ? Object.freeze({ format: "jpeg", maxFps: SEND_MAX_FPS }) : null }) });
+  // One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
+  const limit = sendVideo ? HEADER_BYTES + SEND_IMAGE_MAX_BYTES : sendAudio ? HEADER_BYTES + SEND_AUDIO_MAX_BYTES : MAX_READER_BYTES;
   const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff);
   const expected = Buffer.from(`Bearer ${secret}`);
   let current = null;
@@ -891,13 +1131,51 @@ export async function replay(options = {}) {
   });
   server.streamSockets = new Set();
 
+  // What the reader sends: counted as Technas would take it, never played. A message too big closes it, in the peer.
+  async function listen(peer) {
+    let seen = performance.now();
+    let sound = TAKEN_AUDIO_AHEAD;                                      // seconds that may still be taken right now
+    let pictures = TAKEN_IMAGES_BURST;
+    for (;;) {
+      const message = await peer.next();
+      if (message === null) return;
+      const now = performance.now();
+      sound = Math.min(TAKEN_AUDIO_AHEAD, sound + ((now - seen) / 1000) * TAKEN_AUDIO_PACE);
+      pictures = Math.min(TAKEN_IMAGES_BURST, pictures + ((now - seen) / 1000) * SEND_MAX_FPS);
+      seen = now;
+      if (message.text || message.data.length < HEADER_BYTES) {
+        played.receivedIgnored += 1;
+        continue;
+      }
+      const kind = message.data[0];
+      const payload = message.data.subarray(HEADER_BYTES);
+      if (kind === FrameType.AUDIO && sendAudio && payload.length % 2 === 0 && payload.length >= SEND_AUDIO_MIN_BYTES && payload.length <= SEND_AUDIO_MAX_BYTES) {
+        const lasts = payload.length / (AUDIO_RATE * 2);
+        if (lasts > sound + 1e-9) {
+          played.receivedDropped += 1;
+          continue;
+        }
+        sound -= lasts;
+        played.receivedAudioFrames += 1;
+        played.receivedAudioSeconds += lasts;
+      } else if (kind === FrameType.VIDEO && sendVideo && payload.length >= 2 && payload.subarray(0, 2).equals(SENT_JPEG_START) && payload.length <= SEND_IMAGE_MAX_BYTES) {
+        if (pictures < 1) {
+          played.receivedDropped += 1;
+          continue;
+        }
+        pictures -= 1;
+        played.receivedImages += 1;
+      } else if (kind === FrameType.FLUSH && sendAudio && !payload.length) played.receivedFlushes += 1;
+      else played.receivedIgnored += 1;
+    }
+  }
+
   async function play(peer) {
     if (current) current.close(REPLACED_CLOSE, "replaced");            // one reader at a time: the new one replaces the old
     current = peer;
     played.connections += 1;
     played.reading += 1;
-    // A reader has nothing to say: what it sends is read and dropped (more than 1 KB closes it, in the peer).
-    (async () => { while (await peer.next() !== null); })();
+    listen(peer).catch(() => {});
     const started = Date.now();
     try {
       if (!await peer.send(JSON.stringify(formatToWire(format)))) return;
@@ -909,6 +1187,11 @@ export async function replay(options = {}) {
         if (!peer.open || !await peer.send(frame)) return;    // the reader left, or was replaced
         if (frame[0] === FrameType.AUDIO) played.audioFrames += 1;
         else if (frame[0] === FrameType.VIDEO) played.images += 1;
+      }
+      if (speed > 0) {                                                  // a stream that carries nothing lasts as long
+        const wait = started + (seconds * 1000) / speed - Date.now();
+        if (wait > 0) await sleep(wait);
+        if (!peer.open) return;
       }
       if (!await peer.send(encode(new End(Math.floor(seconds * 1000))))) return;
       played._finish();
@@ -931,7 +1214,7 @@ export async function replay(options = {}) {
     server.streamSockets.add(socket);
     socket.once("close", () => server.streamSockets.delete(socket));
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptOf(key)}\r\n\r\n`);
-    play(new Peer(socket, { client: false, limit: MAX_READER_BYTES })).catch(() => {});
+    play(new Peer(socket, { client: false, limit, textLimit: MAX_READER_BYTES })).catch(() => {});
   });
   await new Promise((resolve, reject) => {
     server.once("error", (error) => reject(error.code === "EADDRINUSE" || error.code === "EACCES"

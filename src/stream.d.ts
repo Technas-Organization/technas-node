@@ -9,7 +9,7 @@
  */
 export declare const VERSION: string;
 /** The type of a frame: its first byte. */
-export declare const FrameType: { readonly END: 0; readonly AUDIO: 1; readonly VIDEO: 2; readonly CAMERA: 3 };
+export declare const FrameType: { readonly END: 0; readonly AUDIO: 1; readonly VIDEO: 2; readonly CAMERA: 3; readonly FLUSH: 4 };
 /** Bytes before the payload of a frame: the type, then the milliseconds since the call started on four bytes, big-endian. */
 export declare const HEADER_BYTES: 5;
 export declare const AUDIO_FORMAT: "s16le";
@@ -28,8 +28,22 @@ export declare const REPLACED_CLOSE: 4000;
 export declare const REPLAY_SECONDS: 10;
 /** A small grey JPEG (64 × 48): what `replay({ video: true })` sends. */
 export declare const TEST_JPEG: Buffer;
+/** One frame of sound your server sends: 20 ms at least (640 bytes). `stream.sendAudio` cuts a longer buffer for you. */
+export declare const SEND_AUDIO_MIN_BYTES: 640;
+/** One frame of sound your server sends: 100 ms at most (3,200 bytes). */
+export declare const SEND_AUDIO_MAX_BYTES: 3200;
+/** One image your server sends: a JPEG of 300,000 bytes at most. */
+export declare const SEND_IMAGE_MAX_BYTES: 300000;
+/** Images a second Technas takes from your server, at most. */
+export declare const SEND_MAX_FPS: 15;
+/** Seconds of sound `stream.sendAudio` lets you be ahead of the clock: past it, it waits. */
+export declare const SEND_AUDIO_AHEAD: 1;
 
-export type StreamErrorCode = "invalid_request" | "refused" | "unavailable" | "closed" | "invalid_frame";
+/**
+ * `not_granted`: `sendAudio`, `sendVideo` or `flush` on a stream that does not take it for this call. `invalid_frame`:
+ * bytes that are not a frame, or a sound or an image Technas would not take.
+ */
+export type StreamErrorCode = "invalid_request" | "refused" | "unavailable" | "closed" | "invalid_frame" | "not_granted";
 
 /** What went wrong with a stream. The message never holds the secret. */
 export declare class StreamError extends Error {
@@ -79,7 +93,14 @@ export declare class Unknown {
   readonly data: Buffer;
   readonly atMs: number;
 }
-export type Frame = Audio | Video | Camera | End | Unknown;
+/** What `stream.flush()` sends: drop the sound sent and not played yet. Your server sends it, Technas never does. */
+export declare class Flush {
+  constructor(atMs: number);
+  readonly type: "flush";
+  /** Milliseconds since the stream opened, for information. */
+  readonly atMs: number;
+}
+export type Frame = Audio | Video | Camera | End | Flush | Unknown;
 
 /** One binary message of the stream, as an object. No network. Throws `StreamError` (`invalid_frame`). */
 export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;
@@ -91,9 +112,18 @@ export interface StreamFormat {
   readonly version: number;
   readonly audio: { readonly format: string; readonly rate: number; readonly channels: number; readonly frameMs: number } | null;
   readonly video: { readonly format: string; readonly fps: number } | null;
+  /**
+   * What your server may send on this stream: null for what it may not. Both null when the first message says
+   * nothing of it (a bot that did not declare `sendAudio` nor `sendVideo`).
+   */
+  readonly send: {
+    readonly audio: { readonly format: string; readonly rate: number; readonly channels: number; readonly frameMs: number } | null;
+    readonly video: { readonly format: string; readonly maxFps: number } | null;
+  };
 }
 export declare function parseFormat(text: string | Uint8Array): StreamFormat;
-export declare function formatToWire(format: StreamFormat): { v: number; audio: { format: string; rate: number; channels: number; frame_ms: number } | null; video: { format: string; fps: number } | null };
+export declare function formatToWire(format: StreamFormat): { v: number; audio: { format: string; rate: number; channels: number; frame_ms: number } | null; video: { format: string; fps: number } | null;
+  send?: { audio: { format: string; rate: number; channels: number; frame_ms: number } | null; video: { format: string; max_fps: number } | null } };
 
 /** A stream being read: what `connect(url, secret)` gives. */
 export declare class Stream implements AsyncIterable<Audio | Video | Camera> {
@@ -109,6 +139,25 @@ export declare class Stream implements AsyncIterable<Audio | Video | Camera> {
   open(): Promise<this>;
   /** Leaves the stream. The call goes on. */
   close(): Promise<void>;
+  /**
+   * Sends sound into the call, played as the voice of the assistant: 16-bit signed PCM, little-endian, mono,
+   * 16,000 Hz, 640 bytes (20 ms) at least, an even number of bytes, as long as you like. A longer buffer is cut in
+   * frames of 20 ms and sent at the pace of a call, one second ahead at most. One `sendAudio` at a time. The very
+   * first frames can be lost, and the sound stops when the caller cuts in. Throws `StreamError`: `not_granted`,
+   * `invalid_frame` (nothing was sent), `closed`.
+   */
+  sendAudio(pcm: Uint8Array | ArrayBuffer): Promise<void>;
+  /**
+   * Sends one image into the call, shown as the video of the assistant: one whole JPEG (it starts with FF D8),
+   * 300,000 bytes at most, 15 a second at most. Throws `StreamError`: `not_granted`, `invalid_frame` (nothing was
+   * sent), `closed`.
+   */
+  sendVideo(jpeg: Uint8Array | ArrayBuffer): Promise<void>;
+  /**
+   * Drops the sound sent and not played yet, when the caller cuts in. It stops a `sendAudio` in progress; sound sent
+   * right before a flush may never be played. Throws `StreamError` (`not_granted`) on a stream that takes no sound.
+   */
+  flush(): Promise<void>;
   [Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera>;
 }
 
@@ -133,10 +182,22 @@ export declare class Replay {
   readonly reading: number;
   readonly audioFrames: number;
   readonly images: number;
+  /** True when this replay takes the sound, the images, a reader sends. */
+  readonly sendAudio: boolean;
+  readonly sendVideo: boolean;
+  /** What readers SENT and Technas would take: frames of sound, their length in seconds, images, flushes. */
+  readonly receivedAudioFrames: number;
+  readonly receivedAudioSeconds: number;
+  readonly receivedImages: number;
+  readonly receivedFlushes: number;
+  /** Messages Technas would ignore: what this stream does not take, a sound or an image out of bounds, a text, an unknown type. */
+  readonly receivedIgnored: number;
+  /** Sound and images sent too fast, that Technas would drop. */
+  readonly receivedDropped: number;
   /** Resolves once a reader received the whole stream, to its end. */
   readonly finished: Promise<void>;
   /** The `stream` of a `call.start` event that offers this replay. It holds the secret. */
-  toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number };
+  toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number; send?: { audio: boolean; video: boolean } };
   close(): Promise<void>;
 }
 
@@ -154,4 +215,8 @@ export declare function replay(options?: {
   port?: number;
   /** 1: the pace of a call. 0: everything at once. */
   speed?: number;
+  /** true: the replay takes and counts the sound a reader sends (`played.receivedAudioFrames`, `played.receivedFlushes`). */
+  sendAudio?: boolean;
+  /** true: the replay takes and counts the images a reader sends (`played.receivedImages`). */
+  sendVideo?: boolean;
 }): Promise<Replay>;
