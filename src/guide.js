@@ -611,12 +611,13 @@ const CLASSES = [
       method("retirer", "retirer(tokenOrAddress)", "Take one of the person's pages down: true, or false for an unknown page or someone else's."),
       attribute("mine", "The tokens of the person's pages.", "string[]"), method("toWire", "toWire()")] },
   { name: "Reply", summary: "What the person receives. Start with `Reply.text(…)`, then chain: each call returns a NEW reply and leaves the one before as it was "
-      + "(a reply never changes once built). Each `.text(…)` is a SEPARATE message, and they are sent in the order written. "
-      + "For one message on several lines, write ONE `Reply.text` with a line break in it: Reply.text(\"Line one\\nLine two\").", constructor: "Reply.text(text)",
+      + "(a reply never changes once built). The texts of a reply reach the person in ONE message, in the order written, a blank line between them. "
+      + "For one message per text, ask for it: `.withBubbles(Bubbles.PER_TEXT)` (each message is billed by Meta and counted in your envelope). "
+      + "For a simple line break, write ONE `Reply.text` with it: Reply.text(\"Line one\\nLine two\").", constructor: "Reply.text(text)",
     members: [
       attribute("actions"),
-      method("text", "Reply.text(text) or reply.text(text)", "Add one message. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it is another message, "
-        + "sent after the one before. One message on two lines: a single text with \\n."),
+      method("text", "Reply.text(text) or reply.text(text)", "Add one text. `Reply.text(\"…\")` starts a reply; each `.text(\"…\")` after it adds a text to the SAME message, "
+        + "after a blank line. One message per text: `.withBubbles(Bubbles.PER_TEXT)`, each one billed. A simple line break: a single text with \\n."),
       method("handoff", "Reply.handoff(text) or reply.handoff(text)", "Hand the conversation over to a person of your team, with this sentence. Ends the reply. "
         + "In production: the person receives the sentence; your team is told by e-mail and/or WhatsApp at the contacts of the bot (new Bot(name, { team: new Team({ email, whatsapp }) }); without it "
         + "the owner of the account is told by e-mail; when nobody can be told, the sentence is sent but the bot does not go silent); the bot stops answering THIS person for silence (2 hours by default; Duration.ZERO: never silent; a \"Continuer ici\" button gives it back at once), or until your team gives the conversation back (technas handback <number>). "
@@ -1007,7 +1008,7 @@ bot.onMessage((message, ctx) => {
   if (!/^\\d+$/.test(message.text)) return Reply.text("Bonjour ! Écrivez votre numéro de commande.");
   ctx.state.order = message.text;                           // remembered for the next message
   return Reply.text(\`Commande \${message.text} : en préparation.\`)
-    .text("Elle part demain.")                              // a SECOND WhatsApp message, sent after the first
+    .text("Elle part demain.")                              // same WhatsApp message, after a blank line
     .link("Suivre ma commande", { button: "Ouvrir", url: \`https://example.com/c/\${message.text}\` })
     .choices("On vous la livre ?", new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"));
 });

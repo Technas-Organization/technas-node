@@ -27,7 +27,7 @@
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, StatusKind, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
+import { Bot, Bubbles, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, StatusKind, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -193,11 +193,13 @@ bot.onMessage(async (message, ctx) => {
   // The time it is for your customers (the server itself lives in universal time).
   if (word === Word.Hours) {
     const now = ctx.now();                                  // .hour, .minute, .weekday (1 Monday to 7 Sunday), .format()
-    // Each .text(…) is a SEPARATE WhatsApp message: the person receives two here, in this order.
-    // For ONE message on two lines, write one Reply.text with a line break: Reply.text("Line one\nLine two").
+    // The texts of a reply reach the person in ONE WhatsApp message, a blank line between them.
+    // Bubbles.PER_TEXT asks for one message per text: the person receives two here, in this order, and each
+    // one is billed by Meta and counted in your envelope. Remove .withBubbles(…) to send a single message.
     // Each call gives back a NEW Reply and leaves the one before untouched: keep what it returns.
     return Reply.text(`Il est ${now.format({ timeStyle: "short" })}. La boutique est ${isOpen(now) ? "ouverte" : "fermée"}.`)
-      .text(HOURS);
+      .text(HOURS)
+      .withBubbles(Bubbles.PER_TEXT);
   }
 
   // Give the conversation to a person of your team. Nothing can follow in the reply. In production the
