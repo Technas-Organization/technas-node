@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.67.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.68.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -387,7 +387,7 @@ included; every mistake is refused when the object is built, with a sentence tha
 | `bot.tool(name, { description, params }, (args, ctx) => …)` | A tool the AI of the flow may call. Return a string, an object, a list or a `ToolResult` |
 | `export const handle = bot.handle` | The line that makes the file deployable |
 | `message` | `.text`, `.choice`, `.sender` (digits), `.name`, `.country` (`"TG"`), `.language`, `.id`, `.channel`, `.media`, `.mediaRefused`, `.replyTo`, `.location` (below), `.choiceTyped` (a title typed instead of tapped: what was written) |
-| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` (a list beyond 3 choices, or as soon as a choice has its description: `new Choice(id, title, "grey line, 72 at most")`; `{ listButton: "Voir les raccourcis" }` names the button that opens it, 20 at most) | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. Each `.text(…)` is a SEPARATE WhatsApp message, sent in the order written; for one message on several lines, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was. A title the person TYPES instead of tapping it (« changer langue » for « Changer de langue ») arrives as the tap: same `message.choice`, the title in `message.text`, what was written in `message.choiceTyped`; never for a payment or a purchase unless written exactly, never when two options are as close. `{ freeText: true }` among the choices turns that off for a question whose answer is written (a conversation, a dictation) |
+| `Reply.text(…)`, `.text(…)`, `.link(text, { button, url })`, `.handoff(text)`, `.choices(question, new Choice(Pick.Yes, "Oui"), new Choice(Pick.No, "Non"))` (a list beyond 3 choices, or as soon as a choice has its description: `new Choice(id, title, "grey line, 72 at most")`; `{ listButton: "Voir les raccourcis" }` names the button that opens it, 20 at most) | The answer: 5 actions at most, 2 links (https, button of 20 characters), 1 to 10 choices (up to 3 buttons, beyond that a WhatsApp list); `handoff` and `choices` end it. The texts of a reply reach the person in ONE WhatsApp message, in the order written, a blank line between them; `.withBubbles(Bubbles.PER_TEXT)` sends one message per text, each one billed. For a simple line break, write one `Reply.text("Line one\nLine two")`. Each call returns a NEW `Reply` and leaves the one before as it was. A title the person TYPES instead of tapping it (« changer langue » for « Changer de langue ») arrives as the tap: same `message.choice`, the title in `message.text`, what was written in `message.choiceTyped`; never for a payment or a purchase unless written exactly, never when two options are as close. `{ freeText: true }` among the choices turns that off for a question whose answer is written (a conversation, a dictation) |
 | `Reply.image(url, { caption })`, `.document(url, { name, caption })`, `.audio(url)`, `.video(url, { caption })`, `.sticker(url)`, `.quote(message)` | Files sent by their https address, and the answer to one message in particular (below) |
 | `ctx.secret("CLE_API")` | A secret, or `MissingSecret` whose message gives the command to run |
 | `ctx.state` | The memory of the conversation with this person: a plain object, 4,096 bytes, kept 24 hours. `ctx.clearState()` forgets it |
@@ -536,10 +536,14 @@ To know before you build on it:
   when the one of the code changed: an edit made in the Console stays. A listing is born a draft
   (`ListingStatus.DRAFT`) and nothing in the SDK publishes it: the status is never declared, and the store is not
   open to the public yet.
-- **Joined bubbles** (0.29.0): Meta bills every bubble. With `Bubbles.JOINED`, the texts of a reply go INSIDE the bubble of
-  the buttons or link that follows: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` makes one bubble instead of two.
+- **Joined bubbles** (0.29.0): Meta bills every bubble. All the texts of a reply already leave in ONE bubble. With
+  `Bubbles.JOINED`, they go INSIDE the bubble of the buttons or link that follows: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` makes one bubble instead of two.
   For the bot (`new Bot(name, { bubbles: Bubbles.JOINED })`), one run (`ctx.bubbles = …`) or one reply (`reply.withBubbles(…)`).
   `result.bubblesSent` counts the bubbles of a test exchange.
+- **One bubble per text** (0.68.0): `Bubbles.PER_TEXT` sends each text of a reply in its OWN bubble, in the order written,
+  then the links, files and question: `Reply.text("Bravo !").text("Question 2 ?").withBubbles(Bubbles.PER_TEXT)` makes two
+  bubbles instead of one. Each bubble is billed by Meta and counted in the envelope of your account, so nothing changes
+  unless you ask. Same three places: the bot, one run, one reply. A hand-off stays one bubble.
 - **A silent turn** (0.44.0): `Say.silence()` says nothing and lets the caller go on: they are answering aloud, and `onCallSpeech`
   receives each piece. Written messages may go with it (`Say.silence().text("…")`), not a file to play nor an ending.
 - **A call without the voice model** (0.44.0): `new Say("Bonjour, examen blanc.").withoutVoiceLine()`, returned by `onCallStart`

@@ -406,12 +406,18 @@ export declare const Channel: {
   readonly Call: "call";
 };
 /**
- * How the texts of a reply reach the person: each in its own bubble (`Separate`, the default) or inside the bubble of the
- * buttons or link that follows (`Joined`: one bubble billed by Meta instead of two, same words).
+ * How the texts of a reply reach the person: all together in ONE bubble, a blank line between them (`SEPARATE`, the default),
+ * inside the bubble of the buttons or link that follows (`JOINED`: one bubble billed by Meta instead of two, same words),
+ * or each text in its OWN bubble, in the order written (`PER_TEXT`: each bubble is billed by Meta and counted in the
+ * envelope of the account).
  */
 export declare const Bubbles: {
   readonly SEPARATE: "separees";
   readonly JOINED: "jointes";
+  /** One bubble per text of the reply, in the order written; each one is billed. */
+  readonly PER_TEXT: "par_texte";
+  /** The same as `PER_TEXT`. */
+  readonly PerText: "par_texte";
   /** The same as `SEPARATE`, the name of before 0.59.0. */
   readonly Separate: "separees";
   /** The same as `JOINED`, the name of before 0.59.0. */
@@ -420,7 +426,10 @@ export declare const Bubbles: {
 export type BubblesMode = (typeof Bubbles)[keyof typeof Bubbles];
 /** The body of a bubble that takes the texts with `Bubbles.JOINED`. */
 export declare const MAX_JOINED_BODY: 1000;
-/** The bubbles an answer (`result.wire`) makes on WhatsApp, the way Technas sends it. */
+/**
+ * The bubbles an answer (`result.wire`) makes on WhatsApp, the way Technas sends it: the texts in one bubble, or one
+ * per text with `Bubbles.PER_TEXT`, then one per link, file, card and question. A hand-off is one bubble.
+ */
 export declare function bubblesSent(wire: Record<string, unknown>): number;
 /**
  * Who answers when a person CALLS the number: `new Bot("suivi_commande", { calls: Calls.AI })`.
@@ -3336,7 +3345,7 @@ export interface ChoicesOptions {
  */
 export declare class Reply {
   private constructor();
-  /** One message, 3,500 characters at most. */
+  /** One text, 3,500 characters at most. */
   static text(text: string): Reply;
   /** A text and a link. */
   static link(text: string, options: LinkOptions): Reply;
@@ -3388,7 +3397,10 @@ export declare class Reply {
   /** What a handler may return, as a Reply: a Reply, or a string. */
   static from(value: unknown, where?: string): Reply;
 
-  /** Adds a message, 3,500 characters at most. */
+  /**
+   * Adds a text, 3,500 characters at most. The texts of a reply reach the person in ONE message, a blank line between
+   * them; with `.withBubbles(Bubbles.PER_TEXT)`, one message per text, each one billed.
+   */
   text(text: string): Reply;
   /** Adds a link, sent as a button. 2 links at most per reply. */
   link(text: string, options: LinkOptions): Reply;
@@ -3426,9 +3438,9 @@ export declare class Reply {
    * `READ` may never come: never wait for it.
    */
   track(key: string): Reply;
-  /** This reply only: `Bubbles.JOINED` or `Bubbles.SEPARATE`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`. */
+  /** This reply only: `Bubbles.SEPARATE`, `Bubbles.JOINED` or `Bubbles.PER_TEXT` (one bubble per text, each one billed). Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`. */
   withBubbles(bubbles: BubblesMode): Reply;
-  /** `Bubbles.JOINED`, `Bubbles.SEPARATE`, or null: the run's or the bot's choice. */
+  /** `Bubbles.SEPARATE`, `Bubbles.JOINED`, `Bubbles.PER_TEXT`, or null: the run's or the bot's choice. */
   readonly bubbles: BubblesMode | null;
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
@@ -3868,7 +3880,7 @@ export interface BotOptions {
    * `[new Setting("images", { choices: ["noir_et_blanc", "couleur"], default: "noir_et_blanc" })]`. 20 at most.
    */
   settings?: Setting[];
-  /** How the texts of every reply reach the person (`Bubbles.JOINED`: inside the next bubble). Null: separate. */
+  /** How the texts of every reply reach the person (`Bubbles.JOINED`: inside the next bubble; `Bubbles.PER_TEXT`: one bubble per text). Null: `Bubbles.SEPARATE`, the texts together in one bubble. */
   bubbles?: BubblesMode | null;
   /**
    * Where people write to this bot: `[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]`. Without it, WhatsApp only.

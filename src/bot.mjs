@@ -1663,14 +1663,18 @@ function channelsOf(given) {
 }
 
 /**
- * How the texts of a reply reach the person. Meta bills every bubble: `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })`
- * is two bubbles with `Bubbles.SEPARATE` (the default) and one with `Bubbles.JOINED`: the texts go at the top of the bubble
- * of the buttons (or link) that follows, same words. For the bot (`new Bot(name, { bubbles: Bubbles.JOINED })`), one run
- * (`ctx.bubbles = …`, e.g. from a setting) or one reply (`reply.withBubbles(…)`): the reply wins over the run, the run over
- * the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before
- * an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
+ * How the texts of a reply reach the person. Meta bills every bubble. With `Bubbles.SEPARATE` (the default), ALL the texts
+ * of a reply leave together in ONE bubble, a blank line between them, before the bubbles of the links, files and question:
+ * `Reply.text("Bravo !").choices("Question 2 ?", { a: "A" })` is two bubbles. With `Bubbles.JOINED` it is one: the texts go
+ * at the top of the bubble of the buttons (or link) that follows, same words. With `Bubbles.PER_TEXT`, each text leaves in
+ * its OWN bubble, in the order written, then the links, files and question: `Reply.text("a").text("b")` is two bubbles,
+ * each one billed by Meta and counted in the envelope of the account. For the bot
+ * (`new Bot(name, { bubbles: Bubbles.JOINED })`), one run (`ctx.bubbles = …`, e.g. from a setting) or one reply
+ * (`reply.withBubbles(…)`): the reply wins over the run, the run over the bot. With `Bubbles.JOINED`, an image, video or
+ * document without a caption takes the texts as its caption; over 1,000 characters, or before an audio, a card or a
+ * captioned file, Technas sends separate bubbles and logs it.
  */
-export const Bubbles = constants({ Separate: "separees", Joined: "jointes" });
+export const Bubbles = constants({ Separate: "separees", Joined: "jointes", PerText: "par_texte" });
 
 /** The body of a bubble that takes the texts with `Bubbles.JOINED` (WhatsApp allows 1,024; Technas keeps a margin). */
 export const MAX_JOINED_BODY = 1000;
@@ -1678,13 +1682,15 @@ export const MAX_JOINED_BODY = 1000;
 function bubblesOf(value, where, ErrorClass = ReplyError) {
   if (Object.values(Bubbles).includes(value)) return value;
   throw new ErrorClass(...(ErrorClass === BotError ? ["invalid_bot"] : []),
-    `${where}: Bubbles.JOINED (texts inside the next bubble) or Bubbles.SEPARATE (one bubble each), received ${show(value)}.`);
+    `${where}: Bubbles.SEPARATE (the texts together in one bubble), Bubbles.JOINED (the texts inside the next bubble) `
+    + `or Bubbles.PER_TEXT (one bubble per text, each one billed), received ${show(value)}.`);
 }
 
 /**
  * The bubbles an answer (`turn.wire`) makes on WhatsApp, the way Technas sends it: every text together in ONE bubble, then one
  * per link, file, card and question; with `bulles: "jointes"`, the texts go inside the first link or question when it comes
- * first among them and the whole fits `MAX_JOINED_BODY`.
+ * first among them and the whole fits `MAX_JOINED_BODY`; with `bulles: "par_texte"` (`Bubbles.PER_TEXT`), one bubble per
+ * text, then one per link, file, card and question. A hand-off is always one bubble.
  */
 export function bubblesSent(wire) {
   const actions = (wire?.actions ?? []).filter((a) => a && typeof a === "object");
@@ -1692,6 +1698,7 @@ export function bubblesSent(wire) {
   const texts = actions.filter(isText).map((a) => String(a.texte).trim());
   const others = actions.filter((a) => !isText(a));
   if (actions.some((a) => a.type === "humain")) return 1;
+  if (wire.bulles === Bubbles.PER_TEXT) return texts.length + others.length;
   const first = others[0] ?? {};
   if (texts.length && others.length && wire.bulles === Bubbles.JOINED) {
     if (["choix", "lien"].includes(first.type) && [...texts, String(first.texte ?? "").trim()].join("\n\n").length <= MAX_JOINED_BODY) {
@@ -4249,7 +4256,7 @@ export class Context {
    * calls of your account: same quotas, same credits.
    */
   /**
-   * How the texts of THIS run's replies reach the person (`Bubbles.JOINED` or `Bubbles.SEPARATE`), or null: the bot's
+   * How the texts of THIS run's replies reach the person (`Bubbles.SEPARATE`, `Bubbles.JOINED` or `Bubbles.PER_TEXT`), or null: the bot's
    * choice. Set it from a setting to change it without redeploying: `ctx.bubbles = ctx.settings.get("bulles")`.
    * A reply's own `.withBubbles(...)` wins over it.
    */
@@ -5120,12 +5127,12 @@ export class Reply {
     this.#quoted = quoted;
     // The key of .track(key), or null: not tracked.
     this.#tracked = tracked;
-    // Bubbles.JOINED, Bubbles.SEPARATE, or null: the run's or the bot's choice.
+    // Bubbles.SEPARATE, Bubbles.JOINED, Bubbles.PER_TEXT, or null: the run's or the bot's choice.
     this.#bubbles = bubbles;
     Object.freeze(this);
   }
 
-  /** One message. @param {string} text 3,500 characters at most */
+  /** One text. @param {string} text 3,500 characters at most */
   static text(text) {
     return new Reply(BUILD, []).text(text);
   }
@@ -5366,7 +5373,10 @@ export class Reply {
     return new Reply(BUILD, [...this.#actions], this.#quoted, key, this.#bubbles);
   }
 
-  /** Adds a message. @param {string} text 3,500 characters at most */
+  /**
+   * Adds a text. The texts of a reply reach the person in ONE message, a blank line between them; with
+   * `.withBubbles(Bubbles.PER_TEXT)`, one message per text, each one billed. @param {string} text 3,500 characters at most
+   */
   text(text) {
     return this.#add({ kind: "text", text: textOf(ReplyError, "The text of a reply", text, LIMITS.textLength) });
   }
@@ -5473,13 +5483,14 @@ export class Reply {
 
   /**
    * This reply only: `Bubbles.JOINED` (the texts inside the bubble of the buttons or link that follows: one bubble billed
-   * instead of two) or `Bubbles.SEPARATE`. Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
+   * instead of two), `Bubbles.PER_TEXT` (one bubble per text, each one billed) or `Bubbles.SEPARATE` (the texts together
+   * in one bubble). Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
    */
   withBubbles(bubbles) {
     return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, bubblesOf(bubbles, "reply.withBubbles(...)"));
   }
 
-  /** `Bubbles.JOINED`, `Bubbles.SEPARATE`, or null: the run's or the bot's choice. */
+  /** `Bubbles.SEPARATE`, `Bubbles.JOINED`, `Bubbles.PER_TEXT`, or null: the run's or the bot's choice. */
   get bubbles() {
     return this.#bubbles;
   }
@@ -7665,7 +7676,7 @@ export class Bot {
     }
     /** Where people write to this bot (`new Bot(name, { channels: [...] })`): `[Channel.WHATSAPP]` unless you say otherwise. */
     this.channels = channelsOf(options.channels === undefined ? [Channel.WHATSAPP] : options.channels);
-    /** How the texts of every reply reach the person, unless the run or the reply says otherwise (`Bubbles`). Null: separate. */
+    /** How the texts of every reply reach the person, unless the run or the reply says otherwise (`Bubbles`). Null: `Bubbles.SEPARATE`, the texts together in one bubble. */
     this.bubbles = options.bubbles === undefined || options.bubbles === null ? null : bubblesOf(options.bubbles, "new Bot(name, { bubbles })", BotError);
     /** The name of the bot: what `technas deploy` puts in service, and what a flow names. */
     this.name = name;

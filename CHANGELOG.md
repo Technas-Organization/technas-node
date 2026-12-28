@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.68.0
+
+- `Bubbles.PER_TEXT`: one WhatsApp bubble per text of a reply, in the order written, then the links, files and
+  question. `Reply.text("Bravo !").text("Question 2 ?").withBubbles(Bubbles.PER_TEXT)` makes two bubbles instead
+  of one. Accepted wherever `Bubbles.SEPARATE` and `Bubbles.JOINED` are: the bot
+  (`new Bot(name, { bubbles: Bubbles.PER_TEXT })`), one run (`ctx.bubbles = Bubbles.PER_TEXT`) and one reply
+  (`reply.withBubbles(Bubbles.PER_TEXT)`), with the same priority (the reply, then the run, then the bot).
+  Each bubble is billed by Meta and counted in the envelope of your account: nothing changes unless you ask.
+- `bubblesSent(wire)` and `result.bubblesSent` count them: with `Bubbles.PER_TEXT`, the number of texts plus the
+  number of links, files, cards and questions. A hand-off stays one bubble. The other values count as before.
+- The documentation said that each `.text(…)` of a reply was a separate WhatsApp message. It never was: without
+  `Bubbles.PER_TEXT`, the texts of a reply reach the person in ONE message, a blank line between them. The README,
+  `AGENTS.md`, `llms.txt`, `technas guide`, the types and the model of `technas init --more` now say so; the model
+  asks for `Bubbles.PER_TEXT` where it means two messages.
+- A value that is not a `Bubbles` constant is refused with a sentence that names the three.
+
 ## 0.67.0
 
 - `technas login <code>`: connect your machine with one line copied from the Console (Developers › Keys). The
