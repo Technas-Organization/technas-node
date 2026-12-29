@@ -105,6 +105,14 @@ const CALL_INTERRUPTED = "call.interrupted";
 const CALL_STREAM = "call.stream";
 // Never received: in the manifest, it says that the bot shows images in the video of its calls (bot.callShow).
 const CALL_SHOW = "call.show";
+// Never received: in the manifest, it says that the bot also answers in the groups of Technas Chat (bot.groupChats).
+const GROUP_CHATS = "technas_chat.groups";
+// The id of a group on Technas Chat: `tcg-<uuid>`.
+const GROUP_PREFIX = "tcg-";
+/** A group has two people at least, the bot aside. */
+export const MIN_GROUP_SIZE = 2;
+/** The name of a group has 80 characters at most. */
+export const MAX_GROUP_NAME = 80;
 // What an image of the camera is: a JPEG.
 const JPEG_MIME = "image/jpeg";
 const CALL_END = "call.end";
@@ -1965,17 +1973,96 @@ export class Quoted {
   }
 }
 
+/**
+ * How a message of a group was written TO the bot: `message.group.addressed`.
+ *
+ * A bot in a group never receives the rest of the conversation: only what one of these three gestures hands it.
+ * `MENTION`: the person named the bot (`@dodokpo`). `REPLY`: they answered one of its messages. `CHOICE`: they
+ * tapped a button of one of its messages.
+ */
+export const Addressed = constants({ Mention: "mention", Reply: "reply", Choice: "choice" });
+
+/**
+ * The group a message was written in, on Technas Chat: `message.group`. Null in a private conversation. Read only.
+ *
+ *   bot.groupChats();                                   // once: this bot also answers in groups
+ *
+ *   bot.onMessage((message, ctx) => {
+ *     const group = message.group;
+ *     if (group === null) return Reply.text("Bonjour !");            // a private conversation, as before
+ *     return Reply.text(`${message.name}, bienvenue dans « ${group.name} ».`);
+ *   });
+ *
+ * `message.sender` and `message.name` are the person who wrote; the answer goes to the group, quoting their message.
+ * `ctx.state` is then the state of the GROUP, shared by its members, one turn at a time; the profile and the limits
+ * are those of the person who wrote. Technas says who wrote and where: the code never does.
+ */
+export class GroupChat {
+  /** @param {{ id?: string, name?: string, size?: number, addressed?: string }} [fields] */
+  constructor(fields = {}) {
+    if (!isObject(fields)) throw new BotError("invalid_event", `new GroupChat({ name: "Classe B1", size: 12 }): an object of fields, received ${show(fields)}.`);
+    const { id = "tcg-00000000-0000-4000-8000-000000000001", name = "", size = MIN_GROUP_SIZE, addressed = Addressed.MENTION } = fields;
+    if (typeof id !== "string" || !id.startsWith(GROUP_PREFIX) || id.length <= GROUP_PREFIX.length) {
+      throw new BotError("invalid_event", `new GroupChat({ id }): the id of a group starts with "${GROUP_PREFIX}", e.g. "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", received ${show(id)}.`);
+    }
+    if (typeof name !== "string" || name.length > MAX_GROUP_NAME) {
+      throw new BotError("invalid_event", `new GroupChat({ name }): a string of ${MAX_GROUP_NAME} characters at most.`);
+    }
+    if (!Number.isInteger(size) || size < MIN_GROUP_SIZE) {
+      throw new BotError("invalid_event", `new GroupChat({ size }): how many people are in the group, ${MIN_GROUP_SIZE} at least, received ${show(size)}.`);
+    }
+    if (!Object.values(Addressed).includes(addressed)) {
+      throw new BotError("invalid_event", `new GroupChat({ addressed }): Addressed.MENTION, Addressed.REPLY or Addressed.CHOICE, received ${show(addressed)}.`);
+    }
+    /** The id of the group, the same at each message: "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c". */
+    this.id = id;
+    /** The name the group gave itself, "" when it has none. */
+    this.name = name;
+    /** How many people are in the group, the bot aside. */
+    this.size = size;
+    /** How this message was written to the bot: `Addressed.MENTION`, `Addressed.REPLY` or `Addressed.CHOICE`. */
+    this.addressed = addressed;
+    Object.freeze(this);
+  }
+
+  /**
+   * The group carried by a message event, or null (a private conversation, an older Technas). Only what Technas
+   * wrote is read. A way of being addressed this version does not know yet stays as it came.
+   */
+  static fromEvent(raw) {
+    if (!isObject(raw) || typeof raw.id !== "string" || !raw.id.startsWith(GROUP_PREFIX) || raw.id.length <= GROUP_PREFIX.length) return null;
+    const group = Object.create(GroupChat.prototype);
+    group.id = raw.id;
+    group.name = String(raw.name ?? "").slice(0, MAX_GROUP_NAME);
+    group.size = Number.isInteger(raw.size) && raw.size >= MIN_GROUP_SIZE ? raw.size : MIN_GROUP_SIZE;
+    group.addressed = typeof raw.addressed === "string" && raw.addressed ? raw.addressed : Addressed.MENTION;
+    return Object.freeze(group);
+  }
+
+  /** As Technas writes it in the event of a message. */
+  toWire() {
+    return { id: this.id, name: this.name, size: this.size, addressed: this.addressed };
+  }
+}
+
 /** What a person wrote to the bot. Read only. */
 export class Message {
   /**
    * @param {{ text?: string, sender?: string, name?: string, id?: string | null, choice?: string | null,
    *   country?: string | null, language?: string | null, reason?: string | null, channel?: string, media?: Media | object | null,
    *   mediaRefused?: string | null, replyTo?: Quoted | { id: string } | string | null,
-   *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null }} [fields]
+   *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null,
+   *   group?: GroupChat | null }} [fields]
    */
   constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
     channel = Channel.WHATSAPP, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null,
-    texts = null, medias = null } = {}) {
+    texts = null, medias = null, group = null } = {}) {
+    /**
+     * The group this message was written in (a `GroupChat`), for a bot with `bot.groupChats()`: the person named the
+     * bot, answered one of its messages or tapped one of its buttons. Null in a private conversation, and everywhere
+     * but Technas Chat. `sender` and `name` are then the person who wrote, in that group.
+     */
+    this.group = group instanceof GroupChat ? group : null;
     /** The id the channel gave to this message, or null. Give the message to `.quote(...)` to answer it in particular. */
     this.id = id ?? null;
     /** Where the message comes from: a `Channel` constant. */
@@ -7869,6 +7956,8 @@ export class Bot {
   #stream = null;
   // bot.callShow(): the bot shows images in the video of its calls.
   #shows = false;
+  // bot.groupChats(): the bot also answers in the groups of Technas Chat.
+  #groupChats = false;
   #personas = [];
   #personaDefault = null;
   #personasLive = false;
@@ -9185,6 +9274,35 @@ export class Bot {
   }
 
   /**
+   * Say that this bot also answers in the GROUPS of Technas Chat: `message.group` then says where.
+   *
+   *   const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+   *   bot.groupChats();
+   *
+   *   bot.onMessage((message, ctx) => {
+   *     const group = message.group;                              // a GroupChat, or null in private
+   *     if (group === null) return Reply.text("Bonjour !");
+   *     if (group.addressed === Addressed.MENTION) return Reply.text(`${message.name}, voici le défi de « ${group.name} ».`);
+   *     return Reply.text("Bien noté.");
+   *   });
+   *
+   * In a group the bot receives ONLY what is written to it: a message that names it (`Addressed.MENTION`), an answer
+   * to one of its messages (`Addressed.REPLY`), a tap on one of its buttons (`Addressed.CHOICE`). The rest of the
+   * conversation never reaches it. Its answer goes to the group, quoting the message of the person who wrote
+   * (`message.sender`, `message.name`). `ctx.state` is the state of the group, shared by its members; the profile and
+   * the limits are those of the person who wrote. Without this line nothing changes: the bot is never added to a group.
+   *
+   * On Technas Chat only: the other channels do not offer it, and nothing changes there. Needs `Channel.TECHNAS_CHAT`
+   * in `channels` and a handler of messages. Not open on every Technas yet: where it is not, the deploy is refused.
+   * Try it here: `await bot.testMessage("@dodokpo défi", { channel: Channel.TECHNAS_CHAT, group: new GroupChat({ name: "Classe B1", size: 12 }) })`.
+   */
+  groupChats(...rest) {
+    if (rest.length) throw new BotError("invalid_bot", "bot.groupChats() takes nothing: it says that the bot also answers in the groups of Technas Chat; message.group then says where.");
+    this.#groupChats = true;
+    return this;
+  }
+
+  /**
    * Says that this bot shows images in its video calls: `new Say("…").show(url)` then works, without a server.
    *
    *   bot.callShow();
@@ -9382,10 +9500,18 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.callShow() and nothing that answers a call: an image is shown with what a call handler returns. `
         + "Add bot.onCallSpeech((turn) => new Say(\"Voici le plan.\").show(url)).");
     }
+    if (this.#groupChats && !this.channels.includes(Channel.TECHNAS_CHAT)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.groupChats() and does not answer on Technas Chat: groups are offered there only. `
+        + `Declare it, new Bot("${this.name}", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] }).`);
+    }
+    if (this.#groupChats && !hears) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.groupChats() and nothing that answers a message: add bot.onMessage((message, ctx) => Reply.text("...")).`);
+    }
     return {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked, ...(this.#stream ? [CALL_STREAM] : []),
         ...(this.#shows ? [CALL_SHOW] : []),
+        ...(this.#groupChats ? [GROUP_CHATS] : []),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
         ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
@@ -9451,7 +9577,8 @@ export class Bot {
     const channel = event.channel ?? (isMessageType(event.type) ? event.type.slice(0, -MESSAGE_SUFFIX.length) : Channel.WHATSAPP);
     return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
       channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location,
-      choiceTyped: event.choice_typed, texts: event.texts ?? null, medias: event.medias ?? null });
+      choiceTyped: event.choice_typed, texts: event.texts ?? null, medias: event.medias ?? null,
+      group: GroupChat.fromEvent(event.group) });
   }
 
   async #answerMessage(event, raw) {
@@ -9990,7 +10117,18 @@ export class Bot {
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WHATSAPP, settings, profile, proofs = false, account = null } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WHATSAPP, settings, profile, proofs = false, account = null, group = null } = options;
+    if (group !== null) {
+      if (!(group instanceof GroupChat)) {
+        throw new BotError("invalid_event", `testMessage: \`group\` is a GroupChat, e.g. { group: new GroupChat({ name: "Classe B1", size: 12 }) }, received ${show(group)}.`);
+      }
+      if (!this.#groupChats) {
+        throw new BotError("invalid_bot", `testMessage: \`group\`: the bot ${this.name} does not answer in groups, add bot.groupChats() once, under the bot. Without it Technas never hands it a message of a group.`);
+      }
+      if (channel !== Channel.TECHNAS_CHAT) {
+        throw new BotError("invalid_event", "testMessage: `group`: groups are on Technas Chat only, write { channel: Channel.TECHNAS_CHAT } with it.");
+      }
+    }
     let { sender = "22890000000" } = options;
     if (channel !== Channel.WHATSAPP && WRITTEN.includes(channel)) {
       if (!this.channels.includes(channel)) {
@@ -10020,7 +10158,7 @@ export class Bot {
     }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
-    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), ...(group === null ? {} : { group: group.toWire() }), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),

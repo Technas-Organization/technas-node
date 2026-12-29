@@ -1413,7 +1413,7 @@ export const handle = bot.handle;
         + "instagram.message in evenements. message.channel says where the person wrote; message.sender is then an id (instagram-…, messenger-…), never a phone number, "
         + "and message.country is null.",
       "Technas Chat: Channel.TECHNAS_CHAT in channels, same code. message.sender is the account of the person (tc- then a UUID), never a phone number; message.country is null. "
-        + "No 24-hour window, no bot.onStatus, no calls. (await bot.testMessage(\"menu\", { channel: Channel.TECHNAS_CHAT })).fallbacks and technas run . --message menu --channel technas_chat.",
+        + "No 24-hour window, no bot.onStatus, no calls. Groups there: bot.groupChats() once, then message.group (a GroupChat: id, name, size, addressed) says where a message was written; the bot receives only what names it (Addressed.MENTION), answers one of its messages (Addressed.REPLY) or taps one of its buttons (Addressed.CHOICE); null in private. (await bot.testMessage(\"menu\", { channel: Channel.TECHNAS_CHAT })).fallbacks and technas run . --message menu --channel technas_chat.",
       "What the channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its own, *bold* plain text, a long text several "
         + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.INSTAGRAM })).fallbacks and "
         + "technas run . --message menu --channel instagram list what changes for one reply.",
@@ -1936,7 +1936,9 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { actions: [{ type: "texte", texte: "…" }] },
         rules: "A message of Technas Chat. A function whose manifest lists technas_chat.message receives it under this type; another one under whatsapp.message, channel being "
           + "technas_chat either way. from is the account of the person (tc- then a UUID), never a phone number; country is null. No 24-hour window, no status (suivre does "
-          + "nothing here), no calls." },
+          + "nothing here), no calls. A function whose manifest also lists technas_chat.groups receives the messages written to the bot in a group, with "
+          + "group: {id: tcg- then a UUID, name, size, addressed: mention | reply | choice}; from and name are then the person who wrote, the answer goes to the group, "
+          + "state is the state of the group." },
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },

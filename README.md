@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.72.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.73.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1688,6 +1688,40 @@ The same bot answers on Technas Chat (chat.technas.fr): same `bot.onMessage`, `b
 - No 24-hour window. Not available there: `bot.onStatus`, voice calls, Telegram Stars.
 - Try it: `(await bot.testMessage("menu", { channel: Channel.TECHNAS_CHAT })).fallbacks`, or
   `technas run . --message menu --channel technas_chat`.
+
+**Groups on Technas Chat** (0.73.0)
+
+```js
+import { Addressed, Bot, Channel, Reply } from "technas/bot";
+
+const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+bot.groupChats();                      // once: this bot also answers in the groups of Technas Chat
+
+bot.onMessage((message, ctx) => {
+  /** @type {import("technas/bot").GroupChat | null} */
+  const group = message.group;
+  if (group === null) return Reply.text("Bonjour !");          // a private conversation, as before
+  return group.addressed === Addressed.MENTION
+    ? Reply.text(`${message.name}, voici le défi de « ${group.name} » (${group.size} personnes).`)
+    : Reply.text("Bien noté.");
+});
+```
+
+Off unless the bot writes `bot.groupChats()`: the manifest then lists `EventType.TECHNAS_CHAT_GROUPS`
+(`technas_chat.groups`, asked for, never received). On Technas Chat only; the other channels do not offer groups to
+bots, and nothing changes there.
+
+- In a group the bot receives ONLY what is written to it: a message that names it (`Addressed.MENTION`), an answer to
+  one of its messages (`Addressed.REPLY`), a tap on one of its buttons (`Addressed.CHOICE`). The rest of the
+  conversation never reaches it.
+- `message.group` is a `GroupChat`: `.id` (`tcg-` then a UUID), `.name`, `.size` (people, the bot aside), `.addressed`.
+  `null` in a private conversation. `message.sender` and `message.name` are the person who wrote.
+- The answer goes to the group, quoting the message of that person. `ctx.state` is the state of the GROUP, shared by
+  its members, one turn at a time; the profile and the limits are those of the person who wrote. Technas says who
+  wrote and where: the code never does.
+- Try it: `await bot.testMessage("@dodokpo défi", { channel: Channel.TECHNAS_CHAT, group: new GroupChat({ name:
+  "Classe B1", size: 12 }) })`. Not open on every Technas yet: where it is not, a bot that declares it is refused at
+  deploy.
 
 **Take a payment in a bot, whatever the channel: `technas/sales`** (0.52.0)
 

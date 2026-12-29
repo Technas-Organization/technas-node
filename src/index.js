@@ -30,7 +30,7 @@ import { createTechnasFunctions } from "./functions.js";
 import { createTechnasWhatsApp } from "./whatsapp.js";
 import { createTechnasPhone } from "./phone.js";
 
-export const VERSION = "0.72.0";
+export const VERSION = "0.73.0";
 export { AudioFormat, ErrorCode, FinishReason, ImageProvider, Model, ResponseFormat, Role, Voice } from "./names.js";
 export { Limit, LimitReached, Period } from "./limits.js";
 

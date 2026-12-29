@@ -47,6 +47,8 @@ export declare const WEB_EVENT: "web.request";
 export declare const STREAM_EVENT: "call.stream";
 /** An image shown in the video of a call by the bot (`bot.callShow()`): listed in `evenements` to ask for it, never received as an event. */
 export declare const SHOW_EVENT: "call.show";
+/** The groups of Technas Chat (`bot.groupChats()`): listed in `evenements` to ask for them, never received as an event. */
+export declare const GROUPS_EVENT: "technas_chat.groups";
 /** The methods a route of a web app answers. */
 export declare const WEB_METHODS: readonly ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export type WebMethod = (typeof WEB_METHODS)[number];
@@ -828,6 +830,8 @@ export declare const EventType: {
   readonly MESSENGER_MESSAGE: "messenger.message";
   readonly TELEGRAM_MESSAGE: "telegram.message";
   readonly TECHNAS_CHAT_MESSAGE: "technas_chat.message";
+  /** In the manifest only: the bot also answers in the groups of Technas Chat (`bot.groupChats()`). Never received. */
+  readonly TECHNAS_CHAT_GROUPS: "technas_chat.groups";
   readonly CONNECTOR_TOOL: "connector.tool";
   readonly CALL_START: "call.start";
   readonly CALL_SPEECH: "call.speech";

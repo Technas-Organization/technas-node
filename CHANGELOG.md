@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.73.0
+
+- A hosted bot answers in the GROUPS of Technas Chat. `bot.groupChats()` once: off without it. The manifest then lists
+  `technas_chat.groups` (`EventType.TECHNAS_CHAT_GROUPS`, `GROUPS_EVENT` of `technas/functions`), which needs
+  `Channel.TECHNAS_CHAT` in `channels` and a handler of messages.
+- In a group the bot receives only what is written to it, and `message.group` says where and how: a `GroupChat`
+  (`.id`, `tcg-` then a UUID; `.name`; `.size`, the people in the group, the bot aside; `.addressed`), `null` in a
+  private conversation. `Addressed.MENTION` (the message names the bot), `Addressed.REPLY` (an answer to one of its
+  messages), `Addressed.CHOICE` (a tap on one of its buttons).
+- `message.sender` and `message.name` are the person who wrote. The answer goes to the group, quoting their message;
+  `ctx.state` is the state of the group, the profile and the limits those of the person who wrote.
+- Try it without deploying: `await bot.testMessage("@dodokpo défi", { channel: Channel.TECHNAS_CHAT,
+  group: new GroupChat({ name: "Classe B1", size: 12 }) })`. A bot without `bot.groupChats()`, another channel or a
+  bare object in place of the `GroupChat` is refused with a sentence that says what to write.
+- On Technas Chat only: no other channel offers groups to bots. Not open on every Technas yet: where it is not, a bot
+  that declares it is refused at deploy. The same as technas-python 0.91.0.
+
 ## 0.72.0
 
 - A hosted bot shows an image in the video of a call, without a server and without a stream. `bot.callShow()` once,

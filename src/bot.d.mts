@@ -2257,8 +2257,47 @@ export declare class Quoted {
   constructor(id: string);
 }
 
+/**
+ * How a message of a group was written TO the bot: `message.group.addressed`. `MENTION`: the person named the bot.
+ * `REPLY`: they answered one of its messages. `CHOICE`: they tapped a button of one of its messages.
+ */
+export declare const Addressed: {
+  readonly MENTION: "mention";
+  readonly REPLY: "reply";
+  readonly CHOICE: "choice";
+  readonly Mention: "mention";
+  readonly Reply: "reply";
+  readonly Choice: "choice";
+};
+export type AddressedBy = (typeof Addressed)[keyof typeof Addressed];
+/** A group has two people at least, the bot aside. */
+export declare const MIN_GROUP_SIZE: 2;
+/** The name of a group has 80 characters at most. */
+export declare const MAX_GROUP_NAME: 80;
+
+/**
+ * The group a message was written in, on Technas Chat: `message.group`, for a bot with `bot.groupChats()`. Null in a
+ * private conversation. `message.sender` and `message.name` are the person who wrote; the answer goes to the group.
+ */
+export declare class GroupChat {
+  /** The id of the group, the same at each message: "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c". */
+  readonly id: string;
+  /** The name the group gave itself, "" when it has none. */
+  readonly name: string;
+  /** How many people are in the group, the bot aside. */
+  readonly size: number;
+  /** How this message was written to the bot: an `Addressed` constant. */
+  readonly addressed: AddressedBy;
+  constructor(fields?: { id?: string; name?: string; size?: number; addressed?: AddressedBy });
+  /** The group carried by a message event, or null. */
+  static fromEvent(raw: unknown): GroupChat | null;
+  toWire(): { id: string; name: string; size: number; addressed: AddressedBy };
+}
+
 /** What a person sent to the bot. Read only. */
 export declare class Message {
+  /** The group this message was written in, for a bot with `bot.groupChats()`. Null in a private conversation. */
+  readonly group: GroupChat | null;
   /** The id of this message, or null. Give the message to `.quote(…)` to answer it in particular. */
   readonly id: string | null;
   /** What the person wrote. With a choice: the title of the button. With a file: its caption, or "". */
@@ -2304,7 +2343,7 @@ export declare class Message {
   constructor(fields?: { text?: string; sender?: string; name?: string; id?: string | null; choice?: string | null;
     country?: string | null; language?: string | null; reason?: UnknownReason | null; channel?: ChannelName; media?: Media | null;
     mediaRefused?: MediaRefusedReason | null; replyTo?: Quoted | null; location?: Location | null; choiceTyped?: string | null;
-    texts?: string[]; medias?: Array<Media | object> });
+    texts?: string[]; medias?: Array<Media | object>; group?: GroupChat | null });
 }
 
 /** Why the Technas AI did not answer (`message.reason` in `bot.onUnknown`). */
@@ -4607,6 +4646,11 @@ export interface TestMessageOptions {
   /** The id of the message the person answers: read in `message.replyTo.id`. */
   replyTo?: string;
   /**
+   * The group the message is written in, for a bot with `bot.groupChats()`, with `channel: Channel.TECHNAS_CHAT`:
+   * `new GroupChat({ name: "Classe B1", size: 12 })`. `state` is then the state of the group. Left out: private.
+   */
+  group?: GroupChat | null;
+  /**
    * The result this message answers. When it ended with buttons and the text names one (« changer langue » for
    * « Changer de langue »), the message arrives as the tap, as on WhatsApp: `message.choice` set, `message.choiceTyped` the text.
    */
@@ -5210,6 +5254,13 @@ export declare class Bot {
    * a call. Not open on every Technas yet: where it is not, the deploy is refused.
    */
   callShow(): this;
+  /**
+   * Says that this bot also answers in the groups of Technas Chat. In a group it receives only what is written to it
+   * (a mention, an answer to one of its messages, a tap on one of its buttons), and `message.group` says where. Needs
+   * `Channel.TECHNAS_CHAT` in `channels` and a handler of messages. Off without this line. Not open on every Technas
+   * yet: where it is not, the deploy is refused.
+   */
+  groupChats(): this;
   callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
