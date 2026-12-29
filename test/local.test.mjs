@@ -432,7 +432,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   // Les appels et les reprises : ce qu'on écrit, ce qui se passe quand le code tombe, et ce qui n'existe pas encore.
   // 0.13.0 : revenir plus tard (ctx.later, bot.onDue) a la même forme, rangé sous media pour garder les clés du guide python.
   for (const part of [guide.calls, guide.ai_hooks, guide.media, guide.media.later, guide.media.callback, guide.media.schedule]) {
-    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules" && k !== "modes" && k !== "stream" && k !== "show" && k !== "later" && k !== "callback" && k !== "schedule"), ["summary", "honest", "example", "handlers", "fallbacks"]);
+    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules" && k !== "modes" && k !== "stream" && k !== "show" && k !== "canvas" && k !== "later" && k !== "callback" && k !== "schedule"), ["summary", "honest", "example", "handlers", "fallbacks"]);
     for (const handler of part.handlers) assert.deepEqual(Object.keys(handler), ["method", "receives", "returns", "try"]);
     for (const fallback of part.fallbacks) assert.deepEqual(Object.keys(fallback), ["when", "then"]);
     assert.equal(part.fallbacks.length, 4);
