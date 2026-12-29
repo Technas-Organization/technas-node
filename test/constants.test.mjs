@@ -13,7 +13,7 @@ const url = (path) => new URL(`../${path}`, import.meta.url);
 const read = (path) => readFileSync(url(path), "utf8");
 const CONTRACT = JSON.parse(read("test/constants.json"));
 /** The same in tests/test_constants_contract.py of technas-python: changing the file means changing both repositories. */
-const CONTRACT_SHA256 = "ef30e19a1017fdbe167ef6f605c767f88b43d2a8e431ef008dc1f3be0613d4db";
+const CONTRACT_SHA256 = "38ca32d72c4b82cdafc5b4c18e596daccab2fd49dc308796b6e2afab76a5e53a";
 /** The module of the Python SDK, then the file of this one. */
 const FILES = { bot: "bot.mjs", credits: "credits.mjs", db: "db.mjs", files: "files.mjs", functions: "functions.js", identity: "identity.js", limits: "limits.js", linking: "linking.mjs", login: "login.js",
   listing: "listing.mjs", names: "names.js", pay: "pay.js", phone: "phone.js", referral: "bot.mjs", sales: "sales.mjs", social: "social.js", web: "web.mjs", whatsapp: "whatsapp.js" };

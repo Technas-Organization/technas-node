@@ -782,7 +782,7 @@ async function init(flags, args, out, io) {
     throw new Usage("--more with --runtime python is written by the python command: pip install \"technas>=0.6.1\", then technas init --more");
   }
   if (menu && runtime !== "node") {
-    throw new Usage("--menu with --runtime python is written by the python command: pip install \"technas>=0.72.0\", then technas init --menu");
+    throw new Usage("--menu with --runtime python is written by the python command: pip install \"technas>=0.73.0\", then technas init --menu");
   }
   if (web && runtime !== "node") {
     throw new Usage("--web with --runtime python is written by the python command: pip install \"technas>=0.11.0\", then technas init --web");
