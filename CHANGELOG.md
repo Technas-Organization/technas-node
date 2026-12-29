@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.70.0
+
+- `bot.onCallMicrophone((microphone, ctx) => …)`: your code is told when the caller mutes the microphone, or opens it
+  again, during a call. It receives a `CallMicrophone` (`microphone.on`: `false` muted, `true` open again;
+  `microphone.at`, `.id`, `.turn`, `.elapsed`) and returns nothing, a `Say` or `new Say("…").hangup()`, as
+  `bot.onCallCamera` does. Unlike the camera, it comes in an audio call as in a video call and needs nothing of the
+  camera: the manifest lists `call.microphone` and nothing else. It needs `onCallSpeech` or `calls: Calls.AI`.
+- Try it: `await bot.testCallMicrophone(false, { at: 12.5 })`, `callMicrophoneEvent(false)`,
+  `technas run . --call-microphone off [--microphone-at 12.5]`, `technas invoke NAME --call-microphone off`, and
+  `call_microphone` / `microphone_at` in the MCP tools. `EventType.CALL_MICROPHONE` is `"call.microphone"`.
+- The live stream of a call says the microphone too: `Microphone` (`import { Microphone } from "technas/stream"`), a
+  frame of type 5 (`FrameType.MICROPHONE`) with one byte, 1 open or 0 muted, exactly as `Camera`:
+  `frame.type === "microphone"`, `frame.on`, `frame.atMs`. Technas says the current state to each reader that connects,
+  then sends one frame for each change. While the microphone is muted Technas sends no sound at all: no audio frame
+  arrives until a microphone frame with `on` true. That silence is the caller's, not a stream that broke. `decode` and
+  `encode` read and write it; a frame of microphone that is not one byte 0 or 1 is refused (`invalid_frame`).
+- `await replay({ microphoneOff: [2, 3] })`: the caller mutes the microphone at 2 s and opens it again at 3 s, and no
+  sound is sent in between, as at Technas. It goes with `audio`.
+- A reader of 0.69.0 or before skips a frame of type 5 and goes on: nothing breaks, it only cannot tell a muted
+  microphone from a silence.
+- Not open on every Technas yet: where it is not, no `call.microphone` comes and no frame of type 5 is sent.
+  technas-python 0.88.0 has `@bot.on_call_microphone`, `bot.test_call_microphone` and the `Microphone` frame too.
+
 ## 0.69.0
 
 - Your server may now SEND into a call, on the stream it already reads.

@@ -177,10 +177,10 @@ test("the names: the event of the manifest, the class, the limits, the constants
   assert.deepEqual([EventType.CALL_STREAM, STREAM_EVENT], ["call.stream", "call.stream"]);
   assert.ok(!EVENTS.includes("call.stream"), "never received: it cannot be played");
   assert.deepEqual([LIMITS.callStreamFpsMin, LIMITS.callStreamFpsMax, LIMITS.callStreamFps, LIMITS.callStreamAnnounceMin, LIMITS.callStreamAnnounceMax], [1, 15, 5, 10, 300]);
-  assert.deepEqual({ ...FrameType }, { END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4 });
+  assert.deepEqual({ ...FrameType }, { END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4, MICROPHONE: 5 });
   assert.deepEqual([stream.HEADER_BYTES, stream.AUDIO_FORMAT, stream.AUDIO_RATE, stream.AUDIO_CHANNELS, stream.AUDIO_FRAME_MS, stream.AUDIO_FRAME_BYTES], [5, "s16le", 16000, 1, 20, 640]);
   assert.deepEqual([stream.MIN_FPS, stream.MAX_FPS, stream.DEFAULT_FPS, stream.STREAM_PATH, stream.REPLAY_SECONDS, stream.REPLACED_CLOSE], [1, 15, 5, "/fonctions/flux/", 10, 4000]);
-  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.69.0", "0.69.0"]);
+  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.70.0", "0.70.0"]);
   assert.deepEqual(JSON.parse(read("package.json")).exports["./stream"], { types: "./src/stream.d.ts", default: "./src/stream.js" });
 });
 
@@ -938,7 +938,7 @@ test("the types: the class, the declaration, the offer, the reader", () => {
   const reader = read("src/stream.d.ts");
   for (const name of Object.keys(stream).filter((name) => !name.startsWith("_"))) assert.ok(new RegExp(`export declare (const|class|function) ${name}\\b`).test(reader), `${name} is typed`);
   for (const word of ["export declare function connect(url: string, secret: string, options?: { openTimeout?: number }): Stream;", "export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;",
-    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera>;", "readonly atMs: number;"]) {
+    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone>;", "readonly atMs: number;"]) {
     assert.ok(reader.includes(word), word);
   }
 });

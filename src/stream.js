@@ -8,6 +8,7 @@
 //     if (frame.type === "audio") feed(frame.pcm);                // 16-bit PCM, mono, 16,000 Hz, 20 ms
 //     else if (frame.type === "video") look(frame.jpeg);          // one whole JPEG
 //     else if (frame.type === "camera") console.log(frame.on ? "camera on" : "camera off", frame.atMs);
+//     else if (frame.type === "microphone") console.log(frame.on ? "microphone open" : "microphone muted", frame.atMs);   // muted: no sound until it is open again
 //   }                                                             // the loop ends when the call ends
 //
 // A bot asks for the stream with `bot.callStream({ audio: true, video: true, fps: 5 })`; its `bot.onCallStart` then
@@ -15,7 +16,7 @@
 // `Authorization: Bearer`, never in the address.
 //
 // The format. The first message is one text, the format (`stream.format`). Then only binary frames: byte 0 the type
-// (1 sound, 2 image, 3 camera, 0 end), bytes 1 to 4 the milliseconds since the call started (unsigned, big-endian),
+// (1 sound, 2 image, 3 camera, 5 the microphone of the caller, 0 end), bytes 1 to 4 the milliseconds since the call started (unsigned, big-endian),
 // then the payload. `decode(bytes)` reads one frame with no network; `encode(frame)` writes one.
 //
 // Your server may also SEND on the same connection, when the bot declared it
@@ -36,10 +37,10 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 
-export const VERSION = "0.69.0";
+export const VERSION = "0.70.0";
 
 /** The type of a frame: its first byte. */
-export const FrameType = Object.freeze({ END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4 });
+export const FrameType = Object.freeze({ END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4, MICROPHONE: 5 });
 /** Bytes before the payload of a frame: the type, then the instant on four bytes. */
 export const HEADER_BYTES = 5;
 /** The sound of a stream: signed 16-bit PCM, little-endian, mono, 16,000 Hz, 20 ms a frame (640 bytes). */
@@ -177,6 +178,26 @@ export class Camera extends Frame {
   }
 }
 
+/**
+ * The caller muted the microphone (`on` false) or opened it again (true). `atMs`: milliseconds since the call
+ * started. Technas says the current state to each reader that connects, then sends one frame for each change. While
+ * the microphone is muted Technas sends no sound at all: no `Audio` frame comes until `Microphone { on: true }`.
+ * That silence is the caller's, not a stream that broke.
+ */
+export class Microphone extends Frame {
+  constructor(on, atMs) {
+    super();
+    this.type = "microphone";
+    this.on = on;
+    this.atMs = atMs;
+    Object.freeze(this);
+  }
+
+  [inspect]() {
+    return `Microphone { on: ${this.on}, atMs: ${this.atMs} }`;
+  }
+}
+
 /** The call is over: the last frame. A reader never receives it: its loop ends. */
 export class End extends Frame {
   constructor(atMs) {
@@ -233,7 +254,7 @@ const bufferOf = (value) => (Buffer.isBuffer(value) ? value : value instanceof A
 const named = (value) => (value === null ? "null" : Array.isArray(value) ? "an array" : typeof value === "object" ? value.constructor?.name ?? "an object" : typeof value);
 
 /**
- * One binary message of the stream, as an object: `Audio`, `Video`, `Camera` or `End` (`Unknown` for a type of a
+ * One binary message of the stream, as an object: `Audio`, `Video`, `Camera`, `Microphone` or `End` (`Unknown` for a type of a
  * newer Technas). No network. Throws a `StreamError` (`invalid_frame`) for bytes that are not a frame.
  *
  *   decode(bytes)        // Audio { pcm: <640 bytes>, atMs: 20 }
@@ -265,6 +286,12 @@ export function decode(frame) {
     }
     return new Camera(payload[0] === 1, atMs);
   }
+  if (kind === FrameType.MICROPHONE) {
+    if (payload.length !== 1 || payload[0] > 1) {
+      throw new StreamError("invalid_frame", `A frame of microphone carries one byte, 1 (open) or 0 (muted); this one carries ${payload.length} byte${payload.length === 1 ? "" : "s"}.`);
+    }
+    return new Microphone(payload[0] === 1, atMs);
+  }
   if (kind === FrameType.END) return new End(atMs);
   if (kind === FrameType.FLUSH && !payload.length) return new Flush(atMs);
   return new Unknown(kind, payload, atMs);
@@ -277,10 +304,11 @@ export function encode(frame) {
   if (frame instanceof Audio) [kind, payload] = [FrameType.AUDIO, bufferOf(frame.pcm)];
   else if (frame instanceof Video) [kind, payload] = [FrameType.VIDEO, bufferOf(frame.jpeg)];
   else if (frame instanceof Camera) [kind, payload] = [FrameType.CAMERA, Buffer.from([frame.on ? 1 : 0])];
+  else if (frame instanceof Microphone) [kind, payload] = [FrameType.MICROPHONE, Buffer.from([frame.on ? 1 : 0])];
   else if (frame instanceof End) [kind, payload] = [FrameType.END, Buffer.alloc(0)];
   else if (frame instanceof Flush) [kind, payload] = [FrameType.FLUSH, Buffer.alloc(0)];
   else if (frame instanceof Unknown) [kind, payload] = [frame.code, bufferOf(frame.data)];
-  else throw new StreamError("invalid_frame", `encode takes an Audio, a Video, a Camera or an End, received ${named(frame)}.`);
+  else throw new StreamError("invalid_frame", `encode takes an Audio, a Video, a Camera, a Microphone or an End, received ${named(frame)}.`);
   if (!Number.isInteger(frame.atMs) || frame.atMs < 0 || frame.atMs > MAX_AT_MS) {
     throw new StreamError("invalid_frame", `atMs is the milliseconds since the call started, a whole number from 0 to ${MAX_AT_MS}, received ${String(frame.atMs)}.`);
   }
@@ -848,7 +876,7 @@ export function _cut(pcm) {
 /**
  * Reads the stream of a call: `url` and `secret` are those of `call.stream` (`bot.onCallStart`).
  *
- *   for await (const frame of connect(url, secret)) { ... }       // Audio, Video and Camera, until the call ends
+ *   for await (const frame of connect(url, secret)) { ... }       // Audio, Video, Camera and Microphone, until the call ends
  *
  * Nothing is opened before the loop (or `await stream.open()`). The secret goes in the header
  * `Authorization: Bearer`; an address that holds it is refused, as is one that is not `wss://` (`ws://` on this
@@ -912,11 +940,16 @@ function jpegOf(source) {
 }
 
 // [instant in ms, frame] of a whole replay, in the order they are sent.
-function framesOf(pcm, jpeg, fps, seconds, cameraOff) {
+function framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff = null) {
   const planned = [];
   const totalMs = Math.floor(seconds * 1000);
   if (pcm !== null) {
     const silence = Buffer.alloc(AUDIO_FRAME_BYTES);
+    const muted = microphoneOff ? [Math.floor(microphoneOff[0] * 1000), Math.floor(microphoneOff[1] * 1000)] : null;
+    if (muted) {
+      planned.push([muted[0], 3, encode(new Microphone(false, muted[0]))]);          // after the sound of that instant
+      if (muted[1] < totalMs) planned.push([muted[1], 0, encode(new Microphone(true, muted[1]))]);
+    }
     for (let index = 0; index < Math.floor(totalMs / AUDIO_FRAME_MS); index += 1) {
       let chunk = silence;
       if (pcm.length) {
@@ -924,6 +957,7 @@ function framesOf(pcm, jpeg, fps, seconds, cameraOff) {
         chunk = Buffer.concat([pcm.subarray(start, start + AUDIO_FRAME_BYTES), silence]).subarray(0, AUDIO_FRAME_BYTES);
       }
       const at = (index + 1) * AUDIO_FRAME_MS;
+      if (muted !== null && at > muted[0] && at <= muted[1]) continue;                // muted: no sound is sent, as at Technas
       planned.push([at, 1, encode(new Audio(chunk, at))]);
     }
   }
@@ -1073,7 +1107,9 @@ export class Replay {
  * short file starts again), false for no sound. `video`: true for a small grey image, the path (or the bytes) of a
  * JPEG, repeated `fps` times a second; false (the default) for no image. `seconds`: how long the stream plays for
  * each reader (the length of the WAV file when one is given, else 10). `cameraOff: [2, 3]`: the caller turns the
- * camera off at 2 s and back on at 3 s. `speed: 0` sends everything at once (a test). `port`: 0 picks a free one.
+ * camera off at 2 s and back on at 3 s. `microphoneOff: [2, 3]`: the caller mutes the microphone at 2 s and opens it
+ * again at 3 s, and no sound is sent in between, as at Technas. `speed: 0` sends everything at once (a test).
+ * `port`: 0 picks a free one.
  *
  * `sendAudio: true`, `sendVideo: true`: the replay takes what the reader SENDS (`stream.sendAudio`,
  * `stream.sendVideo`, `stream.flush`), with the bounds of Technas, and counts it: `played.receivedAudioFrames`,
@@ -1089,7 +1125,7 @@ export class Replay {
  */
 export async function replay(options = {}) {
   if (!isObject(options)) throw invalid("replay({ audio, video, fps, seconds }): the options are an object.");
-  const { audio = true, video = false, fps = DEFAULT_FPS, cameraOff = null, host = "127.0.0.1", port = 0, speed = 1, sendAudio = false, sendVideo = false } = options;
+  const { audio = true, video = false, fps = DEFAULT_FPS, cameraOff = null, microphoneOff = null, host = "127.0.0.1", port = 0, speed = 1, sendAudio = false, sendVideo = false } = options;
   let { seconds = null } = options;
   const none = (source) => source === false || source === null || source === undefined;
   for (const [name, value] of [["sendAudio", sendAudio], ["sendVideo", sendVideo]]) {
@@ -1108,6 +1144,9 @@ export async function replay(options = {}) {
   if (cameraOff !== null && (jpeg === null || !Array.isArray(cameraOff) || cameraOff.length !== 2 || !(cameraOff[0] >= 0) || !(cameraOff[0] < cameraOff[1]))) {
     throw invalid("replay({ cameraOff: [2, 3] }): the seconds the camera goes off and back on, with video.");
   }
+  if (microphoneOff !== null && (pcm === null || !Array.isArray(microphoneOff) || microphoneOff.length !== 2 || !(microphoneOff[0] >= 0) || !(microphoneOff[0] < microphoneOff[1]))) {
+    throw invalid("replay({ microphoneOff: [2, 3] }): the seconds the microphone is muted and opened again, with audio.");
+  }
   if (typeof speed !== "number" || !(speed >= 0)) throw invalid(`replay({ speed }): 1 plays at the pace of a call, 0 sends everything at once, received ${String(speed)}.`);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw invalid(`replay({ port }): a port of this machine, 0 to 65535 (0 picks a free one), received ${String(port)}.`);
   const [id, secret] = [token(), token()];
@@ -1120,7 +1159,7 @@ export async function replay(options = {}) {
       video: sendVideo ? Object.freeze({ format: "jpeg", maxFps: SEND_MAX_FPS }) : null }) });
   // One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
   const limit = sendVideo ? HEADER_BYTES + SEND_IMAGE_MAX_BYTES : sendAudio ? HEADER_BYTES + SEND_AUDIO_MAX_BYTES : MAX_READER_BYTES;
-  const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff);
+  const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff);
   const expected = Buffer.from(`Bearer ${secret}`);
   let current = null;
   let played;

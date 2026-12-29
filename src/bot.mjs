@@ -29,6 +29,7 @@
 //   bot.onCallKeys((turn, ctx) => new Say(`Commande ${turn.digits} : elle part demain.`));   // the keys the caller pressed
 //   bot.onCallVideo({ every: 5 }, (image, ctx) => looks(image.data) ? null : new Say("Regardez l'écran."));   // a video call: the camera
 //   bot.onCallCamera((camera, ctx) => camera.on ? null : new Say("Merci de rallumer votre caméra."));         // camera off, or back on
+//   bot.onCallMicrophone((microphone, ctx) => microphone.on ? null : new Say("Je ne vous entends plus."));    // microphone muted, or open again
 //   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
 //   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
 //
@@ -95,6 +96,8 @@ const CALL_KEYS = "call.keys";
 const CALL_VIDEO = "call.video";
 // The caller turned the camera off, or back on, during a video call: bot.onCallCamera receives it.
 const CALL_CAMERA = "call.camera";
+// The caller muted the microphone, or opened it again, during a call, audio or video: bot.onCallMicrophone receives it.
+const CALL_MICROPHONE = "call.microphone";
 // Never received: in the manifest, it says that the bot asks for the live stream of its calls (bot.callStream).
 const CALL_STREAM = "call.stream";
 // What an image of the camera is: a JPEG.
@@ -2463,6 +2466,67 @@ export function cameraChange(on, { at = 0, turn = 1, elapsed, sender = "", count
     throw refuse(`at is the seconds since the call started when the camera changed, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
   }
   return new CallCamera({ on, at, id: call, turn, elapsed: elapsed ?? Math.floor(at), sender, country, language });
+}
+
+/**
+ * The caller muted the microphone, or opened it again, during a call, audio or video. Read only. `bot.onCallMicrophone` receives one.
+ *
+ *   microphone.on      // true: the microphone is open again; false: the caller muted it
+ *   microphone.at      // seconds since the call started: 12.4
+ */
+export class CallMicrophone {
+  /**
+   * @param {{ on?: boolean, at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
+   *   language?: string | null, usage?: CallUsage | null }} [fields]
+   */
+  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+    /** true when the microphone is open again, false when the caller muted it. */
+    this.on = on === true;
+    /** Seconds since the call started when the microphone changed: 12.4. */
+    this.at = secondsOf(at);
+    /** The id of the call: the same as in CallStart and CallEnd. */
+    this.id = String(id ?? "");
+    /** The turn of the call the microphone changed in, from 1. */
+    this.turn = countOf(turn, 1);
+    /** Seconds since the call started, whole. */
+    this.elapsed = countOf(elapsed);
+    /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country === undefined || country === null ? null : String(country);
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
+    Object.freeze(this);
+  }
+
+  /** What a `call.microphone` event says. You never need to call it. @returns {CallMicrophone} */
+  static fromEvent(event) {
+    const given = isObject(event) ? event : {};
+    const microphone = isObject(given.microphone) ? given.microphone : {};
+    return new CallMicrophone({ on: microphone.on === true, at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+  }
+
+  /** The `microphone` of a `call.microphone` event, as Technas sends it. */
+  toEvent() {
+    return { on: this.on };
+  }
+}
+
+/**
+ * The change of microphone a try plays. `refuse` builds the error of the one who asked. Shared with `callMicrophoneEvent`.
+ * @returns {CallMicrophone}
+ */
+export function microphoneChange(on, { at = 0, turn = 1, elapsed, sender = "", country = null, call = "essai", language = null } = {}, refuse, example) {
+  if (typeof on !== "boolean") {
+    throw refuse(`on is true when the caller opens the microphone again, false when they mute it, e.g. ${example}, received ${show(on)}.`);
+  }
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) {
+    throw refuse(`at is the seconds since the call started when the microphone changed, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
+  }
+  return new CallMicrophone({ on, at, id: call, turn, elapsed: elapsed ?? Math.floor(at), sender, country, language });
 }
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
@@ -6743,8 +6807,8 @@ export class Spoken {
 }
 
 /**
- * What `bot.testCallVideo` and `bot.testCallCamera` give back: what the bot did with one image of the camera, or
- * when the caller turned the camera off or back on.
+ * What `bot.testCallVideo`, `bot.testCallCamera` and `bot.testCallMicrophone` give back: what the bot did with one
+ * image of the camera, or when the caller turned the camera off or back on, or muted the microphone or opened it again.
  */
 export class Watched {
   /**
@@ -6830,6 +6894,7 @@ const HOOKS = Object.freeze({
   [CALL_KEYS]: ["onCallKeys", "(turn, ctx) => new Say(\"...\")"],
   [CALL_VIDEO]: ["onCallVideo", "(image, ctx) => new Say(\"...\") or nothing"],
   [CALL_CAMERA]: ["onCallCamera", "(camera, ctx) => new Say(\"...\") or nothing"],
+  [CALL_MICROPHONE]: ["onCallMicrophone", "(microphone, ctx) => new Say(\"...\") or nothing"],
   [CALL_END]: ["onCallEnd", "(call, ctx) => Reply.text(\"Merci pour votre appel.\")"],
   [BEFORE_REPLY]: ["beforeReply", "(message, ctx) => Reply.text(\"...\") or nothing"],
   [TOOL_CALL]: ["onToolCall", "(call, ctx) => call.allow(), call.deny(\"...\") or call.replace({ ... })"],
@@ -8789,6 +8854,27 @@ export class Bot {
   }
 
   /**
+   * The caller muted the microphone, or opened it again, during a call, audio or video. Return nothing, or a Say.
+   *
+   *   bot.onCallMicrophone((microphone, ctx) => {
+   *     if (!microphone.on) return new Say("Je ne vous entends plus : rouvrez votre micro quand vous voulez.");   // microphone.at: seconds since the call started
+   *   });                                                                                                         // open again: nothing to say
+   *
+   * When it comes: during any call, audio or video, each time the caller mutes the microphone (`microphone.on` is
+   * false) or opens it again (true). It is not a turn of the conversation: nobody spoke. While the microphone is
+   * muted the caller says nothing: no `onCallSpeech` comes, and the live stream of the call carries no sound.
+   *
+   * Return nothing, a Say or a string (the voice says the sentence), or `new Say("…").hangup()`. Nothing else: no
+   * hand-off, menu, live talk, file, silence or written message here. Needs `onCallSpeech`, or `calls: Calls.AI`.
+   * It needs nothing of the camera: neither `onCallVideo` nor `onCallCamera`.
+   *
+   * @param {(microphone: CallMicrophone, ctx: Context) => Say | string | void | Promise<Say | string | void>} handler
+   */
+  onCallMicrophone(handler) {
+    return this.#hook(CALL_MICROPHONE, handler);
+  }
+
+  /**
    * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller and,
    * in a video call, the images of the camera, as bytes. A server that transcribes, scores or records what is said.
    * With `sendAudio` or `sendVideo`, your server may also talk and show images in the call, on the same connection.
@@ -9020,7 +9106,7 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
         + "or bot.onMessage(...) and read message.media in it.");
     }
-    const alone = [CALL_START, CALL_KEYS, CALL_VIDEO, CALL_CAMERA, CALL_END].find((event) => hooked.includes(event));
+    const alone = [CALL_START, CALL_KEYS, CALL_VIDEO, CALL_CAMERA, CALL_MICROPHONE, CALL_END].find((event) => hooked.includes(event));
     if (alone && !byAi && !hooked.includes(CALL_SPEECH)) {
       throw new BotError("invalid_bot", alone === CALL_KEYS
         ? `The bot ${this.name} has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. `
@@ -9490,15 +9576,16 @@ export class Bot {
       const cancel = cancelOf.get(ctx);
       return done(this.#withLater(say.toWire(), later, callbacks, cancel, ctx), { say, later, callbacks, cancel });
     }
-    if (event.type === CALL_VIDEO || event.type === CALL_CAMERA) {
-      const returned = await handler(event.type === CALL_VIDEO ? CallVideo.fromEvent({ ...event, language }) : CallCamera.fromEvent({ ...event, language }), ctx);
+    if (event.type === CALL_VIDEO || event.type === CALL_CAMERA || event.type === CALL_MICROPHONE) {
+      const watched = event.type === CALL_VIDEO ? CallVideo : event.type === CALL_CAMERA ? CallCamera : CallMicrophone;
+      const returned = await handler(watched.fromEvent({ ...event, language }), ctx);
       if (returned === undefined || returned === null) return done({}, { say: null });
       const say = Say.from(returned, where);
       const wrong = [[say.handsOff, ".handoff()"], [say.menu !== null && say.menu !== undefined, "a Menu"], [say.direct !== null, ".live(…) or .endLive()"],
         [say.silent, "Say.silence()"], [say.plays.length > 0, ".play(…)"], [say.actions.length > 0, "a written message or a file"],
         [say.noVoiceLine, ".withoutVoiceLine()"], [say.noSounds, ".withoutSounds()"]].find(([there]) => there);
       if (wrong) {
-        throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${event.type === CALL_VIDEO ? "an image" : "the camera goes off or back on"}, the voice says a sentence `
+        throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${{ [CALL_VIDEO]: "an image", [CALL_CAMERA]: "the camera goes off or back on", [CALL_MICROPHONE]: "the microphone is muted or opened again" }[event.type]}, the voice says a sentence `
           + "(new Say(\"…\")), says it and hangs up (new Say(\"…\").hangup()), or the bot returns nothing and the call goes on. "
           + "The rest belongs to bot.onCallSpeech and bot.onCallKeys.");
       }
@@ -10210,6 +10297,27 @@ export class Bot {
     const change = cameraChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed, call: options.call },
       (said) => new BotError("invalid_event", `testCallCamera: ${said}`), "bot.testCallCamera(false)");
     const answer = await this.#play("testCallCamera", { type: CALL_CAMERA, call: change.id, camera: change.toEvent(), at: change.at, turn: change.turn,
+      elapsed: change.elapsed }, options);
+    return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
+  }
+
+  /**
+   * Plays the caller muting the microphone, or opening it again, on this machine: no call is placed and no microphone is opened.
+   *
+   *   const watched = await bot.testCallMicrophone(false, { at: 42.5 });              // the caller muted the microphone
+   *   assert.equal(watched.say.sentence, "Je ne vous entends plus : rouvrez votre micro quand vous voulez.");
+   *   assert.equal((await bot.testCallMicrophone(true)).say, null);                   // open again: the bot says nothing
+   *
+   * @param {boolean} on true for a microphone opened again, false for one muted (`microphone.on`)
+   * @param {{ at?: number, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options] at: seconds since the call started (`microphone.at`)
+   * @returns {Promise<Watched>}
+   */
+  async testCallMicrophone(on, options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallMicrophone: the options are an object, e.g. { at: 12.5 }, received ${show(options)}.`);
+    const change = microphoneChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed, call: options.call },
+      (said) => new BotError("invalid_event", `testCallMicrophone: ${said}`), "bot.testCallMicrophone(false)");
+    const answer = await this.#play("testCallMicrophone", { type: CALL_MICROPHONE, call: change.id, microphone: change.toEvent(), at: change.at, turn: change.turn,
       elapsed: change.elapsed }, options);
     return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
   }

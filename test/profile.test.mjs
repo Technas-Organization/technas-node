@@ -155,6 +155,7 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     .onCallKeys((turn, ctx) => { ctx.profile.touches = turn.keys; return "Bien noté."; })
     .onCallVideo((image, ctx) => { ctx.profile.image = image.data.length; })
     .onCallCamera((camera, ctx) => { ctx.profile.camera = camera.on; })
+    .onCallMicrophone((microphone, ctx) => { ctx.profile.micro = microphone.on; })
     .onCallEnd((call, ctx) => { ctx.profile.fin = true; })
     .beforeReply((message, ctx) => { ctx.profile.avant = true; })
     .onToolCall((call, ctx) => { ctx.profile.outil = true; })
@@ -181,6 +182,7 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testCallKeys: [await bot.testCallKeys("12", { profile }), { touches: "12" }],
     testCallVideo: [await bot.testCallVideo(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), { profile }), { image: 4 }],
     testCallCamera: [await bot.testCallCamera(false, { profile }), { camera: false }],
+    testCallMicrophone: [await bot.testCallMicrophone(false, { profile }), { micro: false }],
     testCallEnd: [await bot.testCallEnd({ profile }), { fin: true }],
     testBeforeReply: [await bot.testBeforeReply("horaires", { profile }), { avant: true }],
     testToolCall: [await bot.testToolCall("rembourser", {}, { profile }), { outil: true }],
@@ -378,6 +380,6 @@ test("the guide, the limits and the docs say it, with 0.18.0 and after", () => {
     assert.ok(/sensitive data|données sensibles/.test(text), `${name}: not for sensitive data`);
     assert.ok(/never a list|jamais une liste/.test(text), `${name}: by number, never a list`);
   }
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.69.0"), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(read(name).includes("technas-node#v0.70.0"), name);
   for (const name of ["src/bot.d.mts", "src/functions.d.ts"]) assert.ok(read(name).includes("profile"), name);
 });

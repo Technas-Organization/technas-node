@@ -9,7 +9,7 @@
  */
 export declare const VERSION: string;
 /** The type of a frame: its first byte. */
-export declare const FrameType: { readonly END: 0; readonly AUDIO: 1; readonly VIDEO: 2; readonly CAMERA: 3; readonly FLUSH: 4 };
+export declare const FrameType: { readonly END: 0; readonly AUDIO: 1; readonly VIDEO: 2; readonly CAMERA: 3; readonly FLUSH: 4; readonly MICROPHONE: 5 };
 /** Bytes before the payload of a frame: the type, then the milliseconds since the call started on four bytes, big-endian. */
 export declare const HEADER_BYTES: 5;
 export declare const AUDIO_FORMAT: "s16le";
@@ -79,6 +79,16 @@ export declare class Camera {
   readonly on: boolean;
   readonly atMs: number;
 }
+/**
+ * The caller muted the microphone (`on` false) or opened it again (true). The current state is said to each reader
+ * that connects, then one frame comes for each change. While it is muted, no `Audio` frame comes at all.
+ */
+export declare class Microphone {
+  constructor(on: boolean, atMs: number);
+  readonly type: "microphone";
+  readonly on: boolean;
+  readonly atMs: number;
+}
 /** The call is over: the last frame. A reader never receives it: its loop ends. */
 export declare class End {
   constructor(atMs: number);
@@ -100,7 +110,7 @@ export declare class Flush {
   /** Milliseconds since the stream opened, for information. */
   readonly atMs: number;
 }
-export type Frame = Audio | Video | Camera | End | Flush | Unknown;
+export type Frame = Audio | Video | Camera | Microphone | End | Flush | Unknown;
 
 /** One binary message of the stream, as an object. No network. Throws `StreamError` (`invalid_frame`). */
 export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;
@@ -126,7 +136,7 @@ export declare function formatToWire(format: StreamFormat): { v: number; audio: 
   send?: { audio: { format: string; rate: number; channels: number; frame_ms: number } | null; video: { format: string; max_fps: number } | null } };
 
 /** A stream being read: what `connect(url, secret)` gives. */
-export declare class Stream implements AsyncIterable<Audio | Video | Camera> {
+export declare class Stream implements AsyncIterable<Audio | Video | Camera | Microphone> {
   constructor(url: string, secret: string, options?: { openTimeout?: number });
   readonly url: string;
   /** What the frames carry. Known once the stream is open. */
@@ -158,7 +168,7 @@ export declare class Stream implements AsyncIterable<Audio | Video | Camera> {
    * right before a flush may never be played. Throws `StreamError` (`not_granted`) on a stream that takes no sound.
    */
   flush(): Promise<void>;
-  [Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera>;
+  [Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone>;
 }
 
 /**
@@ -211,6 +221,8 @@ export declare function replay(options?: {
   seconds?: number;
   /** [2, 3]: the caller turns the camera off at 2 s and back on at 3 s. */
   cameraOff?: [number, number] | null;
+  /** [2, 3]: the caller mutes the microphone at 2 s and opens it again at 3 s; no sound is sent in between. Goes with `audio`. */
+  microphoneOff?: [number, number] | null;
   host?: string;
   port?: number;
   /** 1: the pace of a call. 0: everything at once. */

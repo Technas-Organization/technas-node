@@ -157,7 +157,7 @@ const refusedBot = (build, ...words) => {
 // ── The names ────────────────────────────────────────────────────────────────────────────────
 
 test("the new names", () => {
-  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.69.0", "0.69.0"]);
+  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.70.0", "0.70.0"]);
   assert.deepEqual([FrameType.FLUSH, stream.SEND_AUDIO_MIN_BYTES, stream.SEND_AUDIO_MAX_BYTES], [4, 640, 3200]);
   assert.deepEqual([stream.SEND_IMAGE_MAX_BYTES, stream.SEND_MAX_FPS, stream.SEND_AUDIO_AHEAD], [300000, 15, 1]);
 });
@@ -710,7 +710,7 @@ test("the docs tell what a server sends, and the version", () => {
     assert.ok(!text.includes("allow:") && !text.includes("flux.adresses") && !text.includes(SECRET), name);
   }
   const log = read("CHANGELOG.md");
-  assert.ok(log.startsWith("# Changelog\n\n## 0.69.0\n"));
-  const entry = log.split("\n## ")[1];
+  assert.ok(log.includes("\n## 0.69.0\n"));
+  const entry = log.split("\n## ").find((part) => part.startsWith("0.69.0\n"));
   for (const word of ["sendAudio", "sendVideo", "flush", "audio: false", "not_granted", "technas-python 0.87.0", "certificates"]) assert.ok(entry.includes(word), word);
 });

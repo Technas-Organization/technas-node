@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
-import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, localCallbacks, localStream, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.69.0";
+export const VERSION = "0.70.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -47,7 +47,7 @@ export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"];
-export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.end",
+export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 /**
@@ -280,6 +280,8 @@ export const EventType = Object.freeze({
   CALL_VIDEO: "call.video",
   /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
   CALL_CAMERA: "call.camera",
+  /** The caller muted the microphone, or opened it again, during a call, audio or video (`bot.onCallMicrophone`). */
+  CALL_MICROPHONE: "call.microphone",
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   CALL_STREAM: "call.stream",
   CALL_END: "call.end",
@@ -516,7 +518,7 @@ function manifestDefects(m) {
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
-    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.end"].find((e) => m.evenements.includes(e));
+    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
   // camera: how often the bot receives an image of the camera (bot.onCallVideo({ every }, …)).
@@ -1558,8 +1560,9 @@ export function responseDefects(eventType, response, offered = null) {
     if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   }
-  // An image of the camera, or the camera turned off or back on: nothing to say most of the time, else a sentence, then maybe the end.
-  if (eventType === "call.video" || eventType === "call.camera") {
+  // An image of the camera, the camera turned off or back on, the microphone muted or opened again: nothing to say most of
+  // the time, else a sentence, then maybe the end.
+  if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone") {
     const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil"].includes(key));
     if (extra) return [`${eventType} answers {} or { dire, fin }: \`${extra}\` does not go there`];
     if (!("dire" in response)) return "fin" in response ? ["`fin` goes with `dire`: the voice says a sentence, then hangs up"] : [];
@@ -1884,6 +1887,7 @@ const EVENT_DEFAULTS = {
   "call.keys": { call: "essai", keys: "", end: KeysEnd.TERMINATOR, turn: 1, elapsed: 0 },
   "call.video": { call: "essai", image: null, at: 0, turn: 1, elapsed: 0 },
   "call.camera": { call: "essai", camera: { on: false }, at: 0, turn: 1, elapsed: 0 },
+  "call.microphone": { call: "essai", microphone: { on: false }, at: 0, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
@@ -1977,6 +1981,15 @@ export function callVideoEvent(image, options = {}) {
 export function callCameraEvent(on, options = {}) {
   const change = cameraChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed }, refused, "callCameraEvent(false)");
   return tried("call.camera", { camera: change.toEvent(), at: change.at, turn: change.turn, elapsed: change.elapsed }, options);
+}
+
+/**
+ * A `call.microphone` event to give to `invoke` or `run`: the caller muted the microphone, or opened it again (`bot.onCallMicrophone`).
+ * `on`: true for a microphone opened again, false for one muted. `at`: seconds since the call started.
+ */
+export function callMicrophoneEvent(on, options = {}) {
+  const change = microphoneChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed }, refused, "callMicrophoneEvent(false)");
+  return tried("call.microphone", { microphone: change.toEvent(), at: change.at, turn: change.turn, elapsed: change.elapsed }, options);
 }
 
 /**

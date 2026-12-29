@@ -359,6 +359,7 @@ export function asked(event, paint = PLAIN) {
     return says(CALLER, `camera image ${image.width || 0}×${image.height || 0} at ${Number(event.at) || 0} s`, paint);
   }
   if (event.type === "call.camera") return says(CALLER, `camera ${isObject(event.camera) && event.camera.on === true ? "on" : "off"} at ${Number(event.at) || 0} s`, paint);
+  if (event.type === "call.microphone") return says(CALLER, `microphone ${isObject(event.microphone) && event.microphone.on === true ? "on" : "off"} at ${Number(event.at) || 0} s`, paint);
   if (event.type === "call.end") {
     return [state(paint.bold("Call ended"), event.reason ?? "hangup", `${event.duration ?? 0} s`, `${event.turns ?? 0} turns`)];
   }
@@ -471,7 +472,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
     return kept();
   }
-  if (type === "call.video" || type === "call.camera") {
+  if (type === "call.video" || type === "call.camera" || type === "call.microphone") {
     if (!("dire" in response)) {
       if (Object.keys(response).some((key) => key !== "etat" && key !== "profil")) return raw();
       lines.push(under + paint.dim("nothing said: the call goes on"));
