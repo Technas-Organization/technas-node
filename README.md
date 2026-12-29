@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.71.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.72.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -586,6 +586,15 @@ To know before you build on it:
   `calls: Calls.AI`, and nothing of the camera: neither `onCallVideo` nor `onCallCamera`. While the microphone is muted the
   caller says nothing, so no `onCallSpeech` comes. Try it: `await bot.testCallMicrophone(false, { at: 12.5 })` returns a
   `Watched`, and `technas run . --call-microphone off --microphone-at 12.5` plays it.
+- **An image in the video of the call, shown by the bot** (0.72.0). No server and no stream: write `bot.callShow()` once,
+  then return `new Say("Voici la question 3.").show(url)` from any call handler (`import { Say } from "technas/bot"`).
+  Technas fetches the image and shows it in place of the face of the assistant. It STAYS until another `.show(url)`
+  replaces it, `.show(null)` takes it away, or the call ends; `.show(url, { seconds: 20 })` takes it away by itself after
+  20 seconds (1 to 600). `Say.show(url)` alone shows the image and says nothing. Each event of a call says `canShow`
+  (`call.canShow`, `turn.canShow`, …): `true` in a video call on Technas Chat, `false` in an audio call, on WhatsApp and
+  on a phone number, where `.show(…)` is ignored without an error. `url`: a public `https://` address (JPEG, PNG, WebP or
+  GIF, 10 MB at most); the link `ctx.media.put` returns works, and the address is never written in a log. Try it:
+  `(await bot.testCallSpeech("…", { canShow: true })).say.shown`, and `technas run . --call-speech "…" --can-show`.
 - **The caller cuts the assistant off** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`) tells your
   code each time the caller cuts off what the assistant was saying, by speaking over it or with a key: its voice, a sentence
   of the bot, or the sound your server sends on the live stream. `interrupted.at` is the seconds since the call started. It

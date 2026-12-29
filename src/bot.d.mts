@@ -86,6 +86,10 @@ export declare const LIMITS: Readonly<{
   playSeconds: number;
   playBytes: number;
   playUrlLength: number;
+  /** `say.show(url, { seconds })`: the shortest and the longest time an image stays, in seconds, and the longest address of an image. */
+  showSecondsMin: number;
+  showSecondsMax: number;
+  showUrlLength: number;
   /** Choices of one `Menu` of a call; characters of a label, of a word said for it, of a sentence around the menu; words per choice. */
   menuChoices: number;
   menuLabel: number;
@@ -606,9 +610,11 @@ export declare class Due {
   readonly callId: string | null;
   /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
   get onCall(): boolean;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { data?: unknown; key?: string | null; attempt?: number; retry?: number; task?: string; canReply?: boolean;
     blocked?: BlockedName | null; replyWindow?: number; late?: number; origin?: Quoted | string | null; sender?: string; name?: string; country?: string | null; language?: string | null; channel?: string;
-    callId?: string | null });
+    callId?: string | null; canShow?: boolean });
 }
 
 /** A reminder asked with `ctx.later`: Technas calls `bot.onDue` back after `after` seconds, with `data`. */
@@ -735,9 +741,11 @@ export declare class CallbackResult {
   readonly callId: string | null;
   /** True while the person is still on the call that asked it: the voice says the texts returned, links and files leave by message. */
   get onCall(): boolean;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { data?: unknown; key?: string | null; body?: unknown; expired?: boolean; expires?: number | null; received?: number | null;
     attempt?: number; retry?: number; task?: string; canReply?: boolean; blocked?: BlockedName | null; replyWindow?: number; origin?: Quoted | string | null; sender?: string;
-    name?: string; country?: string | null; language?: string | null; channel?: string; callId?: string | null });
+    name?: string; country?: string | null; language?: string | null; channel?: string; callId?: string | null; canShow?: boolean });
 }
 
 /** A channel known today, or one added since this version. */
@@ -2367,7 +2375,9 @@ export declare class CallStart {
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
    */
   readonly channel: ChannelName;
-  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName; stream?: CallStream | null });
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
+  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName; stream?: CallStream | null; canShow?: boolean });
 }
 
 /**
@@ -2407,8 +2417,10 @@ export declare class CallTurn {
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
    */
   readonly channel: ChannelName;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null; channel?: ChannelName });
+    language?: string | null; usage?: CallUsage | null; channel?: ChannelName; canShow?: boolean });
 }
 
 /** The keys a caller pressed on the phone during a call. Read only. `bot.onCallKeys` receives one. */
@@ -2433,8 +2445,10 @@ export declare class CallKeys {
   readonly language: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName });
+    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName; canShow?: boolean });
   /**
    * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
@@ -2476,8 +2490,10 @@ export declare class CallVideo {
   readonly language: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { data?: Uint8Array; mime?: string; width?: number; height?: number; at?: number; id?: string; turn?: number; elapsed?: number;
-    sender?: string; country?: string | null; language?: string | null; usage?: CallUsage | null });
+    sender?: string; country?: string | null; language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.video` event says. You never need to call it. */
   static fromEvent(event: Record<string, unknown>): CallVideo;
   /** The `image` of a `call.video` event, as Technas sends it. */
@@ -2507,8 +2523,10 @@ export declare class CallCamera {
   readonly language: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { on?: boolean; at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null });
+    language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.camera` event says. You never need to call it. */
   static fromEvent(event: Record<string, unknown>): CallCamera;
   /** The `camera` of a `call.camera` event, as Technas sends it. */
@@ -2535,8 +2553,10 @@ export declare class CallMicrophone {
   readonly language: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { on?: boolean; at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null });
+    language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.microphone` event says. You never need to call it. */
   static fromEvent(event: Record<string, unknown>): CallMicrophone;
   /** The `microphone` of a `call.microphone` event, as Technas sends it. */
@@ -2561,8 +2581,10 @@ export declare class CallInterrupted {
   readonly language: string | null;
   /** What the voice of the call has used so far, or null when Technas does not say it. */
   readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+  readonly canShow: boolean;
   constructor(fields?: { at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null });
+    language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.interrupted` event says. You never need to call it. */
   static fromEvent(event: Record<string, unknown>): CallInterrupted;
 }
@@ -3675,6 +3697,17 @@ export declare class Say {
   static play(url: string | StoredFile, after?: string): Say;
   /** After the sentence, plays an audio file as it is, without the voice model (see `Say.play`). */
   play(url: string | StoredFile, after?: string): Say;
+  /**
+   * Shows an image in the video of the call, in place of the face of the assistant; `null` takes it away. The image
+   * stays until another `.show(url)`, `.show(null)`, the end of its `seconds` (1 to 600) or the end of the call.
+   * `url`: a public `https://` address (JPEG, PNG, WebP or GIF; what `ctx.media.put` returns works). Ignored, without
+   * an error, where `canShow` is false. On every answer of a call but `bot.onCallEnd`. Needs `bot.callShow()`.
+   */
+  show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;
+  /** Only the image: nothing is said this turn (the same as `Say.silence().show(url)`). */
+  static show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;
+  /** null (the image of the call does not change), a `Show` after `.show(url)`, or false after `.show(null)`. */
+  readonly shown: Show | false | null;
   /** The files played as they are, in order. */
   readonly plays: ReadonlyArray<{ readonly url: string; readonly after: string | null }>;
   static text(text: string): Say;
@@ -4192,6 +4225,17 @@ export type MessageHandler = (message: Message, ctx: Context) => MaybePromise<Re
 
 type MaybePromise<T> = T | Promise<T>;
 
+/** An image shown in the video of a call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`. Read only. */
+export declare class Show {
+  /** The https address of the image. */
+  readonly url: string;
+  /** How long the image stays, in whole seconds, or null: until the next image, `.show(null)` or the end of the call. */
+  readonly seconds: number | null;
+  constructor(url: string | StoredFile, options?: { seconds?: number | null });
+  /** The image as Technas receives it. You never need to call it. */
+  toWire(): { url: string; secondes?: number };
+}
+
 /** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */
 export type CallStartHandler = (call: CallStart, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
 export type CallSpeechHandler = (turn: CallTurn, ctx: Context) => MaybePromise<Say | string | MenuTree | Opening>;
@@ -4700,6 +4744,8 @@ export interface TestHookOptions {
 }
 
 export interface TestCallOptions extends TestHookOptions {
+  /** true plays a call that can show an image (`call.canShow`, `turn.canShow`…): a video call on Technas Chat. Default false. */
+  canShow?: boolean;
   /** The id of the call. Default "essai". */
   call?: string;
   /** Where the call takes place: `Channel.PHONE` plays a call on a real phone number. Default `Channel.WHATSAPP`. */
@@ -4714,6 +4760,8 @@ export interface TestCallSpeechOptions extends TestCallOptions {
 }
 
 export interface TestCallCameraOptions extends TestHookOptions {
+  /** true plays a call that can show an image (`call.canShow`, `turn.canShow`…): a video call on Technas Chat. Default false. */
+  canShow?: boolean;
   /** The id of the call. Default "essai". */
   call?: string;
   /** Seconds since the call started (`camera.at`, `microphone.at`, `interrupted.at`, `image.at`). Default 0. */
@@ -4738,6 +4786,8 @@ export interface TestCallVideoOptions extends TestCallCameraOptions {
 }
 
 export interface TestDueOptions extends TestHookOptions {
+  /** true plays a reminder in a call that can show an image (`due.canShow`): a video call on Technas Chat. Default false. */
+  canShow?: boolean;
   /** Its place in the chain, 1 to 100. Default 1. */
   attempt?: number;
   /** The key it was asked with (`due.key`). Default null. */
@@ -4761,6 +4811,8 @@ export interface TestDueOptions extends TestHookOptions {
 }
 
 export interface TestCallbackOptions extends TestHookOptions {
+  /** true plays a return address in a call that can show an image (`result.canShow`): a video call on Technas Chat. Default false. */
+  canShow?: boolean;
   /** What `ctx.callback({ data })` gave. Default null. */
   data?: unknown;
   /** True plays an address nobody called in time: give a null body. Default false. */
@@ -5151,6 +5203,13 @@ export declare class Bot {
    * not played yet and your reader receives an `Interrupted` frame. `interruptible: false` keeps that sound playing;
    * the frame still comes, and `stream.flush()` still works. Refused without `sendAudio: true`.
    */
+  /**
+   * Says that this bot shows images in its video calls: `new Say("…").show(url)` then works, without a server and
+   * without a stream. Technas says `canShow` in each event of a call: true in a video call on Technas Chat, false in
+   * an audio call, on WhatsApp and on a phone number, where `.show(…)` is ignored without an error. Needs a handler of
+   * a call. Not open on every Technas yet: where it is not, the deploy is refused.
+   */
+  callShow(): this;
   callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).

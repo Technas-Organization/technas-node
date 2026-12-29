@@ -130,6 +130,7 @@ const GROUPS = [
       + "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
       + "a call, the microphone muted or opened again: --call-microphone off [--microphone-at 12.5]\n"
       + "a call, the caller cuts the assistant off: --call-interrupted [--interrupted-at 12.5]\n"
+      + "a call that can show an image (a video call on Technas Chat): add --can-show to a turn of a call\n"
       + "the live stream of a call, served here for your reader (run only): --call-stream\n"
       + "[--stream-audio hello.wav] [--stream-video face.jpg] [--stream-seconds 10] [--stream-port 8788]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
@@ -232,7 +233,7 @@ const VALUED = { "--device": "device", "--runtime": "runtime", "--name": "name",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
 const REPEATED = { "--arg": "args", "--secret": "secrets", "--setting": "settings", "--add": "add" };
 const SWITCHES = { "--keep-key": "keepKey", "--revoke": "revoke", "--json": "json", "--help": "help", "-h": "help", "--version": "version", "--more": "more", "--menu": "menu", "--no-cache": "noCache", "--no-key": "noKey", "--check": "check",
-  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-stream": "callStream", "--call-interrupted": "callInterrupted", "--call-end": "callEnd", "--web": "web",
+  "--no-color": "noColor", "--raw": "raw", "--all": "all", "--follow": "follow", "-f": "follow", "--call-start": "callStart", "--call-stream": "callStream", "--call-interrupted": "callInterrupted", "--can-show": "canShow", "--call-end": "callEnd", "--web": "web",
   "--expired": "expired", "--dry-run": "dryRun" };
 // Options whose value may be left out: --callback alone is an empty body (null), --schedule alone the only task of the bot.
 const OPTIONAL = { "--callback": "null", "--schedule": "" };
@@ -420,7 +421,19 @@ function built(option, build) {
 }
 
 // The event the options describe: a message, a choice, a tool call, a call, a step around the AI, or the raw JSON.
+// The event the command line describes, in a call that can show an image when --can-show says so.
 async function eventOf(flags, json, command) {
+  const event = await describedOf(flags, json, command);
+  if (flags.canShow) {
+    if (typeof event?.type !== "string" || !event.type.startsWith("call.") || event.type === "call.end") {
+      throw new Usage("--can-show goes with a turn of a call: --call-start, --call-speech \"…\", --call-keys 1, --call-video face.jpg, --call-camera off, --call-microphone off or --call-interrupted");
+    }
+    event.can_show = true;
+  }
+  return event;
+}
+
+async function describedOf(flags, json, command) {
   const requested = Object.keys(WEB_REQUESTS).filter((name) => flags[name] !== undefined);
   // --data goes with --callback too: what ctx.callback({ data }) gave.
   if (requested.length || (flags.data !== undefined && flags.callback === undefined) || flags.origin !== undefined) return requestOf(flags, json, command, requested);
@@ -629,7 +642,7 @@ function requestOf(flags, json, command, requested) {
     throw new Usage(requested.length ? "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"
       : `--data and --origin go with a request: ${example}`);
   }
-  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callMicrophone", "microphoneAt", "callInterrupted", "interruptedAt", "callStream", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
+  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callMicrophone", "microphoneAt", "callInterrupted", "interruptedAt", "canShow", "callStream", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
     "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel", "status", "schedule"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
@@ -1045,6 +1058,7 @@ function callsRow(manifest) {
     + ((manifest?.evenements ?? []).includes("call.camera") ? "; your code is told when the caller turns the camera off or back on (onCallCamera)" : "")
     + ((manifest?.evenements ?? []).includes("call.microphone") ? "; your code is told when the caller mutes the microphone or opens it again (onCallMicrophone)" : "")
     + ((manifest?.evenements ?? []).includes("call.interrupted") ? "; your code is told when the caller cuts the assistant off (onCallInterrupted)" : "")
+    + ((manifest?.evenements ?? []).includes("call.show") ? "; your code may show an image in a video call on Technas Chat (callShow)" : "")
     + streamRow(manifest);
   if (ledByAi(manifest)) {
     const tools = (manifest.outils ?? []).length;
@@ -1433,7 +1447,7 @@ const LOCAL_COMMANDS = {
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
       const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callMicrophone", "microphoneAt", "interruptedAt", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "due", "attempt", "key", "callback", "expired", "status", "schedule", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
-        .some((name) => flags[name] !== undefined) || flags.callStart || flags.callStream || flags.callInterrupted || flags.callEnd || flags.raw;
+        .some((name) => flags[name] !== undefined) || flags.callStart || flags.callStream || flags.callInterrupted || flags.canShow || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);
     }

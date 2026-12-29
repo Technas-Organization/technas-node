@@ -377,22 +377,22 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "login", "logout", "upgrade", "mcp"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-video", "--video-at", "--call-camera", "--camera-at", "--call-microphone", "--microphone-at", "--call-interrupted", "--interrupted-at", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-video", "--video-at", "--call-camera", "--camera-at", "--call-microphone", "--microphone-at", "--call-interrupted", "--interrupted-at", "--can-show", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
   // 0.66.0: the live stream of a call is served on this machine, so `run` alone takes it.
   const streams = ["--call-stream", "--stream-audio", "--stream-video", "--stream-seconds", "--stream-port"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.flatMap((flag) => (flag === "--interrupted-at" ? [flag, ...streams] : [flag])), "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.flatMap((flag) => (flag === "--can-show" ? [flag, ...streams] : [flag])), "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
   assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.filter((flag) => flag !== "--channel-connected"), "--track", "--raw", ...requests]);
-  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-interrupted", "--call-stream", "--call-end", "--expired", "--raw", "--web"]);
+  assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-interrupted", "--can-show", "--call-stream", "--call-end", "--expired", "--raw", "--web"]);
   for (const flag of events.filter((one) => one !== "--keys-end" && one !== "--reason" && one !== "--attempt" && one !== "--key" && one !== "--expired")) for (const c of [run, invoke]) {
     if ((flag !== "--channel" && flag !== "--channel-connected") || c === run) assert.ok(c.examples.some((e) => e.includes(flag)), `${c.name} shows ${flag}`);
   }
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn",
     "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "Watched", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
@@ -432,7 +432,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   // Les appels et les reprises : ce qu'on écrit, ce qui se passe quand le code tombe, et ce qui n'existe pas encore.
   // 0.13.0 : revenir plus tard (ctx.later, bot.onDue) a la même forme, rangé sous media pour garder les clés du guide python.
   for (const part of [guide.calls, guide.ai_hooks, guide.media, guide.media.later, guide.media.callback, guide.media.schedule]) {
-    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules" && k !== "modes" && k !== "stream" && k !== "later" && k !== "callback" && k !== "schedule"), ["summary", "honest", "example", "handlers", "fallbacks"]);
+    assert.deepEqual(Object.keys(part).filter((k) => k !== "rules" && k !== "modes" && k !== "stream" && k !== "show" && k !== "later" && k !== "callback" && k !== "schedule"), ["summary", "honest", "example", "handlers", "fallbacks"]);
     for (const handler of part.handlers) assert.deepEqual(Object.keys(handler), ["method", "receives", "returns", "try"]);
     for (const fallback of part.fallbacks) assert.deepEqual(Object.keys(fallback), ["when", "then"]);
     assert.equal(part.fallbacks.length, 4);

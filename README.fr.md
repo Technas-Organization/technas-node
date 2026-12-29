@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.71.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.72.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -570,6 +570,16 @@ ok · local · 6 ms
   `calls: Calls.AI`, et rien de la caméra : ni `onCallVideo` ni `onCallCamera`. Tant que le micro est coupé l'appelant ne dit
   rien, donc aucun `onCallSpeech` n'arrive. À essayer : `await bot.testCallMicrophone(false, { at: 12.5 })` rend un
   `Watched`, et `technas run . --call-microphone off --microphone-at 12.5` le joue.
+- **Une image dans la vidéo de l'appel, montrée par le bot** (0.72.0). Sans serveur ni flux : écrivez `bot.callShow()` une
+  fois, puis rendez `new Say("Voici la question 3.").show(url)` depuis n'importe quel gestionnaire d'appel
+  (`import { Say } from "technas/bot"`). Technas va chercher l'image et la montre à la place du visage de l'assistant.
+  Elle RESTE jusqu'à ce qu'un autre `.show(url)` la remplace, que `.show(null)` l'enlève, ou que l'appel finisse ;
+  `.show(url, { seconds: 20 })` l'enlève seule au bout de 20 secondes (1 à 600). `Say.show(url)` seul montre l'image sans
+  rien dire. Chaque événement d'appel dit `canShow` (`call.canShow`, `turn.canShow`, …) : `true` dans un appel vidéo de
+  Technas Chat, `false` dans un appel audio, sur WhatsApp et sur un numéro de téléphone, où `.show(…)` est ignoré sans
+  erreur. `url` : une adresse `https://` publique (JPEG, PNG, WebP ou GIF, 10 Mo au plus) ; le lien rendu par
+  `ctx.media.put` convient, et l'adresse n'est jamais écrite dans un journal. À essayer :
+  `(await bot.testCallSpeech("…", { canShow: true })).say.shown`, et `technas run . --call-speech "…" --can-show`.
 - **L'appelant coupe la parole de l'assistant** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`)
   prévient votre code chaque fois que l'appelant coupe ce que l'assistant était en train de dire, en parlant par-dessus ou
   par une touche : sa voix, une phrase du bot, ou le son que votre serveur envoie dans le flux. `interrupted.at` donne les
