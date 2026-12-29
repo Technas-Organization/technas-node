@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.70.2
+
+- What to do about `unavailable` is said rightly: hosting is stopped for the moment, or the message names something
+  that still opens account by account (the web, calls, handoffs), and then you ask Technas.
+
 ## 0.70.1
 
 - Hosted bots are open to every account: nothing to ask Technas before `technas deploy`. The help, the guide,

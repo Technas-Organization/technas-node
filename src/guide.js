@@ -1790,8 +1790,8 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       fix: "Install what the message names, then run the same command again" },
     { code: "not_found", where: "server", meaning: "No bot of that name on this account and in this mode (test or live), or a malformed name.", fix: "See the names: technas list" },
     { code: "tracks_closed", where: "server", meaning: "Technas has not opened the tests before production for this bot yet.", fix: "Ask Technas to open them, or deploy without --track: production" },
-    { code: "unavailable", where: "server", meaning: "Hosting is stopped for the moment at Technas; with status 0, Technas could not be reached.",
-      fix: "Run the same command again later; if it lasts, write to Technas" },
+    { code: "unavailable", where: "server", meaning: "Not available for now: hosting is stopped at Technas, or the message names something opened account by account; with status 0, Technas could not be reached.",
+      fix: "If the message names something to open for your account, ask Technas; otherwise run the same command again later" },
     { code: "invalid_request", where: "server, SDK", meaning: "An argument is wrong.", fix: "Fix the field named in the message" },
     { code: "rate_limited", where: "server", meaning: "Too many calls.", fix: "Wait a minute, then run the same command again" },
     { code: "io", where: "command", meaning: "A file or a folder could not be read or written.", fix: "Check the path and its permissions" },
@@ -1983,7 +1983,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
 /** What to do about an error code, in one sentence. */
 export function remedy(code, status = 0) {
   if (code === "unavailable") {
-    return status ? "Hosting is stopped for the moment at Technas. Run the same command again later; if it lasts, write to Technas." : "Check your connection, then run the same command again.";
+    return status ? "Not available for now. If the message names something to open for your account (the web, calls, handoffs), ask Technas; otherwise run the same command again later." : "Check your connection, then run the same command again.";
   }
   const found = GUIDE.errors.find((error) => error.code === code);
   return found ? `${found.fix}.` : null;

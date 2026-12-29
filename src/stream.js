@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 
-export const VERSION = "0.70.1";
+export const VERSION = "0.70.2";
 
 /** The type of a frame: its first byte. */
 export const FrameType = Object.freeze({ END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4, MICROPHONE: 5 });
