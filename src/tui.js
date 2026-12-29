@@ -459,6 +459,15 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if ("etat" in response) lines.push(memory(response.etat, paint));
     return lines;
   };
+  // new Say(…).show(url): the image shown in the video of the call. Never the whole address: a signed link is a key.
+  const shown = () => {
+    const image = response.montrer;
+    if (image === false) lines.push(under + paint.yellow("takes the image away"));
+    else if (isObject(image)) {
+      const address = String(image.url ?? "").split("?", 1)[0];
+      lines.push(under + paint.yellow("shows ") + address.slice(0, 60) + (address.length > 60 ? "…" : "") + (image.secondes ? ` for ${image.secondes} s` : ""));
+    }
+  };
   if (type === "call.start" || type === "call.speech" || type === "call.keys") {
     if (typeof response.dire !== "string") return raw();
     // Say.silence() and Say.play(url) say no sentence.
@@ -468,6 +477,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
       const url = String(play.url ?? "");
       lines.push(under + paint.yellow("plays ") + url.slice(0, 60) + (url.length > 60 ? "…" : ""), ...(play.apres ? says(VOICE, play.apres, paint) : []));
     }
+    shown();
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
@@ -475,12 +485,14 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
   }
   if (type === "call.video" || type === "call.camera" || type === "call.microphone" || type === "call.interrupted") {
     if (!("dire" in response)) {
-      if (Object.keys(response).some((key) => key !== "etat" && key !== "profil")) return raw();
+      if (Object.keys(response).some((key) => key !== "etat" && key !== "profil" && key !== "montrer")) return raw();
       lines.push(under + paint.dim("nothing said: the call goes on"));
+      shown();
       return kept();
     }
     if (typeof response.dire !== "string" || ![undefined, "raccrocher"].includes(response.fin)) return raw();
     lines.push(...says(VOICE, response.dire, paint));
+    shown();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     return kept();
   }
@@ -500,6 +512,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
   if ((type === "task.due" || type === "task.callback") && typeof response.dire === "string") {
     // Played during the call: the voice says the sentence, the other messages leave by message.
     lines.push(...says(VOICE, response.dire, paint));
+    shown();
     if (Array.isArray(response.actions) && !messages(response.actions)) return raw();
     if (response.fin === "raccrocher") lines.push(under + paint.yellow("hangs up"));
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
@@ -510,6 +523,7 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if (!Array.isArray(actions) || !messages(actions, quoted)) return raw();
     if (!actions.length) lines.push(under + paint.dim("nothing sent"));
     else if (event.can_reply === false || event.blocked) lines.push(under + paint.yellow("not sent: the bot cannot write to this person now (the memory is kept)"));
+    shown();
     return kept();
   }
   if (type === "schedule.run") {

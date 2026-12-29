@@ -103,6 +103,8 @@ const CALL_MICROPHONE = "call.microphone";
 const CALL_INTERRUPTED = "call.interrupted";
 // Never received: in the manifest, it says that the bot asks for the live stream of its calls (bot.callStream).
 const CALL_STREAM = "call.stream";
+// Never received: in the manifest, it says that the bot shows images in the video of its calls (bot.callShow).
+const CALL_SHOW = "call.show";
 // What an image of the camera is: a JPEG.
 const JPEG_MIME = "image/jpeg";
 const CALL_END = "call.end";
@@ -206,6 +208,10 @@ export const LIMITS = Object.freeze({
   playBytes: 10 * 1024 * 1024,
   /** Characters of the address of a played file (a signed link is about 600). */
   playUrlLength: 2048,
+  /** `say.show(url, { seconds })`: the shortest and the longest time an image stays, in seconds, and the longest address of an image. */
+  showSecondsMin: 1,
+  showSecondsMax: 600,
+  showUrlLength: 2000,
   /** Choices of one `Menu` of a call; characters of what a choice is called, of a word said for it, of a sentence around the menu; words per choice. */
   menuChoices: 12,
   menuLabel: 120,
@@ -2146,7 +2152,7 @@ const concealedOf = new WeakMap();
  */
 export class CallStart {
   /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string, stream?: CallStream | null }} [fields] */
-  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP, stream = null } = {}) {
+  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP, stream = null, canShow = false } = {}) {
     /**
      * The live stream of this call, for a bot that asked for one with `bot.callStream(...)`: give `stream.url` and
      * `stream.secret` to your server, which reads it with `connect` of `technas/stream`. Null otherwise.
@@ -2165,6 +2171,8 @@ export class CallStart {
      * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
      */
     this.channel = callChannelOf(channel);
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 }
@@ -2206,7 +2214,7 @@ export class CallTurn {
    * @param {{ id?: string, text?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null, channel?: string }} [fields]
    */
-  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, channel = Channel.WHATSAPP } = {}) {
+  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, channel = Channel.WHATSAPP, canShow = false } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /** What the caller just said, as text (1,000 characters at most). */
@@ -2228,6 +2236,8 @@ export class CallTurn {
      * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
      */
     this.channel = callChannelOf(channel);
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 }
@@ -2241,7 +2251,7 @@ export class CallKeys {
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean, channel?: string }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false, channel = Channel.WHATSAPP } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false, channel = Channel.WHATSAPP, canShow = false } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -2272,6 +2282,8 @@ export class CallKeys {
      * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
      */
     this.channel = callChannelOf(channel);
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -2332,7 +2344,7 @@ export class CallVideo {
    *   sender?: string, country?: string | null, language?: string | null, usage?: CallUsage | null }} [fields]
    */
   constructor({ data = new Uint8Array(0), mime = JPEG_MIME, width = 0, height = 0, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null,
-    language = null, usage = null } = {}) {
+    language = null, usage = null, canShow = false } = {}) {
     this.#data = isBytes(data) ? data : new Uint8Array(0);
     /** Its MIME type: "image/jpeg". */
     this.mime = String(mime || JPEG_MIME);
@@ -2355,6 +2367,8 @@ export class CallVideo {
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -2368,7 +2382,8 @@ export class CallVideo {
     const given = isObject(event) ? event : {};
     const image = isObject(given.image) ? given.image : {};
     return new CallVideo({ data: bytesOf(image.data), mime: image.mime, width: image.width, height: image.height, at: given.at, id: given.call,
-      turn: given.turn, elapsed: given.elapsed, sender: given.from, country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+      turn: given.turn, elapsed: given.elapsed, sender: given.from, country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage),
+      canShow: given.can_show === true });
   }
 
   /** The `image` of a `call.video` event, as Technas sends it. */
@@ -2421,7 +2436,7 @@ export class CallCamera {
    * @param {{ on?: boolean, at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null }} [fields]
    */
-  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, canShow = false } = {}) {
     /** true when the camera is on again, false when the caller turned it off. */
     this.on = on === true;
     /** Seconds since the call started when the camera changed: 12.4. */
@@ -2440,6 +2455,8 @@ export class CallCamera {
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -2448,7 +2465,7 @@ export class CallCamera {
     const given = isObject(event) ? event : {};
     const camera = isObject(given.camera) ? given.camera : {};
     return new CallCamera({ on: camera.on === true, at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
-      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage), canShow: given.can_show === true });
   }
 
   /** The `camera` of a `call.camera` event, as Technas sends it. */
@@ -2482,7 +2499,7 @@ export class CallMicrophone {
    * @param {{ on?: boolean, at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null }} [fields]
    */
-  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+  constructor({ on = false, at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, canShow = false } = {}) {
     /** true when the microphone is open again, false when the caller muted it. */
     this.on = on === true;
     /** Seconds since the call started when the microphone changed: 12.4. */
@@ -2501,6 +2518,8 @@ export class CallMicrophone {
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -2509,7 +2528,7 @@ export class CallMicrophone {
     const given = isObject(event) ? event : {};
     const microphone = isObject(given.microphone) ? given.microphone : {};
     return new CallMicrophone({ on: microphone.on === true, at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
-      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage), canShow: given.can_show === true });
   }
 
   /** The `microphone` of a `call.microphone` event, as Technas sends it. */
@@ -2542,7 +2561,7 @@ export class CallInterrupted {
    * @param {{ at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
    *   language?: string | null, usage?: CallUsage | null }} [fields]
    */
-  constructor({ at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+  constructor({ at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, canShow = false } = {}) {
     /** Seconds since the call started when the caller cut the assistant off: 12.4. */
     this.at = secondsOf(at);
     /** The id of the call: the same as in CallStart and CallEnd. */
@@ -2559,6 +2578,8 @@ export class CallInterrupted {
     this.language = language ?? null;
     /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
     this.usage = usage instanceof CallUsage ? usage : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -2566,7 +2587,7 @@ export class CallInterrupted {
   static fromEvent(event) {
     const given = isObject(event) ? event : {};
     return new CallInterrupted({ at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
-      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage), canShow: given.can_show === true });
   }
 }
 
@@ -2633,7 +2654,7 @@ export class Due {
    *   language?: string | null, channel?: string, callId?: string | null }} [fields]
    */
   constructor({ data = null, key = null, attempt = 1, retry = 0, task = "", canReply, blocked = null, replyWindow = 0, late = 0, origin = null,
-    sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null } = {}) {
+    sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null, canShow = false } = {}) {
     /** What `ctx.later({ data })` gave, as plain JSON (an object, a list, a text, a number…). Never read by Technas. */
     this.data = data ?? null;
     /** The key of `ctx.later({ key })`, or null. */
@@ -2666,6 +2687,8 @@ export class Due {
     this.channel = String(channel ?? Channel.WHATSAPP);
     /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
     this.callId = this.channel === Channel.CALL && typeof callId === "string" && callId ? callId : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -3122,7 +3145,7 @@ export class CallbackResult {
    *   name?: string, country?: string | null, language?: string | null, channel?: string, callId?: string | null }} [fields]
    */
   constructor({ data = null, key = null, body = null, expired = false, expires = null, received = null, attempt = 1, retry = 0, task = "", canReply,
-    blocked = null, replyWindow = 0, origin = null, sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null } = {}) {
+    blocked = null, replyWindow = 0, origin = null, sender = "", name = "", country = null, language = null, channel = Channel.WHATSAPP, callId = null, canShow = false } = {}) {
     /** What `ctx.callback({ data })` gave, as plain JSON. Never read by Technas. */
     this.data = data ?? null;
     /** The key of `ctx.callback({ key })`, or null. */
@@ -3161,6 +3184,8 @@ export class CallbackResult {
     this.channel = String(channel ?? Channel.WHATSAPP);
     /** The call that asked it, while it is still going on (the `id` of CallStart, CallTurn and CallKeys), else null. */
     this.callId = this.channel === Channel.CALL && typeof callId === "string" && callId ? callId : null;
+    /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
+    this.canShow = canShow === true;
     Object.freeze(this);
   }
 
@@ -5676,6 +5701,15 @@ function actionWire(action) {
  * .link and files leave by message), a string, or a Reply: its texts are said as one sentence, its links, files
  * and choices leave by message, a handoff at the end ends the call.
  */
+// `canShow` of a try: true for a call that can show an image, false (or left out) otherwise.
+function canShowOf(given, method) {
+  if (given === undefined || given === null) return false;
+  if (typeof given !== "boolean") {
+    throw new BotError("invalid_event", `${method}({ canShow }): true for a call that can show an image (a video call on Technas Chat), false otherwise, received ${show(given)}.`);
+  }
+  return given;
+}
+
 function comeBack(returned, onCall, where, subject) {
   if (returned === undefined || returned === null) return { reply: null, say: null, wire: { actions: [] } };
   if (!onCall) {
@@ -5691,7 +5725,9 @@ function comeBack(returned, onCall, where, subject) {
   let written;
   let quoted = null;
   if (value instanceof Say) {
-    say = new Say(value.sentence, BUILD, { ending: value.ending, actions: [] });
+    // Say.show(url) alone says nothing: the image is shown, the call goes on.
+    say = value.silent && value.shown !== null ? Say.show(value.shown === false ? null : value.shown)
+      : new Say(value.sentence, BUILD, { ending: value.ending, actions: [], shown: value.shown });
     written = [...value.actions];
   } else if (value instanceof Reply) {
     const spoken = value.actions.filter((action) => action.kind === "text" || action.kind === "handoff").map((action) => action.text.trim());
@@ -5708,7 +5744,7 @@ function comeBack(returned, onCall, where, subject) {
     throw new ReplyError(`${where} returned ${show(returned)}, and the person is still on the call (${subject}.onCall): return new Say("..."), `
       + "a string or a Reply; or nothing to say nothing.");
   }
-  const wire = { ...(say ? say.toWire() : {}), ...(written.length ? { actions: written.map(actionWire) } : {}), ...(quoted ? { citer: quoted } : {}) };
+  const wire = { ...(say ? (say.silent ? { montrer: say.toWire().montrer } : say.toWire()) : {}), ...(written.length ? { actions: written.map(actionWire) } : {}), ...(quoted ? { citer: quoted } : {}) };
   return { reply: written.length ? new Reply(BUILD, written, quoted ?? undefined) : null, say, wire: Object.keys(wire).length ? wire : { actions: [] } };
 }
 
@@ -5796,6 +5832,63 @@ function spokenOf(what, value, most) {
  * written messages to the caller during the call (3 at most), `.hangup()` says the sentence then hangs up, `.handoff()` says it, ends the call and tells your team.
  * Each call returns a NEW Say and checks the limits at once.
  */
+/**
+ * An image shown in the video of the call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`.
+ * Read only.
+ *
+ *   say.shown.url        // "https://example.com/question-3.png"
+ *   say.shown.seconds    // 20, or null: until the next image, .show(null) or the end of the call
+ */
+export class Show {
+  /**
+   * @param {string} url a public https address: JPEG, PNG, WebP or GIF (a signed link works, e.g. what ctx.media.put returns)
+   * @param {{ seconds?: number | null }} [options] how long the image stays, a whole number of seconds from 1 to 600
+   */
+  constructor(url, options = {}) {
+    const address = addressOf(url);
+    if (typeof address !== "string") {
+      throw new ReplyError(`say.show(url): the url is a string, received ${show(address)}. To take the image away: new Say("…").show(null).`);
+    }
+    if (!address.startsWith("https://") || /\s/.test(address)) {
+      throw new ReplyError("say.show(url): the image is read from an https:// address without spaces, e.g. "
+        + "new Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give its link (a signed link works, e.g. what ctx.media.put returns).");
+    }
+    if (address.length > LIMITS.showUrlLength) {
+      throw new ReplyError(`say.show(url): the address has ${address.length} characters, ${LIMITS.showUrlLength} at most.`);
+    }
+    if (options === undefined || options === null) options = {};
+    if (!isPlain(options) || Object.keys(options).some((key) => key !== "seconds")) {
+      throw new ReplyError(`say.show(url, { seconds }): the only option is seconds, e.g. .show(url, { seconds: 20 }), received ${show(options)}.`);
+    }
+    const { seconds = null } = options;
+    if (seconds !== null && (!Number.isInteger(seconds) || seconds < LIMITS.showSecondsMin || seconds > LIMITS.showSecondsMax)) {
+      throw new ReplyError(`say.show(url, { seconds }): a whole number of seconds, from ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax}, `
+        + `received ${show(seconds)}. E.g. .show(url, { seconds: 20 }); leave it out and the image stays until the next one or .show(null).`);
+    }
+    /** The https address of the image. */
+    this.url = address;
+    /** How long the image stays, in whole seconds, or null: until the next image, `.show(null)` or the end of the call. */
+    this.seconds = seconds;
+    Object.freeze(this);
+  }
+
+  /** The image as Technas receives it. You never need to call it. */
+  toWire() {
+    return this.seconds === null ? { url: this.url } : { url: this.url, secondes: this.seconds };
+  }
+}
+
+// What say.show(url, options) keeps: a Show, or false for show(null).
+function shownOf(url, options) {
+  if (url === null) {
+    if (options !== undefined && options !== null && isPlain(options) && options.seconds !== undefined && options.seconds !== null) {
+      throw new ReplyError("say.show(null) takes the image away now: seconds goes with an address, e.g. .show(\"https://example.com/question-3.png\", { seconds: 20 }).");
+    }
+    return false;
+  }
+  return url instanceof Show && options === undefined ? url : new Show(url, options);
+}
+
 function playOf(given, after) {
   const url = addressOf(given);
   if (typeof url !== "string") throw new ReplyError(`Say.play(url): the url is a string, received ${show(url)}.`);
@@ -5853,7 +5946,7 @@ export class Say {
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [], plays = [], live = null, menu = null, silent = false, wait = null, noVoiceLine = false, noSounds = false } = token === BUILD ? more : {};
+    const { ending = null, actions = [], plays = [], live = null, menu = null, silent = false, wait = null, noVoiceLine = false, noSounds = false, shown = null } = token === BUILD ? more : {};
     if (silent && (plays.length || ending)) {
       throw new ReplyError("Say.silence() says nothing: no file and no .hangup() nor .handoff() with it. To say something, return new Say(\"...\") instead; "
         + "to play a file, Say.play(url).");
@@ -5887,13 +5980,58 @@ export class Say {
     this.noVoiceLine = noVoiceLine;
     /** True after `.withoutSounds()`: no opening jingle and no waiting music in this call. */
     this.noSounds = noSounds;
+    /**
+     * null (the image of the call does not change), a `Show` after `.show(url)` (this image is shown in the video of the
+     * call) or false after `.show(null)` (the image is taken away, the face of the assistant comes back).
+     */
+    this.shown = shown;
     Object.freeze(this);
   }
 
   // A copy that changes only what it is given: every other choice of this Say stays.
   #with(changes) {
     return new Say(this.sentence, BUILD, { ending: this.ending, actions: this.#actions, plays: this.#plays, live: this.direct, menu: this.menu, silent: this.silent, wait: this.wait,
-      noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, ...changes });
+      noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, shown: this.shown, ...changes });
+  }
+
+  /**
+   * Shows an image in the video of the call, in place of the face of the assistant; `null` takes it away.
+   *
+   *     bot.callShow();                                                // once: this bot shows images in its calls
+   *
+   *     bot.onCallSpeech((turn) => turn.canShow                        // a video call on Technas Chat
+   *       ? new Say("Voici la question 3.").show("https://example.com/question-3.png")
+   *       : new Say("Question 3 : quelle est la capitale du Togo ?"));
+   *
+   *     new Say("Regardez bien.").show(url, { seconds: 20 })           // the face comes back after 20 seconds
+   *     new Say("Merci.").show(null)                                   // the face comes back now
+   *     Say.show(url)                                                  // only the image: nothing is said this turn
+   *
+   * The image STAYS until another `.show(url)` replaces it, `.show(null)` takes it away, its `seconds` are over, or the
+   * call ends. A new `.show` cancels the time of the one before; there is no pile: to bring an image back, show it again.
+   * `url`: a public `https://` address (JPEG, PNG, WebP or GIF; what `ctx.media.put` returns works). Technas fetches it and
+   * resizes it: the image appears a moment after the sentence starts, and an address it cannot read shows nothing, the
+   * call goes on.
+   *
+   * Where `canShow` is false (an audio call, WhatsApp, a phone number), `.show(…)` is ignored, without an error. On every
+   * answer of a call but `bot.onCallEnd`. Needs `bot.callShow()`.
+   *
+   * @param {string | null} url the https address of the image, or null to take the image away
+   * @param {{ seconds?: number | null }} [options] `seconds`: a whole number from 1 to 600; left out, the image stays
+   */
+  show(url, options) {
+    if (this.ending) throw new ReplyError(`Nothing comes after .${this.ending}(): it ends the turn. Put .show(...) before it.`);
+    return this.#with({ shown: shownOf(url, options) });
+  }
+
+  /**
+   * Only the image: nothing is said this turn (the same as `Say.silence().show(url)`). See `say.show`.
+   *
+   * @param {string | null} url the https address of the image, or null to take the image away
+   * @param {{ seconds?: number | null }} [options]
+   */
+  static show(url, options) {
+    return new Say("", BUILD, { silent: true, shown: shownOf(url, options) });
   }
 
   /**
@@ -6178,6 +6316,7 @@ export class Say {
       ...(this.#actions.length ? { actions: this.#actions.map((action) => (action.kind === "text" ? { type: "texte", texte: action.text }
         : isSent(action) ? fileWire(action) : { type: "lien", texte: action.text, bouton: action.button, url: action.url })) } : {}),
       ...(this.#plays.length ? { jouer: this.#plays.map(({ url, after }) => (after ? { url, apres: after } : { url })) } : {}),
+      ...(this.shown === null ? {} : { montrer: this.shown === false ? false : this.shown.toWire() }),
       ...(this.direct === false ? { direct: false }
         : this.direct ? { direct: { consignes: this.direct.instructions, ...(this.direct.tools ? { outils: [...this.direct.tools] } : {}),
           ...(this.direct.maxSeconds === null ? {} : { max_s: this.direct.maxSeconds }), ...(this.direct.goodbye === null ? {} : { fin_dite: this.direct.goodbye }) } } : {}),
@@ -7728,6 +7867,8 @@ export class Bot {
   #videoEvery = null;
   // bot.callStream(...): what the bot asks of the live stream of its calls, as the manifest writes it, or null.
   #stream = null;
+  // bot.callShow(): the bot shows images in the video of its calls.
+  #shows = false;
   #personas = [];
   #personaDefault = null;
   #personasLive = false;
@@ -8790,6 +8931,13 @@ export class Bot {
   }
 
   // The events of calls and of the AI this bot answers: its handlers, and those its menu answers.
+  #mayShow(say, where) {
+    if (say && say.shown !== null && !this.#shows) {
+      throw new ReplyError(`${where} returned .show(...), and the bot ${this.name} does not say it shows images: write bot.callShow() once, under the bot. `
+        + "Technas then says canShow in each event of a call, and shows the image in a video call on Technas Chat.");
+    }
+  }
+
   #hooked() {
     const led = this.#tree?.calls ? [CALL_START, CALL_SPEECH, CALL_KEYS] : [];
     return Object.keys(HOOKS).filter((event) => this.#hooks.has(event) || led.includes(event));
@@ -9037,6 +9185,30 @@ export class Bot {
   }
 
   /**
+   * Says that this bot shows images in its video calls: `new Say("…").show(url)` then works, without a server.
+   *
+   *   bot.callShow();
+   *
+   *   bot.onCallSpeech((turn) => turn.canShow
+   *     ? new Say("Voici le plan.").show("https://example.com/plan.png", { seconds: 30 })
+   *     : new Say("Je vous envoie le plan par message.").image("https://example.com/plan.png"));
+   *
+   * Technas then says `canShow` in each event of a call (`call.canShow`, `turn.canShow`, `entry.canShow`…): true in a
+   * video call on Technas Chat, false in an audio call, on WhatsApp and on a phone number, where `.show(…)` is ignored
+   * without an error. The image takes the place of the face of the assistant, and stays until the next `.show(url)`,
+   * `.show(null)`, the end of its `seconds` or the end of the call. A bot that also sends images from its own server
+   * (`bot.callStream({ sendVideo: true })`): the images of the server come first while they arrive.
+   *
+   * Needs a handler of a call (`bot.onCallStart` or `bot.onCallSpeech`). Not open on every Technas yet: where it is
+   * not, the deploy is refused.
+   */
+  callShow(...rest) {
+    if (rest.length) throw new BotError("invalid_bot", "bot.callShow() takes nothing: it says that the bot shows images in its video calls, with new Say(\"…\").show(url).");
+    this.#shows = true;
+    return this;
+  }
+
+  /**
    * The call is over (the caller hung up, a long silence, your code hung up…): `call.reason` says why.
    * Return a Reply (or a string) to send up to 3 texts and links on WhatsApp, or nothing. Needs `onCallSpeech`.
    *
@@ -9206,9 +9378,14 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.callStream and no bot.onCallStart: the stream of a call is offered there (call.stream), and your code `
         + "gives its url and its secret to your server. Add bot.onCallStart((call, ctx) => new Say(\"...\")).");
     }
+    if (this.#shows && !hooked.some((event) => event.startsWith("call.") && event !== CALL_END)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.callShow() and nothing that answers a call: an image is shown with what a call handler returns. `
+        + "Add bot.onCallSpeech((turn) => new Say(\"Voici le plan.\").show(url)).");
+    }
     return {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked, ...(this.#stream ? [CALL_STREAM] : []),
+        ...(this.#shows ? [CALL_SHOW] : []),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
         ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
@@ -9384,8 +9561,9 @@ export class Bot {
     cancelOf.get(ctx).refused = null;
     const due = new Due({ data: event.data, key: event.key, attempt: event.attempt, retry: event.retry, task: event.task, canReply: event.can_reply, blocked: event.blocked,
       replyWindow: event.reply_window_s, late: event.late, origin: event.origin_id, sender: event.from, name: event.name, country: event.country,
-      language, channel: event.channel, callId: event.call });
+      language, channel: event.channel, callId: event.call, canShow: event.can_show === true });
     const { reply, say, wire } = comeBack(await this.#onDue(due, ctx), due.onCall, "The onDue handler", "due");
+    this.#mayShow(say, "The onDue handler");
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
@@ -9427,8 +9605,9 @@ export class Bot {
     cancelOf.get(ctx).refused = null;
     const result = new CallbackResult({ data: event.data, key: event.key, body: event.body, expired: event.expired, expires: event.expires,
       received: event.received, attempt: event.attempt, retry: event.retry, task: event.task, canReply: event.can_reply, blocked: event.blocked, replyWindow: event.reply_window_s,
-      origin: event.origin_id, sender: event.from, name: event.name, country: event.country, language, channel: event.channel, callId: event.call });
+      origin: event.origin_id, sender: event.from, name: event.name, country: event.country, language, channel: event.channel, callId: event.call, canShow: event.can_show === true });
     const { reply, say, wire } = comeBack(await this.#onCallback(result, ctx), result.onCall, "The onCallback handler", "result");
+    this.#mayShow(say, "The onCallback handler");
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
@@ -9611,7 +9790,7 @@ export class Bot {
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
     const where = `The ${method} handler`;
-    const person = { sender: event.from, country: event.country, language };
+    const person = { sender: event.from, country: event.country, language, canShow: event.can_show === true };
     const usage = CallUsage.fromEvent(event.usage);
     const callChannel = callChannelOf(event.channel);
     const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
@@ -9629,6 +9808,7 @@ export class Bot {
           spoken: event.spoken, silent: event.silent, channel: callChannel })
           : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person, channel: callChannel });
       const say = Say.from(await handler(received, ctx), where);
+      this.#mayShow(say, where);
       if (say.menu && !this.#hooked().includes(CALL_KEYS)) {
         throw new ReplyError("A Menu needs bot.onCallKeys: it is where the choice of the caller arrives, pressed or said. Add the handler, and read the choice with MENU.choice(entry).");
       }
@@ -9670,14 +9850,16 @@ export class Bot {
       if (returned === undefined || returned === null) return done({}, { say: null });
       const say = Say.from(returned, where);
       const wrong = [[say.handsOff, ".handoff()"], [say.menu !== null && say.menu !== undefined, "a Menu"], [say.direct !== null, ".live(…) or .endLive()"],
-        [say.silent, "Say.silence()"], [say.plays.length > 0, ".play(…)"], [say.actions.length > 0, "a written message or a file"],
+        [say.silent && say.shown === null, "Say.silence()"], [say.plays.length > 0, ".play(…)"], [say.actions.length > 0, "a written message or a file"],
         [say.noVoiceLine, ".withoutVoiceLine()"], [say.noSounds, ".withoutSounds()"]].find(([there]) => there);
       if (wrong) {
         throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${{ [CALL_VIDEO]: "an image", [CALL_CAMERA]: "the camera goes off or back on", [CALL_MICROPHONE]: "the microphone is muted or opened again", [CALL_INTERRUPTED]: "the caller cuts the assistant off" }[event.type]}, the voice says a sentence `
           + "(new Say(\"…\")), says it and hangs up (new Say(\"…\").hangup()), or the bot returns nothing and the call goes on. "
           + "The rest belongs to bot.onCallSpeech and bot.onCallKeys.");
       }
-      return done(say.toWire(), { say });
+      this.#mayShow(say, where);
+      // Say.show(url) alone: the image is shown and nothing is said.
+      return done(say.silent ? { montrer: say.toWire().montrer } : say.toWire(), { say });
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
@@ -9892,7 +10074,7 @@ export class Bot {
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The 24 hours are over only when that is why it is blocked: a conversation with your team keeps them open.
     const window = shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS;
-    const event = { type: DUE, channel, ...(channel === Channel.CALL ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
+    const event = { type: DUE, channel, ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testDue") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
     const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), track: testTrack(options.track, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
@@ -10066,7 +10248,7 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`testCallback: \`state\` is a plain object, received ${show(state)}.`);
     const shut = blocked ?? (canReply ? null : Blocked.WINDOW_CLOSED);
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
-    const event = { type: CALLBACK, channel, ...(channel === Channel.CALL ? { call } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
+    const event = { type: CALLBACK, channel, ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testCallback") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
@@ -10264,6 +10446,7 @@ export class Bot {
     if (!isObject(options)) throw new BotError("invalid_event", `${method}: the options are an object, e.g. { state: { step: "waiting_number" } }, received ${show(options)}.`);
     const { state = {}, sender = "22890000000", name = "Test", country = null, secrets = {}, now, log = () => {}, technas, settings, profile } = options;
     if (!isPlain(state)) throw new StateError(`${method}: \`state\` is a plain object, received ${show(state)}.`);
+    if (canShowOf(options.canShow, method)) event = { ...event, can_show: true };
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
     { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });

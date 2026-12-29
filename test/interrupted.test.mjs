@@ -193,8 +193,8 @@ test("responseDefects: {} or a sentence, then maybe raccrocher; nothing else", (
   assert.deepEqual(responseDefects(event, { dire: "Un instant.", fin: "humain" }), [`\`fin\` is "raccrocher" after ${event}: no hand-off there`]);
   assert.deepEqual(responseDefects(event, { fin: "raccrocher" }), ["`fin` goes with `dire`: the voice says a sentence, then hangs up"]);
   assert.deepEqual(responseDefects(event, { dire: "" }), ["`dire` is what the voice says, 1 to 600 characters"]);
-  assert.deepEqual(responseDefects(event, { dire: "Oui.", actions: [] }), [`${event} answers {} or { dire, fin }: \`actions\` does not go there`]);
-  assert.deepEqual(responseDefects(event, { dire: "Oui.", jouer: [] }), [`${event} answers {} or { dire, fin }: \`jouer\` does not go there`]);
+  assert.deepEqual(responseDefects(event, { dire: "Oui.", actions: [] }), [`${event} answers {} or { dire, fin, montrer }: \`actions\` does not go there`]);
+  assert.deepEqual(responseDefects(event, { dire: "Oui.", jouer: [] }), [`${event} answers {} or { dire, fin, montrer }: \`jouer\` does not go there`]);
 });
 
 const PLAIN = { bold: (s) => s, dim: (s) => s, yellow: (s) => s, green: (s) => s, red: (s) => s, cyan: (s) => s };
@@ -583,7 +583,7 @@ test("the docs tell the cut: the handler, its try, the frame of the stream, the 
     assert.ok(/stop sending|cesse[rz] d'envoyer/.test(text), `${name}: stop sending the rest`);
     assert.ok(!text.includes("\u2014"), `${name}: no long dash`);
   }
-  assert.ok(read("CHANGELOG.md").startsWith("# Changelog\n\n## 0.71.0\n"));
+  assert.ok(read("CHANGELOG.md").includes("\n## 0.71.0\n"));
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.71.0\n"));
   for (const word of ["onCallInterrupted", "CallInterrupted", "testCallInterrupted", "callInterruptedEvent", "Interrupted", "type 6", "interruptedAt", "interruptible: false",
     "call_interrupted", "EventType.CALL_INTERRUPTED", "0.70.2 or before skips", "technas-python 0.89.0"]) assert.ok(top.includes(word), word);

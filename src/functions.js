@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.71.0";
+export const VERSION = "0.72.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -55,6 +55,11 @@ export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.
  * stream is offered in `call.start` (`call.stream`), and read by a server with `technas/stream`.
  */
 export const STREAM_EVENT = "call.stream";
+/**
+ * An image shown in the video of a call by the bot (`bot.callShow()`, `new Say("…").show(url)`): listed in `evenements`
+ * to ask for it, never received as an event. Technas then says `can_show` in each event of a call.
+ */
+export const SHOW_EVENT = "call.show";
 /** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
 export const SALE_EVENTS = ["sale.paid", "sale.refunded"];
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
@@ -286,6 +291,8 @@ export const EventType = Object.freeze({
   CALL_INTERRUPTED: "call.interrupted",
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   CALL_STREAM: "call.stream",
+  /** In the manifest only: the bot shows images in the video of its calls (`bot.callShow()`). Never received. */
+  CALL_SHOW: "call.show",
   CALL_END: "call.end",
   AI_BEFORE_REPLY: "ai.before_reply",
   AI_TOOL_CALL: "ai.tool_call",
@@ -517,8 +524,11 @@ function manifestDefects(m) {
   } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
-  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
-    defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
+  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && e !== SHOW_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
+    defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, SHOW_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
+  } else if (m.evenements?.includes?.(SHOW_EVENT) && !m.evenements.some((e) => e.startsWith("call.") && EVENTS.includes(e) && e !== "call.end")) {
+    defects.push("`evenements` lists \"call.show\" and no event of a call: an image is shown with what a call handler returns. "
+      + "Add bot.onCallSpeech((turn) => new Say(\"Voici le plan.\").show(url))");
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
     const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
@@ -1456,6 +1466,15 @@ function callbackDefect(response, offered) {
  * What Technas would refuse in this answer, as sentences. Empty: the answer is fine. `offered`: the ids of the
  * return addresses the event carried (`callbacks`), when it carried some.
  */
+// `montrer`: the image a call turn shows ({ url, secondes? }), or false to take it away.
+function showDefect(shown) {
+  if (shown === false) return null;
+  const fine = isObject(shown) && Object.keys(shown).every((key) => key === "url" || key === "secondes")
+    && typeof shown.url === "string" && /^https:\/\/\S+$/.test(shown.url) && shown.url.length <= LIMITS.showUrlLength
+    && (!("secondes" in shown) || (Number.isInteger(shown.secondes) && shown.secondes >= LIMITS.showSecondsMin && shown.secondes <= LIMITS.showSecondsMax));
+  return fine ? null : `\`montrer\` is { url: "https://…", secondes?: ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax} } to show an image in the call, or false to take it away`;
+}
+
 export function responseDefects(eventType, response, offered = null) {
   if (!isObject(response)) return ["the answer is an object"];
   if (Buffer.byteLength(JSON.stringify(response) ?? "", "utf8") > MAX_RESPONSE_BYTES) return ["the answer weighs more than 64 KB"];
@@ -1524,6 +1543,10 @@ export function responseDefects(eventType, response, offered = null) {
   if (eventType === LIMIT_NEAR_EVENT) return response.passer === true ? [] : ["a limit nearly reached answers { passer: true }: nothing goes to the person"];
   // A limit reached answers as a reminder does: what is written to the person, or nothing.
   if (eventType === DUE_EVENT || eventType === CALLBACK_EVENT || eventType === LIMIT_EVENT || SALE_EVENTS.includes(eventType)) {
+    if ("montrer" in response) {
+      const defect = eventType === DUE_EVENT || eventType === CALLBACK_EVENT ? showDefect(response.montrer) : "`montrer` shows an image in a call: it does not go there";
+      if (defect) return [defect];
+    }
     if ("dire" in response || "fin" in response) {
       if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) {
         return [`\`dire\` is what the voice says during the call, 1 to ${MAX_SAY} characters`];
@@ -1535,6 +1558,10 @@ export function responseDefects(eventType, response, offered = null) {
   }
   if (eventType.startsWith("call.") || eventType === "ai.tool_call") {
     const defect = quoteDefect(response, false);
+    if (defect) return [defect];
+  }
+  if (eventType.startsWith("call.") && eventType !== "call.end" && "montrer" in response) {
+    const defect = showDefect(response.montrer);
     if (defect) return [defect];
   }
   const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien", "media"] };
@@ -1569,8 +1596,8 @@ export function responseDefects(eventType, response, offered = null) {
   // An image of the camera, the camera turned off or back on, the microphone muted or opened again, the assistant cut
   // off: nothing to say most of the time, else a sentence, then maybe the end.
   if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone" || eventType === "call.interrupted") {
-    const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil"].includes(key));
-    if (extra) return [`${eventType} answers {} or { dire, fin }: \`${extra}\` does not go there`];
+    const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil", "montrer"].includes(key));
+    if (extra) return [`${eventType} answers {} or { dire, fin, montrer }: \`${extra}\` does not go there`];
     if (!("dire" in response)) return "fin" in response ? ["`fin` goes with `dire`: the voice says a sentence, then hangs up"] : [];
     if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) return [`\`dire\` is what the voice says, 1 to ${MAX_SAY} characters`];
     return "fin" in response && response.fin !== "raccrocher" ? [`\`fin\` is "raccrocher" after ${eventType}: no hand-off there`] : [];
@@ -1911,8 +1938,20 @@ const EVENT_DEFAULTS = {
   // As Technas plays a task on time: the first try, not late (the time and the id of the run follow `now`).
   "schedule.run": { schedule: null, run: null, scheduled: 0, cron: "", late: 0, retry: 0 },
 };
-const tried = (type, fields, { from = "22890000000", state } = {}) =>
-  ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), from, ...(state == null ? {} : { state }) });
+const tried = (type, fields, { from = "22890000000", state, canShow } = {}) =>
+  ({ type, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)), ...withShow(type, canShow), from, ...(state == null ? {} : { state }) });
+
+// `canShow` of an event of a call: written only when true, as an older Technas says nothing.
+function withShow(type, canShow) {
+  if (canShow === undefined || canShow === null) return {};
+  if (typeof canShow !== "boolean") {
+    throw new TechnasError("invalid_request", `canShow is true for a call that can show an image (a video call on Technas Chat), false otherwise (got ${JSON.stringify(canShow)})`);
+  }
+  if (canShow && (!type.startsWith("call.") || type === "call.end")) {
+    throw new TechnasError("invalid_request", `canShow goes with a turn of a call (callStartEvent, callSpeechEvent, callKeysEvent, callVideoEvent…), not with ${type}`);
+  }
+  return canShow ? { can_show: true } : {};
+}
 
 // Where a call takes place (`channel` of the four call events). An older Technas says nothing: whatsapp.
 const CALL_CHANNELS = Object.freeze(["whatsapp", "phone", "technas_chat"]);

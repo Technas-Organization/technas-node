@@ -48,6 +48,25 @@ export async function follow(url, secret) {
   console.log(\`call over: \${seconds.toFixed(1)} s of sound, \${images} images\`);
 }
 `;
+const SHOW_BOT = `import { Bot, Say } from "technas/bot";
+
+const bot = new Bot("quiz", { fallback: "Un instant, je vous passe quelqu'un." });
+bot.callShow();                                  // this bot shows images in its video calls
+
+const QUESTION = "https://example.com/quiz/question-3.png";
+
+bot.onCallSpeech((turn) => {
+  // An audio call, WhatsApp, a phone number: say it instead.
+  if (!turn.canShow) return new Say("Question 3 : quelle est la capitale du Togo ?");
+  // The face of the assistant comes back.
+  if (turn.text.toLowerCase().includes("lomé")) return new Say("Bravo, c'est Lomé.").show(null);
+  // Stays 60 seconds, or until the next one.
+  return new Say("Regardez la question 3.").show(QUESTION, { seconds: 60 });
+});
+
+export const handle = bot.handle;
+`;
+
 const STREAM_SENDER = `import { StreamError, connect } from "technas/stream";
 
 export async function talk(url, secret, pcm) {         // pcm: 16-bit PCM, mono, 16 kHz, any length
@@ -98,6 +117,7 @@ const EVENT_OPTIONS = (local) => [
   option("--microphone-at", "with --call-microphone: seconds since the call started when the microphone changed (microphone.at)", { value: "SECONDS" }),
   option("--call-interrupted", "a call: the caller cuts the assistant off, by speaking over it or with a key (bot.onCallInterrupted). Nobody speaks"),
   option("--interrupted-at", "with --call-interrupted: seconds since the call started when the caller cut in (interrupted.at)", { value: "SECONDS" }),
+  option("--can-show", "with a turn of a call: the call can show an image (canShow), as a video call on Technas Chat for a bot with bot.callShow(). The answer says what the bot shows"),
   ...(local ? [
     option("--call-stream", "a call starts and its live stream is served on this machine, as Technas sends it, for the reader of your server (bot.callStream). "
       + "bot.onCallStart receives call.stream; the secret is never printed. No call is placed"),
@@ -184,7 +204,7 @@ const COMMANDS = [
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-video face.jpg --video-at 12.5",
-      "technas run my_bot --call-camera off --camera-at 12.5", "technas run my_bot --call-microphone off --microphone-at 12.5", "technas run my_bot --call-interrupted --interrupted-at 12.5", "technas run my_bot --call-stream --stream-audio hello.wav", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+      "technas run my_bot --call-camera off --camera-at 12.5", "technas run my_bot --call-microphone off --microphone-at 12.5", "technas run my_bot --call-interrupted --interrupted-at 12.5", "technas run my_bot --call-speech \"la question\" --can-show", "technas run my_bot --call-stream --stream-audio hello.wav", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
       "technas run my_bot --due '{\"commande\": \"42\"}' --channel call", "technas run my_bot --message \"menu\" --channel instagram", "technas run my_bot --channel-connected instagram",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
@@ -290,7 +310,7 @@ const COMMANDS = [
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
-      "technas invoke my_bot --call-video face.jpg --video-at 12.5", "technas invoke my_bot --call-camera off --camera-at 12.5", "technas invoke my_bot --call-microphone off --microphone-at 12.5", "technas invoke my_bot --call-interrupted --interrupted-at 12.5", "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
+      "technas invoke my_bot --call-video face.jpg --video-at 12.5", "technas invoke my_bot --call-camera off --camera-at 12.5", "technas invoke my_bot --call-microphone off --microphone-at 12.5", "technas invoke my_bot --call-interrupted --interrupted-at 12.5", "technas invoke my_bot --call-speech \"la question\" --can-show", "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
       "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas invoke my_bot --status read --key q1", "technas invoke my_bot --schedule morning",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
@@ -408,6 +428,9 @@ const CLASSES = [
         + "sentence of the bot, or the sound your server sends on the live stream. `interrupted.at`: seconds since the call started. Never during the announcement. It is not a "
         + "turn of the conversation: what the caller says next comes to onCallSpeech. Return nothing, a `Say` or `new Say(…).hangup()`; nothing else. Needs onCallSpeech, or "
         + "calls: Calls.AI; it needs neither the live stream nor the camera."),
+      method("callShow", "callShow()", "Says that this bot shows images in its video calls: `new Say(\"…\").show(url)` then works on every answer of a call but onCallEnd, "
+        + "without a server and without a stream. Technas says `canShow` in each event of a call: true in a video call on Technas Chat, false elsewhere, where `.show(…)` is "
+        + "ignored without an error. Needs a handler of a call. Not open on every Technas yet: where it is not, the deploy is refused."),
       method("callStream", "callStream({ audio, video, fps, announce, sendAudio, sendVideo, interruptible })", "Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller "
         + "(`audio`, true when you set nothing: 16-bit PCM, mono, 16,000 Hz) and, in a video call on Technas Chat whose caller agreed that the bot sees the camera, the images "
         + `(\`video\`, false; JPEG, \`fps\` a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}, ${LIMITS.callStreamFps} when you set nothing). At least one of the two. `
@@ -713,6 +736,10 @@ const CLASSES = [
       method("image", "say.image(url, { caption })", "Send an image to the caller during the call. Also say.document(url, { name, caption }), say.audio(url), say.video(url, { caption }): "
         + "each one counts among the 3 messages of the turn."),
       method("document", "say.document(url, { name, caption })"), method("audio", "say.audio(url)"), method("video", "say.video(url, { caption })"),
+      method("show", "say.show(url, { seconds }) or Say.show(url, { seconds })", "Shows an image in the video of the call, in place of the face of the assistant; `say.show(null)` "
+        + `takes it away. It stays until the next one, \`.show(null)\`, the end of its \`seconds\` (${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax}) or the end of the call. `
+        + "`Say.show(url)` alone says nothing. A public https address: JPEG, PNG, WebP or GIF. Needs bot.callShow(); ignored where `canShow` is false."),
+      attribute("shown", "null (the image does not change), a `Show` after .show(url), or false after .show(null).", "Show | false | null"),
       method("silence", "Say.silence({ wait })", `Say nothing this turn: the caller goes on aloud. Written messages may follow it. \`wait\`: in a call without the voice line, up to ${LIMITS.wait} `
         + "seconds for an answer written on WhatsApp. Not in onCallStart."),
       method("withoutVoiceLine", "say.withoutVoiceLine()", "In onCallStart only: the whole call runs without the voice model. Your sentences are read word for word, what the caller says is transcribed."),
@@ -731,7 +758,7 @@ const CLASSES = [
   { name: "CallStart", summary: "A person calls the number of the bot.", constructor: "(given to bot.onCallStart)",
     members: [attribute("id", "The id of the call, the same in its three events.", "string"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
       attribute("language", "", "string | null"),
-      attribute("stream", "The live stream of this call, for a bot with bot.callStream; null otherwise.", "CallStream | null")] },
+      attribute("stream", "The live stream of this call, for a bot with bot.callStream; null otherwise.", "CallStream | null"), attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallStream", summary: "The live stream of a call, offered when the call is answered (`call.stream` in bot.onCallStart). Your code gives `url` and `secret` to your server. "
     + "console.log, String, JSON.stringify and ctx.log write the secret ***.", constructor: "(given in call.stream to bot.onCallStart)",
     members: [attribute("url", "The address of the stream, wss://…: a WebSocket. It holds no secret.", "string"),
@@ -744,33 +771,43 @@ const CLASSES = [
   { name: "CallTurn", summary: "What the caller just said.", constructor: "(given to bot.onCallSpeech)",
     members: [attribute("id", "", "string"), attribute("text", "What the caller said, 1,000 characters at most.", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
-      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallKeys", summary: "The keys a caller pressed on the phone during a call.", constructor: "(given to bot.onCallKeys)",
     members: [attribute("id", "", "string"), attribute("keys", `The keys, in order, among 0-9, * and #, without the # that ends them ("" for a # alone). ${LIMITS.callKeys} at most.`, "string"),
       attribute("end", "How they ended: a KeysEnd constant.", "string"), attribute("digits", "The digits only, without * and #.", "string"),
       attribute("turn", "From 1: spoken turns and keys count together.", "number"), attribute("elapsed", "Seconds since the call started.", "number"),
       attribute("sender", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
-      attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallVideo", summary: "An image of the camera of the caller, during a video call. Personal data: never log it, never keep it.", constructor: "(given to bot.onCallVideo)",
     members: [attribute("data", "The bytes of the JPEG. Never shown by console.log(image) nor JSON.stringify(image).", "Uint8Array"), attribute("mime", "\"image/jpeg\".", "string"),
       attribute("width", "Pixels.", "number"), attribute("height", "Pixels.", "number"), attribute("at", "Seconds since the call started when the image was taken.", "number"),
       attribute("id", "", "string"), attribute("turn", "From 1.", "number"), attribute("elapsed", "Seconds since the call started, whole.", "number"),
       attribute("sender", "", "string"), attribute("country", "", "string | null"), attribute("language", "", "string | null"),
-      attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallCamera", summary: "The caller turned the camera off, or back on, during a video call.", constructor: "(given to bot.onCallCamera)",
     members: [attribute("on", "true: the camera is back on; false: the caller turned it off.", "boolean"),
       attribute("at", "Seconds since the call started when the camera changed.", "number"), attribute("id", "", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started, whole.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
-      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallMicrophone", summary: "The caller muted the microphone, or opened it again, during a call, audio or video.", constructor: "(given to bot.onCallMicrophone)",
     members: [attribute("on", "true: the microphone is open again; false: the caller muted it.", "boolean"),
       attribute("at", "Seconds since the call started when the microphone changed.", "number"), attribute("id", "", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started, whole.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
-      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "CallInterrupted", summary: "The caller cut the assistant off during a call, by speaking over it or with a key.", constructor: "(given to bot.onCallInterrupted)",
     members: [attribute("at", "Seconds since the call started when the caller cut the assistant off.", "number"), attribute("id", "", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started, whole.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
-      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null"),
+      attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
+  { name: "Show", summary: "An image shown in the video of a call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`.",
+    constructor: "new Show(url, { seconds }) (or say.show(url, { seconds }))",
+    members: [attribute("url", "The https address of the image.", "string"),
+      attribute("seconds", "How long the image stays, in whole seconds, or null: until the next image, .show(null) or the end of the call.", "number | null")] },
   { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
     members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
       attribute("duration", "Seconds.", "number"), attribute("turns", "", "number"),
@@ -1172,6 +1209,30 @@ export const handle = bot.handle;
       "One bot per account answers the calls.",
       "The timeout of the bot is 6 seconds at most.",
     ],
+    show: {
+      summary: "bot.callShow() lets the bot show an image in the video of a call, with what it answers: new Say(\"…\").show(url). No server and no stream: Technas fetches the "
+        + "image and shows it in place of the face of the assistant. A quiz that shows its question, a shop that shows a product.",
+      status: "Not open on every Technas yet: where it is not, a bot that declares it is refused at deploy.",
+      example: SHOW_BOT,
+      manifest: { evenements: ["call.speech", "call.show"] },
+      rules: [
+        "bot.callShow(), once. Technas then says canShow in each event of a call (call.canShow, turn.canShow, entry.canShow, and on an image, the camera, the microphone, "
+          + "an interruption, a reminder played in the call): true in a video call on Technas Chat, false in an audio call, on WhatsApp and on a phone number.",
+        "new Say(\"…\").show(url) on any answer of a call but bot.onCallEnd: the image takes the place of the face of the assistant and STAYS until another .show(url) "
+          + "replaces it, .show(null) takes it away, or the call ends. Say.show(url) alone shows the image and says nothing.",
+        `.show(url, { seconds: n }), a whole number from ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax}: the image goes away by itself after n seconds and the face comes back. `
+          + "A new .show before that cancels the count. There is no pile: to bring an image back, show it again.",
+        "url: a public https:// address, a domain name, port 443 (JPEG, PNG, WebP or GIF, 10 MB at most). The link ctx.media.put returns works. Technas fetches it (no "
+          + "redirect is followed), resizes it and shows it a moment after the sentence starts; an address it cannot read shows nothing, the call goes on, and the log of the "
+          + "bot says so. The address is never written in a log.",
+        "Where canShow is false, .show(…) is ignored, without an error: the log of the bot says so. Test canShow to say the same thing in words, or to send the image by "
+          + "message instead.",
+        "A bot whose server also sends images (bot.callStream({ sendVideo: true })): the images of the server come first while they arrive, the image shown comes back when "
+          + "they stop.",
+        "Try it: (await bot.testCallSpeech(\"…\", { canShow: true })).say.shown is the Show (url, seconds), false after .show(null), null when the answer changes nothing; "
+          + "technas run my_bot --call-speech \"…\" --can-show; the wire carries montrer.",
+      ],
+    },
     stream: {
       summary: "The live stream of a call, read by your server. bot.callStream({ audio: true, video: false, fps: 5 }) asks for the sound of the caller and, in a video call, "
         + "the images of the camera, as bytes, while the call is on: a server of yours that transcribes, scores or records what is said.",
@@ -1891,7 +1952,10 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       { event: { type: "call.speech", call: "k3J9xQ2mZa", text: "Où est ma commande ?", turn: 3, elapsed: 42, from: "22890000000", state: {} },
         answer: { dire: "Votre commande part demain.", fin: "raccrocher", actions: [{ type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://…" }] },
         rules: "dire: 1 to 600 characters, required. fin: optional, \"raccrocher\" or \"humain\". actions: optional, 3 texte, lien or media at most. "
-          + "silence: true, with dire \"\": nothing is said; attente_s: with it only, 1 to 900. In the event, usage: null or { jetons: { audio_out: 1500 }, modele }." },
+          + "silence: true, with dire \"\": nothing is said; attente_s: with it only, 1 to 900. In the event, usage: null or { jetons: { audio_out: 1500 }, modele }. "
+          + "With call.show in the manifest, every event of a call carries can_show (true or false), and every answer of a call but the one of call.end may carry "
+          + "montrer: { url: \"https://…\", secondes: 1 to 600, optional } to show an image in the video of the call, or montrer: false to take it away; montrer alone "
+          + "(no dire) is an answer where nothing has to be said." },
       { event: { type: "call.keys", call: "k3J9xQ2mZa", keys: "1234", end: "terminator", turn: 4, elapsed: 50, from: "22890000000", state: {} },
         answer: { dire: "Votre commande 1234 part demain." },
         rules: "keys: 0-9, * and #, 32 at most, without the # that ends them. end: terminator (#), timeout (3 s without a key) or max (32 keys). "
@@ -2103,7 +2167,10 @@ export function guideText(paint = NO_STYLE) {
 
   title("5. Voice calls");
   section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):", code);
-  const { modes, stream } = g.calls;
+  const { modes, stream, show } = g.calls;
+  out.push("", paint.bold("An image in the video of a call, shown by the bot itself"), wrap(show.summary, ""), wrap(show.status, ""),
+    "", ...show.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    ...show.rules.map((rule) => wrap(rule, "    ").replace(/^ {4}/, "  - ")));
   out.push("", paint.bold("The live stream of a call, read by your server"), wrap(stream.summary, ""), wrap(stream.status, ""),
     "", ...stream.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
     "Your server (not the hosted bot):", "", ...stream.reader.split("\n").map((line) => (line ? code(`    ${line}`) : "")),

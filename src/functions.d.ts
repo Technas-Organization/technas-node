@@ -45,6 +45,8 @@ export declare const LIMIT_NEAR_EVENT: "limit.near";
 export declare const WEB_EVENT: "web.request";
 /** In the manifest of a bot that asks for the live stream of its calls (`bot.callStream`). No bot receives it. */
 export declare const STREAM_EVENT: "call.stream";
+/** An image shown in the video of a call by the bot (`bot.callShow()`): listed in `evenements` to ask for it, never received as an event. */
+export declare const SHOW_EVENT: "call.show";
 /** The methods a route of a web app answers. */
 export declare const WEB_METHODS: readonly ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export type WebMethod = (typeof WEB_METHODS)[number];
@@ -203,6 +205,11 @@ export interface EventCommon {
   timezone?: string;
   /** Epoch seconds. */
   now?: number;
+  /**
+   * In an event of a call, for a bot whose manifest lists "call.show" (`bot.callShow()`): true when this call can show
+   * an image (a video call on Technas Chat). The answer may then carry `montrer`.
+   */
+  can_show?: boolean;
   /** The memory of the conversation: the same for written messages, calls and the steps around the AI. */
   state?: Record<string, unknown>;
 }
@@ -497,8 +504,13 @@ type QuoteKey = {
 };
 
 /** `dire`: what the voice says, 1 to 600 characters. `fin`: hang up, or end the call and tell the team. `actions`: 3 texts, links or media at most. */
-export type CallSpeechReply = MemoryKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
-export type CallStartReply = MemoryKey & { dire: string };
+export type CallSpeechReply = MemoryKey & ShowKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
+export type CallStartReply = MemoryKey & ShowKey & { dire: string };
+/**
+ * `montrer`: for a bot whose manifest lists "call.show", the image shown in the video of the call (`secondes`: 1 to 600,
+ * left out: until the next one), or false to take it away. On every answer of a call but the one of `call.end`.
+ */
+export type ShowKey = { montrer?: { url: string; secondes?: number } | false };
 export type CallEndReply = MemoryKey & { actions?: CallAction[] };
 /** `passer: true` lets Technas go on; `actions` (1 to 5, no `choix`) answers in its place. */
 export type HookReply = MemoryKey & ({ passer: true } | ({ actions: Array<Exclude<ReplyAction, { type: "choix" }>> } & QuoteKey));
@@ -830,6 +842,8 @@ export declare const EventType: {
   readonly CALL_INTERRUPTED: "call.interrupted";
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   readonly CALL_STREAM: "call.stream";
+  /** In a manifest only: the bot shows images in the video of its calls (`bot.callShow()`). Never received. */
+  readonly CALL_SHOW: "call.show";
   readonly CALL_END: "call.end";
   readonly AI_BEFORE_REPLY: "ai.before_reply";
   readonly AI_TOOL_CALL: "ai.tool_call";
@@ -1077,6 +1091,8 @@ export declare function toolEvent(tool: string, args?: Record<string, unknown>, 
 export interface TryOptions {
   from?: string;
   state?: Record<string, unknown>;
+  /** On an event of a call but `call.end`: true for a call that can show an image (`can_show`), as a video call on Technas Chat for a bot with `bot.callShow()`. */
+  canShow?: boolean;
 }
 /** Where a call takes place: "whatsapp" (the default), "phone" (a real phone number) or "technas_chat". */
 export type CallChannel = "whatsapp" | "phone" | "technas_chat";
