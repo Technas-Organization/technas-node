@@ -1,4 +1,4 @@
-// 0.75.0: what a bot does in a group of Technas Chat beyond answering there. A part of a reply sent in private to the
+// 0.76.0: what a bot does in a group of Technas Chat beyond answering there. A part of a reply sent in private to the
 // person who wrote (`reply.privately`), the group closed and opened (`Reply.closeGroup`, `Reply.openGroup`), a silent
 // button (`{ silent: true }`), a message replaced (`Handle`, `reply.keep`, `ctx.update`, `ctx.canUpdate`), who wrote
 // (`message.group.senderIsAdmin`, `.canReachPrivately`) and the limit of a group. The wire is the contract of the hub:
@@ -378,14 +378,14 @@ test("a person of Technas Chat joins the internal test by their account, as a ph
 // ── The version and what is written about it ─────────────────────────────────────────────────────
 
 test("the version, the changelog and the documents tell what a bot does in a group", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.75.0", "0.75.0"]);
-  const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.75.0\n"));
-  assert.ok(top, "## 0.75.0 is missing");
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.76.0", "0.76.0"]);
+  const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.76.0\n"));
+  assert.ok(top, "## 0.76.0 is missing");
   const names = ["senderIsAdmin", "canReachPrivately", "privately({ notice", "Audience.GROUP", "Audience.PRIVATE", "turn.reply.private", "turn.reply.group",
     "Reply.closeGroup()", "Reply.openGroup()", "{ silent: true }", "new Handle(", ".keep(", "ctx.update(", "ctx.canUpdate", "Limit.GROUP_TURNS_PER_HOUR"];
   for (const said of [...names, "tc-"]) assert.ok(top.includes(said), said);
   assert.ok(!top.includes("—"));
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
-    for (const said of [...names, "(0.75.0)"]) assert.ok(read(name).includes(said), `${name}: ${said}`);
+    for (const said of [...names, "(0.76.0)"]) assert.ok(read(name).includes(said), `${name}: ${said}`);
   }
 });

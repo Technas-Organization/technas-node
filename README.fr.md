@@ -50,6 +50,7 @@ code, plusieurs découpes :
 | Un menu avec des sous-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"` : déclaré une seule fois, pour l'écrit (boutons, listes) et pour l'appel (touches) |
 | Une personne, un seul compte sur ses messageries, dans un test | `import { LinkAnswer } from "technas/linking"` : `await bot.testLinking()` joue le code, la confirmation et les refus |
 | La fiche d'un bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"` : ce qu'un magasin de bots montre du vôtre. Un brouillon tant que Technas ne la montre pas |
+| L'écran d'un appel vidéo, dessiné depuis votre code | `import { Canvas, Text, Clock, Bar, ExamQuestion, ExamPanel } from "technas/canvas"` : des objets typés que Technas dessine, avec des horloges et des barres qui bougent seules |
 | Encaisser dans un bot, quelle que soit la messagerie | `import { Kind, Product } from "technas/sales"` : dites ce que vous vendez, Technas choisit les Telegram Stars ou Technas Pay, ou refuse avec une raison |
 | Les crédits qu'un bot vend à ses utilisateurs | `import { Credits, Free, Pack } from "technas/credits"` : un solde par personne, un prix par activité, des gratuités, des paquets payés par mobile money ou par carte. Voir [Vendre des crédits](#vendre-des-crédits--ctxcredits) |
 | Ce qu'Instagram ou Messenger rend autrement | `import { fallbacks } from "technas/channels"` : ce que devient une réponse sur un canal sans liste, sans légende, sans gras. Voir [Instagram et Messenger](#instagram-et-messenger) |
@@ -81,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.75.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.76.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -580,6 +581,72 @@ ok · local · 6 ms
   erreur. `url` : une adresse `https://` publique (JPEG, PNG, WebP ou GIF, 10 Mo au plus) ; le lien rendu par
   `ctx.media.put` convient, et l'adresse n'est jamais écrite dans un journal. À essayer :
   `(await bot.testCallSpeech("…", { canShow: true })).say.shown`, et `technas run . --call-speech "…" --can-show`.
+- **Le canevas : l'écran d'un appel, dessiné depuis votre code** (0.75.0). Donnez à `.show(…)` un `Canvas` à la place
+  d'une adresse : vous décrivez l'écran en objets typés (`import { … } from "technas/canvas"`) et Technas le dessine.
+  Aucune image à fabriquer, aucune police à embarquer, aucun serveur. Il faut `bot.callShow()`, comme pour une image,
+  et `canShow` dit où cela marche.
+
+  ```js
+  import { Bot, Say } from "technas/bot";
+  import { ExamPanel, ExamQuestion, Shown } from "technas/canvas";
+
+  const bot = new Bot("examen", { fallback: "Un instant, je vous passe quelqu'un." });
+  bot.callShow();                                  // this bot draws the screen of its video calls
+
+  bot.onCallSpeech((turn) => {
+    // An audio call, WhatsApp, a phone number: say it all.
+    if (!turn.canShow) return new Say("Question 3 : quelle est la capitale du Togo ? 1, Lomé. 2, Accra. 3, Cotonou.");
+    if (turn.text.toLowerCase().includes("fini")) {
+      return new Say("C'est fini, bravo.").show(new ExamPanel("Examen fini", ["8 bonnes réponses sur 10"]));
+    }
+    const question = new ExamQuestion({ number: 3, total: 10, text: "Quelle est la capitale du Togo ?",
+      choices: ["Lomé", "Accra", "Cotonou"], shown: Shown.TEXT, seconds: 20, elapsed: 95 });
+    // The clocks and the bar move by themselves: nothing to send again.
+    return new Say("Question 3.").show(question);
+  });
+
+  export const handle = bot.handle;
+  ```
+
+  `ExamQuestion` et `ExamPanel` sont des écrans déjà mis en page. `seconds: 20` dessine le temps pour répondre : une
+  horloge en secondes sous « Il reste » et une barre qui se vide, toutes deux en alerte sous 7 secondes. `elapsed: 95`
+  dessine l'horloge depuis le début de l'examen. Sans l'un, il n'est pas dessiné. `Shown.TEXT` écrit la question et
+  chaque réponse à côté de sa touche ; `Shown.LISTEN` n'écrit RIEN de la question ni des réponses, seulement les
+  touches (la voix les dit) ; `Shown.PICTURE` montre `picture` (une adresse `https://` ou un `Image`) et les touches,
+  et les réponses dessous avec `writeChoices: true`. Les mots : `ExamLabels.FRENCH`, `ExamLabels.ENGLISH`, ou les
+  vôtres avec `new ExamLabels({ number: "Question {number} / {total}" })`. Les couleurs : `new ExamStyle({ … })`.
+
+  Votre propre écran, objet par objet :
+
+  ```js
+  import { Say } from "technas/bot";
+  import { Align, Bar, Box, Canvas, Clock, ClockFormat, Image, Text, Weight } from "technas/canvas";
+
+  const screen = new Canvas({ width: 720, height: 720, background: "#0F1B2D", items: [
+    new Text("Votre commande", { x: 36, y: 30, size: 34, weight: Weight.BOLD, width: 648, minSize: 22 }),
+    new Box({ x: 36, y: 110, width: 648, height: 94, color: "#1B2B45", radius: 20 }),
+    new Text("Livraison dans", { x: 60, y: 138, size: 30, width: 360, minSize: 20 }),
+    Clock.remaining(90, { x: 660, y: 138, size: 30, align: Align.RIGHT, format: ClockFormat.MINUTES }),
+    new Image("https://example.com/boutique/pagne.png", { x: 36, y: 230, width: 648, height: 400 }),
+    Bar.remaining(90, { x: 36, y: 668, width: 648, height: 22, color: "#F2B441", track: "#1B2B45", radius: 11,
+      alertBelow: 10, alertColor: "#F26D5B" }),
+  ] });
+  export const answer = new Say("Voici votre commande.").show(screen, { seconds: 90 });
+  ```
+
+  `new Canvas({ width, height, background, items })` : 720 × 720 par défaut, chaque côté pair, de 240 à 720 ; de 1
+  à 80 objets (un cercle a un rayon de 1 au moins), dont 4 images et 6 horloges et barres au plus ; 16 000 octets une fois écrit. Les objets : `Text`, `Box`,
+  `Circle`, `Image`, `Clock.remaining(seconds, { … })`, `Clock.elapsed({ start, … })`,
+  `Bar.remaining(seconds, { … })`, `Bar.elapsed(seconds, { … })`. Une horloge et une barre BOUGENT seules, seconde
+  après seconde : rien à renvoyer. `ClockFormat.MINUTES` écrit `00:05`, `ClockFormat.SECONDS` écrit `5 s` (Technas
+  dessine l'unité), `ClockFormat.NUMBER` écrit `5` seul ; `alertBelow: 7, alertColor: "#F26D5B"` change la couleur
+  sous 7 secondes. Un texte qui peut être long prend `width`, `maxLines` et `minSize` : Technas le met à la ligne, le
+  réduit jusqu'à `minSize`, puis le coupe. Ne placez jamais deux textes côte à côte en devinant où finit le premier :
+  donnez à chacun sa `width`, ou ancrez l'un en `Align.LEFT` et l'autre en `Align.RIGHT`. Des objets et des constantes
+  seulement (`Align`, `Weight`, `Fit`, `ClockFormat`, `Shown`) : un objet nu dans la liste, une option inconnue ou une
+  chaîne libre lève une `ReplyError` qui dit quoi écrire. `.canvas()` rend le `Canvas` d'un gabarit, pour copier ses
+  `items` dans le vôtre. Essai : `(await bot.testCallSpeech("…", { canShow: true })).say.shown.canvas` ;
+  `technas run . --call-speech "…" --can-show` affiche la taille du canevas et son nombre d'objets, jamais ses textes.
 - **L'appelant coupe la parole de l'assistant** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`)
   prévient votre code chaque fois que l'appelant coupe ce que l'assistant était en train de dire, en parlant par-dessus ou
   par une touche : sa voix, une phrase du bot, ou le son que votre serveur envoie dans le flux. `interrupted.at` donne les
@@ -1737,7 +1804,7 @@ groupes aux bots, et rien n'y change.
   "Classe B1", size: 12 }) })`. Pas encore ouvert sur tout Technas : là où il ne l'est pas, le dépôt d'un bot qui le
   déclare est refusé.
 
-**Dans un groupe : répondre en privé, fermer le groupe, boutons silencieux, un message qui change** (0.75.0)
+**Dans un groupe : répondre en privé, fermer le groupe, boutons silencieux, un message qui change** (0.76.0)
 
 ```js
 import { Bot, Channel, Handle, Reply } from "technas/bot";

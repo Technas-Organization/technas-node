@@ -49,6 +49,7 @@ Like a toolkit that ships in several builds, Technas comes in variants. Same cod
 | A menu with sub-menus | `import { MenuTree, Option, CallSettings, Recordings } from "technas/menus"`: declared once, for writing (buttons, lists) and for calls (keys) |
 | One person, one account on every channel, in a test | `import { LinkAnswer } from "technas/linking"`: `await bot.testLinking()` plays the code, the confirmation and the refusals |
 | The listing of a bot | `import { Listing, Texts, Price, Publisher, Category } from "technas/listing"`: what a bot store shows of your bot. A draft until Technas shows it |
+| The screen of a video call, drawn from your code | `import { Canvas, Text, Clock, Bar, ExamQuestion, ExamPanel } from "technas/canvas"`: typed objects that Technas draws, with clocks and bars that move by themselves |
 | Payments in a bot, whatever the channel | `import { Kind, Product } from "technas/sales"`: say what you sell, Technas picks Telegram Stars or Technas Pay, or refuses with a reason |
 | Credits a bot sells to its users | `import { Credits, Free, Pack } from "technas/credits"`: a balance per person, prices per activity, free uses, packs paid by mobile money or card. See [Selling credits](#selling-credits-ctxcredits) |
 | What Instagram or Messenger renders differently | `import { fallbacks } from "technas/channels"`: what a reply becomes on a channel that has no list, no caption, no bold. See [Instagram and Messenger](#instagram-and-messenger) |
@@ -80,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.75.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.76.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -595,6 +596,73 @@ To know before you build on it:
   on a phone number, where `.show(…)` is ignored without an error. `url`: a public `https://` address (JPEG, PNG, WebP or
   GIF, 10 MB at most); the link `ctx.media.put` returns works, and the address is never written in a log. Try it:
   `(await bot.testCallSpeech("…", { canShow: true })).say.shown`, and `technas run . --call-speech "…" --can-show`.
+- **The canvas: the screen of a call, drawn from your code** (0.75.0). Give `.show(…)` a `Canvas` in place of an
+  address: you describe the screen in typed objects (`import { … } from "technas/canvas"`) and Technas draws it. No
+  picture to make, no font to carry, no server. It needs `bot.callShow()`, like an image, and `canShow` says where it
+  works.
+
+  ```js
+  import { Bot, Say } from "technas/bot";
+  import { ExamPanel, ExamQuestion, Shown } from "technas/canvas";
+
+  const bot = new Bot("examen", { fallback: "Un instant, je vous passe quelqu'un." });
+  bot.callShow();                                  // this bot draws the screen of its video calls
+
+  bot.onCallSpeech((turn) => {
+    // An audio call, WhatsApp, a phone number: say it all.
+    if (!turn.canShow) return new Say("Question 3 : quelle est la capitale du Togo ? 1, Lomé. 2, Accra. 3, Cotonou.");
+    if (turn.text.toLowerCase().includes("fini")) {
+      return new Say("C'est fini, bravo.").show(new ExamPanel("Examen fini", ["8 bonnes réponses sur 10"]));
+    }
+    const question = new ExamQuestion({ number: 3, total: 10, text: "Quelle est la capitale du Togo ?",
+      choices: ["Lomé", "Accra", "Cotonou"], shown: Shown.TEXT, seconds: 20, elapsed: 95 });
+    // The clocks and the bar move by themselves: nothing to send again.
+    return new Say("Question 3.").show(question);
+  });
+
+  export const handle = bot.handle;
+  ```
+
+  `ExamQuestion` and `ExamPanel` are screens already laid out. `seconds: 20` draws the time to answer: a clock in
+  seconds under « Il reste » and a bar that empties, both in alert under 7 seconds. `elapsed: 95` draws the clock since
+  the start of the exam. Leave one out and it is not drawn. `Shown.TEXT` writes the question and each answer next to
+  its key; `Shown.LISTEN` writes NOTHING of the question nor of the answers, only the keys (the voice says them);
+  `Shown.PICTURE` shows `picture` (an `https://` address or an `Image`) and the keys, and the answers under it with
+  `writeChoices: true`. The words: `ExamLabels.FRENCH`, `ExamLabels.ENGLISH`, or your own
+  `new ExamLabels({ number: "Question {number} / {total}" })`. The colors: `new ExamStyle({ … })`.
+
+  Your own screen, object by object:
+
+  ```js
+  import { Say } from "technas/bot";
+  import { Align, Bar, Box, Canvas, Clock, ClockFormat, Image, Text, Weight } from "technas/canvas";
+
+  const screen = new Canvas({ width: 720, height: 720, background: "#0F1B2D", items: [
+    new Text("Votre commande", { x: 36, y: 30, size: 34, weight: Weight.BOLD, width: 648, minSize: 22 }),
+    new Box({ x: 36, y: 110, width: 648, height: 94, color: "#1B2B45", radius: 20 }),
+    new Text("Livraison dans", { x: 60, y: 138, size: 30, width: 360, minSize: 20 }),
+    Clock.remaining(90, { x: 660, y: 138, size: 30, align: Align.RIGHT, format: ClockFormat.MINUTES }),
+    new Image("https://example.com/boutique/pagne.png", { x: 36, y: 230, width: 648, height: 400 }),
+    Bar.remaining(90, { x: 36, y: 668, width: 648, height: 22, color: "#F2B441", track: "#1B2B45", radius: 11,
+      alertBelow: 10, alertColor: "#F26D5B" }),
+  ] });
+  export const answer = new Say("Voici votre commande.").show(screen, { seconds: 90 });
+  ```
+
+  `new Canvas({ width, height, background, items })`: 720 × 720 by default, each side even, from 240 to 720; 1
+  to 80 objects (a circle has a radius of 1 at least), of which 4 images and 6 clocks and bars at most; 16,000 bytes once written. The objects: `Text`, `Box`,
+  `Circle`, `Image`, `Clock.remaining(seconds, { … })`, `Clock.elapsed({ start, … })`,
+  `Bar.remaining(seconds, { … })`, `Bar.elapsed(seconds, { … })`. A clock and a bar MOVE by themselves, second
+  after second: nothing to send again. `ClockFormat.MINUTES` writes `00:05`, `ClockFormat.SECONDS` writes `5 s`
+  (Technas draws the unit), `ClockFormat.NUMBER` writes `5` alone; `alertBelow: 7, alertColor: "#F26D5B"` changes the
+  color under 7 seconds. A text that may be long takes `width`, `maxLines` and `minSize`: Technas wraps it, shrinks it
+  down to `minSize`, then cuts it. Never place two texts side by side by guessing where the first one ends: give each
+  its `width`, or anchor one `Align.LEFT` and the other `Align.RIGHT`. Only objects and constants (`Align`, `Weight`,
+  `Fit`, `ClockFormat`, `Shown`): a plain object in the list, an unknown option or a free string throws a
+  `ReplyError` that says what to write. `.canvas()` gives the `Canvas` of a template, to copy its `items` into yours.
+  Try it: `(await bot.testCallSpeech("…", { canShow: true })).say.shown.canvas`;
+  `technas run . --call-speech "…" --can-show` prints the size of the canvas and how many objects it holds, never
+  its texts.
 - **The caller cuts the assistant off** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`) tells your
   code each time the caller cuts off what the assistant was saying, by speaking over it or with a key: its voice, a sentence
   of the bot, or the sound your server sends on the live stream. `interrupted.at` is the seconds since the call started. It
@@ -1735,7 +1803,7 @@ bots, and nothing changes there.
   "Classe B1", size: 12 }) })`. Not open on every Technas yet: where it is not, a bot that declares it is refused at
   deploy.
 
-**In a group: answer in private, close the group, silent buttons, a message that changes** (0.75.0)
+**In a group: answer in private, close the group, silent buttons, a message that changes** (0.76.0)
 
 ```js
 import { Bot, Channel, Handle, Reply } from "technas/bot";

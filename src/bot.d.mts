@@ -23,6 +23,7 @@
 import type { Database, Document, History, MemoryDatabase } from "./db.mjs";
 import type { Files, MemoryFiles, StoredFile } from "./files.mjs";
 import type { CallSettings, MenuTree, Opening } from "./menus.mjs";
+import type { Canvas, CanvasWire, ExamPanel, ExamQuestion } from "./canvas.mjs";
 
 /** What Technas accepts. Checked when you build the object, so a mistake never leaves your machine. */
 export declare const LIMITS: Readonly<{
@@ -3884,11 +3885,13 @@ export declare class Say {
    * stays until another `.show(url)`, `.show(null)`, the end of its `seconds` (1 to 600) or the end of the call.
    * `url`: a public `https://` address (JPEG, PNG, WebP or GIF; what `ctx.media.put` returns works). Ignored, without
    * an error, where `canShow` is false. On every answer of a call but `bot.onCallEnd`. Needs `bot.callShow()`.
+   * In place of an address, a screen Technas draws (`technas/canvas`): a `Canvas`, or a template, `ExamQuestion` and
+   * `ExamPanel`: `new Say("Question 3.").show(new ExamQuestion({ … }))`. Its clocks and bars move by themselves.
    */
-  show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;
-  /** Only the image: nothing is said this turn (the same as `Say.silence().show(url)`). */
-  static show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;
-  /** null (the image of the call does not change), a `Show` after `.show(url)`, or false after `.show(null)`. */
+  show(url: string | StoredFile | Show | Canvas | ExamQuestion | ExamPanel | null, options?: { seconds?: number | null }): Say;
+  /** Only the image or the canvas: nothing is said this turn (the same as `Say.silence().show(url)`). */
+  static show(url: string | StoredFile | Show | Canvas | ExamQuestion | ExamPanel | null, options?: { seconds?: number | null }): Say;
+  /** null (the image of the call does not change), a `Show` after `.show(…)` (its `url`, or its `canvas`), or false after `.show(null)`. */
   readonly shown: Show | false | null;
   /** The files played as they are, in order. */
   readonly plays: ReadonlyArray<{ readonly url: string; readonly after: string | null }>;
@@ -4407,15 +4410,20 @@ export type MessageHandler = (message: Message, ctx: Context) => MaybePromise<Re
 
 type MaybePromise<T> = T | Promise<T>;
 
-/** An image shown in the video of a call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`. Read only. */
+/**
+ * What is shown in the video of a call, in place of the face of the assistant: what `say.show(…)` adds, in `say.shown`.
+ * An image (`url`) or a canvas of `technas/canvas` that Technas draws (`canvas`), never both. Read only.
+ */
 export declare class Show {
-  /** The https address of the image. */
-  readonly url: string;
+  /** The https address of the image, or null when a canvas is shown. */
+  readonly url: string | null;
   /** How long the image stays, in whole seconds, or null: until the next image, `.show(null)` or the end of the call. */
   readonly seconds: number | null;
-  constructor(url: string | StoredFile, options?: { seconds?: number | null });
-  /** The image as Technas receives it. You never need to call it. */
-  toWire(): { url: string; secondes?: number };
+  /** The Canvas that Technas draws (the one of `.show(canvas)`, or of a template), or null when an image is shown. */
+  readonly canvas: Canvas | null;
+  constructor(url: string | StoredFile | Canvas | ExamQuestion | ExamPanel, options?: { seconds?: number | null });
+  /** What is shown as Technas receives it: an image or a canvas, never both. You never need to call it. */
+  toWire(): { url: string; secondes?: number } | { canevas: CanvasWire; secondes?: number };
 }
 
 /** What `onCallStart` and `onCallSpeech` return: a Say, or a string (the same as `new Say(string)`). Never nothing. */

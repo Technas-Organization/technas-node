@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.75.0";
+export const VERSION = "0.76.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -777,7 +777,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 const out = {};
 try {
   if (typeof nodeModule.register === "function") {
-    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/menus": input.menus, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits, "technas/sales": input.sales }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
+    nodeModule.register("data:text/javascript," + encodeURIComponent("const here = " + JSON.stringify({ "technas/bot": input.bot, "technas/pay": input.pay, "technas/web": input.web, "technas/listing": input.listing, "technas/menus": input.menus, "technas/db": input.db, "technas/files": input.files, "technas/credits": input.credits, "technas/sales": input.sales, "technas/canvas": input.canvas }) + "; export async function resolve(s, c, n) { return here[s] ? { url: here[s], shortCircuit: true } : n(s, c); }"));
   }
   const loaded = await import(pathToFileURL(input.entry).href);
   const handle = loaded.handle ?? loaded.default;
@@ -902,7 +902,7 @@ async function play(root, manifest, mode, more = {}) {
   try {
     const input = JSON.stringify({ mode, entry: path.resolve(root, manifest.entree), result, bot: new URL("./bot.mjs", import.meta.url).href,
       pay: new URL("./pay.js", import.meta.url).href, web: new URL("./web.mjs", import.meta.url).href, listing: new URL("./listing.mjs", import.meta.url).href, menus: new URL("./menus.mjs", import.meta.url).href, db: new URL("./db.mjs", import.meta.url).href, localDb: new URL("./local_db.mjs", import.meta.url).href,
-      files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, sales: new URL("./sales.mjs", import.meta.url).href, ...more });
+      files: new URL("./files.mjs", import.meta.url).href, credits: new URL("./credits.mjs", import.meta.url).href, sales: new URL("./sales.mjs", import.meta.url).href, canvas: new URL("./canvas.mjs", import.meta.url).href, ...more });
     const [command, args] = manifest.runtime === "python" ? [pythonCommand(), ["-c", PYTHON_RUNNER]]
       : [process.execPath, ["--input-type=module", "-e", NODE_RUNNER]];
     const run = await execute(command, args, { cwd: path.resolve(root), input,
@@ -933,6 +933,8 @@ const CREDITS_MARK = /["']technas\/credits["']/;
 const SALES_MARK = /["']technas\/sales["']/;
 /** The menus of a bot are written with `technas/menus`, which travels the same way. */
 const MENUS_MARK = /["']technas\/menus["']/;
+// `technas/canvas` (Canvas, ExamQuestion): the same, it imports bot.mjs and files.mjs, which always travel.
+const CANVAS_MARK = /["']technas\/canvas["']/;
 const WEB_MARKS = { node: /["']technas\/web["']/, python: /\btechnas\.web\b|from\s+technas\s+import\s+[^\n]*\bweb\b/ };
 
 /** True when the code at the root of the folder is written with the App object of `technas/web`. */
@@ -1222,10 +1224,12 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
       const web = usesWeb(fs, path, root, "node");
       const imports = (mark) => [...files].some(([name, from]) => !name.startsWith("node_modules/") && SOURCES.node[0].test(name)
         && mark.test(Buffer.isBuffer(from) ? from.toString("utf8") : fs.readFileSync(from, "utf8")));
-      const [listing, credits, menus, sales] = [LISTING_MARK, CREDITS_MARK, MENUS_MARK, SALES_MARK].map(imports);
+      const [listing, credits, menus, sales, canvas] = [LISTING_MARK, CREDITS_MARK, MENUS_MARK, SALES_MARK, CANVAS_MARK].map(imports);
       files.set("node_modules/technas/package.json", Buffer.from(`${JSON.stringify({ name: "technas", version: VERSION, type: "module",
         exports: { "./bot": "./bot.mjs", "./db": "./db.mjs", "./files": "./files.mjs", ...(web ? { "./web": "./web.mjs" } : {}), ...(listing ? { "./listing": "./listing.mjs" } : {}),
-          ...(credits ? { "./credits": "./credits.mjs" } : {}), ...(sales || credits ? { "./sales": "./sales.mjs" } : {}), ...(menus ? { "./menus": "./menus.mjs" } : {}) } }, null, 2)}\n`));
+          ...(credits ? { "./credits": "./credits.mjs" } : {}), ...(sales || credits ? { "./sales": "./sales.mjs" } : {}), ...(menus ? { "./menus": "./menus.mjs" } : {}),
+          ...(canvas ? { "./canvas": "./canvas.mjs" } : {}) } }, null, 2)}\n`));
+      if (canvas) files.set("node_modules/technas/canvas.mjs", fs.readFileSync(new URL("./canvas.mjs", import.meta.url)));
       if (menus) files.set("node_modules/technas/menus.mjs", fs.readFileSync(new URL("./menus.mjs", import.meta.url)));
       if (credits) files.set("node_modules/technas/credits.mjs", fs.readFileSync(new URL("./credits.mjs", import.meta.url)));
       if (sales || credits) files.set("node_modules/technas/sales.mjs", fs.readFileSync(new URL("./sales.mjs", import.meta.url)));
@@ -1249,6 +1253,13 @@ async function collect(directory, { cache = true, sdk = false, onStep } = {}) {
         throw invalid(["this python bot imports `technas.menus`, which the python package of this machine does not have yet: run `pip install \"technas>=0.65.0\"`, or deploy with the python command"]);
       }
       files.set("technas/menus.py", fs.readFileSync(twin));
+    }
+    if ([...files].some(([name, from]) => /^[^/]+\.py$/.test(name) && !Buffer.isBuffer(from) && /\btechnas\.canvas\b/.test(fs.readFileSync(from, "utf8")))) {
+      const twin = path.join(path.dirname(module), "canvas.py");
+      if (!fs.existsSync(twin)) {
+        throw invalid(["this python bot imports `technas.canvas`, which the python package of this machine does not have yet: run `pip install \"technas>=0.93.0\"`, or deploy with the python command"]);
+      }
+      files.set("technas/canvas.py", fs.readFileSync(twin));
     }
     if (usesWeb(fs, path, root, "python")) {
       const twin = path.join(path.dirname(module), "web.py");
@@ -1512,13 +1523,20 @@ function callbackDefect(response, offered) {
  * What Technas would refuse in this answer, as sentences. Empty: the answer is fine. `offered`: the ids of the
  * return addresses the event carried (`callbacks`), when it carried some.
  */
-// `montrer`: the image a call turn shows ({ url, secondes? }), or false to take it away.
+// `montrer`: the image a call turn shows ({ url, secondes? }), the canvas Technas draws ({ canevas, secondes? }), never
+// both, or false to take it away. The canvas is checked in full by Technas; here, its shape.
+const CANVAS_ITEMS = ["texte", "boite", "cercle", "image", "horloge", "barre"];
 function showDefect(shown) {
   if (shown === false) return null;
-  const fine = isObject(shown) && Object.keys(shown).every((key) => key === "url" || key === "secondes")
-    && typeof shown.url === "string" && /^https:\/\/\S+$/.test(shown.url) && shown.url.length <= LIMITS.showUrlLength
+  const drawn = isObject(shown) && "canevas" in shown;
+  const canvas = drawn && isObject(shown.canevas) && Object.keys(shown.canevas).every((key) => ["largeur", "hauteur", "fond", "elements"].includes(key))
+    && Number.isInteger(shown.canevas.largeur) && Number.isInteger(shown.canevas.hauteur) && typeof shown.canevas.fond === "string"
+    && Array.isArray(shown.canevas.elements) && shown.canevas.elements.every((item) => isObject(item) && CANVAS_ITEMS.includes(item.type));
+  const image = isObject(shown) && typeof shown.url === "string" && /^https:\/\/\S+$/.test(shown.url) && shown.url.length <= LIMITS.showUrlLength;
+  const fine = isObject(shown) && Object.keys(shown).every((key) => key === (drawn ? "canevas" : "url") || key === "secondes") && (drawn ? canvas : image)
     && (!("secondes" in shown) || (Number.isInteger(shown.secondes) && shown.secondes >= LIMITS.showSecondsMin && shown.secondes <= LIMITS.showSecondsMax));
-  return fine ? null : `\`montrer\` is { url: "https://…", secondes?: ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax} } to show an image in the call, or false to take it away`;
+  return fine ? null : `\`montrer\` is { url: "https://…", secondes?: ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax} } to show an image in the call, `
+    + "{ canevas: { largeur, hauteur, fond, elements }, secondes? } to show a canvas (never url and canevas together), or false to take it away";
 }
 
 export function responseDefects(eventType, response, offered = null) {

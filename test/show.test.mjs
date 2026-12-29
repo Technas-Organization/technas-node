@@ -405,8 +405,8 @@ test("the example of the guide runs: it shows where it can, and says it in words
 
 test("the types: the declaration, the method, the class, canShow on each event and each try, the wire", () => {
   const types = read("src/bot.d.mts");
-  for (const word of ["callShow(): this;", "show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;",
-    "static show(url: string | StoredFile | Show | null, options?: { seconds?: number | null }): Say;", "readonly shown: Show | false | null;", "export declare class Show {",
+  for (const word of ["callShow(): this;", "show(url: string | StoredFile | Show | Canvas | ExamQuestion | ExamPanel | null, options?: { seconds?: number | null }): Say;",
+    "static show(url: string | StoredFile | Show | Canvas | ExamQuestion | ExamPanel | null, options?: { seconds?: number | null }): Say;", "readonly shown: Show | false | null;", "export declare class Show {",
     "showSecondsMin: number;", "showSecondsMax: number;", "showUrlLength: number;"]) {
     assert.ok(types.includes(word), word);
   }
@@ -415,7 +415,7 @@ test("the types: the declaration, the method, the class, canShow on each event a
   assert.equal(types.split("\n  canShow?: boolean;\n").length - 1, 4);
   const functions = read("src/functions.d.ts");
   for (const word of ["export declare const SHOW_EVENT: \"call.show\";", "readonly CALL_SHOW: \"call.show\";", "canShow?: boolean;", "can_show?: boolean;",
-    "export type ShowKey = { montrer?: { url: string; secondes?: number } | false };"]) {
+    "export type ShowKey = { montrer?: { url: string; secondes?: number } | { canevas: {"]) {
     assert.ok(functions.includes(word), word);
   }
 });
