@@ -390,6 +390,18 @@ export interface CallCameraEvent extends EventCommon {
   elapsed?: number;
 }
 
+/** The caller muted the microphone, or opened it again, during a call, audio or video. Your code answers as for `call.camera`. */
+export interface CallMicrophoneEvent extends EventCommon {
+  type: "call.microphone";
+  call?: string;
+  /** `on`: false when the caller muted the microphone, true when it is back on. */
+  microphone: { on: boolean };
+  /** Seconds since the call started when the microphone changed. */
+  at?: number;
+  turn?: number;
+  elapsed?: number;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -461,7 +473,7 @@ export interface ScheduleEvent {
   now?: number;
 }
 
-export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallMicrophoneEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent | AccountChangedEvent;
 
 type MemoryKey = {
@@ -802,6 +814,8 @@ export declare const EventType: {
   readonly CALL_VIDEO: "call.video";
   /** The caller turned the camera off, or back on, during a video call (`bot.onCallCamera`). */
   readonly CALL_CAMERA: "call.camera";
+  /** The caller muted the microphone, or opened it again, during a call, audio or video (`bot.onCallMicrophone`). */
+  readonly CALL_MICROPHONE: "call.microphone";
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   readonly CALL_STREAM: "call.stream";
   readonly CALL_END: "call.end";
@@ -1067,6 +1081,8 @@ export declare function callKeysEvent(keys: string, options?: TryOptions & { end
 export declare function callVideoEvent(image: Uint8Array | string, options?: TryOptions & { at?: number; turn?: number; elapsed?: number; width?: number; height?: number }): CallVideoEvent;
 /** A `call.camera` event: the caller turned the camera off (`false`) or back on (`true`) (`bot.onCallCamera`). `at`: seconds since the call started. */
 export declare function callCameraEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallCameraEvent;
+/** A `call.microphone` event: the caller muted the microphone (`false`) or opened it again (`true`) (`bot.onCallMicrophone`). `at`: seconds since the call started. */
+export declare function callMicrophoneEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallMicrophoneEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */

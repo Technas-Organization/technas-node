@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.69.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -546,7 +546,7 @@ ok · local · 6 ms
   dites vous-même une phrase d'attente.
 - **Ce que la voix a dépensé** (0.44.0) : `turn.usage` et `call.usage` (`CallUsage`, ou null) : `.total` jetons depuis le début,
   `.tokens` par genre, `.model`. La différence entre deux tours est ce que la partie entre les deux a coûté.
-- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
 - **La caméra, en appel vidéo** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
   remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ; `bot.onCallVideo(handler)`
@@ -564,6 +564,13 @@ ok · local · 6 ms
   dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou `calls: Calls.AI`, et se passe de
   `onCallVideo`. À essayer : `await bot.testCallCamera(false, { at: 12.5 })` rend un `Watched`, et
   `technas run . --call-camera off --camera-at 12.5` le joue.
+- **Le micro coupé, ou rouvert** (0.70.0). `bot.onCallMicrophone((microphone, ctx) => …)` (`CallMicrophone`) prévient votre code
+  quand l'appelant coupe ou rouvre son micro, dans tout appel, audio ou vidéo : `microphone.on` (`false` : coupé ; `true` :
+  rouvert) et `microphone.at` (secondes depuis le début de l'appel). Ce n'est pas un tour de conversation. Ne rendez rien, un
+  `Say` (la voix le dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou
+  `calls: Calls.AI`, et rien de la caméra : ni `onCallVideo` ni `onCallCamera`. Tant que le micro est coupé l'appelant ne dit
+  rien, donc aucun `onCallSpeech` n'arrive. À essayer : `await bot.testCallMicrophone(false, { at: 12.5 })` rend un
+  `Watched`, et `technas run . --call-microphone off --microphone-at 12.5` le joue.
 - **Le flux d'un appel en direct, lu par votre serveur** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })`
   demande le son de l'appelant et, en appel vidéo, les images de sa caméra, en octets, pendant l'appel : un serveur à vous
   qui transcrit, note ou enregistre ce qui se dit. Au décroché, `bot.onCallStart` reçoit `call.stream` (`url`, `secret`,
@@ -595,11 +602,17 @@ ok · local · 6 ms
       if (frame.type === "audio") seconds += frame.pcm.length / 2 / stream.format.audio.rate;   // PCM 16 bits, mono, 16 kHz
       else if (frame.type === "video") images += 1;                                             // frame.jpeg : un JPEG entier
       else if (frame.type === "camera") console.log(frame.on ? "caméra allumée" : "caméra coupée", frame.atMs);
+      else if (frame.type === "microphone") console.log(frame.on ? "micro ouvert" : "micro coupé", frame.atMs);
     }
     console.log(`appel fini : ${seconds.toFixed(1)} s de son, ${images} images`);
   }
   ```
 
+  - **Le micro de l'appelant** (0.70.0). Une trame de type 5, `frame.type === "microphone"`, le dit : `frame.on` vaut `false`
+    quand l'appelant l'a coupé, `true` quand il est ouvert. Technas redit l'état courant à chaque lecteur qui se connecte,
+    puis envoie une trame par changement. Tant que le micro est coupé, Technas n'envoie aucun son : aucune trame audio
+    n'arrive avant une trame de micro dont `on` vaut `true`. Ce silence est celui de l'appelant, pas un flux cassé. Dans un
+    test, `await replay({ microphoneOff: [2, 3] })` le coupe de 2 s à 3 s.
   - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est écouté.
     Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce: "…"` ne change que les mots (10 à
     300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être dite, aucun son ne part.

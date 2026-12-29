@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.69.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.70.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -561,7 +561,7 @@ To know before you build on it:
   `{ maxSeconds: 120, goodbye: "Your time is up." }` (0.57.0): after that time, counted from the start of the live part
   (15 to 3600), the voice says the sentence and hangs up by itself, without asking your code.
   If the account cannot pay for the voice, the request is ignored and `onCallSpeech` is called as before.
-- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
   (with `calls: Calls.AI`, `onCallKeys` goes alone). One bot per account answers the calls. Its `timeout` is 6 seconds at most.
 - **The camera, in a video call** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `bot.onCallVideo(handler)` alone: 5):
@@ -579,6 +579,13 @@ To know before you build on it:
   it) or `new Say("…").hangup()`; nothing else is accepted there. It needs `onCallSpeech` or `calls: Calls.AI`, and it does
   not need `onCallVideo`. Try it: `await bot.testCallCamera(false, { at: 12.5 })` returns a `Watched`, and
   `technas run . --call-camera off --camera-at 12.5` plays it.
+- **The microphone muted, or opened again** (0.70.0). `bot.onCallMicrophone((microphone, ctx) => …)` (`CallMicrophone`) tells your
+  code when the caller mutes the microphone or opens it again, in any call, audio or video: `microphone.on` (`false`: muted;
+  `true`: open again) and `microphone.at` (seconds since the call started). It is not a turn of the conversation. Return
+  nothing, a `Say` (the voice says it) or `new Say("…").hangup()`; nothing else is accepted there. It needs `onCallSpeech` or
+  `calls: Calls.AI`, and nothing of the camera: neither `onCallVideo` nor `onCallCamera`. While the microphone is muted the
+  caller says nothing, so no `onCallSpeech` comes. Try it: `await bot.testCallMicrophone(false, { at: 12.5 })` returns a
+  `Watched`, and `technas run . --call-microphone off --microphone-at 12.5` plays it.
 - **The live stream of a call, read by your server** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })` asks
   for the sound of the caller and, in a video call, the images of the camera, as bytes, while the call is on: a server of
   yours that transcribes, scores or records what is said. When a call is answered, `bot.onCallStart` receives `call.stream`
@@ -610,11 +617,17 @@ To know before you build on it:
       if (frame.type === "audio") seconds += frame.pcm.length / 2 / stream.format.audio.rate;   // 16-bit PCM, mono, 16 kHz
       else if (frame.type === "video") images += 1;                                             // frame.jpeg: one whole JPEG
       else if (frame.type === "camera") console.log(frame.on ? "camera on" : "camera off", frame.atMs);
+      else if (frame.type === "microphone") console.log(frame.on ? "microphone open" : "microphone muted", frame.atMs);
     }
     console.log(`call over: ${seconds.toFixed(1)} s of sound, ${images} images`);
   }
   ```
 
+  - **The microphone of the caller** (0.70.0). A frame of type 5, `frame.type === "microphone"`, says it: `frame.on` is `false`
+    when the caller muted it, `true` when it is open. Technas says the current state to each reader that connects, then
+    sends one frame for each change. While the microphone is muted Technas sends no sound at all: no audio frame comes
+    until a microphone frame with `on` true. That silence is the caller's, not a stream that broke. In a test,
+    `await replay({ microphoneOff: [2, 3] })` mutes it from 2 s to 3 s.
   - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is listened
     to. Technas says them itself, in the language of the call, before your greeting. `announce: "…"` only changes the words
     (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it cannot be said, no sound is

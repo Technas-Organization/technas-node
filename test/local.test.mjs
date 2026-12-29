@@ -377,12 +377,12 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(command.needs_secret, !["guide", "init", "run", "chat", "check", "login", "logout", "upgrade", "mcp"].includes(command.name), command.name);
   }
   const run = guide.commands.find((c) => c.name === "run");
-  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-video", "--video-at", "--call-camera", "--camera-at", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
+  const events = ["--call-start", "--call-speech", "--call-keys", "--keys-end", "--call-video", "--video-at", "--call-camera", "--camera-at", "--call-microphone", "--microphone-at", "--call-end", "--before-reply", "--tool-call", "--after-reply", "--unknown", "--reason", "--due", "--callback", "--expired", "--attempt", "--key", "--status", "--channel-connected", "--schedule", "--channel"];
   // 0.66.0: the live stream of a call is served on this machine, so `run` alone takes it.
   const streams = ["--call-stream", "--stream-audio", "--stream-video", "--stream-seconds", "--stream-port"];
   // 0.11.0 : une requête d'appli web, jouée une fois ; `run` sait aussi la servir (--web, --port).
   const requests = ["--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"];
-  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.flatMap((flag) => (flag === "--camera-at" ? [flag, ...streams] : [flag])), "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
+  assert.deepEqual(run.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.flatMap((flag) => (flag === "--microphone-at" ? [flag, ...streams] : [flag])), "--secret", "--setting", "--profile", "--raw", "--web", "--port", ...requests]);
   const invoke = guide.commands.find((c) => c.name === "invoke");
   assert.deepEqual(invoke.options.map((o) => o.flags[0]), ["--json", "--no-color", "--message", "--choice", "--media", "--reply-to", "--location", "--state", "--tool", "--arg", "--sender", "--sender-name", ...events.filter((flag) => flag !== "--channel-connected"), "--track", "--raw", ...requests]);
   assert.deepEqual(run.options.filter((o) => !o.takes_value).map((o) => o.flags[0]), ["--json", "--no-color", "--call-start", "--call-stream", "--call-end", "--expired", "--raw", "--web"]);
@@ -392,7 +392,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn",
     "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "Watched", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);
@@ -438,7 +438,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
     assert.equal(part.fallbacks.length, 4);
     assert.ok(part.example.includes("technas/bot") && part.example.includes("export const handle = bot.handle;") && !part.example.includes('"dire"') && !part.example.includes("passer"));
   }
-  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallKeys", "onCallVideo", "onCallCamera", "onCallEnd"]);
+  assert.deepEqual(guide.calls.handlers.map((h) => h.method), ["onCallStart", "onCallSpeech", "onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallEnd"]);
   assert.deepEqual(guide.ai_hooks.handlers.map((h) => h.method), ["beforeReply", "onToolCall", "afterReply", "onUnknown", "instructions"]);
   const honest = guide.calls.honest.join(" ");
   for (const word of ["opened account by account by Technas", "The voice is a model", "may rephrase", "not transferred to a phone", "onCallEnd receives it with the reason \"silence\""]) {
@@ -707,8 +707,8 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   const found = JSON.parse(r.out);
   assert.deepEqual([found.manifest.nom, found.manifest.outils.map((o) => o.nom), found.manifest.delai_s, found.manifest.reseau, found.sdk],
     ["boutique", ["etat_commande", "frais_livraison"], 5, ["api.example.com"], true]);
-  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && event !== "account.changed" && event !== "call.video" && event !== "call.camera" && !MESSAGE_EVENTS.slice(1).includes(event)),
-    "every event of a bot but a scheduled task and the camera of a video call; a web app is another function");
+  assert.deepEqual(found.manifest.evenements, EVENTS.filter((event) => event !== "web.request" && event !== "schedule.run" && event !== "channel.connected" && event !== "account.changed" && event !== "call.video" && event !== "call.camera" && event !== "call.microphone" && !MESSAGE_EVENTS.slice(1).includes(event)),
+    "every event of a bot but a scheduled task, the camera of a video call and the microphone; a web app is another function");
   assert.ok(found.manifest.consignes.startsWith("Vouvoie toujours."));
 
   const play = async (...argv) => JSON.parse((await technas(["run", root, ...argv, "--json"])).out);

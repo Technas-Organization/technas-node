@@ -263,7 +263,7 @@ test("the docs, the guide and the model: the two modes, when to choose which, th
   }
   const { modes } = GUIDE.calls;
   assert.deepEqual(modes.choose.map((one) => one.mode), ["Calls.CODE", "Calls.AI"]);
-  assert.ok(modes.example.includes("calls: Calls.AI") && modes.rules.length === 13);
+  assert.ok(modes.example.includes("calls: Calls.AI") && modes.rules.length === 14);
   const text = guideText();
   for (const word of ["Your code, or our AI with your tools", "Calls.AI: choose it when", "declared once, for writing and for voice", "ADDED to the instructions of Technas",
     "8 tools at most", "40 tool calls per call", "The voice itself is not simulated", "Calls: Calls.AI, Calls.CODE"]) assert.ok(text.replace(/\n\s+/g, " ").includes(word), word);

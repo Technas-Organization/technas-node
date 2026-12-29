@@ -42,6 +42,7 @@ export async function follow(url, secret) {
     if (frame.type === "audio") seconds += frame.pcm.length / 2 / stream.format.audio.rate;
     else if (frame.type === "video") images += 1;
     else if (frame.type === "camera") console.log(\`camera \${frame.on ? "on" : "off"} at \${frame.atMs} ms\`);
+    else if (frame.type === "microphone") console.log(frame.on ? "microphone open" : "microphone muted");
   }
   console.log(\`call over: \${seconds.toFixed(1)} s of sound, \${images} images\`);
 }
@@ -91,6 +92,8 @@ const EVENT_OPTIONS = (local) => [
   option("--video-at", "with --call-video: seconds since the call started when the image was taken (image.at)", { value: "SECONDS" }),
   option("--call-camera", "a video call: the caller turns the camera off, or back on (bot.onCallCamera): on or off. No camera is opened", { value: "ON|OFF" }),
   option("--camera-at", "with --call-camera: seconds since the call started when the camera changed (camera.at)", { value: "SECONDS" }),
+  option("--call-microphone", "a call, audio or video: the caller mutes the microphone, or opens it again (bot.onCallMicrophone): on or off. No microphone is opened", { value: "ON|OFF" }),
+  option("--microphone-at", "with --call-microphone: seconds since the call started when the microphone changed (microphone.at)", { value: "SECONDS" }),
   ...(local ? [
     option("--call-stream", "a call starts and its live stream is served on this machine, as Technas sends it, for the reader of your server (bot.callStream). "
       + "bot.onCallStart receives call.stream; the secret is never printed. No call is placed"),
@@ -177,7 +180,7 @@ const COMMANDS = [
       "technas run my_bot --message \"Bonjour\" --state '{}'", "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
       "technas run my_bot --message \"Oui\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22", "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
       "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1234 --keys-end timeout", "technas run my_bot --call-video face.jpg --video-at 12.5",
-      "technas run my_bot --call-camera off --camera-at 12.5", "technas run my_bot --call-stream --stream-audio hello.wav", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+      "technas run my_bot --call-camera off --camera-at 12.5", "technas run my_bot --call-microphone off --microphone-at 12.5", "technas run my_bot --call-stream --stream-audio hello.wav", "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
       "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
       "technas run my_bot --due '{\"commande\": \"42\"}' --channel call", "technas run my_bot --message \"menu\" --channel instagram", "technas run my_bot --channel-connected instagram",
       "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
@@ -283,7 +286,7 @@ const COMMANDS = [
     examples: ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui", "technas invoke my_bot --tool etat_commande --arg numero=42",
       "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"", "technas invoke my_bot --message \"Oui\" --reply-to wamid.1",
       "technas invoke my_bot --call-start", "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
-      "technas invoke my_bot --call-video face.jpg --video-at 12.5", "technas invoke my_bot --call-camera off --camera-at 12.5", "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
+      "technas invoke my_bot --call-video face.jpg --video-at 12.5", "technas invoke my_bot --call-camera off --camera-at 12.5", "technas invoke my_bot --call-microphone off --microphone-at 12.5", "technas invoke my_bot --call-end --reason silence", "technas invoke my_bot --due '{\"job\": \"a1\"}'",
       "technas invoke my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'", "technas invoke my_bot --status read --key q1", "technas invoke my_bot --schedule morning",
       "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
       "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"", "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
@@ -393,6 +396,10 @@ const CLASSES = [
       method("onCallCamera", "onCallCamera((camera, ctx) => Say | string | nothing)", "The caller turned the camera off, or back on, in a VIDEO call: `camera.on` "
         + "(true: back on; false: turned off) and `camera.at` (seconds since the call started). It is not a turn of the conversation. Return nothing, a `Say` or "
         + "`new Say(…).hangup()`; nothing else. Needs onCallSpeech, or calls: Calls.AI; it does not need onCallVideo."),
+      method("onCallMicrophone", "onCallMicrophone((microphone, ctx) => Say | string | nothing)", "The caller muted the microphone, or opened it again, in any call, audio or video: "
+        + "`microphone.on` (true: open again; false: muted) and `microphone.at` (seconds since the call started). It is not a turn of the conversation, and while the "
+        + "microphone is muted no onCallSpeech comes. Return nothing, a `Say` or `new Say(…).hangup()`; nothing else. Needs onCallSpeech, or calls: Calls.AI; "
+        + "it needs nothing of the camera."),
       method("callStream", "callStream({ audio, video, fps, announce, sendAudio, sendVideo })", "Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller "
         + "(`audio`, true when you set nothing: 16-bit PCM, mono, 16,000 Hz) and, in a video call on Technas Chat whose caller agreed that the bot sees the camera, the images "
         + `(\`video\`, false; JPEG, \`fps\` a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}, ${LIMITS.callStreamFps} when you set nothing). At least one of the two. `
@@ -431,6 +438,8 @@ const CLASSES = [
         + "or the path of one. `await bot.testCallVideo(readFileSync(\"face.jpg\"), { at: 12.5 })`. Returns a `Watched`: `.say` (null when the bot only looked), `.state`, `.wire`."),
       method("testCallCamera", "await testCallCamera(on, { at, turn, elapsed, state, sender, … })", "Play the caller turning the camera off (false) or back on (true): "
         + "`await bot.testCallCamera(false, { at: 12.5 })`. Returns a `Watched`: `.say` (null when the bot says nothing), `.state`, `.wire`."),
+      method("testCallMicrophone", "await testCallMicrophone(on, { at, turn, elapsed, state, sender, … })", "Play the caller muting the microphone (false) or opening it again (true): "
+        + "`await bot.testCallMicrophone(false, { at: 12.5 })`. Returns a `Watched`: `.say` (null when the bot says nothing), `.state`, `.wire`."),
       method("testDue", "await testDue(data, { attempt, key, retry, canReply, blocked, late, origin, state, sender, … })", "Play a reminder asked with ctx.later, without waiting: "
         + "`bot.testDue({ job: \"a1\" }, { attempt: 2, key: \"report\", retry: 1, canReply: false })`. Returns a `DueResult`: `.reply` (or null), `.sent`, `.state`, `.later`, `.cancelled`. "
         + "`{ channel: Channel.CALL }` plays it during the call: `.say` is what the voice says."),
@@ -741,6 +750,11 @@ const CLASSES = [
       attribute("at", "Seconds since the call started when the camera changed.", "number"), attribute("id", "", "string"), attribute("turn", "From 1.", "number"),
       attribute("elapsed", "Seconds since the call started, whole.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
       attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
+  { name: "CallMicrophone", summary: "The caller muted the microphone, or opened it again, during a call, audio or video.", constructor: "(given to bot.onCallMicrophone)",
+    members: [attribute("on", "true: the microphone is open again; false: the caller muted it.", "boolean"),
+      attribute("at", "Seconds since the call started when the microphone changed.", "number"), attribute("id", "", "string"), attribute("turn", "From 1.", "number"),
+      attribute("elapsed", "Seconds since the call started, whole.", "number"), attribute("sender", "", "string"), attribute("country", "", "string | null"),
+      attribute("language", "", "string | null"), attribute("usage", "What the voice has used so far.", "CallUsage | null")] },
   { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
     members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
       attribute("duration", "Seconds.", "number"), attribute("turns", "", "number"),
@@ -842,7 +856,7 @@ const CLASSES = [
       attribute("later", "The reminders asked with ctx.later: play one on the call with testDue(data, { channel: Channel.CALL }).", "Later[]"),
       attribute("callbacks", "The return addresses asked with ctx.callback.", "Callback[]"),
       attribute("cancelled", "The keys cancelled with ctx.cancel(key).", "string[]"), attribute("cancelledAll", "True after ctx.cancel().", "boolean")] },
-  { name: "Watched", summary: "What `bot.testCallVideo` and `bot.testCallCamera` return.", constructor: "(returned by bot.testCallVideo, bot.testCallCamera)",
+  { name: "Watched", summary: "What `bot.testCallVideo`, `bot.testCallCamera` and `bot.testCallMicrophone` return.", constructor: "(returned by bot.testCallVideo, bot.testCallCamera, bot.testCallMicrophone)",
     members: [attribute("say", "What the voice says, or null when the bot only looked.", "Say | null"), attribute("state", "", "object"),
       attribute("wire", "The exact answer: {} when the bot says nothing.", "object"), PROFILE_AFTER] },
   { name: "AfterCall", summary: "What `bot.testCallEnd` returns.", constructor: "(returned by bot.testCallEnd)",
@@ -1128,10 +1142,12 @@ export const handle = bot.handle;
         try: "technas run . --call-video face.jpg --video-at 12.5" },
       { method: "onCallCamera", receives: "CallCamera", returns: "nothing, a Say or a string, or new Say(…).hangup(): the caller turned the camera off (camera.on false) or back on",
         try: "technas run . --call-camera off --camera-at 12.5" },
+      { method: "onCallMicrophone", receives: "CallMicrophone", returns: "nothing, a Say or a string, or new Say(…).hangup(): the caller muted the microphone (microphone.on false) or opened it again, in any call, audio or video",
+        try: "technas run . --call-microphone off --microphone-at 12.5" },
       { method: "onCallEnd", receives: "CallEnd", returns: "Reply or string (3 texts and links at most), or nothing", try: "technas run . --call-end --reason silence" },
     ],
     rules: [
-      "onCallStart, onCallKeys, onCallVideo, onCallCamera or onCallEnd without onCallSpeech is refused: nobody would answer the caller (with calls: Calls.AI, onCallKeys goes alone: our AI answers the words).",
+      "onCallStart, onCallKeys, onCallVideo, onCallCamera, onCallMicrophone or onCallEnd without onCallSpeech is refused: nobody would answer the caller (with calls: Calls.AI, onCallKeys goes alone: our AI answers the words).",
       `Keys are asked for only when the bot has onCallKeys. They end on #, after ${LIMITS.callKeysSilence} seconds without a key, or at ${LIMITS.callKeys} keys; the # that ends them is not in turn.keys. `
         + "A key may be a code: never write turn.keys in the journal.",
       "Without onCallStart, the voice says the greeting of Technas.",
@@ -1157,12 +1173,14 @@ export const handle = bot.handle;
         "Your code gives url and secret to YOUR server, in the body of a request. The secret opens the stream: it goes in the header Authorization: Bearer of the WebSocket, "
           + "never in an address. console.log, JSON.stringify and ctx.log write it ***; never log it yourself.",
         "On your server (never in the hosted bot): import { connect } from \"technas/stream\"; for await (const frame of connect(url, secret)) yields the frames until the call "
-          + "ends: frame.type is \"audio\" (frame.pcm: 16-bit PCM, little-endian, mono, 16,000 Hz, 20 ms), \"video\" (frame.jpeg: one whole JPEG) or \"camera\" (frame.on); "
+          + "ends: frame.type is \"audio\" (frame.pcm: 16-bit PCM, little-endian, mono, 16,000 Hz, 20 ms), \"video\" (frame.jpeg: one whole JPEG), \"camera\" (frame.on) or \"microphone\" (frame.on); "
           + "frame.atMs is the milliseconds since the call started. No dependency. StreamRefused: unknown or finished stream, wrong secret.",
         "One reader at a time: a new connection replaces the old one. A reader too slow loses frames, the images first. "
           + "Nothing is kept for a reader that connects late.",
         "On a real call: call.stream can be null even for a bot that declares a stream; the sound starts after the announcement, so its "
-          + "first instant is above 0; a Camera frame says the current state, said again to each new reader; StreamRefused means no "
+          + "first instant is above 0; a Camera frame says the current state, said again to each new reader; a Microphone frame does the same for the "
+          + "microphone of the caller, and while it is muted no sound is sent at all (no audio frame until a microphone frame with on true): that silence is the "
+          + "caller's, not a broken stream; StreamRefused means no "
           + "stream for this call, never retry it in a loop.",
         "The sound and the images show a person: never log them, keep them no longer than you need.",
         "Try it without a call: technas run my_bot --call-stream serves the same stream on this machine and plays onCallStart with it; "
@@ -1191,7 +1209,7 @@ export const handle = bot.handle;
           + "played.receivedDropped.",
       ],
       frame: "The first message is one text, the format: {\"v\": 1, \"audio\": {\"format\": \"s16le\", \"rate\": 16000, \"channels\": 1, \"frame_ms\": 20}, \"video\": {\"format\": \"jpeg\", \"fps\": 5} or null}. "
-        + "Then only binary frames: byte 0, the type (1 sound, 2 image, 3 camera, 0 end of the call); bytes 1 to 4, the milliseconds since the call started (4 bytes, unsigned, big-endian); "
+        + "Then only binary frames: byte 0, the type (1 sound, 2 image, 3 camera, 5 the microphone of the caller open (1) or muted (0), 0 end of the call); bytes 1 to 4, the milliseconds since the call started (4 bytes, unsigned, big-endian); "
         + "then the payload. decode(bytes) of technas/stream reads one. What your server sends has the same shape: 1 the sound, 2 an image, 4 a flush (no payload).",
     },
     modes: {
@@ -1225,6 +1243,7 @@ export const handle = bot.handle;
         "bot.onCallKeys stays possible: your code answers the keys the caller presses, and our AI says your sentence.",
         "bot.onCallVideo stays possible too: in a video call your code sees the images of the camera.",
         "bot.onCallCamera too: your code is told when the caller turns the camera off or back on.",
+        "bot.onCallMicrophone too: your code is told when the caller mutes the microphone or opens it again.",
         "8 tools at most, the same as in writing (our hand-off to your team comes on top), at least one tool or instructions, 6 seconds per tool, "
           + "40 tool calls per call, keys pressed included (past it, our AI answers with what it has).",
         "On your machine a tool is played with `technas run . --tool NAME --arg KEY=VALUE`, or bot.testTool(name, args). The voice itself is not simulated.",
@@ -1859,6 +1878,11 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { dire: "…", fin: "raccrocher" },
         rules: "A video call only. camera.on: false when the caller turned the camera off, true when it is back on; at: seconds since the call started. "
           + "Sent only when the manifest lists call.camera. It is not a turn of the conversation. The answer is the one of call.video." },
+      { event: { type: "call.microphone", call: "k3J9xQ2mZa", microphone: { on: false }, at: 12.4, turn: 4, elapsed: 12, from: "22890000000", state: {} },
+        answer: { dire: "…", fin: "raccrocher" },
+        rules: "Any call, audio or video. microphone.on: false when the caller muted the microphone, true when it is open again; at: seconds since the call started. "
+          + "Sent only when the manifest lists call.microphone, which needs neither call.video nor call.camera. It is not a turn of the conversation. "
+          + "The answer is the one of call.camera." },
       { event: { type: "call.end", call: "k3J9xQ2mZa", reason: "hangup", duration: 95, turns: 6, transcript: [{ who: "caller", text: "…" }, { who: "bot", text: "…" }],
         from: "22890000000", state: {} },
       answer: { actions: [{ type: "texte", texte: "Merci pour votre appel." }] },

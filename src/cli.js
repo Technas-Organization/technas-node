@@ -37,7 +37,7 @@
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
 import { Track, localStream } from "./bot.mjs";
-import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callCameraEvent, callEndEvent, callKeysEvent, callVideoEvent, callSpeechEvent, callStartEvent, check,
+import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callCameraEvent, callEndEvent, callMicrophoneEvent, callKeysEvent, callVideoEvent, callSpeechEvent, callStartEvent, check,
   ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
 import * as login from "./login.js";
@@ -128,6 +128,7 @@ const GROUPS = [
       + "--call-end [--reason silence]\n"
       + "a video call, an image of the camera: --call-video FILE.jpg [--video-at 12.5]\n"
       + "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
+      + "a call, the microphone muted or opened again: --call-microphone off [--microphone-at 12.5]\n"
       + "the live stream of a call, served here for your reader (run only): --call-stream\n"
       + "[--stream-audio hello.wav] [--stream-video face.jpg] [--stream-seconds 10] [--stream-port 8788]\n"
       + "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
@@ -223,7 +224,7 @@ const ARITY = { login: [0, 1], logout: [0, 0], upgrade: [0, 0], mcp: [0, 0], gui
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
 const VALUED = { "--device": "device", "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
-  "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--reason": "reason",
+  "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--call-microphone": "callMicrophone", "--microphone-at": "microphoneAt", "--reason": "reason",
   "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
@@ -400,7 +401,7 @@ function keysOf(keys, end) {
   }
 }
 
-// --video-at 12.5, --camera-at 12.5: seconds since the call started.
+// --video-at 12.5, --camera-at 12.5, --microphone-at 12.5: seconds since the call started.
 function secondsOf(value, option) {
   const seconds = Number(value);
   if (!/^\d+(\.\d+)?$/.test(String(value).trim())) throw new Usage(`${option} is the seconds since the call started, 0 or more, e.g. ${option} 12.5`);
@@ -427,14 +428,14 @@ async function eventOf(flags, json, command) {
   // What a person sends besides words: a file, a place, an answer to one message. Each one makes a written message.
   const sent = flags.media !== undefined || flags.location !== undefined;
   const others = { tool: flags.tool !== undefined, json: json !== undefined,
-    callStart: Boolean(flags.callStart), callStream: Boolean(flags.callStream), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callVideo: flags.callVideo !== undefined, callCamera: flags.callCamera !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
+    callStart: Boolean(flags.callStart), callStream: Boolean(flags.callStream), callSpeech: flags.callSpeech !== undefined, callKeys: flags.callKeys !== undefined, callVideo: flags.callVideo !== undefined, callCamera: flags.callCamera !== undefined, callMicrophone: flags.callMicrophone !== undefined, callEnd: Boolean(flags.callEnd), beforeReply: flags.beforeReply !== undefined,
     toolCall: flags.toolCall !== undefined, afterReply: flags.afterReply !== undefined, unknown: flags.unknown !== undefined, due: flags.due !== undefined,
     callback: flags.callback !== undefined, status: flags.status !== undefined, channelConnected: flags.channelConnected !== undefined, schedule: flags.schedule !== undefined };
   const other = Object.values(others).some(Boolean);
   const kinds = { message: !question && (flags.message !== undefined || flags.choice !== undefined || (!other && (sent || flags.replyTo !== undefined))), ...others };
   const given = Object.keys(kinds).filter((kind) => kinds[kind]);
   if (given.length !== 1) {
-    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-video FILE.jpg, --call-camera off, --call-stream (run only), --call-end, `
+    throw new Usage(`give one event: --message "text", --choice ID, --media FILE, --location LAT,LON, --tool NAME [--arg KEY=VALUE], --call-start, --call-speech "text", --call-keys 1234, --call-video FILE.jpg, --call-camera off, --call-microphone off, --call-stream (run only), --call-end, `
       + `--before-reply "text", --tool-call NAME [--arg KEY=VALUE], --after-reply "answer", --unknown "text", --due '{"job": "a1"}' [--attempt 2] [--key report] [--channel call], --callback '{"ok": true}' [--data '{"job": "a1"}'], --status read [--key q1], --schedule ${command === "invoke" ? "NAME, or the event as JSON" : "[NAME]"}. `
       + `Try: technas ${command} --help`);
   }
@@ -453,6 +454,7 @@ async function eventOf(flags, json, command) {
   if (kind === "callKeys") keysOf(flags.callKeys, flags.keysEnd);
   if (flags.videoAt !== undefined && kind !== "callVideo") throw new Usage("--video-at goes with --call-video: technas run . --call-video face.jpg --video-at 12.5");
   if (flags.cameraAt !== undefined && kind !== "callCamera") throw new Usage("--camera-at goes with --call-camera: technas run . --call-camera off --camera-at 12.5");
+  if (flags.microphoneAt !== undefined && kind !== "callMicrophone") throw new Usage("--microphone-at goes with --call-microphone: technas run . --call-microphone off --microphone-at 12.5");
   for (const [name, option, example] of [["streamAudio", "--stream-audio", "hello.wav"], ["streamVideo", "--stream-video", "face.jpg"],
     ["streamSeconds", "--stream-seconds", "10"], ["streamPort", "--stream-port", "8788"]]) {
     if (flags[name] !== undefined && kind !== "callStream") throw new Usage(`${option} goes with --call-stream: technas run . --call-stream ${option} ${example}`);
@@ -463,6 +465,9 @@ async function eventOf(flags, json, command) {
   }
   if (kind === "callCamera" && !["on", "off"].includes(flags.callCamera)) {
     throw new Usage("--call-camera is on (the caller turns the camera back on) or off (they turn it off), e.g. --call-camera off");
+  }
+  if (kind === "callMicrophone" && !["on", "off"].includes(flags.callMicrophone)) {
+    throw new Usage("--call-microphone is on (the caller opens the microphone again) or off (they mute it), e.g. --call-microphone off");
   }
   if (flags.attempt !== undefined && kind !== "due" && kind !== "callback") throw new Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2");
   if (flags.key !== undefined && kind !== "due" && kind !== "callback" && kind !== "status") {
@@ -512,6 +517,10 @@ async function eventOf(flags, json, command) {
   if (kind === "callCamera") {
     const at = flags.cameraAt === undefined ? 0 : secondsOf(flags.cameraAt, "--camera-at");
     return built("--call-camera", () => callCameraEvent(flags.callCamera === "on", { ...who, at }));
+  }
+  if (kind === "callMicrophone") {
+    const at = flags.microphoneAt === undefined ? 0 : secondsOf(flags.microphoneAt, "--microphone-at");
+    return built("--call-microphone", () => callMicrophoneEvent(flags.callMicrophone === "on", { ...who, at }));
   }
   if (kind === "callEnd") return callEndEvent({ ...who, reason: flags.reason });
   if (kind === "beforeReply") return beforeReplyEvent(flags.beforeReply, who);
@@ -614,7 +623,7 @@ function requestOf(flags, json, command, requested) {
     throw new Usage(requested.length ? "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"
       : `--data and --origin go with a request: ${example}`);
   }
-  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callStream", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
+  const bot = ["message", "choice", "tool", "state", "from", "senderName", "callStart", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callMicrophone", "microphoneAt", "callStream", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "callEnd", "beforeReply", "toolCall", "afterReply", "unknown", "reason",
     "media", "replyTo", "location", "due", "attempt", "key", "callback", "expired", "channel", "status", "schedule"].some((name) => flags[name] !== undefined) || flags.args.length > 0 || json !== undefined;
   if (bot) throw new Usage("a request of a web app (--get, --post…) does not go with the options of a bot (--message, --tool, --call-speech…): give one or the other");
   const [name] = requested;
@@ -1027,6 +1036,7 @@ function callsRow(manifest) {
   const video = ((manifest?.evenements ?? []).includes("call.video")
     ? `; in a video call your code sees an image of the camera every ${manifest.camera?.intervalle_s ?? 5} s (onCallVideo)` : "")
     + ((manifest?.evenements ?? []).includes("call.camera") ? "; your code is told when the caller turns the camera off or back on (onCallCamera)" : "")
+    + ((manifest?.evenements ?? []).includes("call.microphone") ? "; your code is told when the caller mutes the microphone or opens it again (onCallMicrophone)" : "")
     + streamRow(manifest);
   if (ledByAi(manifest)) {
     const tools = (manifest.outils ?? []).length;
@@ -1414,7 +1424,7 @@ const LOCAL_COMMANDS = {
   chat,
   async run(flags, [directory = "."], out, io) {
     if (flags.web) {
-      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "due", "attempt", "key", "callback", "expired", "status", "schedule", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
+      const given = ["message", "choice", "tool", "media", "location", "callSpeech", "callKeys", "keysEnd", "callVideo", "videoAt", "callCamera", "cameraAt", "callMicrophone", "microphoneAt", "streamAudio", "streamVideo", "streamSeconds", "streamPort", "due", "attempt", "key", "callback", "expired", "status", "schedule", "beforeReply", "toolCall", "afterReply", "unknown", "data", ...Object.keys(WEB_REQUESTS)]
         .some((name) => flags[name] !== undefined) || flags.callStart || flags.callStream || flags.callEnd || flags.raw;
       if (given) throw new Usage("--web serves the app and waits for requests: it goes alone (with --port and --secret). One request without a server: technas run . --get /api/tarifs");
       return serveWeb(flags, directory, out, io);

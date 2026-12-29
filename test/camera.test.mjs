@@ -61,7 +61,7 @@ const follow = (camera, ctx) => {
 
 test("the names: two events, two classes, the limits of the interval", () => {
   assert.deepEqual([EventType.CALL_VIDEO, EventType.CALL_CAMERA], ["call.video", "call.camera"]);
-  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.end"]);
+  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.microphone", "call.end"]);
   assert.deepEqual([LIMITS.callVideoEveryMin, LIMITS.callVideoEveryMax, LIMITS.callVideoEvery], [1, 60, 5]);
 });
 
@@ -373,7 +373,7 @@ test("the guide: the two handlers, the two tries, the classes, the options, the 
   }
   assert.deepEqual(GUIDE.limits.find((limit) => limit.name === "call_video_every").value, [1, 60]);
   const handlers = GUIDE.calls.handlers.map((handler) => handler.method);
-  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallEnd"]);
+  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallEnd"]);
   assert.deepEqual(GUIDE.calls.handlers.find((handler) => handler.method === "onCallCamera").try, "technas run . --call-camera off --camera-at 12.5");
   const text = guideText();
   for (const word of ["onCallCamera", "onCallVideo", "--call-camera"]) assert.ok(text.includes(word), word);
@@ -407,7 +407,7 @@ test("the docs tell the camera of a video call: the two handlers, their tries, a
     }
   }
   assert.ok(read("CHANGELOG.md").includes("\n## 0.64.0\n"));
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallVideo`, `onCallCamera` (or|ou) `onCallEnd`/.test(read(name)), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallVideo`, `onCallCamera`, `onCallMicrophone` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 
 test("a bot written with t and tools still has no camera unless it asks for it", () => {
