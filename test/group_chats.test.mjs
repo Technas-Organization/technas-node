@@ -137,8 +137,8 @@ test("a try in a group is refused without the declaration, off Technas Chat, or 
 // ── The version and what is written about it ─────────────────────────────────────────────────────
 
 test("the version, the changelog and the documents tell the groups", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.73.0", "0.73.0"]);
-  assert.ok(read("CHANGELOG.md").startsWith("# Changelog\n\n## 0.73.0\n"));
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.74.0", "0.74.0"]);
+  assert.ok(read("CHANGELOG.md").includes("\n## 0.73.0\n"));
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.73.0\n"));
   for (const said of ["bot.groupChats()", "technas_chat.groups", "GroupChat", "Addressed.MENTION", "Addressed.REPLY", "Addressed.CHOICE",
     "message.group", "tcg-", "group: new GroupChat("]) assert.ok(top.includes(said), said);

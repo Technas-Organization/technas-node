@@ -3626,8 +3626,9 @@ const referralOf = new WeakMap();
 //
 // A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your
 // bot proposes it; Technas sends the code, checks it, asks to confirm on the other channel and tells the first one.
-// Your code never sees the link code, nor the number or the id of the other channel. `ctx.profile`, `ctx.state` and the
-// credits stay those of each channel: nothing is merged. The whole journey, here: `await bot.testLinking()`.
+// Your code never sees the link code, nor the number or the id of the other channel. `ctx.profile` and `ctx.state` stay
+// those of each channel: nothing is merged. The credits of `technas/credits` are the exception: 24 hours after a channel
+// joined the account, the linked channels share ONE balance. The whole journey, here: `await bot.testLinking()`.
 
 /** What happened to a conversation: `change.kind === AccountChangeKind.LINKED`. */
 export const AccountChangeKind = constants({
@@ -3826,7 +3827,8 @@ function profileGiven(given) {
  * After the handler: `profile`, a plain copy of ctx.profile (what a test gives back), and `wire`, `{ profil }` when
  * the handler changed it (null once emptied), else `{}`. Without a person, nothing is ever sent.
  */
-function profileAfter(ctx) {
+async function profileAfter(ctx) {
+  await ctx[CREDITS_TURN]("flush");        // the shared balance of technas/credits: what the turn spent goes to the account
   const kept = profileOf.get(ctx);
   const text = profileJson(kept.profile);
   const profile = JSON.parse(text);
@@ -4208,6 +4210,8 @@ export class MemoryIdentity extends PersonIdentity {
 
 // A Credits of technas/credits, which this file does not import: it travels only when the bot imports it.
 const CREDITS_MARK = Symbol.for("technas.credits");
+// Around every handler of a person: the balance shared by the channels they linked is read before, written after.
+const CREDITS_TURN = Symbol("technas.credits.turn");
 // The same for technas/sales: a Product, and a Credits with packs in Stars, carry its classes under this mark.
 const SALES_MARK = Symbol.for("technas.sales");
 
@@ -4679,6 +4683,19 @@ export class Context {
   get sales() {
     if (!this.#sales?.declared) throw new BotError("invalid_sale", 'ctx.sales needs bot.sell([new Product("exam", "Mock exam", { stars: 77 })], { support, terms }) first.');
     return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars);
+  }
+
+  /**
+   * @internal `ctx.credits.sync()` before a handler, `ctx.credits.flush()` after it, when the bot declared credits that
+   * the linked channels share. Never fails the turn: the channel then keeps its own balance, and nothing is lost.
+   */
+  async [CREDITS_TURN](step) {
+    if (this.#credits?.shared !== true) return;
+    try {
+      await this.#credits.view(this)[step]();
+    } catch (error) {
+      this.log(`credits: ${step} failed (${error?.name ?? "Error"})`);
+    }
   }
 
   /** @internal True when a pack may be sold in Stars here (`technas/credits`). */
@@ -8323,13 +8340,14 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     const sale = new sales.kit.Sale(event);
     const credited = this.#credits?.starProducts ? ctx.credits[SALES_MARK](sale, paid) : null;
     if (!handler && credited === null && paid) {
       throw new BotError("no_handler", `The bot ${this.name} received a payment and has no bot.onPaid: add one, it delivers.`);
     }
     const { reply, wire } = comeBack(handler ? await handler(sale, ctx) : credited, false, `The ${paid ? "onPaid" : "onRefunded"} handler`, "sale");
-    return { sale, reply, wire: this.#withLater(wire, [], [], { keys: [], all: false }, ctx), state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+    return { sale, reply, wire: this.#withLater(wire, [], [], { keys: [], all: false }, ctx), state: stateOf(ctx.state), profiled: await profileAfter(ctx) };
   }
 
   /**
@@ -9586,6 +9604,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: message.language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, proofs: event.proofs, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     // A file goes to onMedia; without that handler, to onMessage like any message. A file that could not
     // come (message.mediaRefused) is a message without a file: it goes to onMessage.
     const own = (message.media !== null && this.#onMedia) || (message.choice !== null && this.#onChoice.get(message.choice)) || null;
@@ -9610,7 +9629,7 @@ export class Bot {
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
     const asked = accountOf.get(ctx).toWire();         // link or unlink this channel
-    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire(), ...(asked ? { liaison: asked } : {}) }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire(), ...(asked ? { liaison: asked } : {}) }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -9648,6 +9667,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     if (near) {
       const alert = new LimitNear(event);
       const returned = await handler(alert, ctx);
@@ -9656,7 +9676,7 @@ export class Bot {
           + "learn in ctx.state.");
       }
       // Nothing to send: `passer` is how an answer says so to an event that is not a conversation turn.
-      return { near: alert, wire: { passer: true }, state: stateOf(ctx.state), granted: ctx.limits.granted, profiled: profileAfter(ctx) };
+      return { near: alert, wire: { passer: true }, state: stateOf(ctx.state), granted: ctx.limits.granted, profiled: await profileAfter(ctx) };
     }
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
@@ -9672,7 +9692,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { hit, reply, granted: ctx.limits.granted, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { hit, reply, granted: ctx.limits.granted, wire: this.#withLater(reply ? reply.toWire() : { actions: [] }, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // A reminder asked with ctx.later, now due: the Due the handler receives, what it returned, and what leaves on the wire.
@@ -9683,6 +9703,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -9694,7 +9715,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // A reward of the referral programme (a task.due with referral_reward): the ReferralReward the handler receives.
@@ -9704,6 +9725,7 @@ export class Bot {
       { timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile,
         referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     laterOf.get(ctx).refused = this.#onDue ? null : "ctx.later(...) needs bot.onDue.";
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
@@ -9716,7 +9738,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, due, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // A return address asked with ctx.callback was called, or expired: the CallbackResult the handler receives, and what leaves on the wire.
@@ -9726,6 +9748,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     laterOf.get(ctx).refused = this.#onDue ? null
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
@@ -9738,7 +9761,7 @@ export class Bot {
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
-    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: profileAfter(ctx) };
+    return { reply, say, result, wire: this.#withLater(wire, later, callbacks, cancel, ctx), state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // A scheduled task is due: the ScheduledRun the handler receives, and the messages it asked to send. Nobody wrote:
@@ -9780,6 +9803,7 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, replyWindowUntil: event.reply_window_until,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onStatus: a status sends nothing.";
     const status = Status.fromEvent(event, language);
     const returned = await this.#onStatus(status, ctx);
@@ -9787,7 +9811,7 @@ export class Bot {
       throw new ReplyError(`The onStatus handler returned ${show(returned)}: a status sends nothing to the person. Return nothing, and keep what you learn `
         + "in ctx.state (the next message reads it).");
     }
-    return { status, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+    return { status, wire: {}, state: stateOf(ctx.state), profiled: await profileAfter(ctx) };
   }
 
   /**
@@ -9846,13 +9870,14 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language: event.language ?? this.language, now: event.now,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in bot.onAccountChange: nobody wrote.";
     const change = AccountChange.fromEvent(event);
     const returned = await this.#onAccountChange(change, ctx);
     if (returned !== undefined && returned !== null) {
       throw new ReplyError(`The onAccountChange handler returned ${show(returned)}: Technas already told the person, nothing more is sent. Return nothing.`);
     }
-    return { change, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+    return { change, wire: {}, state: stateOf(ctx.state), profiled: await profileAfter(ctx) };
   }
 
   // An account was just connected with a link: nobody wrote, nothing leaves but the memory.
@@ -9869,7 +9894,7 @@ export class Bot {
     if (returned !== undefined && returned !== null) {
       throw new ReplyError(`The onChannelConnected handler returned ${show(returned)}: nobody wrote, there is nobody to answer. Return nothing.`);
     }
-    return { connected, wire: {}, state: stateOf(ctx.state), profiled: profileAfter(ctx) };
+    return { connected, wire: {}, state: stateOf(ctx.state), profiled: await profileAfter(ctx) };
   }
 
   async #answerTool(event, raw, strict) {
@@ -9880,6 +9905,7 @@ export class Bot {
     }
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: this.timezone, language: this.language, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     grantsOf.get(ctx.limits).refused = "ctx.limits works in a conversation (bot.onMessage, bot.onLimit, bot.onDue, bot.onCallback, a call handler), not in a tool called by the AI.";
     const given = isObject(event.arguments) ? event.arguments : {};
     const args = {};
@@ -9896,10 +9922,10 @@ export class Bot {
       if (strict) throw new ToolError(message);
       // The AI reads this and calls again with the right arguments: better than the fallback.
       ctx.log(message);
-      return { result: new ToolResult(message), profiled: profileAfter(ctx) };
+      return { result: new ToolResult(message), profiled: await profileAfter(ctx) };
     }
     const result = ToolResult.from(await tool.handler(args, ctx), `The tool ${name}`);
-    return { result, profiled: profileAfter(ctx) };
+    return { result, profiled: await profileAfter(ctx) };
   }
 
   // A call, or a step around the AI: the object the handler receives, what it returned, and what leaves on the wire.
@@ -9916,11 +9942,12 @@ export class Bot {
     const ctx = new Context({ function: this.name, ...raw, secrets: raw?.secrets, log: raw?.log, identite: raw?.identite, documents: raw?.documents, fichiers: raw?.fichiers, credits: this.#credits, sales: this.#salesOf(event, raw), model: this.model },
       { user: User.fromEvent(event), usage: event.usage, persona: event.persona, preloaded: event.preloaded, timezone: event.timezone ?? this.timezone, language, now: event.now, callbacks: event.callbacks,
         state: isPlain(event.state) ? JSON.parse(JSON.stringify(event.state)) : {}, settings: this.#settingsOf(event, raw), profile: event.profile, referral: { given: event.referral, programme: this.#referral }, account: { given: event.account, declared: this.#linksAccounts }, ...(await this.#sdk(raw)) });
+    await ctx[CREDITS_TURN]("sync");
     const where = `The ${method} handler`;
     const person = { sender: event.from, country: event.country, language, canShow: event.can_show === true };
     const usage = CallUsage.fromEvent(event.usage);
     const callChannel = callChannelOf(event.channel);
-    const done = (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: profileAfter(ctx), ...more });
+    const done = async (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: await profileAfter(ctx), ...more });
 
     if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
       // A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.

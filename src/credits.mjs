@@ -34,14 +34,22 @@
 //   (`await ctx.credits.checkout(pack, …)`, then `ctx.credits.settle(…)` when Technas Pay says it is paid);
 // - ready sentences in French, English, Spanish and German (`new Credits({ language })` or `charge(…, { language })`).
 //
+// One balance for the channels a person linked: with `bot.linkAccounts()`, 24 hours after a channel joined the account
+// its balance moves to the account (`ctx.db`, collection "credits_accounts", one document per account) and every linked
+// channel reads and spends the same credits. Nothing to change in your code: the bot reads the account before each
+// handler and writes what the turn spent after it. `new Credits({ shared: false })` keeps one balance per channel.
+// Free uses, the ledger and the payment links stay those of each channel. See `AccountBalance`.
+//
 // Where the balance lives: in the person's profile (`ctx.profile`, key "_cr", a few hundred bytes), the one place the
 // module writes, in the shape technas-python writes: a bot rewritten from one language to the other keeps its balances.
-// Nothing here waits, except `checkout` (a call to Technas Pay): each other method reads and writes the profile of the
-// turn in one go, so two of them never mix, even under `Promise.all`.
+// Nothing here waits, except `checkout` (a call to Technas Pay) and the two calls the bot makes for you around a
+// handler (`sync`, `flush`: the balance of a linked account lives in `ctx.db`): each other method reads and writes the
+// profile of the turn in one go, so two of them never mix, even under `Promise.all`.
 //
-// THIS FILE TRAVELS WITH YOUR CODE, next to bot.mjs, when the bot imports it. It imports bot.mjs and nothing else.
+// THIS FILE TRAVELS WITH YOUR CODE, next to bot.mjs, when the bot imports it. It imports bot.mjs, db.mjs and sales.mjs.
 
 import { BotError, Choice, Reply, Setting } from "./bot.mjs";
+import { Asc, Inc, Set as SetFields, Where } from "./db.mjs";
 import { Product } from "./sales.mjs";
 
 const SALES_MARK = Symbol.for("technas.sales");
@@ -55,6 +63,16 @@ export const BUY_CHOICE = "credits_buy";
 export const BALANCE_CHOICE = "credits_balance";
 export const MENU_CHOICE = "credits_menu";
 const PACK_PREFIX = "credits_pack_";
+
+/** Where the balance of a linked account lives in `ctx.db`: one document per account, `{ account, s, x }`. */
+export const ACCOUNT_COLLECTION = "credits_accounts";
+/** A channel that joins an account keeps its own balance that long: the time Technas leaves to say « it wasn't me ». */
+export const SHARE_AFTER_SECONDS = 24 * 3600;
+/**
+ * Pouring the balance of a channel into its account is locked that long (`ctx.db.cache`), longer than a turn: two turns
+ * of the same person played together both read the same balance, and only one may pour it.
+ */
+export const POUR_LOCK_SECONDS = 60;
 
 const LEDGER_MAX = 15;            // movements kept in the profile
 const DONE_MAX = 10;              // references already credited, kept so that a repeated notice credits nothing
@@ -213,13 +231,15 @@ export class Pack {
  * uses. `validityDays`: the balance ends that many days after the last purchase (0: never). `messages`: the WhatsApp
  * bubbles an activity sends (measure them with `result.bubblesSent`): the price is then raised in the person's country
  * to cover them. `names`: how an activity is said to the person. `language`: "fr", "en", "es" or "de". `roundTo`: a
- * raised price is rounded up to it. `priceSetting`: the name of the setting that changes the prices.
+ * raised price is rounded up to it. `priceSetting`: the name of the setting that changes the prices. `shared`: one
+ * balance on every channel the person linked (`bot.linkAccounts()`), 24 hours after the link (true by default); false:
+ * one balance per channel, as before 0.74.0.
  */
 export class Credits {
   constructor(options) {
-    const known = ["prices", "packs", "free", "validityDays", "messages", "names", "language", "roundTo", "priceSetting"];
+    const known = ["prices", "packs", "free", "validityDays", "messages", "names", "language", "roundTo", "priceSetting", "shared"];
     const { prices, packs = [], free = [], validityDays = 365, messages = {}, names = {}, language = "fr", roundTo = 5,
-      priceSetting = PRICE_SETTING } = optionsOf(options, known, "new Credits(options)");
+      priceSetting = PRICE_SETTING, shared = true } = optionsOf(options, known, "new Credits(options)");
     if (!isObject(prices) || !Object.keys(prices).length) {
       throw new CreditsError("new Credits({ prices: { lesson: 5 } }): at least one activity and its price in credits.");
     }
@@ -244,6 +264,7 @@ export class Credits {
     }
     if (!isWhole(validityDays, 0)) throw new CreditsError("validityDays: a whole number of days, 0 for a balance that never ends.");
     if (typeof language !== "string" || !Object.hasOwn(TEXTS, language)) throw new CreditsError(`language: one of ${Object.keys(TEXTS).sort().join(", ")}.`);
+    if (typeof shared !== "boolean") throw new CreditsError("shared: true (one balance on every linked channel) or false (one per channel).");
     if (!isWhole(roundTo, 1)) throw new CreditsError("roundTo: a whole number of credits, 1 or more.");
     this.prices = Object.freeze({ ...prices });
     this.packs = Object.freeze([...packs]);
@@ -254,6 +275,7 @@ export class Credits {
     this.language = language;
     this.roundTo = roundTo;
     this.priceSetting = priceSetting;
+    this.shared = shared;
     Object.freeze(this);
   }
 
@@ -297,6 +319,8 @@ const TEXTS = Object.freeze({
     pick: "Quel paquet veux-tu ?",
     none: "Aucun paquet n'est proposé dans ton pays pour le moment.",
     link: "Voici ton lien de paiement pour *{credits} crédits* ({price}) :\n{url}",
+    shared: " C'est le solde de toutes tes messageries reliées.",
+    sharedSoon: " Tes crédits seront réunis avec ceux de tes autres messageries 24 heures après les avoir reliées.",
     paid: "✅ Paiement reçu : *+{credits} crédits*. Ton solde : *{balance} crédits*.",
   },
   en: {
@@ -311,6 +335,8 @@ const TEXTS = Object.freeze({
     pick: "Which pack would you like?",
     none: "No pack is offered in your country for now.",
     link: "Here is your payment link for *{credits} credits* ({price}):\n{url}",
+    shared: " It is the balance of all your linked channels.",
+    sharedSoon: " Your credits will be gathered with those of your other channels 24 hours after you linked them.",
     paid: "✅ Payment received: *+{credits} credits*. Your balance: *{balance} credits*.",
   },
   es: {
@@ -325,6 +351,8 @@ const TEXTS = Object.freeze({
     pick: "¿Qué paquete quieres?",
     none: "Por ahora no hay ningún paquete en tu país.",
     link: "Aquí tienes tu enlace de pago para *{credits} créditos* ({price}):\n{url}",
+    shared: " Es el saldo de todas tus mensajerías vinculadas.",
+    sharedSoon: " Tus créditos se reunirán con los de tus otras mensajerías 24 horas después de vincularlas.",
     paid: "✅ Pago recibido: *+{credits} créditos*. Tu saldo: *{balance} créditos*.",
   },
   de: {
@@ -339,6 +367,8 @@ const TEXTS = Object.freeze({
     pick: "Welches Paket möchtest du?",
     none: "In deinem Land wird gerade kein Paket angeboten.",
     link: "Hier ist dein Zahlungslink für *{credits} Credits* ({price}):\n{url}",
+    shared: " Es ist das Guthaben all deiner verknüpften Kanäle.",
+    sharedSoon: " Deine Credits werden 24 Stunden nach der Verknüpfung mit denen deiner anderen Kanäle zusammengelegt.",
     paid: "✅ Zahlung erhalten: *+{credits} Credits*. Dein Guthaben: *{balance} Credits*.",
   },
 });
@@ -438,6 +468,263 @@ const freeMark = (stamp, used) => (used <= 1 ? stamp : `${stamp}#${used}`);
 /** Is this person on Telegram? Their id says so (`telegram-…`), on every event. */
 const onTelegram = (ctx) => String(ctx.user?.phone ?? "").startsWith("telegram-");
 
+// ── One balance for the channels a person linked ─────────────────────────────
+
+// A number an account document or a balance of yours holds: anything else counts for 0.
+const numberIn = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : 0);
+
+function say(ctx, line) {
+  try {
+    ctx.log(line);
+  } catch { /* a context without logs (a test double) */ }
+}
+
+// The mark of a channel in a balance: [account, since], or null.
+function markOf(c) {
+  const k = c?.k;
+  return Array.isArray(k) && k.length === 2 && typeof k[0] === "string" && k[0] && typeof k[1] === "number" && Number.isFinite(k[1])
+    ? [k[0], Math.trunc(k[1])] : null;
+}
+
+// What a turn already read of an account, so that it reads it once: context → collection → { account, doc, balance, bought }.
+const SEEN = new WeakMap();
+
+/**
+ * ONE balance for the channels a person linked (`bot.linkAccounts()`, `ctx.account`).
+ *
+ * `bot.credits` uses it by itself. A bot that keeps its own balance uses it the same way: its balance is an object `c`
+ * with `c.s` (the credits) and optionally `c.x` (the time of the last purchase, in seconds):
+ *
+ *   const shared = new AccountBalance("balances");            // a collection of ctx.db, one document per account
+ *   const c = { s: 0, ...ctx.profile.get("credits") };        // the balance of THIS channel
+ *   const moved = AccountBalance.follow(ctx, c, now);         // the mark follows ctx.account
+ *   if ((await shared.gather(ctx, c, now)) || moved) await save(c);   // 24 hours later: c.s IS the balance of the account
+ *   c.s -= 5;                                                 // spend, grant, credit a purchase: as before
+ *   await save(c);
+ *
+ *   async function save(c) {
+ *     const kept = await shared.settle(ctx, c);               // the difference goes to the account, atomically
+ *     ctx.profile.credits = { ...AccountBalance.stored(c), s: kept };
+ *   }
+ *
+ * The rules:
+ *
+ * - a channel that joins an account keeps its own balance for `after` seconds (24 hours: the time Technas leaves to say
+ *   « it wasn't me »). A link made by mistake, or by someone else, opens no credits;
+ * - then the channel POURS its balance into the account (one atomic addition) and reads the account's. Every spend and
+ *   purchase is a difference (`Inc`), never a written value: two channels spending at the same time do not erase each
+ *   other;
+ * - two turns of the same person at the same instant: ONE pours (a short lock in `ctx.db.cache`), the other writes only
+ *   what it spent or earned;
+ * - the database does not answer: nothing is lost. What could not be poured or written stays in `c.s` of the channel
+ *   (what `settle` returns) and leaves on a later turn;
+ * - a channel that LEAVES the account starts again from zero: what it poured stays with the account;
+ * - `ctx.account` cannot be read (a call, a scheduled task, linking closed for a while): the mark stands, a poured
+ *   balance does not vanish.
+ *
+ * The mark lives in `c` (key `MARK`: `[account, since]`), to keep with the balance. `READ`, `OWED` and `HELD` are in
+ * memory only: `stored(c)` removes them. The shape is the one technas (Python) writes.
+ */
+export class AccountBalance {
+  static MARK = "k";
+  static READ = "_r";
+  static OWED = "_p";
+  static HELD = "_h";
+
+  /** @param {string} [collection] @param {{ after?: number }} [options] */
+  constructor(collection = ACCOUNT_COLLECTION, options) {
+    const { after = SHARE_AFTER_SECONDS } = optionsOf(options, ["after"], "new AccountBalance(collection, options)");
+    if (typeof collection !== "string" || !collection) throw new CreditsError("new AccountBalance(\"balances\"): the name of a collection of ctx.db.");
+    if (!isWhole(after, 0)) throw new CreditsError("new AccountBalance(…, { after }): a whole number of seconds, 0 or more.");
+    this.collection = collection;
+    this.after = after;
+    Object.freeze(this);
+  }
+
+  // ── the mark of a channel ──
+  /** `c` without what lives in memory only: what to keep. */
+  static stored(c) {
+    return Object.fromEntries(Object.entries(c).filter(([key]) => ![AccountBalance.READ, AccountBalance.OWED, AccountBalance.HELD].includes(key)));
+  }
+
+  /** This channel joined `account` at `now`. True when the mark changed (same account: it stays, and so does the time it joined). */
+  static mark(c, account, now) {
+    const seen = markOf(c);
+    if (!account || (seen !== null && seen[0] === account)) return false;
+    c[AccountBalance.MARK] = [String(account), Math.trunc(now)];
+    return true;
+  }
+
+  /** This channel left `account` (or any account). True when a mark went. */
+  static unmark(c, account = null) {
+    const seen = markOf(c);
+    if (AccountBalance.MARK in c && (account === null || seen === null || seen[0] === account)) {
+      delete c[AccountBalance.MARK];
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Bring the mark in line with `ctx.account` when it can be READ. True when it changed (to keep). `available` false
+   * does not mean « not linked »: the mark stays.
+   */
+  static follow(ctx, c, now) {
+    let account;
+    try {
+      const link = ctx?.account;
+      if (!link || !link.available) return false;
+      account = link.id;
+    } catch {
+      return false;                                          // a test double without an account
+    }
+    return account ? AccountBalance.mark(c, String(account), now) : AccountBalance.unmark(c);
+  }
+
+  /** The account whose balance this channel shares, or null (not linked, or still in its first hours). */
+  accountOf(c, now) {
+    const seen = markOf(c);
+    return seen !== null && now - seen[1] >= this.after ? seen[0] : null;
+  }
+
+  /** When the balance of this channel joins the account's (a time in seconds), or null: not linked, or done. */
+  sharedFrom(c, now) {
+    const seen = markOf(c);
+    return seen !== null && now - seen[1] < this.after ? seen[1] + this.after : null;
+  }
+
+  // ── the document of the account ──
+  #forget(ctx) {
+    SEEN.get(ctx)?.delete(this.collection);
+  }
+
+  #keep(ctx, account, doc, balance, bought) {
+    if (!SEEN.has(ctx)) SEEN.set(ctx, new Map());
+    SEEN.get(ctx).set(this.collection, { account, doc, balance, bought });
+  }
+
+  #seen(ctx, account) {
+    const seen = SEEN.get(ctx)?.get(this.collection);
+    return seen && seen.account === account ? seen : null;
+  }
+
+  /**
+   * `{ balance, bought }` of the account (`bought`: its last purchase, or null), or null: the database does not answer.
+   * No document: 0. Two documents for one account (two channels created it at the same instant): their balances add
+   * up, and everything is written to the oldest.
+   * @returns {Promise<{ balance: number, bought: number | null } | null>}
+   */
+  async read(ctx, account) {
+    const seen = this.#seen(ctx, account);
+    if (seen !== null) return { balance: seen.balance, bought: seen.bought };
+    let docs;
+    try {
+      docs = await ctx.db.collection(this.collection).find(new Where({ account }), { sort: new Asc("created_at"), limit: 10 });
+    } catch (error) {                                        // no database: the balance of the channel
+      say(ctx, `credits: the balance of the account could not be read (${error?.name ?? "Error"})`);
+      return null;
+    }
+    const balance = docs.reduce((sum, doc) => sum + numberIn(doc.get("s")), 0);
+    const bought = docs.reduce((last, doc) => (numberIn(doc.get("x")) && (last === null || numberIn(doc.get("x")) > last) ? numberIn(doc.get("x")) : last), null);
+    this.#keep(ctx, account, docs.length ? docs[0].id : null, balance, bought);
+    return { balance, bought };
+  }
+
+  /**
+   * Add `delta` credits (negative: a spend) to the account, and move its last purchase forward. False: nothing was
+   * written, keep it and try again.
+   * @returns {Promise<boolean>}
+   */
+  async add(ctx, account, delta, bought = null) {
+    if ((await this.read(ctx, account)) === null) return false;
+    const { doc, balance, bought: known } = this.#seen(ctx, account);
+    const later = bought && (known === null || bought > known) ? Math.trunc(bought) : null;
+    delta = Math.trunc(delta);
+    if (!delta && later === null) return true;
+    try {
+      const col = ctx.db.collection(this.collection);
+      if (doc === null) {
+        const made = await col.insert({ account, s: delta, ...(later ? { x: later } : {}) });
+        this.#keep(ctx, account, made.id, balance + delta, later ?? known);
+        return true;
+      }
+      const changes = [...(delta ? [new Inc({ s: delta })] : []), ...(later ? [new SetFields({ x: later })] : [])];
+      if (!(await col.update(new Where({ id: doc }), ...changes))) {
+        this.#forget(ctx);                                   // the document is gone: read again next time
+        return false;
+      }
+    } catch (error) {
+      this.#forget(ctx);
+      say(ctx, `credits: the balance of the account could not be written (${error?.name ?? "Error"})`);
+      return false;
+    }
+    this.#keep(ctx, account, doc, balance + delta, later ?? known);
+    return true;
+  }
+
+  // True for the ONE turn that may pour the balance of this channel now. No cache: nobody pours (it waits).
+  async #claim(ctx, account) {
+    try {
+      const who = ctx.user?.phone || "-";
+      return Boolean(await ctx.db.cache.lock(`credits-pour:${this.collection}:${account}:${who}`, { ttl: POUR_LOCK_SECONDS }));
+    } catch (error) {
+      say(ctx, `credits: the balance of the channel could not be locked (${error?.name ?? "Error"})`);
+      return false;
+    }
+  }
+
+  // ── the two calls of a balance ──
+  /**
+   * Put the balance of the account in `c.s` when this channel shares it; pour first what the channel still holds. True
+   * when `c` is to be kept (something was just poured). No open account, or no database: `c` keeps the balance of the
+   * channel.
+   * @returns {Promise<boolean>}
+   */
+  async gather(ctx, c, now) {
+    const { READ, OWED, HELD } = AccountBalance;
+    const account = this.accountOf(c, now);
+    if (account === null) return false;
+    let read = await this.read(ctx, account);
+    if (read === null) return false;
+    const own = numberIn(c.s);
+    let poured = false;
+    if (own) {                                               // its balance from before, or what a failure left waiting
+      if (!((await this.#claim(ctx, account)) && (await this.add(ctx, account, own, numberIn(c.x) || null)))) {
+        // Not poured (another turn is pouring it, or the write failed): all of it is shown, and what the channel
+        // holds stays with the channel, for a later turn.
+        [c.s, c[READ], c[OWED], c[HELD]] = [read.balance + own, read.balance + own, 0, own];
+        return false;
+      }
+      poured = true;
+      read = (await this.read(ctx, account)) ?? read;
+    }
+    [c.s, c[READ], c[OWED], c[HELD]] = [read.balance, read.balance, 0, 0];
+    if (read.bought && read.bought > numberIn(c.x)) c.x = read.bought;      // a purchase made elsewhere extends this balance too
+    return poured;
+  }
+
+  /**
+   * Write to the account the difference between what was read and `c.s`. Gives what the CHANNEL must keep as its
+   * balance: 0, or what could not be written. No account in `c`: `c.s` as it is.
+   * @returns {Promise<number>}
+   */
+  async settle(ctx, c) {
+    const { READ, OWED, HELD } = AccountBalance;
+    if (!(READ in c)) return numberIn(c.s);
+    const seen = markOf(c);
+    let owed = numberIn(c[OWED]) + numberIn(c.s) - numberIn(c[READ]);
+    if (seen !== null && (owed || c.x) && (await this.add(ctx, seen[0], owed, numberIn(c.x) || null))) owed = 0;
+    [c[READ], c[OWED]] = [numberIn(c.s), owed];
+    return numberIn(c[HELD]) + owed;
+  }
+}
+
+const SHARED = new AccountBalance();
+// The account a turn reads (`sync`), and what it owes it until `flush`: context → { account, s, p, h, x }.
+// s: the balance shown; p: what the turn spent or earned, not written to the account yet; h: what the channel still
+// holds; x: the last purchase of the account.
+const TURNS = new WeakMap();
+
 /** `ctx.credits`: the credits of the person of this turn. */
 export class CreditsView {
   #ctx;
@@ -459,6 +746,11 @@ export class CreditsView {
     c.s = wholeOf(c.s);
     for (const key of ["j", "d"]) c[key] = listOf(c[key]);
     for (const key of ["a", "f", "m"]) c[key] = copyOf(c[key]);
+    if (this.#declared.shared) {                             // a linked account: one balance (`AccountBalance`)
+      const moved = AccountBalance.follow(this.#ctx, c, nowOf(this.#ctx));
+      this.#account(c);
+      if (moved) this.#write(c);
+    }
     const days = this.#declared.validityDays;
     if (days && c.s > 0 && typeof c.x === "number" && nowOf(this.#ctx) - Math.trunc(c.x) > days * DAY_S) {
       this.#move(c, -c.s, "expired", "");
@@ -469,14 +761,98 @@ export class CreditsView {
   }
 
   #write(c) {
-    c.j = c.j.slice(-LEDGER_MAX);
-    c.d = c.d.slice(-DONE_MAX);
+    c.j = listOf(c.j).slice(-LEDGER_MAX);
+    c.d = listOf(c.d).slice(-DONE_MAX);
+    let balance = c.s;
+    const turn = TURNS.get(this.#ctx);
+    if (this.#declared.shared && turn && AccountBalance.READ in c) {
+      // The account is written by `flush`, after the handler: until then the difference waits in the profile, in the
+      // shape a failed write leaves, so nothing is lost if the turn stops here.
+      const owed = numberIn(c[AccountBalance.OWED]) + c.s - numberIn(c[AccountBalance.READ]);
+      [c[AccountBalance.READ], c[AccountBalance.OWED]] = [c.s, owed];
+      [turn.s, turn.p] = [c.s, owed];
+      balance = numberIn(c[AccountBalance.HELD]) + owed;
+    }
+    this.#store(c, balance);
+  }
+
+  // The profile: `c` without what lives in memory only, `s` being what the CHANNEL keeps.
+  #store(c, balance) {
     const kept = {};
-    for (const [key, value] of Object.entries(c)) {
+    for (const [key, value] of Object.entries({ ...AccountBalance.stored(c), s: balance })) {
       if (value === null || value === undefined || (typeof value === "object" && !Object.keys(value).length)) continue;
       kept[key] = isObject(value) ? { ...value } : value;
     }
     this.#ctx.profile[PROFILE_KEY] = kept;
+  }
+
+  // Put in `c` the balance of the account this turn read (`sync`). The turn itself, or null: the balance of the channel.
+  #account(c) {
+    const turn = TURNS.get(this.#ctx);
+    if (!turn) return null;
+    if (SHARED.accountOf(c, nowOf(this.#ctx)) !== turn.account) {      // the channel left the account during the turn
+      TURNS.delete(this.#ctx);
+      return null;
+    }
+    [c.s, c[AccountBalance.READ], c[AccountBalance.OWED], c[AccountBalance.HELD]] = [turn.s, turn.s - turn.p, 0, turn.h];
+    if (turn.x && turn.x > numberIn(c.x)) c.x = turn.x;
+    return turn;
+  }
+
+  /**
+   * Read the balance of the person's linked account, and pour into it what this channel still holds. The bot awaits it
+   * for you before each handler: call it yourself only for a `CreditsView` you build outside a bot. No database call
+   * while the channel shares nothing (not linked, or in its first 24 hours), and once per turn at most. Never throws: a
+   * database that does not answer leaves the balance of the channel. True when the balance of this turn is the account's.
+   * @returns {Promise<boolean>}
+   */
+  async sync() {
+    if (!this.#declared.shared) return false;
+    const ctx = this.#ctx;
+    try {
+      const now = nowOf(ctx);
+      const c = copyOf(ctx.profile.get(PROFILE_KEY));
+      c.s = wholeOf(c.s);
+      const moved = AccountBalance.follow(ctx, c, now);
+      const account = SHARED.accountOf(c, now);
+      const known = TURNS.get(ctx);
+      if (account !== null && known?.account === account) return true;      // already read in this turn
+      TURNS.delete(ctx);
+      const poured = account !== null && (await SHARED.gather(ctx, c, now));
+      const read = AccountBalance.READ in c;
+      if (read) TURNS.set(ctx, { account, s: c.s, p: 0, h: numberIn(c[AccountBalance.HELD]), x: numberIn(c.x) || null });
+      if (poured || moved) this.#store(c, read ? numberIn(c[AccountBalance.HELD]) : c.s);
+      return read;
+    } catch (error) {
+      say(ctx, `credits: the balance of the account could not be read (${error?.name ?? "Error"})`);
+      return false;
+    }
+  }
+
+  /**
+   * Write to the linked account what this turn spent or earned, as one atomic difference. The bot awaits it for you
+   * after each handler. Nothing to write: no database call. Never throws: what could not be written waits in the
+   * profile and leaves on a later turn. True when nothing is left waiting.
+   * @returns {Promise<boolean>}
+   */
+  async flush() {
+    const ctx = this.#ctx;
+    if (!this.#declared.shared || !TURNS.has(ctx)) return true;
+    try {
+      const c = copyOf(ctx.profile.get(PROFILE_KEY));
+      const turn = this.#account(c);
+      if (turn === null) return true;
+      const asked = turn.p;
+      await SHARED.settle(ctx, c);
+      // What the handler did meanwhile (a view used during the wait) is kept: only what was written is taken off.
+      turn.p += numberIn(c[AccountBalance.OWED]) - asked;
+      const now = copyOf(ctx.profile.get(PROFILE_KEY));
+      if (turn.h + turn.p !== numberIn(now.s)) this.#store(now, turn.h + turn.p);
+      return turn.p === 0;
+    } catch (error) {
+      say(ctx, `credits: the balance of the account could not be written (${error?.name ?? "Error"})`);
+      return false;
+    }
   }
 
   #move(c, delta, code, reference) {
@@ -501,6 +877,32 @@ export class CreditsView {
   /** The credits this person has now. */
   get balance() {
     return this.#read().s;
+  }
+
+  /** True when this balance is the one of the person's linked account: the same on every linked channel. */
+  get shared() {
+    return this.#declared.shared && SHARED.accountOf(this.#read(), nowOf(this.#ctx)) !== null;
+  }
+
+  /** When the balance of this channel joins the account's (24 hours after the link), a Date, or null: not linked, or already shared. */
+  get sharedFrom() {
+    const at = this.#declared.shared ? SHARED.sharedFrom(this.#read(), nowOf(this.#ctx)) : null;
+    return at ? dateOf(at) : null;
+  }
+
+  /**
+   * In `bot.onAccountChange`: `ctx.credits.accountChanged(change)`. The 24 hours then start when the channel joined,
+   * not at its next message. Optional, and harmless twice.
+   * @param {{ accountId?: string, kind?: string }} change an `AccountChange`
+   */
+  accountChanged(change) {
+    const account = String(change?.accountId ?? "");
+    if (!this.#declared.shared || !account) return;
+    const raw = this.#ctx.profile.get(PROFILE_KEY);
+    const c = isObject(raw) ? copyOf(raw) : { s: 0 };
+    if (String(change?.kind ?? "") === "linked" ? AccountBalance.mark(c, account, nowOf(this.#ctx)) : AccountBalance.unmark(c, account)) {
+      this.#ctx.profile[PROFILE_KEY] = { ...c };
+    }
   }
 
   /** When the balance ends (`validityDays` after the last purchase), a Date, or null. */
@@ -645,14 +1047,17 @@ export class CreditsView {
     });
   }
 
-  /** The balance in a sentence, with the day it ends. */
+  /** The balance in a sentence, with the day it ends, and whether the linked channels share it (or when they will). */
   balanceText(options) {
     const { language = null } = optionsOf(options, ["language"], "ctx.credits.balanceText(options)");
     const t = this.#texts(language);
-    const { s } = this.#read();
+    const c = this.#read();
+    const { s } = c;
     const end = this.expiresAt;
     const until = end && s > 0 ? fill(t.until, { date: end.toISOString().slice(0, 10).split("-").reverse().join("/") }) : "";
-    return fill(t.balance, { balance: s, s: s > 1 ? "s" : "" }) + until;
+    const linked = this.#declared.shared && markOf(c) !== null
+      ? t[SHARED.accountOf(c, nowOf(this.#ctx)) !== null ? "shared" : "sharedSoon"] : "";
+    return fill(t.balance, { balance: s, s: s > 1 ? "s" : "" }) + until + linked;
   }
 
   /** The answer that lists the packs of this country, one button each (`message.choice` = `pack.id`). */

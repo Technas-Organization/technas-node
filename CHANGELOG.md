@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.74.0
+
+- **One balance for the channels a person linked.** With `bot.linkAccounts()` and `bot.credits(…)`, a person who
+  linked WhatsApp, Telegram, Technas Chat… now has ONE balance of credits on all of them. Nothing to change in
+  your code. Before, each channel kept its own. The same rules, and the same stored shape, as technas (Python) 0.92.0.
+- For 24 hours after a channel joined an account (the time Technas leaves to say « it wasn't me »), it keeps its
+  own balance. Then it pours it into the account and reads the account's: `ctx.db`, collection
+  `credits_accounts`, one document per account. Every spend and purchase is an atomic difference: two channels
+  spending at the same time do not erase each other.
+- A channel that leaves the account starts again from zero: what it poured stays with the account. When the
+  database does not answer, nothing is lost: what could not be written waits in the profile and leaves on a later
+  turn. Free uses, the ledger and payment links stay those of each channel.
+- `ctx.credits.shared` (this balance is the account's), `ctx.credits.sharedFrom` (when it will be, a `Date`), and
+  `ctx.credits.balanceText()` tells the person, in French, English, Spanish and German.
+  `ctx.credits.accountChanged(change)` in `bot.onAccountChange` starts the 24 hours when the channel joined
+  rather than at its next message (optional).
+- Every method of `ctx.credits` stays synchronous. The database is awaited by the bot, around each handler of a
+  person (message, choice, file, call, reminder, return address, status, limit, payment, account change, tool):
+  `await ctx.credits.sync()` reads the account before the handler, `await ctx.credits.flush()` writes what the turn
+  spent or earned after it, before the profile leaves. Both are public for a `CreditsView` built outside a bot, cost
+  no database call while nothing is shared, may be called twice, and never fail the turn: a line in `ctx.log`, and
+  the channel keeps its own balance.
+- Two turns of the same person played at the same instant: only one pours the balance of the channel into the
+  account (a 60-second lock in `ctx.db.cache`), the other writes only what it spent or earned.
+- `new Credits({ shared: false })` keeps one balance per channel, as before.
+- `AccountBalance` of `technas/credits`: the same piece for a bot that keeps its own balance (`follow`, `gather`,
+  `settle`, `stored`), with its own collection and delay. `ACCOUNT_COLLECTION`, `SHARE_AFTER_SECONDS` and
+  `POUR_LOCK_SECONDS` are exported.
+
 ## 0.73.0
 
 - A hosted bot answers in the GROUPS of Technas Chat. `bot.groupChats()` once: off without it. The manifest then lists
