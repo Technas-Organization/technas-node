@@ -33,7 +33,7 @@ export interface Technas {
   readonly accounts: TechnasAccounts;
   /** The conversation flows played on your WhatsApp numbers. Created the first time you touch it. */
   readonly whatsapp: TechnasWhatsApp;
-  /** The code of your WhatsApp bot, hosted by Technas (pilot). Server side only. Created the first time you touch it. */
+  /** The code of your WhatsApp bot, hosted by Technas. Server side only. Created the first time you touch it. */
   readonly functions: TechnasFunctions;
   /** The Technas AI, paid with prepaid AI credits. Server side only. Created the first time you touch it. */
   readonly llm: TechnasLlm;

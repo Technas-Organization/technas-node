@@ -196,7 +196,7 @@ const OPTIONS = [
 function help(paint = tui.PLAIN) {
   const lines = [`${tui.state(`${paint.bold("Technas")} ${VERSION}`, "host the code of your bot", "New here? Run: technas guide")}`,
     `${paint.bold("usage:")} technas [--json] [--no-color] <command>`,
-    paint.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent). Pilot: access opens on request.")];
+    paint.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent).")];
   const columns = 30;
   for (const [title, where, commands] of GROUPS) {
     lines.push("", `${paint.bold(title)}  ${paint.dim(where)}`);

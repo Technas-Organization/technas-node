@@ -15,7 +15,7 @@
 // with the objects of `technas/bot`. Everything else (name, tools, timeout…) is read from the Bot object.
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
-// Hosted functions are a PILOT: access opens on request. `unavailable` means your account is not in it yet.
+// Hosted functions are open to every account. `unavailable` means hosting is stopped for the moment at Technas.
 import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.70.0";
+export const VERSION = "0.70.1";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */

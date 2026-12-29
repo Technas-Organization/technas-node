@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.70.1
+
+- Hosted bots are open to every account: nothing to ask Technas before `technas deploy`. The help, the guide,
+  the README and `AGENTS.md` no longer speak of a pilot that opens on request. `unavailable` now means that
+  hosting is stopped for the moment at Technas (or, with `status` 0, that Technas could not be reached).
+  The web (`technas/web`) still opens account by account.
+
 ## 0.70.0
 
 - `bot.onCallMicrophone((microphone, ctx) => …)`: your code is told when the caller mutes the microphone, or opens it

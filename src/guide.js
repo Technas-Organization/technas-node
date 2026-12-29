@@ -1004,7 +1004,7 @@ const LIMIT_LIST = [
 export const GUIDE = Object.freeze({
   version: VERSION,
   summary: "Host the code of your bot at Technas: write it with objects (technas/bot), try it on your machine, deploy it with one command. "
-    + "Pilot: access opens on request. A web app (technas/web: a request comes in, JSON goes out) is hosted the same way: `technas init my_api --web`, and chapter 14.",
+    + "Open to every account. A web app (technas/web: a request comes in, JSON goes out) is hosted the same way: `technas init my_api --web`, and chapter 14.",
   steps: [
     { do: "Create the bot (never replaces a file). `technas init --more` writes the complete model, every case commented, with its tests, in mon_bot_exhaustif; `technas init my_menu --menu` a menu with a sub-menu and its tests; "
       + "`technas init` alone, on a terminal, asks", command: "technas init suivi_commande" },
@@ -1742,7 +1742,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       "The web has its own counters: a busy site never silences your WhatsApp bots, and the reverse.",
       "The public address needs no key: anyone who has it can call the app. Check what must be checked in your code; never answer a secret.",
       "The local server (technas run --web) does not play the limits per visitor and per account: only what is decided from the request itself.",
-      "Like hosted bots, web apps are a pilot: Technas opens the web account by account.",
+      "Web apps are a pilot: Technas opens the web account by account.",
     ],
   },
   server: {
@@ -1790,8 +1790,8 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
       fix: "Install what the message names, then run the same command again" },
     { code: "not_found", where: "server", meaning: "No bot of that name on this account and in this mode (test or live), or a malformed name.", fix: "See the names: technas list" },
     { code: "tracks_closed", where: "server", meaning: "Technas has not opened the tests before production for this bot yet.", fix: "Ask Technas to open them, or deploy without --track: production" },
-    { code: "unavailable", where: "server", meaning: "Hosted bots are a pilot and this account is not in it yet; with status 0, Technas could not be reached.",
-      fix: "Ask Technas for access to the pilot; if the network failed, run the same command again" },
+    { code: "unavailable", where: "server", meaning: "Hosting is stopped for the moment at Technas; with status 0, Technas could not be reached.",
+      fix: "Run the same command again later; if it lasts, write to Technas" },
     { code: "invalid_request", where: "server, SDK", meaning: "An argument is wrong.", fix: "Fix the field named in the message" },
     { code: "rate_limited", where: "server", meaning: "Too many calls.", fix: "Wait a minute, then run the same command again" },
     { code: "io", where: "command", meaning: "A file or a folder could not be read or written.", fix: "Check the path and its permissions" },
@@ -1983,7 +1983,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
 /** What to do about an error code, in one sentence. */
 export function remedy(code, status = 0) {
   if (code === "unavailable") {
-    return status ? "Hosted bots are a pilot: this account may not be in it yet. Ask Technas for access." : "Check your connection, then run the same command again.";
+    return status ? "Hosting is stopped for the moment at Technas. Run the same command again later; if it lasts, write to Technas." : "Check your connection, then run the same command again.";
   }
   const found = GUIDE.errors.find((error) => error.code === code);
   return found ? `${found.fix}.` : null;

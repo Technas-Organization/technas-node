@@ -74,7 +74,7 @@ const COMMANDS = ["technas guide", "technas run", "technas check", "technas upgr
 const METHODS = Object.keys(createTechnas({ secret: "tps_test_pk_x.whsec_y" }).functions).filter((k) => k !== "testMode" && k !== "secrets" && k !== "settings" && k !== "profiles" && k !== "listing" && k !== "channels" && k !== "sales");
 
 for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
-  test(`${name}: hosted functions, every command and every method, the pilot, and nothing about what runs behind`, () => {
+  test(`${name}: hosted functions, every command and every method, open to every account, and nothing about what runs behind`, () => {
     const text = read(name);
     assert.deepEqual(METHODS.sort(), ["addTesters", "buyPack", "countries", "deploy", "envelope", "get", "handBack", "handBackAll", "handoffs", "invoke", "list", "logs", "messagePrice", "messagePrices", "promote", "remove", "rollback", "setAlerts", "setAutoTopUp", "setCountries", "setDailyCap", "tracks"]);
     assert.deepEqual(COMMANDS.filter((c) => !text.includes(c)), []);
@@ -84,7 +84,7 @@ for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
       assert.ok(text.includes(word), `${word} is missing`);
     }
     assert.ok(text.toLowerCase().includes("outbound network is open, declare your hosts in `reseau`"));
-    assert.ok(text.toLowerCase().includes("pilot"), "« pilot » or « pilote »: access opens on request");
+    assert.ok(!text.includes("not in the pilot") && !text.includes("pas encore dans le pilote"), "hosted bots are open to every account");
     // Dépôt public : pas de tiret cadratin, et ce qui tourne derrière ne regarde personne.
     assert.ok(!text.includes("\u2014"));
     assert.deepEqual(["AWS", "Lambda", "Amazon"].filter((w) => text.includes(w)), []);
