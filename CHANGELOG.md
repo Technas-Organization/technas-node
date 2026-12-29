@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.71.0
+
+- `bot.onCallInterrupted((interrupted, ctx) => …)`: your code is told each time the caller cuts the assistant off, by
+  speaking over it or with a key: its voice, a sentence of the bot, or the sound your server sends on the live stream.
+  It receives a `CallInterrupted` (`interrupted.at`, `.id`, `.turn`, `.elapsed`) and returns nothing, a `Say` or
+  `new Say("…").hangup()`, as `bot.onCallMicrophone` does. It is not a turn of the conversation, and it never comes
+  during the announcement. The manifest lists `call.interrupted` and nothing else: it needs neither the live stream
+  nor the camera, only `onCallSpeech` or `calls: Calls.AI`.
+- Try it: `await bot.testCallInterrupted({ at: 12.5 })`, `callInterruptedEvent({ at: 12.5 })`,
+  `technas run . --call-interrupted [--interrupted-at 12.5]`, `technas invoke NAME --call-interrupted`, and
+  `call_interrupted` / `interrupted_at` in the MCP tools. `EventType.CALL_INTERRUPTED` is `"call.interrupted"`.
+- The live stream of a call says the same moment: `Interrupted` (`import { Interrupted } from "technas/stream"`), a
+  frame of type 6 (`FrameType.INTERRUPTED`) with no payload: `frame.type === "interrupted"`, `frame.atMs`. It is a
+  moment, not a state: one frame each time, never said again to a reader that connects later. It comes whether the
+  stream carries the sound of the caller or not. When it comes, Technas has already dropped the sound your server sent
+  that was not played yet: stop sending the rest of that sentence. `decode` and `encode` read and write it.
+- `bot.callStream({ sendAudio: true, interruptible: false })`: the caller speaking no longer drops the sound your
+  server sent, which keeps playing. The `Interrupted` frame still comes, and `stream.flush()` still drops the sound
+  when your server decides. `interruptible` is true when you leave it out, and the manifest is then exactly the one
+  of 0.70.2; `interruptible: false` without `sendAudio: true` is refused on your machine.
+- `await replay({ interruptedAt: 2 })`: the caller cuts the assistant off at 2 s, with or without sound.
+- A reader of 0.70.2 or before skips a frame of type 6 and goes on: nothing breaks, it only is not told of the cut.
+- Not open on every Technas yet: where it is not, no `call.interrupted` comes and no frame of type 6 is sent.
+  technas-python has `@bot.on_call_interrupted`, `bot.test_call_interrupted`, `interruptible=False` and the
+  `Interrupted` frame too.
+
 ## 0.70.2
 
 - What to do about `unavailable` is said rightly: hosting is stopped for the moment, or the message names something

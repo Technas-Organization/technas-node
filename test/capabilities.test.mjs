@@ -17,7 +17,7 @@ import { createTechnas } from "../src/index.js";
 const RAW = readFileSync(new URL("./capabilities.json", import.meta.url));
 const CAPABILITIES = JSON.parse(RAW.toString("utf8")).capabilities;
 // The same file in technas-python. A capability added or caught up changes the two files, and this.
-const CONTRACT_SHA256 = "ca2989c59595c252dcf861ed3e00e2816932ba503956acaf74b05f0bd939d4cc";
+const CONTRACT_SHA256 = "f57607da64b519f7ad69f872d798a9eca5cfd0dd98feda3ea1a5524088550df0";
 const SECRET = "tps_test_pk_x.whsec_y";
 const STATES = ["present", "planned", "none"];
 // The products whose methods must each be named. `accounts` and `pay.client` belong to the thin packages.

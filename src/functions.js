@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are open to every account. `unavailable` means hosting is stopped for the moment at Technas.
-import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, localCallbacks, localStream, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.70.2";
+export const VERSION = "0.71.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -47,7 +47,7 @@ export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"];
-export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.end",
+export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 /**
@@ -282,6 +282,8 @@ export const EventType = Object.freeze({
   CALL_CAMERA: "call.camera",
   /** The caller muted the microphone, or opened it again, during a call, audio or video (`bot.onCallMicrophone`). */
   CALL_MICROPHONE: "call.microphone",
+  /** The caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). */
+  CALL_INTERRUPTED: "call.interrupted",
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   CALL_STREAM: "call.stream",
   CALL_END: "call.end",
@@ -518,7 +520,7 @@ function manifestDefects(m) {
   if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
-    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.end"].find((e) => m.evenements.includes(e));
+    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
   // camera: how often the bot receives an image of the camera (bot.onCallVideo({ every }, …)).
@@ -538,13 +540,17 @@ function manifestDefects(m) {
   } else if (!isObject(m.flux) || Object.keys(m.flux).some((key) => !["audio", "video", "images_par_s", "annonce", "entrant"].includes(key))
     || typeof (m.flux.audio ?? false) !== "boolean" || typeof (m.flux.video ?? false) !== "boolean") {
     defects.push("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": \"…\", "
-      + "\"entrant\": {\"audio\": true or false, \"video\": true or false}}: write bot.callStream({ audio: true, video: true, fps: 5 })");
-  } else if ("entrant" in m.flux && (!isObject(m.flux.entrant) || Object.keys(m.flux.entrant).some((key) => !["audio", "video"].includes(key))
+      + "\"entrant\": {\"audio\": true or false, \"video\": true or false, \"coupure\": true or false}}: write bot.callStream({ audio: true, video: true, fps: 5 })");
+  } else if ("entrant" in m.flux && (!isObject(m.flux.entrant) || Object.keys(m.flux.entrant).some((key) => !["audio", "video", "coupure"].includes(key))
     || Object.values(m.flux.entrant).some((value) => typeof value !== "boolean"))) {
-    defects.push("`flux.entrant` is {\"audio\": true or false, \"video\": true or false}, what your server may send into the call: "
+    defects.push("`flux.entrant` is {\"audio\": true or false, \"video\": true or false, \"coupure\": true or false}, what your server may send into the call: "
       + "write bot.callStream({ sendAudio: true, sendVideo: true })");
   } else {
     if (m.flux.audio === false && !m.flux.video && m.flux.entrant?.audio !== true && m.flux.entrant?.video !== true) defects.push("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true (bot.callStream({ audio: true }))");
+    if (m.flux.entrant?.coupure === false && m.flux.entrant.audio !== true) {
+      defects.push("`flux.entrant.coupure` false keeps the sound your server sends playing when the caller cuts in: it goes with \"audio\": true in `flux.entrant` "
+        + "(bot.callStream({ sendAudio: true, interruptible: false }))");
+    }
     const rate = "images_par_s" in m.flux ? m.flux.images_par_s : LIMITS.callStreamFpsMin;
     if (!Number.isInteger(rate) || rate < LIMITS.callStreamFpsMin || rate > LIMITS.callStreamFpsMax) {
       defects.push(`\`flux.images_par_s\` is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}: write bot.callStream({ fps: 5 })`);
@@ -1560,9 +1566,9 @@ export function responseDefects(eventType, response, offered = null) {
     if ("fin" in response && !["raccrocher", "humain"].includes(response.fin)) return ["`fin` is \"raccrocher\" or \"humain\""];
     return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   }
-  // An image of the camera, the camera turned off or back on, the microphone muted or opened again: nothing to say most of
-  // the time, else a sentence, then maybe the end.
-  if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone") {
+  // An image of the camera, the camera turned off or back on, the microphone muted or opened again, the assistant cut
+  // off: nothing to say most of the time, else a sentence, then maybe the end.
+  if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone" || eventType === "call.interrupted") {
     const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil"].includes(key));
     if (extra) return [`${eventType} answers {} or { dire, fin }: \`${extra}\` does not go there`];
     if (!("dire" in response)) return "fin" in response ? ["`fin` goes with `dire`: the voice says a sentence, then hangs up"] : [];
@@ -1888,6 +1894,7 @@ const EVENT_DEFAULTS = {
   "call.video": { call: "essai", image: null, at: 0, turn: 1, elapsed: 0 },
   "call.camera": { call: "essai", camera: { on: false }, at: 0, turn: 1, elapsed: 0 },
   "call.microphone": { call: "essai", microphone: { on: false }, at: 0, turn: 1, elapsed: 0 },
+  "call.interrupted": { call: "essai", at: 0, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
@@ -1990,6 +1997,16 @@ export function callCameraEvent(on, options = {}) {
 export function callMicrophoneEvent(on, options = {}) {
   const change = microphoneChange(on, { at: options.at, turn: options.turn, elapsed: options.elapsed }, refused, "callMicrophoneEvent(false)");
   return tried("call.microphone", { microphone: change.toEvent(), at: change.at, turn: change.turn, elapsed: change.elapsed }, options);
+}
+
+/**
+ * A `call.interrupted` event to give to `invoke` or `run`: the caller cut the assistant off, by speaking over it or
+ * with a key (`bot.onCallInterrupted`). `at`: seconds since the call started.
+ */
+export function callInterruptedEvent(options = {}) {
+  if (!isObject(options)) throw refused(`the options of callInterruptedEvent are an object, e.g. callInterruptedEvent({ at: 12.5 }), received ${typeof options}.`);
+  const moment = interruption({ at: options.at, turn: options.turn, elapsed: options.elapsed }, refused);
+  return tried("call.interrupted", { at: moment.at, turn: moment.turn, elapsed: moment.elapsed }, options);
 }
 
 /**
