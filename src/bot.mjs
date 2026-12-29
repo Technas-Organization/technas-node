@@ -30,6 +30,7 @@
 //   bot.onCallVideo({ every: 5 }, (image, ctx) => looks(image.data) ? null : new Say("Regardez l'écran."));   // a video call: the camera
 //   bot.onCallCamera((camera, ctx) => camera.on ? null : new Say("Merci de rallumer votre caméra."));         // camera off, or back on
 //   bot.onCallMicrophone((microphone, ctx) => microphone.on ? null : new Say("Je ne vous entends plus."));    // microphone muted, or open again
+//   bot.onCallInterrupted((interrupted, ctx) => { ctx.state.cut = interrupted.at; });                         // the caller cut the assistant off
 //   bot.beforeReply((message, ctx) => (message.text === "horaires" ? Reply.text("Ouvert de 8 h à 18 h.") : undefined));
 //   bot.onToolCall((call, ctx) => (call.tool === "rembourser" ? call.deny("Une personne s'en charge.") : call.allow()));
 //
@@ -98,6 +99,8 @@ const CALL_VIDEO = "call.video";
 const CALL_CAMERA = "call.camera";
 // The caller muted the microphone, or opened it again, during a call, audio or video: bot.onCallMicrophone receives it.
 const CALL_MICROPHONE = "call.microphone";
+// The caller cut the assistant off, by speaking over it or with a key: bot.onCallInterrupted receives it.
+const CALL_INTERRUPTED = "call.interrupted";
 // Never received: in the manifest, it says that the bot asks for the live stream of its calls (bot.callStream).
 const CALL_STREAM = "call.stream";
 // What an image of the camera is: a JPEG.
@@ -2527,6 +2530,56 @@ export function microphoneChange(on, { at = 0, turn = 1, elapsed, sender = "", c
     throw refuse(`at is the seconds since the call started when the microphone changed, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
   }
   return new CallMicrophone({ on, at, id: call, turn, elapsed: elapsed ?? Math.floor(at), sender, country, language });
+}
+
+/**
+ * The caller cut the assistant off during a call, by speaking over it or with a key. Read only. `bot.onCallInterrupted` receives one.
+ *
+ *   interrupted.at     // seconds since the call started: 12.4
+ */
+export class CallInterrupted {
+  /**
+   * @param {{ at?: number, id?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
+   *   language?: string | null, usage?: CallUsage | null }} [fields]
+   */
+  constructor({ at = 0, id = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null } = {}) {
+    /** Seconds since the call started when the caller cut the assistant off: 12.4. */
+    this.at = secondsOf(at);
+    /** The id of the call: the same as in CallStart and CallEnd. */
+    this.id = String(id ?? "");
+    /** The turn of the call the assistant was cut off in, from 1. */
+    this.turn = countOf(turn, 1);
+    /** Seconds since the call started, whole. */
+    this.elapsed = countOf(elapsed);
+    /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+    this.sender = String(sender ?? "");
+    /** The country of the number, two letters, or null. */
+    this.country = country === undefined || country === null ? null : String(country);
+    /** The language of the bot, or null. */
+    this.language = language ?? null;
+    /** What the voice of the call has used so far (`CallUsage`), or null when Technas does not say it. */
+    this.usage = usage instanceof CallUsage ? usage : null;
+    Object.freeze(this);
+  }
+
+  /** What a `call.interrupted` event says. You never need to call it. @returns {CallInterrupted} */
+  static fromEvent(event) {
+    const given = isObject(event) ? event : {};
+    return new CallInterrupted({ at: given.at, id: given.call, turn: given.turn, elapsed: given.elapsed, sender: given.from,
+      country: given.country, language: given.language, usage: CallUsage.fromEvent(given.usage) });
+  }
+}
+
+/**
+ * The moment a try plays, when the caller cuts the assistant off. `refuse` builds the error of the one who asked.
+ * Shared with `callInterruptedEvent`.
+ * @returns {CallInterrupted}
+ */
+export function interruption({ at = 0, turn = 1, elapsed, sender = "", country = null, call = "essai", language = null } = {}, refuse) {
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0) {
+    throw refuse(`at is the seconds since the call started when the caller cut the assistant off, 0 or more, e.g. { at: 12.5 }, received ${show(at)}.`);
+  }
+  return new CallInterrupted({ at, id: call, turn, elapsed: elapsed ?? Math.floor(at), sender, country, language });
 }
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
@@ -6807,8 +6860,9 @@ export class Spoken {
 }
 
 /**
- * What `bot.testCallVideo`, `bot.testCallCamera` and `bot.testCallMicrophone` give back: what the bot did with one
- * image of the camera, or when the caller turned the camera off or back on, or muted the microphone or opened it again.
+ * What `bot.testCallVideo`, `bot.testCallCamera`, `bot.testCallMicrophone` and `bot.testCallInterrupted` give back:
+ * what the bot did with one image of the camera, or when the caller turned the camera off or back on, muted the
+ * microphone or opened it again, or cut the assistant off.
  */
 export class Watched {
   /**
@@ -6895,6 +6949,7 @@ const HOOKS = Object.freeze({
   [CALL_VIDEO]: ["onCallVideo", "(image, ctx) => new Say(\"...\") or nothing"],
   [CALL_CAMERA]: ["onCallCamera", "(camera, ctx) => new Say(\"...\") or nothing"],
   [CALL_MICROPHONE]: ["onCallMicrophone", "(microphone, ctx) => new Say(\"...\") or nothing"],
+  [CALL_INTERRUPTED]: ["onCallInterrupted", "(interrupted, ctx) => new Say(\"...\") or nothing"],
   [CALL_END]: ["onCallEnd", "(call, ctx) => Reply.text(\"Merci pour votre appel.\")"],
   [BEFORE_REPLY]: ["beforeReply", "(message, ctx) => Reply.text(\"...\") or nothing"],
   [TOOL_CALL]: ["onToolCall", "(call, ctx) => call.allow(), call.deny(\"...\") or call.replace({ ... })"],
@@ -8875,6 +8930,29 @@ export class Bot {
   }
 
   /**
+   * The caller cut the assistant off during a call, by speaking over it or with a key. Return nothing, or a Say.
+   *
+   *   bot.onCallInterrupted((interrupted, ctx) => {
+   *     ctx.state.cuts = (ctx.state.cuts ?? 0) + 1;                 // interrupted.at: seconds since the call started
+   *     if (ctx.state.cuts >= 3) return new Say("Je vous écoute.");
+   *   });
+   *
+   * When it comes: during any call, each time the caller cuts off what the assistant was saying (its voice, a
+   * sentence of the bot, or the sound your server sends on the live stream), by speaking over it or by pressing a
+   * key. Never during the announcement of a call that is listened to. It is not a turn of the conversation: what the
+   * caller says next comes to `onCallSpeech` as usual. It needs neither the live stream nor the camera.
+   *
+   * Return nothing (the usual case), a Say or a string (the voice says the sentence), or `new Say("…").hangup()`.
+   * Nothing else: no hand-off, menu, live talk, file, silence or written message here. Needs `onCallSpeech`, or
+   * `calls: Calls.AI`.
+   *
+   * @param {(interrupted: CallInterrupted, ctx: Context) => Say | string | void | Promise<Say | string | void>} handler
+   */
+  onCallInterrupted(handler) {
+    return this.#hook(CALL_INTERRUPTED, handler);
+  }
+
+  /**
    * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller and,
    * in a video call, the images of the camera, as bytes. A server that transcribes, scores or records what is said.
    * With `sendAudio` or `sendVideo`, your server may also talk and show images in the call, on the same connection.
@@ -8899,6 +8977,11 @@ export class Bot {
    * opens with the announcement. A bot whose server only talks writes `audio: false` in full: nothing is listened
    * to, nothing is announced, and `call.stream` is null on a call where Technas grants nothing to send.
    *
+   * `interruptible` (true), with `sendAudio`: when the caller cuts in, Technas drops the sound your server sent that
+   * was not played yet, and your reader receives an `Interrupted` frame: stop sending the rest of that sentence.
+   * `interruptible: false` keeps your sound playing while the caller speaks; the frame still comes, and
+   * `stream.flush()` still drops the sound when YOU decide.
+   *
    * The caller is always told: when the sound is streamed, the first words of the call say that the call is
    * listened to. Technas says them itself, in the language of the call. `announce` only changes the words (10 to 300
    * characters): the announcement is mandatory, an empty one is refused.
@@ -8906,23 +8989,27 @@ export class Bot {
    * Your server reads the stream with `connect(url, secret)` of `technas/stream`. Called once. Needs `onCallStart`,
    * and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is refused.
    *
-   * @param {{ audio?: boolean, video?: boolean, fps?: number, announce?: string, sendAudio?: boolean, sendVideo?: boolean }} [options]
+   * @param {{ audio?: boolean, video?: boolean, fps?: number, announce?: string, sendAudio?: boolean, sendVideo?: boolean, interruptible?: boolean }} [options]
    */
   callStream(options = {}) {
     const example = "bot.callStream({ audio: true, video: false, fps: 5 })";
     if (this.#stream) throw new BotError("invalid_bot", `bot.callStream is called once: a bot has one stream. ${example}.`);
     if (!isPlain(options)) throw new BotError("invalid_bot", `bot.callStream takes its options: ${example}, received ${show(options)}.`);
-    const unknown = Object.keys(options).find((key) => !["audio", "video", "fps", "announce", "sendAudio", "sendVideo"].includes(key));
+    const unknown = Object.keys(options).find((key) => !["audio", "video", "fps", "announce", "sendAudio", "sendVideo", "interruptible"].includes(key));
     if (unknown !== undefined) {
-      throw new BotError("invalid_bot", `bot.callStream({ ${unknown} }): the options are audio, video, fps, announce, sendAudio and sendVideo, e.g. ${example}.`);
+      throw new BotError("invalid_bot", `bot.callStream({ ${unknown} }): the options are audio, video, fps, announce, sendAudio, sendVideo and interruptible, e.g. ${example}.`);
     }
-    const { audio = true, video = false, fps = LIMITS.callStreamFps, announce, sendAudio = false, sendVideo = false } = options;
-    for (const [name, value] of [["audio", audio], ["video", video], ["sendAudio", sendAudio], ["sendVideo", sendVideo]]) {
+    const { audio = true, video = false, fps = LIMITS.callStreamFps, announce, sendAudio = false, sendVideo = false, interruptible = true } = options;
+    for (const [name, value] of [["audio", audio], ["video", video], ["sendAudio", sendAudio], ["sendVideo", sendVideo], ["interruptible", interruptible]]) {
       if (typeof value !== "boolean") throw new BotError("invalid_bot", `bot.callStream({ ${name} }): true or false, received ${show(value)}.`);
     }
     if (!audio && !video && !sendAudio && !sendVideo) {
       throw new BotError("invalid_bot", `bot.callStream({ audio: false, video: false }) asks for nothing: a stream carries the sound, the images, or both. ${example} `
         + "(or { audio: false, sendAudio: true } for a server that only talks).");
+    }
+    if (!interruptible && !sendAudio) {
+      throw new BotError("invalid_bot", "bot.callStream({ interruptible: false }) goes with sendAudio: true: it keeps the sound YOUR server sends playing when the caller "
+        + "cuts in, and this bot sends none. Write bot.callStream({ sendAudio: true, interruptible: false }), or leave interruptible out.");
     }
     if (!Number.isInteger(fps) || fps < LIMITS.callStreamFpsMin || fps > LIMITS.callStreamFpsMax) {
       throw new BotError("invalid_bot", `bot.callStream({ fps }): fps is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax} `
@@ -8943,8 +9030,9 @@ export class Bot {
       }
     }
     // entrant: absent when the server sends nothing, so that nothing changes for a bot that only listens.
+    // coupure: written only when false, so that the manifest of a bot that sets nothing stays the one it was.
     this.#stream = { audio, video, images_par_s: fps, ...(words === null ? {} : { annonce: words }),
-      ...(sendAudio || sendVideo ? { entrant: { audio: sendAudio, video: sendVideo } } : {}) };
+      ...(sendAudio || sendVideo ? { entrant: { audio: sendAudio, video: sendVideo, ...(interruptible ? {} : { coupure: false }) } } : {}) };
     return this;
   }
 
@@ -9106,7 +9194,7 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} is built with { media: true } but nothing reads a file: add bot.onMedia((message, ctx) => Reply.text("...")), `
         + "or bot.onMessage(...) and read message.media in it.");
     }
-    const alone = [CALL_START, CALL_KEYS, CALL_VIDEO, CALL_CAMERA, CALL_MICROPHONE, CALL_END].find((event) => hooked.includes(event));
+    const alone = [CALL_START, CALL_KEYS, CALL_VIDEO, CALL_CAMERA, CALL_MICROPHONE, CALL_INTERRUPTED, CALL_END].find((event) => hooked.includes(event));
     if (alone && !byAi && !hooked.includes(CALL_SPEECH)) {
       throw new BotError("invalid_bot", alone === CALL_KEYS
         ? `The bot ${this.name} has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. `
@@ -9576,8 +9664,8 @@ export class Bot {
       const cancel = cancelOf.get(ctx);
       return done(this.#withLater(say.toWire(), later, callbacks, cancel, ctx), { say, later, callbacks, cancel });
     }
-    if (event.type === CALL_VIDEO || event.type === CALL_CAMERA || event.type === CALL_MICROPHONE) {
-      const watched = event.type === CALL_VIDEO ? CallVideo : event.type === CALL_CAMERA ? CallCamera : CallMicrophone;
+    if (event.type === CALL_VIDEO || event.type === CALL_CAMERA || event.type === CALL_MICROPHONE || event.type === CALL_INTERRUPTED) {
+      const watched = { [CALL_VIDEO]: CallVideo, [CALL_CAMERA]: CallCamera, [CALL_MICROPHONE]: CallMicrophone, [CALL_INTERRUPTED]: CallInterrupted }[event.type];
       const returned = await handler(watched.fromEvent({ ...event, language }), ctx);
       if (returned === undefined || returned === null) return done({}, { say: null });
       const say = Say.from(returned, where);
@@ -9585,7 +9673,7 @@ export class Bot {
         [say.silent, "Say.silence()"], [say.plays.length > 0, ".play(…)"], [say.actions.length > 0, "a written message or a file"],
         [say.noVoiceLine, ".withoutVoiceLine()"], [say.noSounds, ".withoutSounds()"]].find(([there]) => there);
       if (wrong) {
-        throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${{ [CALL_VIDEO]: "an image", [CALL_CAMERA]: "the camera goes off or back on", [CALL_MICROPHONE]: "the microphone is muted or opened again" }[event.type]}, the voice says a sentence `
+        throw new ReplyError(`bot.${method} returned ${wrong[1]}: after ${{ [CALL_VIDEO]: "an image", [CALL_CAMERA]: "the camera goes off or back on", [CALL_MICROPHONE]: "the microphone is muted or opened again", [CALL_INTERRUPTED]: "the caller cuts the assistant off" }[event.type]}, the voice says a sentence `
           + "(new Say(\"…\")), says it and hangs up (new Say(\"…\").hangup()), or the bot returns nothing and the call goes on. "
           + "The rest belongs to bot.onCallSpeech and bot.onCallKeys.");
       }
@@ -10319,6 +10407,25 @@ export class Bot {
       (said) => new BotError("invalid_event", `testCallMicrophone: ${said}`), "bot.testCallMicrophone(false)");
     const answer = await this.#play("testCallMicrophone", { type: CALL_MICROPHONE, call: change.id, microphone: change.toEvent(), at: change.at, turn: change.turn,
       elapsed: change.elapsed }, options);
+    return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
+  }
+
+  /**
+   * Plays the caller cutting the assistant off, on this machine: no call is placed and nobody speaks.
+   *
+   *   const watched = await bot.testCallInterrupted({ at: 42.5 });
+   *   assert.equal(watched.say, null);                                                // the bot only took note
+   *   assert.deepEqual(watched.state, { cuts: 1 });
+   *
+   * @param {{ at?: number, turn?: number, elapsed?: number, call?: string, state?: Record<string, unknown>, sender?: string, country?: string,
+   *   secrets?: Record<string, string>, now?: Date, log?: Function, technas?: object }} [options] at: seconds since the call started (`interrupted.at`)
+   * @returns {Promise<Watched>}
+   */
+  async testCallInterrupted(options = {}) {
+    if (!isObject(options)) throw new BotError("invalid_event", `testCallInterrupted: the options are an object, e.g. { at: 12.5 }, received ${show(options)}.`);
+    const moment = interruption({ at: options.at, turn: options.turn, elapsed: options.elapsed, call: options.call },
+      (said) => new BotError("invalid_event", `testCallInterrupted: ${said}`));
+    const answer = await this.#play("testCallInterrupted", { type: CALL_INTERRUPTED, call: moment.id, at: moment.at, turn: moment.turn, elapsed: moment.elapsed }, options);
     return new Watched(answer.say, answer.state, this.#wired(answer, options), answer.profiled.profile);
   }
 

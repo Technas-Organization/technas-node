@@ -56,7 +56,7 @@ const follow = (microphone, ctx) => {
 
 test("the names: the event after call.camera, the class, the constant", () => {
   assert.equal(EventType.CALL_MICROPHONE, "call.microphone");
-  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.microphone", "call.end"]);
+  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end"]);
 });
 
 test("CallMicrophone: on only when the event says true; at; read only", () => {
@@ -341,8 +341,8 @@ test("a frame of type 5 says the microphone of the caller: decode, encode, and w
   assert.equal(inspect(new Microphone(true, 3)), "Microphone { on: true, atMs: 3 }");
   // The camera is not the microphone, and the next type stays unknown.
   assert.ok(decode(Buffer.from([3, 0, 0, 0, 0, 1])) instanceof Camera && !(decode(Buffer.from([3, 0, 0, 0, 0, 1])) instanceof Microphone));
-  assert.ok(decode(Buffer.from([6, 0, 0, 0, 0, 1])) instanceof Unknown);
-  assert.throws(() => encode({ type: "microphone", on: true, atMs: 3 }), (error) => error instanceof StreamError && error.message.includes("a Camera, a Microphone or an End"));
+  assert.ok(decode(Buffer.from([7, 0, 0, 0, 0, 1])) instanceof Unknown);
+  assert.throws(() => encode({ type: "microphone", on: true, atMs: 3 }), (error) => error instanceof StreamError && error.message.includes("a Camera, a Microphone, an Interrupted or an End"));
 });
 
 test("a frame of microphone that is not one byte 0 or 1 is refused", () => {
@@ -404,7 +404,7 @@ test("the guide: the handler, the try, the class, the options, the wire, the fra
     assert.ok(told.includes(word), word);
   }
   const handlers = GUIDE.calls.handlers.map((handler) => handler.method);
-  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallEnd"]);
+  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallInterrupted", "onCallEnd"]);
   assert.deepEqual(GUIDE.calls.handlers.find((handler) => handler.method === "onCallMicrophone").try, "technas run . --call-microphone off --microphone-at 12.5");
   const text = guideText();
   for (const word of ["onCallMicrophone", "--call-microphone"]) assert.ok(text.includes(word), word);
@@ -419,12 +419,12 @@ test("the types: the class, the handler, the try, the event, the frame, the opti
   }
   const wire = read("src/functions.d.ts");
   for (const word of ["export interface CallMicrophoneEvent extends EventCommon {", 'type: "call.microphone";', "microphone: { on: boolean };", 'readonly CALL_MICROPHONE: "call.microphone";',
-    "| CallCameraEvent | CallMicrophoneEvent |", "export declare function callMicrophoneEvent(on: boolean,"]) {
+    "| CallCameraEvent | CallMicrophoneEvent | CallInterruptedEvent |", "export declare function callMicrophoneEvent(on: boolean,"]) {
     assert.ok(wire.includes(word), word);
   }
   const frames = read("src/stream.d.ts");
-  for (const word of ["readonly MICROPHONE: 5", "export declare class Microphone {", 'readonly type: "microphone";', "export type Frame = Audio | Video | Camera | Microphone | End | Flush | Unknown;",
-    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone>;", "microphoneOff?: [number, number] | null;"]) {
+  for (const word of ["readonly MICROPHONE: 5", "export declare class Microphone {", 'readonly type: "microphone";', "export type Frame = Audio | Video | Camera | Microphone | Interrupted | End | Flush | Unknown;",
+    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone | Interrupted>;", "microphoneOff?: [number, number] | null;"]) {
     assert.ok(frames.includes(word), word);
   }
 });
@@ -441,7 +441,7 @@ test("the docs tell the microphone: the handler, its try, the frame of the strea
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.70.0\n"));
   for (const word of ["onCallMicrophone", "CallMicrophone", "testCallMicrophone", "callMicrophoneEvent", "Microphone", "type 5", "microphoneOff", "audio call"]) assert.ok(top.includes(word), word);
   assert.ok(!top.includes("—"));
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallCamera`, `onCallMicrophone` (or|ou) `onCallEnd`/.test(read(name)), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallCamera`, `onCallMicrophone`, `onCallInterrupted` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 
 test("a bot written with t and tools still has no microphone unless it asks for it", () => {

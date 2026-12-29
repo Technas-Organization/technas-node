@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. Sur la machine du développeur, `technas login <code>` le remplace (0.67.0) : la clé est rangée dans `~/.technas/credentials.json` (droits 600), lue quand `TECHNAS_SECRET` est absent, et `TECHNAS_SECRET` garde toujours la priorité. **Le code vient de la Console (Développeurs › Clés) et change toutes les 30 secondes : vous, l'agent, ne pouvez pas le lire.** S'il manque, demandez à l'utilisateur de copier la ligne `technas login …` affichée dans la Console et de la lancer lui-même ; ne lisez pas ce fichier, ne l'affichez pas, ne le commitez pas. `technas logout` révoque la clé (sauf si un bot `{ sdk: true }` tourne avec : la commande le dit ; `--revoke` force, `--keep-key` oublie seulement). Depuis le code, Node seulement : `import { Session, SecretSource, LoginError } from "technas/login"` (`Session.open(code)`, `Session.current()`, `Session.close()`, `secretSource()` rend `SecretSource.ENVIRONMENT`, `SecretSource.LOGIN` ou `SecretSource.NONE`). **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.2` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.71.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -592,7 +592,7 @@ ok · local · 6 ms
   écrit (voir « Le renvoi à l'équipe »).
 - Le silence n'est pas un événement pendant l'appel. Un long silence termine l'appel, et `onCallEnd`
   le reçoit avec la raison `"silence"`.
-- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted` ou `onCallEnd` sans `onCallSpeech` est refusé : personne ne répondrait
   (avec `calls: Calls.AI`, `onCallKeys` va seul). Un seul bot par compte répond aux appels. Son `timeout` est de 6 secondes au plus.
 - **La caméra, en appel vidéo** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
   remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ; `bot.onCallVideo(handler)`
@@ -617,6 +617,14 @@ ok · local · 6 ms
   `calls: Calls.AI`, et rien de la caméra : ni `onCallVideo` ni `onCallCamera`. Tant que le micro est coupé l'appelant ne dit
   rien, donc aucun `onCallSpeech` n'arrive. À essayer : `await bot.testCallMicrophone(false, { at: 12.5 })` rend un
   `Watched`, et `technas run . --call-microphone off --microphone-at 12.5` le joue.
+- **L'appelant coupe la parole de l'assistant** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`)
+  prévient votre code chaque fois que l'appelant coupe ce que l'assistant était en train de dire, en parlant par-dessus ou
+  par une touche : sa voix, une phrase du bot, ou le son que votre serveur envoie dans le flux. `interrupted.at` donne les
+  secondes depuis le début de l'appel. Il n'arrive jamais pendant l'annonce d'un appel écouté. Ce n'est pas un tour de
+  conversation : ce que l'appelant dit ensuite arrive à `onCallSpeech` comme d'habitude. Ne rendez rien (le cas courant), un
+  `Say` (la voix le dit) ou `new Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige `onCallSpeech` ou
+  `calls: Calls.AI`, et ni le flux ni la caméra. À essayer : `await bot.testCallInterrupted({ at: 12.5 })` rend un
+  `Watched`, et `technas run . --call-interrupted --interrupted-at 12.5` le joue.
 - **Le flux d'un appel en direct, lu par votre serveur** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })`
   demande le son de l'appelant et, en appel vidéo, les images de sa caméra, en octets, pendant l'appel : un serveur à vous
   qui transcrit, note ou enregistre ce qui se dit. Au décroché, `bot.onCallStart` reçoit `call.stream` (`url`, `secret`,
@@ -649,6 +657,7 @@ ok · local · 6 ms
       else if (frame.type === "video") images += 1;                                             // frame.jpeg : un JPEG entier
       else if (frame.type === "camera") console.log(frame.on ? "caméra allumée" : "caméra coupée", frame.atMs);
       else if (frame.type === "microphone") console.log(frame.on ? "micro ouvert" : "micro coupé", frame.atMs);
+      else if (frame.type === "interrupted") console.log("l'appelant a coupé la parole de l'assistant", frame.atMs);
     }
     console.log(`appel fini : ${seconds.toFixed(1)} s de son, ${images} images`);
   }
@@ -659,6 +668,13 @@ ok · local · 6 ms
     puis envoie une trame par changement. Tant que le micro est coupé, Technas n'envoie aucun son : aucune trame audio
     n'arrive avant une trame de micro dont `on` vaut `true`. Ce silence est celui de l'appelant, pas un flux cassé. Dans un
     test, `await replay({ microphoneOff: [2, 3] })` le coupe de 2 s à 3 s.
+  - **L'appelant a coupé la parole de l'assistant** (0.71.0). Une trame de type 6, `frame.type === "interrupted"`
+    (`Interrupted`, `frame.atMs`), le dit chaque fois que l'appelant coupe l'assistant, en parlant par-dessus ou par une
+    touche : sa voix, une phrase du bot, ou le son que votre serveur envoie. C'est un instant, pas un état : elle n'est pas
+    redite à un lecteur qui se connecte plus tard. Elle arrive que le flux porte ou non le son de l'appelant, et jamais
+    pendant l'annonce. Quand elle arrive, Technas a déjà jeté le son que votre serveur avait envoyé et qui n'était pas
+    encore joué : cessez d'envoyer la suite de cette phrase. Dans un test, `await replay({ interruptedAt: 2 })` la joue à
+    2 s, `interruptedAt: [1, 2.5]` plusieurs fois.
   - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est écouté.
     Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce: "…"` ne change que les mots (10 à
     300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être dite, aucun son ne part.
@@ -669,7 +685,7 @@ ok · local · 6 ms
   - Le secret ne s'affiche jamais : `console.log`, `String`, `JSON.stringify` et `ctx.log` écrivent `***`, et `technas run`
     le cache. Il voyage dans l'en-tête `Authorization: Bearer` du WebSocket, suivi du secret, jamais dans une adresse ;
     `connect(url, secret)` refuse une adresse qui le contient, et une adresse qui n'est pas en `wss://`.
-  - `connect(url, secret)` rend des trames `Audio` (`frame.pcm`), `Video` (`frame.jpeg`) et `Camera` (`frame.on`), chacune
+  - `connect(url, secret)` rend des trames `Audio` (`frame.pcm`), `Video` (`frame.jpeg`), `Camera` et `Microphone` (`frame.on`) et `Interrupted`, chacune
     avec `frame.type` et `frame.atMs` (millisecondes depuis le début de l'appel), jusqu'à la fin de l'appel ;
     `stream.format` est le premier message du flux (`audio.rate`, `audio.frameMs`, `video.fps`) ; `StreamRefused` veut dire
     un flux inconnu ou fini, ou un mauvais secret. Sur un vrai appel : `call.stream` peut valoir `null` même pour un
@@ -703,7 +719,11 @@ ok · local · 6 ms
     const stream = await connect(url, secret).open();
     await stream.sendAudio(pcm);                         // PCM 16 bits, mono, 16 000 Hz, toute longueur à partir de 20 ms
     await stream.sendVideo(jpeg);                        // un JPEG entier, 300 000 octets au plus
-    await stream.flush();                                // l'appelant coupe la parole : jeter le son pas encore joué
+    await stream.flush();                                // jeter le son pas encore joué
+    ```
+
+    ```js
+    bot.callStream({ sendAudio: true, interruptible: false });   // votre son continue quand l'appelant coupe la parole
     ```
 
     - **`audio` vaut `true` quand vous ne l'écrivez pas**, avec `sendAudio` aussi : le bot écoute alors
@@ -718,13 +738,20 @@ ok · local · 6 ms
       au plus ; Technas le ramène à 640 points. Deux secondes sans image et le visage de l'assistant revient.
     - `stream.flush()` jette le son envoyé et pas encore joué. Il arrête un `sendAudio` en cours et emporte le son
       qui attend chez Technas : du son envoyé juste avant un `flush` peut ne jamais être joué.
+    - **Quand l'appelant coupe la parole** (0.71.0), Technas jette de lui-même le son que vous aviez envoyé et qui
+      n'était pas encore joué, et votre lecteur reçoit une trame `interrupted` : cessez d'envoyer la suite de cette
+      phrase, sinon elle est jouée après la coupure. `bot.callStream({ sendAudio: true, interruptible: false })`
+      change cela : la parole de l'appelant ne jette pas votre son, qui continue de jouer ; la trame `interrupted`
+      arrive quand même, et `stream.flush()` jette toujours le son quand votre serveur le décide.
+      `interruptible: false` sans `sendAudio: true` est refusé.
     - Ce que Technas ne prendrait pas est refusé sur votre serveur, avant tout envoi, par une `StreamError` :
       `not_granted` (ce flux ne le prend pas pour cet appel), `invalid_frame` (un demi-échantillon, moins de
       20 ms, pas un JPEG, une image trop lourde), `closed`.
     - Ce sur quoi vous ne pouvez pas compter : les toutes premières trames peuvent se perdre (rien n'est gardé
       avant que la voix de l'appel soit là, ni pendant qu'une nouvelle connexion remplace la vôtre) ; le son envoyé
       pendant que l'assistant dit autre chose attend la fin de sa phrase, 3 secondes au plus ; le son se tait
-      quand l'appelant coupe la parole. Technas n'en dit rien à votre serveur.
+      quand l'appelant coupe la parole (sauf `interruptible: false`). De tout cela Technas ne dit qu'une chose à votre
+      serveur : la coupure, par la trame `interrupted`.
     - À essayer sans appel : pour un bot qui déclare `sendAudio` ou `sendVideo`, `technas run . --call-stream`
       prend ce que votre serveur envoie avec les bornes de Technas, n'en joue rien et le compte (`received` :
       secondes de son, images, `flush`, ignorés, envoyés trop vite). Dans un test,

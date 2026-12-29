@@ -402,6 +402,16 @@ export interface CallMicrophoneEvent extends EventCommon {
   elapsed?: number;
 }
 
+/** The caller cut the assistant off, by speaking over it or with a key. Your code answers as for `call.microphone`. */
+export interface CallInterruptedEvent extends EventCommon {
+  type: "call.interrupted";
+  call?: string;
+  /** Seconds since the call started when the caller cut the assistant off. */
+  at?: number;
+  turn?: number;
+  elapsed?: number;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -473,7 +483,7 @@ export interface ScheduleEvent {
   now?: number;
 }
 
-export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallMicrophoneEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallMicrophoneEvent | CallInterruptedEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent | AccountChangedEvent;
 
 type MemoryKey = {
@@ -816,6 +826,8 @@ export declare const EventType: {
   readonly CALL_CAMERA: "call.camera";
   /** The caller muted the microphone, or opened it again, during a call, audio or video (`bot.onCallMicrophone`). */
   readonly CALL_MICROPHONE: "call.microphone";
+  /** The caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). */
+  readonly CALL_INTERRUPTED: "call.interrupted";
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   readonly CALL_STREAM: "call.stream";
   readonly CALL_END: "call.end";
@@ -1083,6 +1095,8 @@ export declare function callVideoEvent(image: Uint8Array | string, options?: Try
 export declare function callCameraEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallCameraEvent;
 /** A `call.microphone` event: the caller muted the microphone (`false`) or opened it again (`true`) (`bot.onCallMicrophone`). `at`: seconds since the call started. */
 export declare function callMicrophoneEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallMicrophoneEvent;
+/** A `call.interrupted` event: the caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). `at`: seconds since the call started. */
+export declare function callInterruptedEvent(options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallInterruptedEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */

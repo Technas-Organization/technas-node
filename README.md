@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.70.2`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.71.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -561,7 +561,7 @@ To know before you build on it:
   `{ maxSeconds: 120, goodbye: "Your time is up." }` (0.57.0): after that time, counted from the start of the live part
   (15 to 3600), the voice says the sentence and hangs up by itself, without asking your code.
   If the account cannot pay for the voice, the request is ignored and `onCallSpeech` is called as before.
-- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
   (with `calls: Calls.AI`, `onCallKeys` goes alone). One bot per account answers the calls. Its `timeout` is 6 seconds at most.
 - **The camera, in a video call** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `bot.onCallVideo(handler)` alone: 5):
@@ -586,6 +586,14 @@ To know before you build on it:
   `calls: Calls.AI`, and nothing of the camera: neither `onCallVideo` nor `onCallCamera`. While the microphone is muted the
   caller says nothing, so no `onCallSpeech` comes. Try it: `await bot.testCallMicrophone(false, { at: 12.5 })` returns a
   `Watched`, and `technas run . --call-microphone off --microphone-at 12.5` plays it.
+- **The caller cuts the assistant off** (0.71.0). `bot.onCallInterrupted((interrupted, ctx) => …)` (`CallInterrupted`) tells your
+  code each time the caller cuts off what the assistant was saying, by speaking over it or with a key: its voice, a sentence
+  of the bot, or the sound your server sends on the live stream. `interrupted.at` is the seconds since the call started. It
+  never comes during the announcement of a call that is listened to. It is not a turn of the conversation: what the caller
+  says next comes to `onCallSpeech` as usual. Return nothing (the usual case), a `Say` (the voice says it) or
+  `new Say("…").hangup()`; nothing else is accepted there. It needs `onCallSpeech` or `calls: Calls.AI`, and neither the live
+  stream nor the camera. Try it: `await bot.testCallInterrupted({ at: 12.5 })` returns a `Watched`, and
+  `technas run . --call-interrupted --interrupted-at 12.5` plays it.
 - **The live stream of a call, read by your server** (0.66.0). `bot.callStream({ audio: true, video: false, fps: 5 })` asks
   for the sound of the caller and, in a video call, the images of the camera, as bytes, while the call is on: a server of
   yours that transcribes, scores or records what is said. When a call is answered, `bot.onCallStart` receives `call.stream`
@@ -618,6 +626,7 @@ To know before you build on it:
       else if (frame.type === "video") images += 1;                                             // frame.jpeg: one whole JPEG
       else if (frame.type === "camera") console.log(frame.on ? "camera on" : "camera off", frame.atMs);
       else if (frame.type === "microphone") console.log(frame.on ? "microphone open" : "microphone muted", frame.atMs);
+      else if (frame.type === "interrupted") console.log("the caller cut the assistant off", frame.atMs);
     }
     console.log(`call over: ${seconds.toFixed(1)} s of sound, ${images} images`);
   }
@@ -628,6 +637,13 @@ To know before you build on it:
     sends one frame for each change. While the microphone is muted Technas sends no sound at all: no audio frame comes
     until a microphone frame with `on` true. That silence is the caller's, not a stream that broke. In a test,
     `await replay({ microphoneOff: [2, 3] })` mutes it from 2 s to 3 s.
+  - **The caller cut the assistant off** (0.71.0). A frame of type 6, `frame.type === "interrupted"` (`Interrupted`,
+    `frame.atMs`), says it each time the caller cuts off the assistant, by speaking over it or with a key: its voice, a
+    sentence of the bot, or the sound your server sends. It is a moment, not a state: it is not said again to a reader that
+    connects later. It comes whether the stream carries the sound of the caller or not, and never during the
+    announcement. When it comes, Technas has already dropped the sound your server sent that was not played yet: stop
+    sending the rest of that sentence. In a test, `await replay({ interruptedAt: 2 })` plays it at 2 s,
+    `interruptedAt: [1, 2.5]` several times.
   - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is listened
     to. Technas says them itself, in the language of the call, before your greeting. `announce: "…"` only changes the words
     (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it cannot be said, no sound is
@@ -639,7 +655,7 @@ To know before you build on it:
   - The secret is never shown: `console.log`, `String`, `JSON.stringify` and `ctx.log` write `***`, and `technas run` hides
     it. It travels in the header `Authorization: Bearer` of the WebSocket, followed by the secret, never in an address;
     `connect(url, secret)` refuses an address that holds it, and an address that is not `wss://`.
-  - `connect(url, secret)` yields `Audio` (`frame.pcm`), `Video` (`frame.jpeg`) and `Camera` (`frame.on`) frames, each with
+  - `connect(url, secret)` yields `Audio` (`frame.pcm`), `Video` (`frame.jpeg`), `Camera` and `Microphone` (`frame.on`) and `Interrupted` frames, each with
     `frame.type` and `frame.atMs` (milliseconds since the call started), until the call ends; `stream.format` is the first
     message of the stream (`audio.rate`, `audio.frameMs`, `video.fps`); `StreamRefused` means an unknown or finished stream
     or a wrong secret. On a real call: `call.stream` can be `null` even for a bot that declares a stream; the sound
@@ -671,7 +687,11 @@ To know before you build on it:
     const stream = await connect(url, secret).open();
     await stream.sendAudio(pcm);                         // 16-bit PCM, mono, 16,000 Hz, any length from 20 ms
     await stream.sendVideo(jpeg);                        // one whole JPEG, 300,000 bytes at most
-    await stream.flush();                                // the caller cut in: drop the sound not played yet
+    await stream.flush();                                // drop the sound not played yet
+    ```
+
+    ```js
+    bot.callStream({ sendAudio: true, interruptible: false });   // your sound keeps playing when the caller cuts in
     ```
 
     - **`audio` is `true` when you leave it out**, with `sendAudio` too: the bot then listens to the caller, and
@@ -686,13 +706,19 @@ To know before you build on it:
       comes back.
     - `stream.flush()` drops the sound sent and not played yet. It stops a `sendAudio` in progress and takes
       with it the sound that waits at Technas: sound sent right before a flush may never be played.
+    - **When the caller cuts in** (0.71.0), Technas drops by itself the sound you sent that was not played yet, and
+      your reader receives an `interrupted` frame: stop sending the rest of that sentence, or it is played after
+      the cut. `bot.callStream({ sendAudio: true, interruptible: false })` changes that: the caller speaking does
+      not drop your sound, which keeps playing; the `interrupted` frame still comes, and `stream.flush()` still
+      drops the sound when your server decides. `interruptible: false` without `sendAudio: true` is refused.
     - What Technas would not take is refused on your server, before anything is sent, with a `StreamError`:
       `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
       20 ms, not a JPEG, an image too big), `closed`.
     - What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
       is there, nor while a new connection replaces yours); sound sent while the assistant says something else
-      waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in. Technas
-      tells your server none of this.
+      waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in
+      (unless `interruptible: false`). Of all this Technas tells your server one thing only: the cut, with the
+      `interrupted` frame.
     - Try it without a call: for a bot that declares `sendAudio` or `sendVideo`, `technas run . --call-stream`
       takes what your server sends with the bounds of Technas, plays none of it and counts it (`received`:
       seconds of sound, images, flushes, ignored, sent too fast). In a test,
