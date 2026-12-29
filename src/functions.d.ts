@@ -510,9 +510,10 @@ export type CallSpeechReply = MemoryKey & ShowKey & { dire: string; fin?: "raccr
 export type CallStartReply = MemoryKey & ShowKey & { dire: string };
 /**
  * `montrer`: for a bot whose manifest lists "call.show", the image shown in the video of the call (`secondes`: 1 to 600,
- * left out: until the next one), or false to take it away. On every answer of a call but the one of `call.end`.
+ * left out: until the next one), the canvas Technas draws there (`canevas`, built by `technas/canvas`; never with `url`),
+ * or false to take it away. On every answer of a call but the one of `call.end`.
  */
-export type ShowKey = { montrer?: { url: string; secondes?: number } | false };
+export type ShowKey = { montrer?: { url: string; secondes?: number } | { canevas: { largeur: number; hauteur: number; fond: string; elements: Array<{ type: string } & Record<string, unknown>> }; secondes?: number } | false };
 export type CallEndReply = MemoryKey & { actions?: CallAction[] };
 /** `passer: true` lets Technas go on; `actions` (1 to 5, no `choix`) answers in its place. */
 export type HookReply = MemoryKey & ({ passer: true } | ({ actions: Array<Exclude<ReplyAction, { type: "choix" }>> } & QuoteKey));

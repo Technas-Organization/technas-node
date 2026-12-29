@@ -13,9 +13,9 @@ const url = (path) => new URL(`../${path}`, import.meta.url);
 const read = (path) => readFileSync(url(path), "utf8");
 const CONTRACT = JSON.parse(read("test/constants.json"));
 /** The same in tests/test_constants_contract.py of technas-python: changing the file means changing both repositories. */
-const CONTRACT_SHA256 = "38ca32d72c4b82cdafc5b4c18e596daccab2fd49dc308796b6e2afab76a5e53a";
+const CONTRACT_SHA256 = "559ab64192563011d8ded6975d0ed825bd7f834995f9ed6f871c34cdc7e67043";
 /** The module of the Python SDK, then the file of this one. */
-const FILES = { bot: "bot.mjs", credits: "credits.mjs", db: "db.mjs", files: "files.mjs", functions: "functions.js", identity: "identity.js", limits: "limits.js", linking: "linking.mjs", login: "login.js",
+const FILES = { bot: "bot.mjs", canvas: "canvas.mjs", credits: "credits.mjs", db: "db.mjs", files: "files.mjs", functions: "functions.js", identity: "identity.js", limits: "limits.js", linking: "linking.mjs", login: "login.js",
   listing: "listing.mjs", names: "names.js", pay: "pay.js", phone: "phone.js", referral: "bot.mjs", sales: "sales.mjs", social: "social.js", web: "web.mjs", whatsapp: "whatsapp.js" };
 /** What travels alone with a hosted bot carries its own copy of the names of the AI. */
 const COPIES = ["ErrorCode", "FinishReason", "Model", "ResponseFormat", "Role", "Voice"];

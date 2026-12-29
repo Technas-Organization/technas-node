@@ -2,6 +2,7 @@
 // program or a coding agent, and each `technas <command> --help` is cut from it. Offline: no call.
 // The data has the same shape as the guide of the python command (`technas guide --json` there).
 import { LIMITS } from "./bot.mjs";
+import * as CANVAS from "./canvas.mjs";
 import { LIMITS as WEB } from "./web.mjs";
 import { MAX_ARCHIVE_BYTES, MAX_FILES, MAX_UNPACKED_BYTES, VERSION, WEB_PORT } from "./functions.js";
 
@@ -47,6 +48,40 @@ export async function follow(url, secret) {
   }
   console.log(\`call over: \${seconds.toFixed(1)} s of sound, \${images} images\`);
 }
+`;
+const CANVAS_BOT = `import { Bot, Say } from "technas/bot";
+import { ExamPanel, ExamQuestion, Shown } from "technas/canvas";
+
+const bot = new Bot("examen", { fallback: "Un instant, je vous passe quelqu'un." });
+bot.callShow();                                  // this bot draws the screen of its video calls
+
+bot.onCallSpeech((turn) => {
+  // An audio call, WhatsApp, a phone number: say it all.
+  if (!turn.canShow) return new Say("Question 3 : quelle est la capitale du Togo ? 1, Lomé. 2, Accra. 3, Cotonou.");
+  if (turn.text.toLowerCase().includes("fini")) {
+    return new Say("C'est fini, bravo.").show(new ExamPanel("Examen fini", ["8 bonnes réponses sur 10"]));
+  }
+  const question = new ExamQuestion({ number: 3, total: 10, text: "Quelle est la capitale du Togo ?",
+    choices: ["Lomé", "Accra", "Cotonou"], shown: Shown.TEXT, seconds: 20, elapsed: 95 });
+  // The clocks and the bar move by themselves: nothing to send again.
+  return new Say("Question 3.").show(question);
+});
+
+export const handle = bot.handle;
+`;
+const CANVAS_OWN = `import { Say } from "technas/bot";
+import { Align, Bar, Box, Canvas, Clock, ClockFormat, Image, Text, Weight } from "technas/canvas";
+
+const screen = new Canvas({ width: 720, height: 720, background: "#0F1B2D", items: [
+  new Text("Votre commande", { x: 36, y: 30, size: 34, weight: Weight.BOLD, width: 648, minSize: 22 }),
+  new Box({ x: 36, y: 110, width: 648, height: 94, color: "#1B2B45", radius: 20 }),
+  new Text("Livraison dans", { x: 60, y: 138, size: 30, width: 360, minSize: 20 }),
+  Clock.remaining(90, { x: 660, y: 138, size: 30, align: Align.RIGHT, format: ClockFormat.MINUTES }),
+  new Image("https://example.com/boutique/pagne.png", { x: 36, y: 230, width: 648, height: 400 }),
+  Bar.remaining(90, { x: 36, y: 668, width: 648, height: 22, color: "#F2B441", track: "#1B2B45", radius: 11,
+    alertBelow: 10, alertColor: "#F26D5B" }),
+] });
+export const answer = new Say("Voici votre commande.").show(screen, { seconds: 90 });
 `;
 const SHOW_BOT = `import { Bot, Say } from "technas/bot";
 
@@ -738,7 +773,8 @@ const CLASSES = [
       method("document", "say.document(url, { name, caption })"), method("audio", "say.audio(url)"), method("video", "say.video(url, { caption })"),
       method("show", "say.show(url, { seconds }) or Say.show(url, { seconds })", "Shows an image in the video of the call, in place of the face of the assistant; `say.show(null)` "
         + `takes it away. It stays until the next one, \`.show(null)\`, the end of its \`seconds\` (${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax}) or the end of the call. `
-        + "`Say.show(url)` alone says nothing. A public https address: JPEG, PNG, WebP or GIF. Needs bot.callShow(); ignored where `canShow` is false."),
+        + "`Say.show(url)` alone says nothing. A public https address: JPEG, PNG, WebP or GIF. Needs bot.callShow(); ignored where `canShow` is false. "
+        + "In place of the address, a `Canvas`, an `ExamQuestion` or an `ExamPanel` of technas/canvas: Technas draws the screen."),
       attribute("shown", "null (the image does not change), a `Show` after .show(url), or false after .show(null).", "Show | false | null"),
       method("silence", "Say.silence({ wait })", `Say nothing this turn: the caller goes on aloud. Written messages may follow it. \`wait\`: in a call without the voice line, up to ${LIMITS.wait} `
         + "seconds for an answer written on WhatsApp. Not in onCallStart."),
@@ -806,7 +842,8 @@ const CLASSES = [
       attribute("canShow", "true when this call can show an image (say.show(url)): a video call on Technas Chat, for a bot with bot.callShow().", "boolean")] },
   { name: "Show", summary: "An image shown in the video of a call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`.",
     constructor: "new Show(url, { seconds }) (or say.show(url, { seconds }))",
-    members: [attribute("url", "The https address of the image.", "string"),
+    members: [attribute("url", "The https address of the image, or null when a canvas is shown.", "string | null"),
+      attribute("canvas", "The `Canvas` of technas/canvas that Technas draws, or null when an image is shown.", "Canvas | null"),
       attribute("seconds", "How long the image stays, in whole seconds, or null: until the next image, .show(null) or the end of the call.", "number | null")] },
   { name: "CallEnd", summary: "A call is over.", constructor: "(given to bot.onCallEnd)",
     members: [attribute("id", "", "string"), attribute("reason", "\"hangup\", \"silence\", \"bot\", \"handoff\", \"limit\" or \"error\".", "string"),
@@ -1209,6 +1246,60 @@ export const handle = bot.handle;
       "One bot per account answers the calls.",
       "The timeout of the bot is 6 seconds at most.",
     ],
+    canvas: {
+      summary: "The canvas: the bot describes the screen of a video call in typed objects and Technas draws it. new Say(\"…\").show(canvas) in place of an address. "
+        + "No picture to make, no font, no server: a Canvas holds Text, Box, Circle, Image, Clock and Bar. A clock and a bar MOVE by themselves, second after second, "
+        + "with nothing sent again.",
+      status: "Needs bot.callShow(), like an image. Not open on every Technas yet.",
+      example: CANVAS_BOT,
+      own: CANVAS_OWN,
+      rules: [
+        "import { Canvas, Text, Box, Circle, Image, Clock, Bar, Align, Weight, Fit, ClockFormat, Shown } from \"technas/canvas\". Objects and constants only: a plain object "
+          + "in the list, an unknown option or a free string is refused with what to write (ReplyError). An object is checked when it is built, a position when its Canvas is built.",
+        `new Canvas({ width, height, background: "#000000", items: […] }): ${CANVAS.MAX_CANVAS_SIDE} × ${CANVAS.MAX_CANVAS_SIDE} by default, each side even, from `
+          + `${CANVAS.MIN_CANVAS_SIDE} to ${CANVAS.MAX_CANVAS_SIDE}. The objects are drawn in the order of the list, the last one on top. At least ${CANVAS.MIN_CANVAS_ITEMS} object (for a plain screen, one Box of the size of the canvas), ${CANVAS.MAX_CANVAS_ITEMS} objects at most, `
+          + `${CANVAS.MAX_CANVAS_IMAGES} images, ${CANVAS.MAX_CANVAS_MOVING} clocks and bars, ${CANVAS.MAX_CANVAS_BYTES} bytes once written. x and y are whole numbers of points `
+          + "from the top left corner; a color is \"#RRGGBB\".",
+        `new Text(text, { x, y, size: 32, color: "#FFFFFF", weight: Weight.SEMIBOLD, align: Align.LEFT, width, maxLines: 1, minSize }): ${CANVAS.MAX_CANVAS_TEXT} signs at most. `
+          + "A text that may be long takes width (its room), maxLines and minSize: Technas wraps it, shrinks it down to minSize, then cuts it with an ellipsis. Never place two "
+          + "texts side by side by guessing where the first one ends: give each its width, or anchor one LEFT and the other RIGHT. align says which point x is: the left edge, "
+          + "the center or the right edge of the text.",
+        "new Box({ x, y, width, height, color, radius: 0 }), new Circle({ x, y, radius, color }) with x and y its center and a radius from 1 to 360, "
+          + "new Image(url, { x, y, width, height, fit: Fit.CONTAIN, radius: 0 }) with the same address rules as .show(url).",
+        "Clock.remaining(seconds, { x, y, … }) counts down from seconds (1 to 3600) and stops at zero; Clock.elapsed({ start: 0, x, y, … }) counts up from start. "
+          + "format: ClockFormat.MINUTES writes 00:05, ClockFormat.SECONDS writes 5 s (Technas draws the unit next to the number), ClockFormat.NUMBER writes 5 alone. "
+          + "Put the label in its own Text, never in the clock.",
+        "Bar.remaining(seconds, { x, y, width, height, color, track, radius: 0, elapsed: 0 }) empties in seconds; Bar.elapsed(…) fills. "
+          + "alertBelow: 7, alertColor: \"#F26D5B\" (both, or neither), on a clock or a bar: the color changes under 7 seconds.",
+        "The clocks and bars start when Technas shows the canvas. new Say(\"…\").show(canvas, { seconds: n }) takes the whole canvas away after n seconds, like an image; "
+          + ".show(null) too.",
+        "new ExamQuestion({ number, total, text, choices: [2 to 4 answers], shown: Shown.TEXT, seconds, elapsed, picture, writeChoices: false, style: new ExamStyle(), "
+          + "labels: ExamLabels.FRENCH }) and new ExamPanel(title, lines) are screens already laid out: give one to .show(…). seconds: the time to answer (a clock in seconds "
+          + "under « Il reste » and a bar, in alert under 7 s), left out for none. elapsed: the seconds since the start of the exam (a clock that goes on), left out for none.",
+        "Shown.TEXT writes the question and each answer next to its key. Shown.LISTEN writes NOTHING of the question nor of the answers, only the keys: the voice says them. "
+          + "Shown.PICTURE shows picture (an https address or an Image) and the keys, and the answers under it with writeChoices: true.",
+        "ExamLabels.FRENCH or ExamLabels.ENGLISH, or new ExamLabels({ number: \"Question {number} / {total}\" }) for your own words; "
+          + "new ExamStyle({ background, card, ink, soft, accent, alert }) for your colors. .canvas() gives the Canvas of a template: read its items, add yours, build a new Canvas.",
+        "Try it: (await bot.testCallSpeech(\"…\", { canShow: true })).say.shown.canvas is the Canvas; the wire carries montrer: { canevas: {…} }, never with url. "
+          + "A bot that imports technas/canvas carries the module in its archive.",
+      ],
+      classes: [
+        { name: "Canvas", constructor: "new Canvas({ width: 720, height: 720, background: \"#000000\", items: [] })" },
+        { name: "Text", constructor: "new Text(text, { x, y, size: 32, color: \"#FFFFFF\", weight: Weight.SEMIBOLD, align: Align.LEFT, width, maxLines: 1, minSize })" },
+        { name: "Box", constructor: "new Box({ x, y, width, height, color, radius: 0 })" },
+        { name: "Circle", constructor: "new Circle({ x, y, radius, color })" },
+        { name: "Image", constructor: "new Image(url, { x, y, width, height, fit: Fit.CONTAIN, radius: 0 })" },
+        { name: "Clock", constructor: "Clock.remaining(seconds, { x, y, size: 32, color: \"#FFFFFF\", weight: Weight.SEMIBOLD, align: Align.LEFT, format: ClockFormat.MINUTES, "
+          + "alertBelow, alertColor }) or Clock.elapsed({ start: 0, x, y, …the same })" },
+        { name: "Bar", constructor: "Bar.remaining(seconds, { x, y, width, height, color, track, radius: 0, elapsed: 0, alertBelow, alertColor }) or Bar.elapsed(seconds, { …the same })" },
+        ...["Align", "Weight", "Fit", "ClockFormat", "Shown"].map((name) => ({ name, constructor: Object.getOwnPropertyNames(CANVAS[name]).filter((key) => /^[A-Z0-9_]+$/.test(key)).map((key) => `${name}.${key}`).join(", ") })),
+        { name: "ExamQuestion", constructor: "new ExamQuestion({ number, total, text, choices, shown: Shown.TEXT, seconds, elapsed, picture, writeChoices: false, "
+          + "style: new ExamStyle(), labels: ExamLabels.FRENCH })" },
+        { name: "ExamPanel", constructor: "new ExamPanel(title, lines = [], { style: new ExamStyle() })" },
+        { name: "ExamStyle", constructor: "new ExamStyle({ background: \"#0F1B2D\", card: \"#1B2B45\", ink: \"#FFFFFF\", soft: \"#9FB3CC\", accent: \"#F2B441\", alert: \"#F26D5B\" })" },
+        { name: "ExamLabels", constructor: "new ExamLabels({ number, since, remaining, answer, listen, once }), ExamLabels.FRENCH, ExamLabels.ENGLISH" },
+      ],
+    },
     show: {
       summary: "bot.callShow() lets the bot show an image in the video of a call, with what it answers: new Say(\"…\").show(url). No server and no stream: Technas fetches the "
         + "image and shows it in place of the face of the assistant. A quiz that shows its question, a shop that shows a product.",
@@ -1957,7 +2048,8 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           + "silence: true, with dire \"\": nothing is said; attente_s: with it only, 1 to 900. In the event, usage: null or { jetons: { audio_out: 1500 }, modele }. "
           + "With call.show in the manifest, every event of a call carries can_show (true or false), and every answer of a call but the one of call.end may carry "
           + "montrer: { url: \"https://…\", secondes: 1 to 600, optional } to show an image in the video of the call, or montrer: false to take it away; montrer alone "
-          + "(no dire) is an answer where nothing has to be said." },
+          + "(no dire) is an answer where nothing has to be said. In place of url, montrer: { canevas: { largeur, hauteur, fond, elements: […] }, secondes } shows a canvas "
+          + "that Technas draws (technas/canvas writes it); never url and canevas together." },
       { event: { type: "call.keys", call: "k3J9xQ2mZa", keys: "1234", end: "terminator", turn: 4, elapsed: 50, from: "22890000000", state: {} },
         answer: { dire: "Votre commande 1234 part demain." },
         rules: "keys: 0-9, * and #, 32 at most, without the # that ends them. end: terminator (#), timeout (3 s without a key) or max (32 keys). "
@@ -2169,10 +2261,15 @@ export function guideText(paint = NO_STYLE) {
 
   title("5. Voice calls");
   section(out, g.calls, "What happens when your code is slow or crashes (Technas decides, never silence):", code);
-  const { modes, stream, show } = g.calls;
+  const { modes, stream, show, canvas } = g.calls;
   out.push("", paint.bold("An image in the video of a call, shown by the bot itself"), wrap(show.summary, ""), wrap(show.status, ""),
     "", ...show.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
     ...show.rules.map((rule) => wrap(rule, "    ").replace(/^ {4}/, "  - ")));
+  out.push("", paint.bold("The canvas: the screen of a call, drawn from your code"), wrap(canvas.summary, ""), wrap(canvas.status, ""),
+    "", ...canvas.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    "Your own screen, object by object:", "", ...canvas.own.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
+    ...canvas.rules.map((rule) => wrap(rule, "    ").replace(/^ {4}/, "  - ")),
+    "", "The objects of technas/canvas:", ...canvas.classes.map((one) => wrap(`${one.name}: ${one.constructor}`, "    ").replace(/^ {4}/, "  ")));
   out.push("", paint.bold("The live stream of a call, read by your server"), wrap(stream.summary, ""), wrap(stream.status, ""),
     "", ...stream.example.split("\n").map((line) => (line ? code(`    ${line}`) : "")),
     "Your server (not the hosted bot):", "", ...stream.reader.split("\n").map((line) => (line ? code(`    ${line}`) : "")),

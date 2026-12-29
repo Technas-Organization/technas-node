@@ -463,7 +463,13 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
   const shown = () => {
     const image = response.montrer;
     if (image === false) lines.push(under + paint.yellow("takes the image away"));
-    else if (isObject(image)) {
+    else if (isObject(image) && isObject(image.canevas)) {
+      // A canvas (technas/canvas): its size and what it holds, never its texts nor its addresses.
+      const items = (Array.isArray(image.canevas.elements) ? image.canevas.elements : []).filter(isObject);
+      const moving = items.filter((item) => item.type === "horloge" || item.type === "barre").length;
+      lines.push(under + paint.yellow("shows ") + `a canvas ${image.canevas.largeur} × ${image.canevas.hauteur}, ${items.length} object${items.length === 1 ? "" : "s"}`
+        + (moving ? `, ${moving} moving` : "") + (image.secondes ? ` for ${image.secondes} s` : ""));
+    } else if (isObject(image)) {
       const address = String(image.url ?? "").split("?", 1)[0];
       lines.push(under + paint.yellow("shows ") + address.slice(0, 60) + (address.length > 60 ? "…" : "") + (image.secondes ? ` for ${image.secondes} s` : ""));
     }

@@ -5937,28 +5937,34 @@ function spokenOf(what, value, most) {
  * Each call returns a NEW Say and checks the limits at once.
  */
 /**
- * An image shown in the video of the call, in place of the face of the assistant: what `say.show(url)` adds, in `say.shown`.
- * Read only.
+ * What is shown in the video of the call, in place of the face of the assistant: what `say.show(…)` adds, in `say.shown`.
+ * An image (`url`) or a canvas of `technas/canvas` that Technas draws (`canvas`), never both. Read only.
  *
- *   say.shown.url        // "https://example.com/question-3.png"
+ *   say.shown.url        // "https://example.com/question-3.png", or null for a canvas
+ *   say.shown.canvas     // the Canvas of .show(canvas) or of .show(new ExamQuestion({ … })), or null for an image
  *   say.shown.seconds    // 20, or null: until the next image, .show(null) or the end of the call
  */
 export class Show {
   /**
-   * @param {string} url a public https address: JPEG, PNG, WebP or GIF (a signed link works, e.g. what ctx.media.put returns)
-   * @param {{ seconds?: number | null }} [options] how long the image stays, a whole number of seconds from 1 to 600
+   * @param {string | Canvas | ExamQuestion | ExamPanel} url a public https address: JPEG, PNG, WebP or GIF
+   *   (a signed link works, e.g. what ctx.media.put returns); or a Canvas, an ExamQuestion or an ExamPanel of `technas/canvas`
+   * @param {{ seconds?: number | null }} [options] how long it stays, a whole number of seconds from 1 to 600
    */
   constructor(url, options = {}) {
-    const address = addressOf(url);
-    if (typeof address !== "string") {
-      throw new ReplyError(`say.show(url): the url is a string, received ${show(address)}. To take the image away: new Say("…").show(null).`);
-    }
-    if (!address.startsWith("https://") || /\s/.test(address)) {
-      throw new ReplyError("say.show(url): the image is read from an https:// address without spaces, e.g. "
-        + "new Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give its link (a signed link works, e.g. what ctx.media.put returns).");
-    }
-    if (address.length > LIMITS.showUrlLength) {
-      throw new ReplyError(`say.show(url): the address has ${address.length} characters, ${LIMITS.showUrlLength} at most.`);
+    const canvas = canvasOf(url);
+    const address = canvas ? null : addressOf(url);
+    if (!canvas) {
+      if (typeof address !== "string") {
+        throw new ReplyError(`say.show(url): the url is a string, received ${show(address)}. To take the image away: new Say("…").show(null). `
+          + "To show a screen Technas draws: a Canvas, an ExamQuestion or an ExamPanel of technas/canvas, never a plain object.");
+      }
+      if (!address.startsWith("https://") || /\s/.test(address)) {
+        throw new ReplyError("say.show(url): the image is read from an https:// address without spaces, e.g. "
+          + "new Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give its link (a signed link works, e.g. what ctx.media.put returns).");
+      }
+      if (address.length > LIMITS.showUrlLength) {
+        throw new ReplyError(`say.show(url): the address has ${address.length} characters, ${LIMITS.showUrlLength} at most.`);
+      }
     }
     if (options === undefined || options === null) options = {};
     if (!isPlain(options) || Object.keys(options).some((key) => key !== "seconds")) {
@@ -5969,18 +5975,25 @@ export class Show {
       throw new ReplyError(`say.show(url, { seconds }): a whole number of seconds, from ${LIMITS.showSecondsMin} to ${LIMITS.showSecondsMax}, `
         + `received ${show(seconds)}. E.g. .show(url, { seconds: 20 }); leave it out and the image stays until the next one or .show(null).`);
     }
-    /** The https address of the image. */
+    /** The https address of the image, or null when a canvas is shown. */
     this.url = address;
     /** How long the image stays, in whole seconds, or null: until the next image, `.show(null)` or the end of the call. */
     this.seconds = seconds;
+    /** The Canvas of `technas/canvas` that Technas draws, or null when an image is shown. */
+    this.canvas = canvas;
     Object.freeze(this);
   }
 
-  /** The image as Technas receives it. You never need to call it. */
+  /** What is shown as Technas receives it: an image or a canvas, never both. You never need to call it. */
   toWire() {
-    return this.seconds === null ? { url: this.url } : { url: this.url, secondes: this.seconds };
+    return { ...(this.canvas === null ? { url: this.url } : { canevas: this.canvas.toWire() }), ...(this.seconds === null ? {} : { secondes: this.seconds }) };
   }
 }
+
+// What an object of technas/canvas (a Canvas, an ExamQuestion, an ExamPanel) gives its Canvas with. That file travels
+// with a bot only when its code imports it: bot.mjs never imports it.
+const DRAWN = Symbol.for("technas.canvas");
+const canvasOf = (value) => (isObject(value) && typeof value[DRAWN] === "function" ? value[DRAWN]() : null);
 
 // What say.show(url, options) keeps: a Show, or false for show(null).
 function shownOf(url, options) {
@@ -6117,10 +6130,19 @@ export class Say {
    * resizes it: the image appears a moment after the sentence starts, and an address it cannot read shows nothing, the
    * call goes on.
    *
+   * In place of an address, a screen Technas draws for you (`import { … } from "technas/canvas"`): a `Canvas` of `Text`,
+   * `Box`, `Circle`, `Image`, `Clock` and `Bar`, or a template, `ExamQuestion` and `ExamPanel`. A clock and a bar then
+   * move by themselves, your code is not called again:
+   *
+   *     const question = new ExamQuestion({ number: 3, total: 10, text: "Quelle est la capitale du Togo ?",
+   *       choices: ["Lomé", "Accra", "Cotonou"], seconds: 20 });
+   *     new Say("Question 3. Quelle est la capitale du Togo ?").show(question)
+   *
    * Where `canShow` is false (an audio call, WhatsApp, a phone number), `.show(…)` is ignored, without an error. On every
    * answer of a call but `bot.onCallEnd`. Needs `bot.callShow()`.
    *
-   * @param {string | null} url the https address of the image, or null to take the image away
+   * @param {string | Canvas | ExamQuestion | ExamPanel | null} url the https address of the image,
+   *   a Canvas, an ExamQuestion or an ExamPanel of `technas/canvas`, or null to take the image away
    * @param {{ seconds?: number | null }} [options] `seconds`: a whole number from 1 to 600; left out, the image stays
    */
   show(url, options) {
@@ -6131,7 +6153,8 @@ export class Say {
   /**
    * Only the image: nothing is said this turn (the same as `Say.silence().show(url)`). See `say.show`.
    *
-   * @param {string | null} url the https address of the image, or null to take the image away
+   * @param {string | Canvas | ExamQuestion | ExamPanel | null} url the https address of the image,
+   *   a Canvas, an ExamQuestion or an ExamPanel of `technas/canvas`, or null to take the image away
    * @param {{ seconds?: number | null }} [options]
    */
   static show(url, options) {
