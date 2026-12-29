@@ -1424,7 +1424,7 @@ export const handle = bot.handle;
         + "every linked channel, a key for your database); ctx.account.manage() shows the screen of Technas (linked channels, link another, unlink each): one line, prefer it. "
         + "ctx.account.unlink() leaves now; unlink(Channel.TELEGRAM) removes another channel and unlinkAll() all the others, after a confirmation. bot.onAccountChange receives "
         + "AccountChange (.kind linked, unlinked or cancelled, .channel, .accountId, .sender), once per conversation: update your database, return nothing. ctx.account.available false means not opened by Technas, or not readable now, never not "
-        + "linked: say nothing about accounts. Nothing is merged: profile, state and credits stay those of each channel. await bot.testLinking() plays the whole journey here "
+        + "linked: say nothing about accounts. Profile and state stay those of each channel; the credits of bot.credits become ONE balance 24 hours after the link (ctx.credits.shared, new Credits({ shared: false }) to keep one per channel; your own balance: AccountBalance of technas/credits). await bot.testLinking() plays the whole journey here "
         + "(technas/linking, for tests only).",
       "Telegram only allows its own Stars for digital goods: never write a price or a payment link by hand on Channel.TELEGRAM (bot.testMessage refuses the reply, Technas hides the link).",
       "Take a payment (technas/sales): bot.sell([new Product(\"exam\", \"Mock exam\", { stars: 77 }), new Product(\"book\", \"Workbook\", { kind: Kind.OBJECT })], { support, terms }), "

@@ -4328,8 +4328,8 @@ export declare class ReferralReward<R = unknown> {
 /** Account linking used the wrong way: the message says how to write it. */
 export declare class LinkingError extends Error {}
 /**
- * `ctx.account`: the account that gathers the channels this person linked themselves. `ctx.profile`, `ctx.state` and the
- * credits stay those of each channel: nothing is merged.
+ * `ctx.account`: the account that gathers the channels this person linked themselves. `ctx.profile` and `ctx.state`
+ * stay those of each channel; the credits of `bot.credits` become one balance 24 hours after the link (`technas/credits`).
  */
 export declare class AccountLink {
   constructor(given?: unknown, declared?: boolean);

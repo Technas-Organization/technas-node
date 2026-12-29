@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.73.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.74.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1432,6 +1432,18 @@ export const handle = bot.handle;
   `_cr`, comme l'écrit le SDK Python. Deux tours de la même personne au même moment partagent ce profil : le dernier
   fini l'emporte ; ne lancez donc pas `charge` dans deux fonctions à la fois pour une personne.
 - Phrases en français, anglais, espagnol et allemand : `new Credits({ language: Language.EN })`, ou `charge(…, { language })`.
+- **Un seul solde pour les messageries reliées** (0.74.0) : avec `bot.linkAccounts()`, une personne qui a relié WhatsApp,
+  Telegram… retrouve UN solde sur toutes, sans rien changer à votre code. Pendant 24 heures après la liaison (le temps
+  du bouton « Ce n'est pas moi » de Technas), chaque messagerie garde son solde ; ensuite elle le verse au compte
+  (`ctx.db`, collection `credits_accounts`, un document par compte, mises à jour atomiques) et toutes lisent et
+  dépensent les mêmes crédits. Une messagerie qui quitte le compte repart de zéro : ce qu'elle a versé reste au compte.
+  Base muette : rien n'est perdu, l'écart attend dans le profil. Gratuités, journal et liens de paiement restent ceux
+  de chaque messagerie. Lisez `ctx.credits.shared` et `ctx.credits.sharedFrom` ; `balanceText()` le dit à la personne.
+  Dans `bot.onAccountChange`, `ctx.credits.accountChanged(change)` fait partir les 24 heures de l'entrée dans le compte
+  (facultatif). `new Credits({ shared: false })` garde un solde par messagerie. Les méthodes de `ctx.credits` restent
+  synchrones : le bot attend `ctx.credits.sync()` avant chaque gestionnaire et `ctx.credits.flush()` après (à appeler
+  vous-même seulement pour un `CreditsView` construit hors d'un bot). Un bot qui tient son propre solde utilise la même
+  brique : `new AccountBalance("ma_collection")` (`follow`, `gather`, `settle`, voir `credits.mjs`).
 
 ### Un fichier que le bot fabrique : `ctx.media.put`
 
@@ -1828,7 +1840,7 @@ Le lien est à vous seul : le bot d'un autre client voit un autre identifiant. T
 jamais à votre bot le numéro ou l'identifiant de l'autre messagerie ; si vous rangez `ctx.account.id` à côté de chaque expéditeur,
 vous pouvez les rapprocher vous-même : dites-le à la personne.
 
-Rien n'est fusionné : `ctx.profile`, `ctx.state` et les crédits restent ceux de chaque messagerie. Le parcours entier, sur votre
+`ctx.profile` et `ctx.state` restent ceux de chaque messagerie ; les crédits de `bot.credits` deviennent un seul solde 24 heures après la liaison (0.74.0). Le parcours entier, sur votre
 machine :
 
 ```js

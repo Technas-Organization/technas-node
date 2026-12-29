@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.73.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.74.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1434,6 +1434,18 @@ export const handle = bot.handle;
   `_cr`, as the Python SDK writes it. Two turns of the same person at the same time share that profile: the last one
   to end wins, so do not run `charge` in two functions at once for one person.
 - Sentences in French, English, Spanish and German: `new Credits({ language: Language.EN })`, or `charge(…, { language })`.
+- **One balance for the linked channels** (0.74.0): with `bot.linkAccounts()`, a person who linked WhatsApp, Telegram…
+  has ONE balance on all of them, with nothing to change in your code. For 24 hours after the link (the time Technas
+  leaves to say « it wasn't me »), each channel keeps its own balance; then it pours it into the account (`ctx.db`,
+  collection `credits_accounts`, one document per account, atomic updates) and every channel reads and spends the
+  same credits. A channel that leaves the account starts again from zero: what it poured stays with the account. When
+  the database does not answer, nothing is lost: the difference waits in the profile. Free uses, the ledger and
+  payment links stay those of each channel. Read `ctx.credits.shared` and `ctx.credits.sharedFrom`; `balanceText()`
+  tells the person. In `bot.onAccountChange`, `ctx.credits.accountChanged(change)` starts the 24 hours when the
+  channel joined (optional). `new Credits({ shared: false })` keeps one balance per channel. The methods of
+  `ctx.credits` stay synchronous: the bot awaits `ctx.credits.sync()` before each handler and `ctx.credits.flush()`
+  after it (call them yourself only for a `CreditsView` built outside a bot). A bot that keeps its own balance uses
+  the same piece: `new AccountBalance("my_collection")` (`follow`, `gather`, `settle`, see `credits.mjs`).
 
 ### A file the bot makes: `ctx.media.put`
 
@@ -1824,7 +1836,7 @@ shared with every channel of the account, the newest one included: keep nothing 
 The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
 other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
 
-Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each channel. The whole journey, on your machine:
+`ctx.profile` and `ctx.state` stay those of each channel; the credits of `bot.credits` become one balance 24 hours after the link (0.74.0, see Credits). The whole journey, on your machine:
 
 ```js
 import { LinkAnswer } from "technas/linking";
