@@ -20,7 +20,7 @@ import { technas } from "./helpers.mjs";
 const RAW = readFileSync(new URL("./canvas_cases.json", import.meta.url));
 const TABLE = JSON.parse(RAW);
 // The same value is written in technas-python (tests/test_canvas.py): change the file there too, then both values.
-const CONTRACT_SHA256 = "29e0c5dfe065b20e3c4923fdb56ffd242b28dda3f4127461707daa88882a0cef";
+const CONTRACT_SHA256 = "80bd7fcf12583005f70326ed92ec97f1b3cb98fde9e07c02dd1071e4648b4e66";
 const URL_OF_IMAGE = "https://example.com/quiz/question-3.png";
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 
@@ -143,8 +143,12 @@ test("the wire holds only the fields of the contract", () => {
 test("the defaults are those of the contract", () => {
   const text = new Text("Lomé", { x: 1, y: 2 });
   assert.deepEqual([text.size, text.color, text.weight, text.align, text.width, text.maxLines, text.minSize], [32, "#FFFFFF", Weight.SEMIBOLD, Align.LEFT, null, 1, null]);
-  const canvas = new Canvas();
-  assert.deepEqual([canvas.width, canvas.height, canvas.background, canvas.items], [720, 720, "#000000", []]);
+  const one = new Text("a", { x: 1, y: 1 });
+  const canvas = new Canvas({ items: [one] });
+  assert.deepEqual([canvas.width, canvas.height, canvas.background, canvas.items], [720, 720, "#000000", [one]]);
+  for (const empty of [() => new Canvas(), () => new Canvas({ width: 720, height: 720 }), () => new Canvas({ items: [] })]) refused(empty, "at least one object", "Box");
+  assert.deepEqual([new Circle({ x: 1, y: 1, radius: module.MIN_CIRCLE_RADIUS, color: "#000000" }).radius, module.MIN_CANVAS_ITEMS], [1, 1]);
+  refused(() => new Circle({ x: 1, y: 1, radius: 0, color: "#000000" }), "from 1 to 360");
   const clock = Clock.remaining(20, { x: 1, y: 2 });
   assert.deepEqual([clock.size, clock.color, clock.weight, clock.align, clock.format, clock.rising], [32, "#FFFFFF", Weight.SEMIBOLD, Align.LEFT, ClockFormat.MINUTES, false]);
   assert.deepEqual([Clock.elapsed({ x: 1, y: 2 }).seconds, Clock.elapsed({ x: 1, y: 2 }).rising], [0, true]);
@@ -190,7 +194,7 @@ test("a position is checked by the canvas that holds the object", () => {
 test("the weight of the description is counted in bytes of compact JSON", () => {
   const long = new Text("é".repeat(300), { x: 1, y: 1 });
   const one = bytes(JSON.stringify(long.toWire())) + 1;               // and its comma
-  const fits = Math.floor((module.MAX_CANVAS_BYTES - bytes(JSON.stringify(new Canvas().toWire()))) / one);
+  const fits = Math.floor((module.MAX_CANVAS_BYTES - bytes('{"largeur":720,"hauteur":720,"fond":"#000000","elements":[]}')) / one);
   assert.equal(new Canvas({ items: Array(fits).fill(long) }).items.length, fits);
   refused(() => new Canvas({ items: Array(fits + 1).fill(long) }), "16000 at most");
 });

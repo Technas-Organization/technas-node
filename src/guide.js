@@ -1257,14 +1257,14 @@ export const handle = bot.handle;
         "import { Canvas, Text, Box, Circle, Image, Clock, Bar, Align, Weight, Fit, ClockFormat, Shown } from \"technas/canvas\". Objects and constants only: a plain object "
           + "in the list, an unknown option or a free string is refused with what to write (ReplyError). An object is checked when it is built, a position when its Canvas is built.",
         `new Canvas({ width, height, background: "#000000", items: […] }): ${CANVAS.MAX_CANVAS_SIDE} × ${CANVAS.MAX_CANVAS_SIDE} by default, each side even, from `
-          + `${CANVAS.MIN_CANVAS_SIDE} to ${CANVAS.MAX_CANVAS_SIDE}. The objects are drawn in the order of the list, the last one on top. ${CANVAS.MAX_CANVAS_ITEMS} objects at most, `
+          + `${CANVAS.MIN_CANVAS_SIDE} to ${CANVAS.MAX_CANVAS_SIDE}. The objects are drawn in the order of the list, the last one on top. At least ${CANVAS.MIN_CANVAS_ITEMS} object (for a plain screen, one Box of the size of the canvas), ${CANVAS.MAX_CANVAS_ITEMS} objects at most, `
           + `${CANVAS.MAX_CANVAS_IMAGES} images, ${CANVAS.MAX_CANVAS_MOVING} clocks and bars, ${CANVAS.MAX_CANVAS_BYTES} bytes once written. x and y are whole numbers of points `
           + "from the top left corner; a color is \"#RRGGBB\".",
         `new Text(text, { x, y, size: 32, color: "#FFFFFF", weight: Weight.SEMIBOLD, align: Align.LEFT, width, maxLines: 1, minSize }): ${CANVAS.MAX_CANVAS_TEXT} signs at most. `
           + "A text that may be long takes width (its room), maxLines and minSize: Technas wraps it, shrinks it down to minSize, then cuts it with an ellipsis. Never place two "
           + "texts side by side by guessing where the first one ends: give each its width, or anchor one LEFT and the other RIGHT. align says which point x is: the left edge, "
           + "the center or the right edge of the text.",
-        "new Box({ x, y, width, height, color, radius: 0 }), new Circle({ x, y, radius, color }) with x and y its center, "
+        "new Box({ x, y, width, height, color, radius: 0 }), new Circle({ x, y, radius, color }) with x and y its center and a radius from 1 to 360, "
           + "new Image(url, { x, y, width, height, fit: Fit.CONTAIN, radius: 0 }) with the same address rules as .show(url).",
         "Clock.remaining(seconds, { x, y, … }) counts down from seconds (1 to 3600) and stops at zero; Clock.elapsed({ start: 0, x, y, … }) counts up from start. "
           + "format: ClockFormat.MINUTES writes 00:05, ClockFormat.SECONDS writes 5 s (Technas draws the unit next to the number), ClockFormat.NUMBER writes 5 alone. "

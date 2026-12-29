@@ -8,6 +8,7 @@ export { ReplyError };
 export declare const MIN_CANVAS_SIDE: 240;
 export declare const MAX_CANVAS_SIDE: 720;
 /** What a canvas holds at most: objects, images among them, and objects that move (clocks and bars). */
+export declare const MIN_CANVAS_ITEMS: 1;
 export declare const MAX_CANVAS_ITEMS: 80;
 export declare const MAX_CANVAS_IMAGES: 4;
 export declare const MAX_CANVAS_MOVING: 6;
@@ -20,6 +21,7 @@ export declare const MIN_TEXT_SIZE: 10;
 export declare const MAX_TEXT_SIZE: 200;
 export declare const MAX_TEXT_LINES: 12;
 /** The longest radius: of a `Circle`, and of the corners of a `Box`, an `Image` or a `Bar`. */
+export declare const MIN_CIRCLE_RADIUS: 1;
 export declare const MAX_RADIUS: 360;
 /** Seconds a clock counts down from and a bar lasts; `start` and `elapsed` go from 0 to MAX_CLOCK_START. */
 export declare const MIN_CLOCK_SECONDS: 1;

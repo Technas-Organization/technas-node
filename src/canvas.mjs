@@ -65,6 +65,7 @@ export { ReplyError };
 export const MIN_CANVAS_SIDE = 240;
 export const MAX_CANVAS_SIDE = 720;
 /** What a canvas holds at most: objects, images among them, and objects that move (clocks and bars). */
+export const MIN_CANVAS_ITEMS = 1;
 export const MAX_CANVAS_ITEMS = 80;
 export const MAX_CANVAS_IMAGES = 4;
 export const MAX_CANVAS_MOVING = 6;
@@ -77,6 +78,8 @@ export const MIN_TEXT_SIZE = 10;
 export const MAX_TEXT_SIZE = 200;
 export const MAX_TEXT_LINES = 12;
 /** The longest radius: of a `Circle`, and of the corners of a `Box`, an `Image` or a `Bar`. */
+/** The corners of a Box, an Image and a Bar go from 0 to MAX_RADIUS; a circle has a radius of MIN_CIRCLE_RADIUS at least. */
+export const MIN_CIRCLE_RADIUS = 1;
 export const MAX_RADIUS = 360;
 /** Seconds a clock counts down from and a bar lasts; `start` and `elapsed` go from 0 to MAX_CLOCK_START. */
 export const MIN_CLOCK_SECONDS = 1;
@@ -275,7 +278,7 @@ export class Circle {
     const { x, y, radius, color } = optionsOf("new Circle({ … })", options, ["x", "y", "radius", "color"], example);
     this.x = point(x, "new Circle({ x })", example);
     this.y = point(y, "new Circle({ y })", example);
-    this.radius = whole(radius, "new Circle({ radius })", 0, MAX_RADIUS, "radius: 31");
+    this.radius = whole(radius, "new Circle({ radius })", MIN_CIRCLE_RADIUS, MAX_RADIUS, "radius: 31");
     this.color = colorOf(color, "new Circle({ color })");
     Object.freeze(this);
   }
@@ -477,7 +480,7 @@ const bytesOf = (text) => new TextEncoder().encode(text).length;
  *   ] })
  *
  * `width` and `height`: even numbers from MIN_CANVAS_SIDE to MAX_CANVAS_SIDE points (720 left out). `items`: an array of
- * `Text`, `Box`, `Circle`, `Image`, `Clock` and `Bar`; MAX_CANVAS_ITEMS at most, of which MAX_CANVAS_IMAGES images and
+ * `Text`, `Box`, `Circle`, `Image`, `Clock` and `Bar`; MIN_CANVAS_ITEMS at least, MAX_CANVAS_ITEMS at most, of which MAX_CANVAS_IMAGES images and
  * MAX_CANVAS_MOVING clocks and bars. What comes later in the array is drawn over what comes before; clocks and bars are
  * always drawn over the rest. The `x` of each object is inside the width, its `y` inside the height. The whole
  * description holds in MAX_CANVAS_BYTES bytes.
@@ -510,6 +513,10 @@ export class Canvas {
           + `x goes from 0 to ${width}, y from 0 to ${height}.`);
       }
     });
+    if (items.length < MIN_CANVAS_ITEMS) {
+      throw new ReplyError("new Canvas({ items }): a canvas holds at least one object. For a plain screen, write one Box of the size of the canvas: "
+        + "new Canvas({ items: [new Box({ x: 0, y: 0, width: 720, height: 720, color: \"#0F1B2D\" })] }).");
+    }
     if (items.length > MAX_CANVAS_ITEMS) {
       throw new ReplyError(`new Canvas({ items }): ${items.length} objects, ${MAX_CANVAS_ITEMS} at most. Draw what does not change in one image, and place it with new Image(…).`);
     }
