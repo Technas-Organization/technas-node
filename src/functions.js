@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.74.0";
+export const VERSION = "0.75.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1356,14 +1356,25 @@ function actionDefect(actions, { least, most, kinds }) {
   let speaks = false;
   for (const [i, action] of actions.entries()) {
     if (!isObject(action) || !kinds.includes(action.type)) return `each action has a type among ${kinds.join(", ")}`;
+    if ("audience" in action && (action.audience !== "prive" || action.type === "humain" || action.type === "groupe")) {
+      return "`audience`: \"prive\" on an action sent to the person who wrote, in private (never on humain nor groupe); leave it out for the group";
+    }
+    if (action.type === "groupe") {
+      if (action.ecriture !== "fermee" && action.ecriture !== "ouverte") return "groupe: { ecriture: \"fermee\" or \"ouverte\" }";
+      // Closing or opening a group is an answer of its own: Technas says it in the group.
+      speaks = true;
+      continue;
+    }
     if (action.type === "choix") {
       const options = action.options;
-      const fine = i === actions.length - 1 && typeof action.texte === "string" && action.texte.trim() && action.texte.length <= MAX_CHOICES_TEXT
+      // The last action, or the last before the group is opened again.
+      const fine = actions.slice(i + 1).every((after) => isObject(after) && after.type === "groupe") && typeof action.texte === "string" && action.texte.trim() && action.texte.length <= MAX_CHOICES_TEXT
         && Array.isArray(options) && options.length >= 1 && options.length <= MAX_CHOICES
         && options.every((o) => isObject(o) && typeof o.id === "string" && CHOICE_RE.test(o.id) && typeof o.titre === "string"
           && o.titre.trim().length > 0 && o.titre.trim().length <= MAX_BUTTON)
         && new Set(options.map((o) => o.id)).size === options.length;
       if (!fine) return `choix: the LAST action, { texte, options: 1 to ${MAX_CHOICES} of { id in lowercase, titre of ${MAX_BUTTON} characters at most } }`;
+      if ("silencieux" in action && action.silencieux !== true) return "choix: `silencieux` is true (in a group, a tap writes nothing there), or left out";
       speaks = true;
     } else if (action.type === "paiement") {
       if (typeof action.produit !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(action.produit)) return "paiement: { produit: the id of a product of bot.sell, donnees?, texte?, bouton?, url? }";
@@ -1393,6 +1404,31 @@ function mediaDefect(action) {
   if (typeof action.url !== "string" || !/^https:\/\/\S+$/.test(action.url) || action.url.length > MAX_MEDIA_URL) return shape;
   if ("legende" in action && (action.genre === MediaKind.AUDIO || action.genre === MediaKind.STICKER || typeof action.legende !== "string" || !action.legende.trim() || action.legende.length > MAX_CAPTION)) return shape;
   if ("nom" in action && (action.genre !== MediaKind.DOCUMENT || typeof action.nom !== "string" || !action.nom.trim() || action.nom.length > MAX_FILE_NAME)) return shape;
+  return null;
+}
+
+// What an answer to a written message says for a group and for a message already posted (groups of Technas Chat, lot 2):
+// `avis_prive` (the sentence left in the group), `poignee` (the handle kept on the first message), `modifier` (the
+// messages replaced). Returns its defect, or null.
+const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const MAX_NOTICE = 200;
+const MAX_UPDATES = 5;
+function groupDefect(response) {
+  if ("avis_prive" in response && (typeof response.avis_prive !== "string" || !response.avis_prive.trim() || response.avis_prive.length > MAX_NOTICE)) {
+    return `\`avis_prive\` is the sentence left in the group, 1 to ${MAX_NOTICE} characters`;
+  }
+  if ("poignee" in response && (typeof response.poignee !== "string" || !HANDLE_RE.test(response.poignee))) {
+    return "`poignee` is a lowercase letter or a digit, then lowercase letters, digits, _ or -, 40 characters at most";
+  }
+  if (!("modifier" in response)) return null;
+  const shape = `\`modifier\` is 1 to ${MAX_UPDATES} of { poignee, actions: [one texte or one choix] }`;
+  const asked = response.modifier;
+  if (!Array.isArray(asked) || !asked.length || asked.length > MAX_UPDATES) return shape;
+  for (const one of asked) {
+    if (!isObject(one) || typeof one.poignee !== "string" || !HANDLE_RE.test(one.poignee) || Object.keys(one).some((key) => key !== "poignee" && key !== "actions")) return shape;
+    if (!Array.isArray(one.actions) || one.actions.length !== 1 || (isObject(one.actions[0]) && "audience" in one.actions[0])) return shape;
+    if (actionDefect(one.actions, { least: 1, most: 1, kinds: ["texte", "choix"] })) return shape;
+  }
   return null;
 }
 
@@ -1543,7 +1579,9 @@ export function responseDefects(eventType, response, offered = null) {
     return extra ? [`an account just connected answers {} or { etat } and nothing else: \`${extra}\` is not sent (nobody wrote)`] : [];
   }
   if (MESSAGE_EVENTS.includes(eventType)) {
-    return one(actionDefect(response.actions, { least: 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix", "paiement"] }) ?? quoteDefect(response, true)
+    // A tap that only replaces a message (`modifier`) posts nothing new: no action at all.
+    const replaces = Array.isArray(response.modifier) && response.modifier.length > 0;
+    return one(actionDefect(response.actions, { least: replaces ? 0 : 1, most: MAX_ACTIONS, kinds: ["texte", "lien", "media", ...DRAWN, "humain", "choix", "paiement", "groupe"] }) ?? groupDefect(response) ?? quoteDefect(response, true)
       ?? trackDefect(response) ?? cancelDefect(response) ?? laterDefect(response) ?? callbackDefect(response, offered));
   }
   // A reminder, or a return address called back, answers as a message does, and may send nothing: empty actions, or none.
@@ -2522,6 +2560,9 @@ export class Handoff {
 // The number as it goes in the address of a call: digits only. Refused before any call, as the server would (422).
 // A person who writes on another channel has no number there: Technas gives them an id (`instagram-1784…`), and on
 // Technas Chat their account (`tc-` then a UUID).
+// A tester of the internal test: a phone number as a person writes it, or the account of a person of Technas Chat.
+const TESTER_NUMBER = /^\+?[0-9][0-9 ().-]{5,24}$/;
+const TECHNAS_CHAT_PERSON = /^tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CHANNEL_PERSON = /^(?:(?:instagram|messenger|telegram)-[0-9]{5,30}|tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 function numberOf(number) {
   if (typeof number === "string" && CHANNEL_PERSON.test(number)) return number;
@@ -2755,13 +2796,17 @@ export function createTechnasFunctions(options = {}) {
       return tracksOf(await call("POST", path, { body: { from: start, to: end }, timeoutMs: DEPLOY_TIMEOUT_MS }));
     },
 
-    /** Gives the internal test to these people, by phone number with the country code (100 per call). */
+    /**
+     * Gives the internal test to these people (100 per call): a phone number with the country code, or the account of a
+     * person of Technas Chat (`tc-` then a UUID, what `message.sender` gives there).
+     */
     async addTesters(name, numbers) {
       const path = pathOf(name, "/tracks/internal/testers");
       const given = typeof numbers === "string" ? [numbers] : Array.isArray(numbers) ? [...numbers] : [];
-      if (!given.length || given.length > MAX_TESTERS_PER_CALL || !given.every((one) => typeof one === "string" && /^\+?[0-9][0-9 ().-]{5,24}$/.test(one))) {
+      if (!given.length || given.length > MAX_TESTERS_PER_CALL || !given.every((one) => typeof one === "string" && (TESTER_NUMBER.test(one) || TECHNAS_CHAT_PERSON.test(one)))) {
         // The numbers are not echoed: they are people's.
-        throw new TechnasError("invalid_request", `numbers is a list of 1 to ${MAX_TESTERS_PER_CALL} phone numbers with their country code, e.g. ["22890000000"]`);
+        throw new TechnasError("invalid_request", `numbers is a list of 1 to ${MAX_TESTERS_PER_CALL} phone numbers with their country code, e.g. ["22890000000"], `
+          + "or accounts of Technas Chat (tc- then a UUID)");
       }
       return tracksOf(await call("POST", path, { body: { numbers: given } }));
     },

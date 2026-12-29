@@ -1983,6 +1983,77 @@ export class Quoted {
 export const Addressed = constants({ Mention: "mention", Reply: "reply", Choice: "choice" });
 
 /**
+ * Who reads one part of a reply written in a group: `Audience.GROUP` (everybody, the default) or `Audience.PRIVATE`
+ * (the person who just wrote, in their private conversation with the bot: `reply.privately()`). Each part of a reply
+ * says it (`reply.actions[0].audience`); outside a group it changes nothing.
+ */
+export const Audience = constants({ Group: "groupe", Private: "prive" });
+
+/** The longest sentence `reply.privately({ notice })` leaves in the group. */
+export const MAX_NOTICE = 200;
+/** How many messages one answer replaces with `ctx.update(handle, reply)`. */
+export const MAX_UPDATES = 5;
+/** The longest name of a `Handle`. */
+export const MAX_HANDLE = 40;
+const HANDLE_RE = new RegExp(`^[a-z0-9][a-z0-9_-]{0,${MAX_HANDLE - 1}}$`);
+
+/**
+ * The name YOUR code gives to a message the bot posts, to replace it later: `new Handle("question-3")`.
+ *
+ *   const QUESTION = new Handle("question-3");
+ *   return Reply.choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);   // posted, and kept
+ *   // a later turn of the same conversation:
+ *   if (ctx.canUpdate) ctx.update(QUESTION, Reply.text("Question 3 : 6 sur 8 ont répondu."));
+ *
+ * A lowercase letter or a digit, then lowercase letters, digits, `_` or `-`: 40 characters at most. Technas keeps which
+ * message it names (20 handles per conversation, for 24 hours); the code never sees the id of the message. Never a bare
+ * string: `reply.keep` and `ctx.update` take a `Handle`.
+ */
+export class Handle {
+  /** @param {string} name */
+  constructor(name) {
+    if (typeof name !== "string" || !HANDLE_RE.test(name)) {
+      throw new BotError("invalid_handle", `new Handle(name): a lowercase letter or a digit, then lowercase letters, digits, _ or -, 40 characters at most, `
+        + `e.g. new Handle("question-3"), received ${show(name)}.`);
+    }
+    /** The name of the handle: "question-3". */
+    this.name = name;
+    Object.freeze(this);
+  }
+
+  toString() {
+    return this.name;
+  }
+}
+
+/** One message replaced in a turn: what `ctx.update(handle, reply)` asked, read back in `turn.updates`. */
+export class Update {
+  /** @param {Handle} handle @param {Reply | string} reply ONE text, or one question with its buttons */
+  constructor(handle, reply) {
+    if (!(handle instanceof Handle)) {
+      throw new BotError("invalid_update", `ctx.update(handle, reply): \`handle\` is the Handle given to reply.keep(...), e.g. new Handle("question-3"), received ${show(handle)}.`);
+    }
+    const given = typeof reply === "string" ? Reply.text(reply) : reply;
+    if (!(given instanceof Reply) || given.actions.length !== 1 || !["text", "choices"].includes(given.actions[0].kind)
+      || given.private.actions.length || given.closesGroup || given.opensGroup || given.kept !== null || given.quoted !== null || given.tracked !== null) {
+      throw new ReplyError("ctx.update(handle, reply): `reply` is what the message becomes, ONE text or ONE question with its buttons and nothing else "
+        + "(no file, no link, no hand-off, no .privately(), .keep(), .quote() or .track()): "
+        + `Reply.text("6 sur 8 ont répondu.") or Reply.choices("…", { a: "A" }), received ${given instanceof Reply ? "a Reply with more than that" : show(reply)}.`);
+    }
+    /** The name the message was kept under (`reply.keep(handle)`). */
+    this.handle = handle;
+    /** What replaces it: ONE text, or one question with its buttons. */
+    this.reply = given;
+    Object.freeze(this);
+  }
+
+  /** As Technas reads it, in `modifier`. */
+  toWire() {
+    return { poignee: this.handle.name, actions: this.reply[TURN_WIRE]({ group: true, admin: false, update: false }).actions };
+  }
+}
+
+/**
  * The group a message was written in, on Technas Chat: `message.group`. Null in a private conversation. Read only.
  *
  *   bot.groupChats();                                   // once: this bot also answers in groups
@@ -1998,10 +2069,11 @@ export const Addressed = constants({ Mention: "mention", Reply: "reply", Choice:
  * are those of the person who wrote. Technas says who wrote and where: the code never does.
  */
 export class GroupChat {
-  /** @param {{ id?: string, name?: string, size?: number, addressed?: string }} [fields] */
+  /** @param {{ id?: string, name?: string, size?: number, addressed?: string, senderIsAdmin?: boolean, canReachPrivately?: boolean }} [fields] */
   constructor(fields = {}) {
     if (!isObject(fields)) throw new BotError("invalid_event", `new GroupChat({ name: "Classe B1", size: 12 }): an object of fields, received ${show(fields)}.`);
-    const { id = "tcg-00000000-0000-4000-8000-000000000001", name = "", size = MIN_GROUP_SIZE, addressed = Addressed.MENTION } = fields;
+    const { id = "tcg-00000000-0000-4000-8000-000000000001", name = "", size = MIN_GROUP_SIZE, addressed = Addressed.MENTION,
+      senderIsAdmin = false, canReachPrivately = false } = fields;
     if (typeof id !== "string" || !id.startsWith(GROUP_PREFIX) || id.length <= GROUP_PREFIX.length) {
       throw new BotError("invalid_event", `new GroupChat({ id }): the id of a group starts with "${GROUP_PREFIX}", e.g. "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", received ${show(id)}.`);
     }
@@ -2020,8 +2092,21 @@ export class GroupChat {
     this.name = name;
     /** How many people are in the group, the bot aside. */
     this.size = size;
+    for (const [field, given] of [["senderIsAdmin", senderIsAdmin], ["canReachPrivately", canReachPrivately]]) {
+      if (typeof given !== "boolean") throw new BotError("invalid_event", `new GroupChat({ ${field} }): true or false, received ${show(given)}.`);
+    }
     /** How this message was written to the bot: `Addressed.MENTION`, `Addressed.REPLY` or `Addressed.CHOICE`. */
     this.addressed = addressed;
+    /**
+     * True when the person who wrote is an admin of the group (who created it, or whom an admin named). Technas says
+     * it: the code never guesses it. Only an admin's turn closes or opens the group (`Reply.closeGroup()`).
+     */
+    this.senderIsAdmin = senderIsAdmin;
+    /**
+     * True when the person who wrote already has a private conversation with this bot: what `reply.privately()` sends
+     * arrives there at once. False: Technas leaves a « Recevoir en privé » button in the group, for that person only.
+     */
+    this.canReachPrivately = canReachPrivately;
     Object.freeze(this);
   }
 
@@ -2036,12 +2121,15 @@ export class GroupChat {
     group.name = String(raw.name ?? "").slice(0, MAX_GROUP_NAME);
     group.size = Number.isInteger(raw.size) && raw.size >= MIN_GROUP_SIZE ? raw.size : MIN_GROUP_SIZE;
     group.addressed = typeof raw.addressed === "string" && raw.addressed ? raw.addressed : Addressed.MENTION;
+    group.senderIsAdmin = raw.sender_is_admin === true;
+    group.canReachPrivately = raw.can_reach_privately === true;
     return Object.freeze(group);
   }
 
   /** As Technas writes it in the event of a message. */
   toWire() {
-    return { id: this.id, name: this.name, size: this.size, addressed: this.addressed };
+    return { id: this.id, name: this.name, size: this.size, addressed: this.addressed, sender_is_admin: this.senderIsAdmin,
+      can_reach_privately: this.canReachPrivately };
   }
 }
 
@@ -2907,6 +2995,12 @@ const CANCEL_ELSEWHERE = "ctx.cancel(...) is called in an answer to a written me
   + "onCallKeys), in bot.onDue or in bot.onCallback: not in a tool, at the end of a call or in a step into the Technas AI.";
 // What each Context cancelled with ctx.cancel, and whether it may: set by the bot, never by your code.
 const cancelOf = new WeakMap();
+// What ctx.update asked in this answer: the messages to replace, whether this turn can replace one, and why not.
+const updateOf = new WeakMap();
+// Set by bot.testMessage only: a try on this machine, where ctx.update says aloud what a channel cannot do.
+const TRIAL = Symbol("trial");
+const UPDATE_ELSEWHERE = "ctx.update(handle, reply) replaces a message in a handler that answers a person (bot.onMessage, bot.onChoice, bot.onMedia, "
+  + "bot.onDue, bot.onCallback, bot.onLimit), not here.";
 const KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 // A key of ctx.later, ctx.callback or ctx.cancel: a short text, or null when left out.
@@ -4293,6 +4387,7 @@ export class Context {
     accountOf.set(this, new AccountLink(account?.given, account?.declared === true));
     callbackOf.set(this, { asked: [], refused: CALLBACK_ELSEWHERE, offers: offersOf(callbacks) });
     cancelOf.set(this, { keys: [], all: false, refused: CANCEL_ELSEWHERE });
+    updateOf.set(this, { asked: [], called: false, can: false, group: false, channel: null, trial: raw?.[TRIAL] === true, refused: UPDATE_ELSEWHERE });
     sendOf.set(this, { asked: [], refused: SEND_ELSEWHERE });
     // What Technas keeps of this person for this bot; `before` (its JSON as it came) is null without a person.
     const person = profileGiven(profile);
@@ -4396,6 +4491,59 @@ export class Context {
       throw new BotError("invalid_later", `ctx.cancel(...) names ${LIMITS.cancelKeys} keys at most in one answer; ctx.cancel() with no key `
         + "cancels everything that waits for this person.");
     }
+  }
+
+  /**
+   * True when Technas can REPLACE a message the bot already posted in this conversation: `ctx.update(handle, reply)`
+   * works. On Technas Chat; false on WhatsApp, Telegram, Instagram, Messenger, on an older Technas, and wherever
+   * nobody wrote. Test it to say the same thing with a new message where it is false.
+   */
+  get canUpdate() {
+    return updateOf.get(this).can;
+  }
+
+  /**
+   * Replaces a message the bot posted earlier and kept with `reply.keep(handle)`: a counter, a question that freezes,
+   * a ranking that moves. Nothing new is posted, nobody is notified.
+   *
+   *   const QUESTION = new Handle("question-3");
+   *   bot.onChoice("a", (message, ctx) => {
+   *     ctx.state.answered = (ctx.state.answered ?? 0) + 1;
+   *     if (ctx.canUpdate) ctx.update(QUESTION, Reply.choices(`Question 3 (${ctx.state.answered} sur 8 ont répondu)`, { a: "A", b: "B" }, { silent: true }));
+   *   });                                             // returns nothing: the tap only moves the counter
+   *
+   * `reply`: ONE text (`Reply.text`) or ONE question with its buttons (`Reply.choices`), or a string. 5 messages per
+   * answer at most. A handler that calls it may return nothing. Works in `onMessage`, `onChoice`, `onMedia`, `onDue`,
+   * `onCallback` and `onLimit`. A handle Technas no longer keeps
+   * (20 per conversation, 24 hours) is ignored, and the journal of the bot says `poignee_inconnue`.
+   *
+   * Where `ctx.canUpdate` is false, WhatsApp for one, no message can be replaced: in service nothing is sent and the
+   * turn goes on (the journal says `modification_impossible`); played here with `bot.testMessage`, it throws with a
+   * sentence, so that a bot that serves both channels learns it before its users do.
+   *
+   * @param {Handle} handle
+   * @param {Reply | string} reply
+   */
+  update(handle, reply, ...rest) {
+    const kept = updateOf.get(this);
+    if (rest.length) throw new BotError("invalid_update", "ctx.update(handle, reply) takes the Handle and what the message becomes, nothing else: it replaces a message of THIS conversation.");
+    const asked = new Update(handle, reply);
+    kept.called = true;
+    const refused = kept.refused ?? (kept.can ? null
+      : `a message already sent cannot be replaced ${kept.channel === null || kept.channel === Channel.TECHNAS_CHAT ? "here" : `on ${channelName(kept.channel) ?? kept.channel}`} `
+        + "(ctx.canUpdate is false): only Technas Chat lets a bot do it. Test it first: if (ctx.canUpdate) ctx.update(handle, reply); else send a new message.");
+    if (refused) {
+      // Played here it is said aloud. In service a bot that serves several channels keeps answering: nothing is sent,
+      // and the journal says why (modification_impossible), once.
+      if (kept.trial) throw new BotError("invalid_update", kept.refused ? refused : `ctx.update(...): ${refused} In service nothing would be sent.`);
+      if (!kept.told) this.log(`ctx.update: nothing replaced (modification_impossible): ${refused}`);
+      kept.told = true;
+      return;
+    }
+    if (kept.asked.length >= MAX_UPDATES) {
+      throw new BotError("invalid_update", `ctx.update(...) replaces ${MAX_UPDATES} messages at most in one answer: replace the others in the next turn.`);
+    }
+    kept.asked.push(asked);
   }
 
   /**
@@ -4878,6 +5026,11 @@ export class Choice {
 }
 
 const BUILD = Symbol("build");
+// The answer to a turn, as Technas reads it there: with what only a group reads, and the handle only where a message can be replaced.
+const TURN_WIRE = Symbol("turnWire");
+// What a reply holds besides its actions, for a group: the sentence left there, the group closed or opened, the handle kept.
+const NO_EXTRAS = Object.freeze({ notice: null, hasPrivate: false, writing: null, handle: null });
+const GROUP_WRITING = Object.freeze({ closed: "fermee", open: "ouverte" });
 
 // The kinds of file a bot sends, with what each one takes besides its address.
 const SENT = Object.freeze({
@@ -5377,9 +5530,10 @@ export class Reply {
   #quoted;
   #tracked;
   #bubbles;
+  #extras;
 
   /** @internal Use Reply.text(...), Reply.image(...), Reply.handoff(...) or Reply.choices(...). */
-  constructor(token, actions, quoted = undefined, tracked = null, bubbles = null) {
+  constructor(token, actions, quoted = undefined, tracked = null, bubbles = null, extras = NO_EXTRAS) {
     if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.image(\"https://...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
     this.#actions = Object.freeze(actions);
     // undefined: .quote was not called. null: it was, with a message that has no id (nothing is quoted).
@@ -5388,7 +5542,22 @@ export class Reply {
     this.#tracked = tracked;
     // Bubbles.SEPARATE, Bubbles.JOINED, Bubbles.PER_TEXT, or null: the run's or the bot's choice.
     this.#bubbles = bubbles;
+    // What only a group reads (.privately, .closeGroup, .openGroup) and the handle of .keep: see NO_EXTRAS.
+    this.#extras = extras;
     Object.freeze(this);
+  }
+
+  /**
+   * Closes the group: only the bot writes in it, until `Reply.openGroup()`. Then chain what the group reads:
+   * `Reply.closeGroup().text("L'examen commence : plus personne n'écrit.")`. See the instance method.
+   */
+  static closeGroup(...rest) {
+    return new Reply(BUILD, []).closeGroup(...rest);
+  }
+
+  /** Opens the group again: everybody writes. Then chain: `Reply.openGroup().text("C'est fini, bravo !")`. See the instance method. */
+  static openGroup(...rest) {
+    return new Reply(BUILD, []).openGroup(...rest);
   }
 
   /** One text. @param {string} text 3,500 characters at most */
@@ -5398,7 +5567,7 @@ export class Reply {
 
   /** @internal A payment asked: `ctx.sales.request(…).reply` builds it. Technas sends the invoice or the button. */
   static payment({ product, data = null, text = null, button = null, url = null }) {
-    return new Reply(BUILD, [Object.freeze({ kind: "payment", product, data, text, button, url })]);
+    return new Reply(BUILD, [Object.freeze({ kind: "payment", product, data, text, button, url, audience: Audience.GROUP })]);
   }
 
   /**
@@ -5492,10 +5661,101 @@ export class Reply {
     if (last?.kind === "handoff" || last?.kind === "choices") {
       throw new ReplyError(`Nothing comes after ${last.kind === "handoff" ? "a handoff" : "choices"}: it ends the reply. Put the other messages before it.`);
     }
-    if (this.#actions.length >= LIMITS.actions) {
-      throw new ReplyError(`A reply has ${LIMITS.actions} actions at most: join two texts in one message.`);
+    if (this.#actions.length + (this.#extras.writing === null ? 0 : 1) >= LIMITS.actions) {
+      throw new ReplyError(`A reply has ${LIMITS.actions} actions at most${this.#extras.writing === null ? "" : " (closing or opening the group is one of them)"}: join two texts in one message.`);
     }
-    return new Reply(BUILD, [...this.#actions, Object.freeze(action)], this.#quoted, this.#tracked, this.#bubbles);
+    // Each part says who reads it. What is chained after .privately() goes to the group.
+    return new Reply(BUILD, [...this.#actions, Object.freeze({ ...action, audience: Audience.GROUP })], this.#quoted, this.#tracked, this.#bubbles, this.#extras);
+  }
+
+  /**
+   * In a group, sends this reply to the person who just wrote, in their PRIVATE conversation with the bot, and to
+   * nobody else: a certificate, a result, a mark.
+   *
+   *   const certificate = Reply.image(url, { caption: "Ton attestation B1." });
+   *   return message.group === null ? certificate : certificate.privately({ notice: "Awa, je te l'ai envoyée en privé." });
+   *
+   * `notice`: the sentence left in the group, so that the others understand (200 characters at most). Without it
+   * Technas writes a short one: never a silent private message. The code never says WHO receives it: Technas knows who
+   * wrote. A person who never wrote to the bot in private gets a « Recevoir en privé » button in the group
+   * (`message.group.canReachPrivately` says which case it is).
+   *
+   * Everything the reply holds WHEN `.privately()` is called goes in private; what is chained after it goes to the
+   * group: `Reply.text("Tes erreurs : …").privately().text("Le podium : …")`. Call it last to send the whole reply
+   * in private. Once per reply; a hand-off is never private. Outside a group it changes nothing: the same code
+   * answers a private conversation, WhatsApp or Telegram. Try it: `turn.reply.private` and `turn.reply.group`.
+   *
+   * @param {{ notice?: string }} [options]
+   */
+  privately(options = {}, ...rest) {
+    if (!isPlain(options) || rest.length || Object.keys(options).some((key) => key !== "notice")) {
+      throw new ReplyError(`reply.privately({ notice }) takes the sentence left in the group and nothing else, e.g. .privately({ notice: "Awa, je te l'ai envoyé en privé." }): `
+        + "the person who just wrote receives it, Technas knows who. Nobody else can be named.");
+    }
+    if (this.#extras.hasPrivate) throw new ReplyError("A reply is sent privately once: .privately() is already set. Put what is private first, call .privately(), then chain what the group reads.");
+    if (!this.#actions.length) throw new ReplyError("reply.privately(): nothing to send in private yet. Write it first: Reply.text(\"...\").privately().");
+    if (this.#actions.some((action) => action.kind === "handoff")) {
+      throw new ReplyError("A hand-off is never private: the team takes the conversation where the person wrote. Send the private part in one reply, hand over in another.");
+    }
+    let notice = null;
+    if (options.notice !== undefined && options.notice !== null) {
+      if (typeof options.notice !== "string" || !options.notice.trim() || options.notice.trim().length > MAX_NOTICE) {
+        throw new ReplyError(`reply.privately({ notice }): the sentence left in the group, 1 to ${MAX_NOTICE} characters, received ${show(options.notice)}.`);
+      }
+      notice = options.notice.trim();
+    }
+    return new Reply(BUILD, this.#actions.map((action) => Object.freeze({ ...action, audience: Audience.PRIVATE })), this.#quoted, this.#tracked, this.#bubbles,
+      Object.freeze({ ...this.#extras, notice, hasPrivate: true }));
+  }
+
+  #writing(method, writing, rest) {
+    if (rest.length) throw new ReplyError(`reply.${method}() takes nothing: it ${writing === GROUP_WRITING.closed ? "closes" : "opens"} the group this turn was written in.`);
+    if (this.#extras.writing !== null) throw new ReplyError("A reply closes the group or opens it, once: keep one of .closeGroup() and .openGroup().");
+    if (this.#actions.length >= LIMITS.actions) {
+      throw new ReplyError(`A reply has ${LIMITS.actions} actions at most, and closing or opening the group is one of them: join two texts in one message.`);
+    }
+    return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, this.#bubbles, Object.freeze({ ...this.#extras, writing }));
+  }
+
+  /**
+   * Closes the group this turn was written in: only the bot writes in it (an exam starts, nobody whispers an answer),
+   * until a reply opens it again.
+   *
+   *   return Reply.closeGroup().choices("Question 1 : …", { a: "A", b: "B" }, { silent: true });
+   *
+   * Technas does it only in a turn of a group whose author is an admin (`message.group.senderIsAdmin`), and opens the
+   * group again by itself if the bot fails. Anywhere else it is ignored, without an error: the rest of the reply
+   * leaves as written. Once per reply, anywhere in the chain: Technas closes the group before what the reply posts, and
+   * opens it after.
+   */
+  closeGroup(...rest) {
+    return this.#writing("closeGroup", GROUP_WRITING.closed, rest);
+  }
+
+  /** Opens the group again: everybody writes. Same rules as `.closeGroup()`: an admin's turn, ignored anywhere else. */
+  openGroup(...rest) {
+    return this.#writing("openGroup", GROUP_WRITING.open, rest);
+  }
+
+  /**
+   * Keeps a handle on the FIRST message of this reply, to replace it later with `ctx.update(handle, reply)`: a counter
+   * (« 6 sur 8 ont répondu »), a question that freezes, a ranking that moves.
+   *
+   *   const QUESTION = new Handle("question-3");
+   *   return Reply.choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);
+   *
+   * Where a message cannot be replaced (`ctx.canUpdate` is false: WhatsApp, Telegram…), nothing is kept and the reply
+   * leaves as written. Technas keeps 20 handles per conversation, for 24 hours; the same handle again names the new
+   * message. Once per reply.
+   *
+   * @param {Handle} handle
+   */
+  keep(handle, ...rest) {
+    if (!(handle instanceof Handle) || rest.length) {
+      throw new ReplyError(`reply.keep(handle) takes a Handle, e.g. .keep(new Handle("question-3")), received ${show(handle)}.`);
+    }
+    if (this.#extras.handle !== null) throw new ReplyError(`A reply keeps ONE handle, on its first message, and this one already keeps "${this.#extras.handle.name}".`);
+    return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, this.#bubbles, Object.freeze({ ...this.#extras, handle }));
   }
 
   #file(kind, url, options = {}) {
@@ -5608,7 +5868,7 @@ export class Reply {
    */
   quote(messageOrId) {
     if (this.#quoted !== undefined) throw new ReplyError("A reply quotes one message: .quote(...) is already set. Keep one of the two.");
-    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId), this.#tracked, this.#bubbles);
+    return new Reply(BUILD, [...this.#actions], quotedOf(messageOrId), this.#tracked, this.#bubbles, this.#extras);
   }
 
   /**
@@ -5629,7 +5889,7 @@ export class Reply {
     if (typeof key !== "string" || !KEY_RE.test(key)) {
       throw new ReplyError(`Reply.track(key): a key is a short text, 1 to ${LIMITS.key} characters among A-Z a-z 0-9 _ . : -, e.g. .track("q1"); received ${show(key)}.`);
     }
-    return new Reply(BUILD, [...this.#actions], this.#quoted, key, this.#bubbles);
+    return new Reply(BUILD, [...this.#actions], this.#quoted, key, this.#bubbles, this.#extras);
   }
 
   /**
@@ -5675,13 +5935,18 @@ export class Reply {
    */
   choices(text, ...choices) {
     textOf(ReplyError, "The question above the choices", text, LIMITS.choicesTextLength);
-    // `{ freeText: true }`, `{ listButton: "…" }`: options of the question, never a choice (an id has no capital letter).
-    const options = choices.filter((choice) => isPlain(choice) && ("freeText" in choice || "listButton" in choice));
-    if (options.length > 1 || options.some((o) => Object.keys(o).some((key) => !["freeText", "listButton"].includes(key))
-      || ("freeText" in o && typeof o.freeText !== "boolean"))) {
-      throw new ReplyError("{ freeText: true } and { listButton: \"…\" } are given once, in one object of their own: .choices(\"…\", { terminer: \"Terminer\" }, { freeText: true }).");
+    // `{ freeText: true }`, `{ listButton: "…" }`, `{ silent: true }`: options of the question, never a choice (an id has
+    // no capital letter, and the title of a choice is never true or false).
+    const options = choices.filter((choice) => isPlain(choice) && ("freeText" in choice || "listButton" in choice || typeof choice.silent === "boolean"));
+    if (options.length > 1 || options.some((o) => Object.keys(o).some((key) => !["freeText", "listButton", "silent"].includes(key))
+      || ("freeText" in o && typeof o.freeText !== "boolean") || ("silent" in o && typeof o.silent !== "boolean"))) {
+      throw new ReplyError("{ freeText: true }, { listButton: \"…\" } and { silent: true } are given once, in one object of their own: .choices(\"…\", { terminer: \"Terminer\" }, { freeText: true }).");
     }
     const freeText = options[0]?.freeText === true;
+    const silent = options[0]?.silent === true;
+    if (silent && freeText) {
+      throw new ReplyError("{ silent: true } and { freeText: true } do not go together: a silent question is answered by its buttons, a free one by writing.");
+    }
     const named = options[0] && "listButton" in options[0];
     if (named && (typeof options[0].listButton !== "string" || !options[0].listButton.trim() || options[0].listButton.trim().length > LIMITS.listButton)) {
       throw new ReplyError(`listButton is what the button that opens the list says: 1 to ${LIMITS.listButton} characters, received ${show(options[0].listButton)}.`);
@@ -5697,7 +5962,7 @@ export class Reply {
     }
     const twice = list.find((choice, i) => list.findIndex((other) => other.id === choice.id) !== i);
     if (twice) throw new ReplyError(`Two choices have the id "${twice.id}": each id is unique.`);
-    return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText, listButton });
+    return this.#add({ kind: "choices", text, choices: Object.freeze(list), freeText, listButton, silent });
   }
 
   /** The actions, in order. Each has a `kind`: "text", "link", "handoff", "choices", "report" (`.report`: a Report), "card" (`.card`: a Card), or a `MediaKind` for a file. */
@@ -5746,7 +6011,7 @@ export class Reply {
    * in one bubble). Wins over `ctx.bubbles` and `new Bot(name, { bubbles })`.
    */
   withBubbles(bubbles) {
-    return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, bubblesOf(bubbles, "reply.withBubbles(...)"));
+    return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, bubblesOf(bubbles, "reply.withBubbles(...)"), this.#extras);
   }
 
   /** `Bubbles.SEPARATE`, `Bubbles.JOINED`, `Bubbles.PER_TEXT`, or null: the run's or the bot's choice. */
@@ -5764,6 +6029,49 @@ export class Reply {
     return this.#actions.find((action) => action.kind === "choices")?.freeText === true;
   }
 
+  /**
+   * True when the question that ends the reply was asked with `{ silent: true }`: in a group, a tap goes to the bot
+   * and writes nothing in the group. Outside a group the buttons are ordinary ones.
+   */
+  get silent() {
+    return this.#actions.find((action) => action.kind === "choices")?.silent === true;
+  }
+
+  /** What `.privately()` sends to the person who wrote, in private: a Reply of those parts only (empty when there is none). */
+  get private() {
+    return new Reply(BUILD, this.#actions.filter((action) => action.audience === Audience.PRIVATE));
+  }
+
+  /** What the group reads: a Reply of the parts that are not private (empty when everything is). */
+  get group() {
+    return new Reply(BUILD, this.#actions.filter((action) => action.audience !== Audience.PRIVATE));
+  }
+
+  /** Who reads each part, in order: `Audience.GROUP` or `Audience.PRIVATE`, one per action. */
+  get audiences() {
+    return Object.freeze(this.#actions.map((action) => action.audience ?? Audience.GROUP));
+  }
+
+  /** The sentence `.privately({ notice })` leaves in the group, or null: Technas writes its own. */
+  get notice() {
+    return this.#extras.notice;
+  }
+
+  /** True when the reply closes the group (`.closeGroup()`). */
+  get closesGroup() {
+    return this.#extras.writing === GROUP_WRITING.closed;
+  }
+
+  /** True when the reply opens the group again (`.openGroup()`). */
+  get opensGroup() {
+    return this.#extras.writing === GROUP_WRITING.open;
+  }
+
+  /** The handle `.keep(handle)` put on the first message of this reply, or null. */
+  get kept() {
+    return this.#extras.handle;
+  }
+
   /** The choices offered, or an empty list. */
   get options() {
     return this.#actions.find((action) => action.kind === "choices")?.choices ?? [];
@@ -5774,18 +6082,40 @@ export class Reply {
     return this.#actions.some((action) => action.kind === "handoff");
   }
 
-  /** The reply as Technas receives it: `{ actions: [...] }`. You never need to call it. */
+  /**
+   * The reply as Technas receives it outside a group: `{ actions: [...] }`. You never need to call it. What only a
+   * group reads (`.privately`, `.closeGroup`, `{ silent: true }`) and the handle of `.keep` are written by the turn
+   * that can carry them: read `turn.wire` after `bot.testMessage(…, { group })`.
+   */
   toWire() {
-    if (!this.#actions.some((action) => action.kind !== "link")) {
+    return this[TURN_WIRE]({ group: false, admin: false, update: false });
+  }
+
+  /**
+   * @internal The answer to one turn: `group` when it was written in a group, `admin` when its author is an admin of
+   * it, `update` when a message can be replaced there.
+   */
+  [TURN_WIRE]({ group, admin, update }) {
+    const { notice, writing, handle } = this.#extras;
+    if (this.#actions.length ? !this.#actions.some((action) => action.kind !== "link") : writing === null) {
       throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
     }
-    return { actions: this.#actions.map(actionWire), ...(this.#quoted ? { citer: this.#quoted } : {}), ...(this.#tracked === null ? {} : { suivre: this.#tracked }),
-      ...(this.#bubbles === null ? {} : { bulles: this.#bubbles }) };
+    // Outside a group nothing of a group is written: an audience there would be read by nobody, or refused.
+    const written = this.#actions.map((action) => (group
+      ? { ...actionWire(action, true), ...(action.audience === Audience.PRIVATE ? { audience: Audience.PRIVATE } : {}) } : actionWire(action)));
+    // Closed BEFORE what is posted (nobody writes over the question), opened AFTER it. Only an admin's turn does it.
+    const turned = group && admin && writing !== null ? [{ type: "groupe", ecriture: writing }] : [];
+    const actions = writing === GROUP_WRITING.closed ? [...turned, ...written] : [...written, ...turned];
+    // A reply that only closed a group, where it may not: no message is sent.
+    if (!actions.length) return { actions: [] };
+    return { actions, ...(this.#quoted ? { citer: this.#quoted } : {}), ...(this.#tracked === null ? {} : { suivre: this.#tracked }),
+      ...(this.#bubbles === null ? {} : { bulles: this.#bubbles }), ...(group && notice !== null ? { avis_prive: notice } : {}),
+      ...(update && handle !== null ? { poignee: handle.name } : {}) };
   }
 }
 
-// One action of a reply, as Technas receives it.
-function actionWire(action) {
+// One action of a reply, as Technas receives it. `inGroup`: the turn was written in a group (a silent button exists there only).
+function actionWire(action, inGroup = false) {
   if (action.kind === "text") return { type: "texte", texte: action.text };
   if (action.kind === "link") return { type: "lien", texte: action.text, bouton: action.button, url: action.url };
   if (action.kind === "handoff") return { type: "humain", texte: action.text };
@@ -5796,7 +6126,8 @@ function actionWire(action) {
     const given = { donnees: action.data, texte: action.text, bouton: action.button, url: action.url };
     return { type: "paiement", produit: action.product, ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)) };
   }
-  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}), ...(action.listButton ? { bouton: action.listButton } : {}) };
+  return { type: "choix", texte: action.text, options: action.choices.map((choice) => choice.toWire()), ...(action.freeText ? { libre: true } : {}), ...(action.listButton ? { bouton: action.listButton } : {}),
+    ...(inGroup && action.silent ? { silencieux: true } : {}) };
 }
 
 /**
@@ -6890,9 +7221,11 @@ export class MessageResult {
    */
   #fallbacks;
 
-  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null, channel = Channel.WHATSAPP, fallbacks = []) {
-    /** What the bot answered. */
+  constructor(reply, state, later = [], callbacks = [], cancel = { keys: [], all: false }, profile = {}, wire = null, channel = Channel.WHATSAPP, fallbacks = [], updates = []) {
+    /** What the bot answered. In a group: `reply.private` goes to the person who wrote, `reply.group` is what the group reads. */
     this.reply = reply;
+    /** The messages the handler replaced with `ctx.update(handle, reply)`, in order: `Update` objects (`.handle`, `.reply`). */
+    this.updates = Object.freeze([...updates]);
     /** The exact answer sent to Technas. */
     this.wire = wire ?? reply.toWire();
     /** The channel the message was played on: `Channel.WHATSAPP` unless `testMessage(…, { channel })` says otherwise. */
@@ -8381,7 +8714,7 @@ export class Bot {
     const answer = await this.#answerSale({ type, channel: Channel.TELEGRAM, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
       state, profile: testProfile(profile, method), payment: { id, charge_id: "test", product: found.id, title: found.name, amount: found.stars, currency: "XTR",
         method: "telegram_stars", data, test: true, paid_at: moment, refunded_at: type === SALE_REFUNDED ? moment : null } },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, true, answer.state, [], [], null, undefined, answer.profiled.profile);
   }
 
@@ -9623,13 +9956,18 @@ export class Bot {
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = this.#cancelRefused();
     accountOf.get(ctx).refused = null;       // this person has just written: the code may leave after the answer
+    // What only a group reads leaves only in a turn of a group; a message is replaced only where Technas says it can be.
+    const scope = { group: message.group !== null, admin: message.group?.senderIsAdmin === true, update: event.can_update === true };
+    const updates = this.#mayUpdate(ctx, event, message.channel);
     const returned = await handler(message, ctx);
-    const reply = Reply.from(this.#tree ? await this.#tree.writtenReply(returned, ctx) : returned, where);
+    // A tap that only moves a counter: the handler called ctx.update and returns nothing, no new message is posted.
+    const nothing = (returned === undefined || returned === null) && updates.called;
+    const reply = nothing ? new Reply(BUILD, []) : Reply.from(this.#tree ? await this.#tree.writtenReply(returned, ctx) : returned, where);
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
     const asked = accountOf.get(ctx).toWire();         // link or unlink this channel
-    return { reply, wire: { ...this.#withLater(reply.toWire(), later, callbacks, cancel, ctx), ...ctx.preuves?.toWire(), ...(asked ? { liaison: asked } : {}) }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
+    return { reply, updates: updates.asked, wire: { ...this.#withLater(nothing ? { actions: [] } : reply[TURN_WIRE](scope), later, callbacks, cancel, ctx, scope.group), ...ctx.preuves?.toWire(), ...(asked ? { liaison: asked } : {}) }, state: stateOf(ctx.state), later, callbacks, cancel, profiled: await profileAfter(ctx) };
   }
 
   // Why ctx.cancel cannot work in a handler of this bot, or null.
@@ -9638,8 +9976,16 @@ export class Bot {
       : `ctx.cancel(...) cancels what ctx.later(...) or ctx.callback(...) asked, and the bot ${this.name} has neither bot.onDue nor bot.onCallback.`;
   }
 
-  // The answer with annuler, plus_tard and retours: annuler names the kinds this bot has.
-  #withLater(wire, later, callbacks, cancel, ctx = null) {
+  // This turn answers a person: ctx.update may replace a message, where Technas says it can (`can_update` of the event).
+  #mayUpdate(ctx, event, channel = event.channel ?? null) {
+    return Object.assign(updateOf.get(ctx), { can: event.can_update === true, channel, refused: null });
+  }
+
+  // The answer with annuler, plus_tard and retours: annuler names the kinds this bot has. With `modifier`: what ctx.update asked.
+  #withLater(wire, later, callbacks, cancel, ctx = null, inGroup = true) {
+    const replaced = ctx ? updateOf.get(ctx).asked : [];
+    // A silent button exists in a group only: the question that replaces one says it there, and nowhere else.
+    if (replaced.length) wire = { ...wire, modifier: replaced.map((one) => (inGroup ? one.toWire() : { ...one.toWire(), actions: one.reply.toWire().actions })) };
     const bubbles = ctx?.bubbles ?? this.bubbles;
     if (bubbles !== null && Array.isArray(wire.actions) && wire.actions.length && !("bulles" in wire)) wire = { ...wire, bulles: bubbles };
     if ("suivre" in wire && !this.#onStatus) {
@@ -9682,6 +10028,7 @@ export class Bot {
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = this.#cancelRefused();
+    this.#mayUpdate(ctx, event);
     const onCall = event.channel === Channel.CALL;
     const hit = new LimitHit(event, onCall ? null : this.#message({ ...event, type: MESSAGE }, language));
     const returned = await handler(hit, ctx);
@@ -9707,6 +10054,7 @@ export class Bot {
     laterOf.get(ctx).refused = null;
     callbackOf.get(ctx).refused = this.#callbackRefused();
     cancelOf.get(ctx).refused = null;
+    this.#mayUpdate(ctx, event);
     const due = new Due({ data: event.data, key: event.key, attempt: event.attempt, retry: event.retry, task: event.task, canReply: event.can_reply, blocked: event.blocked,
       replyWindow: event.reply_window_s, late: event.late, origin: event.origin_id, sender: event.from, name: event.name, country: event.country,
       language, channel: event.channel, callId: event.call, canShow: event.can_show === true });
@@ -9753,6 +10101,7 @@ export class Bot {
       : `ctx.later(...) calls this bot back in bot.onDue, and the bot ${this.name} has none: add bot.onDue((due, ctx) => Reply.text("...")).`;
     callbackOf.get(ctx).refused = null;
     cancelOf.get(ctx).refused = null;
+    this.#mayUpdate(ctx, event);
     const result = new CallbackResult({ data: event.data, key: event.key, body: event.body, expired: event.expired, expires: event.expires,
       received: event.received, attempt: event.attempt, retry: event.retry, task: event.task, canReply: event.can_reply, blocked: event.blocked, replyWindow: event.reply_window_s,
       origin: event.origin_id, sender: event.from, name: event.name, country: event.country, language, channel: event.channel, callId: event.call, canShow: event.can_show === true });
@@ -9857,7 +10206,7 @@ export class Bot {
     };
     const event = { type: ACCOUNT_CHANGED, change: kind, channel, account_id: accountId, from: sender, account, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, profile: testProfile(profile, "testAccountChange") };
-    const answer = await this.#answerAccountChange(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testAccountChange"),
+    const answer = await this.#answerAccountChange(event, { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testAccountChange"),
       deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new AccountChangeResult(answer.change, answer.state, logs, wire, answer.profiled.profile);
@@ -10185,17 +10534,17 @@ export class Bot {
     }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
-    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), ...(group === null ? {} : { group: group.toWire() }), from: sender, name, country, language: this.language, timezone: this.timezone,
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), ...(group === null ? {} : { group: group.toWire() }), ...(channel === Channel.TECHNAS_CHAT ? { can_update: true } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
       profile: testProfile(profile, "testMessage"), ...(proofs === false ? {} : { proofs: localProofs(proofs === true ? [] : proofs) }) };
-    const answer = await this.#answerMessage(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), track: testTrack(options.track, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerMessage(event, { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testMessage"), track: testTrack(options.track, "testMessage"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     noPaymentOnTelegram(channel, answer.wire);
     // Loaded here only: this file travels ALONE in a deployed bot, where testMessage is never played.
     const { fallbacks } = await import("./channels.js");
     return new MessageResult(answer.reply, answer.state, answer.later, answer.callbacks, answer.cancel, answer.profiled.profile, answer.wire,
-      channel, fallbacks(answer.wire, channel));
+      channel, fallbacks(answer.wire, channel), answer.updates);
   }
 
   /**
@@ -10239,10 +10588,10 @@ export class Bot {
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The 24 hours are over only when that is why it is blocked: a conversation with your team keeps them open.
     const window = shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS;
-    const event = { type: DUE, channel, ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testDue") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
+    const event = { type: DUE, channel, ...(channel === Channel.TECHNAS_CHAT ? { can_update: true } : {}), ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testDue") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), attempt, retry, late, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0,
       blocked: shut, origin_id: origin, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: window, state, callbacks: localCallbacks(), profile: testProfile(profile, "testDue") };
-    const answer = await this.#answerDue(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), track: testTrack(options.track, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerDue(event, { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testDue"), track: testTrack(options.track, "testDue"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, answer.due.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -10261,7 +10610,7 @@ export class Bot {
     };
     const answer = await this.#answerLimit({ ...event, resets_at: moment + (per === Period.DAY ? 1 : 31) * 86400, from: sender, name, country, language: this.language,
       timezone: this.timezone, now: moment, reply_window_until: window ? moment + WINDOW_SECONDS : null, state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log: kept, technas, settings: values, track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: values, track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...answer.wire, ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return { ...answer, logs, wire, profile: answer.profiled.profile };
   }
@@ -10413,11 +10762,11 @@ export class Bot {
     if (!isPlain(state)) throw new StateError(`testCallback: \`state\` is a plain object, received ${show(state)}.`);
     const shut = blocked ?? (canReply ? null : Blocked.WINDOW_CLOSED);
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
-    const event = { type: CALLBACK, channel, ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testCallback") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
+    const event = { type: CALLBACK, channel, ...(channel === Channel.TECHNAS_CHAT ? { can_update: true } : {}), ...(channel === Channel.CALL ? { call } : {}), ...(canShowOf(options.canShow, "testCallback") ? { can_show: true } : {}), task, data: plain, ...(named === null ? {} : { key: named }), body: sent, expired, expires: moment,
       received: expired ? null : moment, attempt, retry, can_reply: shut === null, reply_window_s: shut === null ? 85500 : 0, blocked: shut, origin_id: origin, from: sender, name, country,
       language: this.language, timezone: this.timezone, now: moment, reply_window_until: shut === Blocked.WINDOW_CLOSED ? null : moment + WINDOW_SECONDS, state, callbacks: localCallbacks(),
       profile: testProfile(profile, "testCallback") };
-    const answer = await this.#answerCallback(event, { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), track: testTrack(options.track, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerCallback(event, { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testCallback"), track: testTrack(options.track, "testCallback"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new CallbackTurn(answer.reply, answer.result.canReply, answer.state, answer.later, answer.callbacks, answer.say, answer.cancel, answer.profiled.profile);
   }
 
@@ -10470,7 +10819,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerSchedule(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testSchedule"),
+    const answer = await this.#answerSchedule(event, { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testSchedule"),
       deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for("schedule") });
     return new ScheduleResult(answer.run, answer.sends, logs, answer.wire);
   }
@@ -10506,7 +10855,7 @@ export class Bot {
     };
     const event = { type: CHANNEL_CONNECTED, channel, account: { id: accountId, name: accountName }, state,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000) };
-    const answer = await this.#answerConnected(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testChannelConnected"),
+    const answer = await this.#answerConnected(event, { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testChannelConnected"),
       deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("channel") });
     const wire = Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {};
     return new ChannelConnectedResult(answer.connected, answer.state, logs, wire);
@@ -10565,7 +10914,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const answer = await this.#answerStatus(event, { version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), track: testTrack(options.track, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    const answer = await this.#answerStatus(event, { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testStatus"), track: testTrack(options.track, "testStatus"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     const wire = { ...(Object.keys(answer.state).length ? { etat: answer.state } : Object.keys(state).length ? { etat: null } : {}), ...answer.profiled.wire };
     return new StatusResult(answer.status, answer.state, logs, wire, answer.profiled.profile);
   }
@@ -10602,7 +10951,7 @@ export class Bot {
    */
   async testTool(name, args = {}, { secrets = {}, sender = "22890000000", log = () => {}, technas, settings, profile, track } = {}) {
     const { result, profiled } = await this.#answerTool({ type: TOOL, outil: name, arguments: args, from: sender, profile: testProfile(profile, "testTool") },
-      { version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), track: testTrack(track, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) }, true);
+      { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, "testTool"), track: testTrack(track, "testTool"), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) }, true);
     return new ToolTurn(result, profiled.profile);
   }
 
@@ -10614,7 +10963,7 @@ export class Bot {
     if (canShowOf(options.canShow, method)) event = { ...event, can_show: true };
     return this.#answerHook({ ...event, from: sender, name, country, language: this.language, timezone: this.timezone,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000), state, callbacks: localCallbacks(), profile: testProfile(profile, method) },
-    { version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
+    { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), track: testTrack(options.track, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
   }
 
   /**

@@ -2084,7 +2084,7 @@ export declare class Preload {
 
 export type BotErrorCode = "invalid_bot" | "invalid_event" | "no_handler" | "invalid_reply" | "invalid_tool" | "invalid_state" | "missing_secret"
   | "sdk_off" | "sdk_missing" | "media_expired" | "media_unavailable" | "invalid_credits" | "invalid_sale" | "invalid_proof"
-  | "invalid_profile" | "invalid_setting" | "invalid_later" | "invalid_callback" | "invalid_send" | "invalid_schedule" | IdentityErrorCode;
+  | "invalid_profile" | "invalid_setting" | "invalid_later" | "invalid_callback" | "invalid_send" | "invalid_schedule" | IdentityErrorCode | "invalid_handle" | "invalid_update";
 /**
  * The codes of an `IdentityError`: refused before the network (`invalid_request`), or what Technas answered
  * (`not_available`, `identity_not_available`, `service_disabled`, `unavailable`, `insufficient_credits`…).
@@ -2270,6 +2270,50 @@ export declare const Addressed: {
   readonly Choice: "choice";
 };
 export type AddressedBy = (typeof Addressed)[keyof typeof Addressed];
+
+/**
+ * Who reads one part of a reply written in a group: `Audience.GROUP` (everybody, the default) or `Audience.PRIVATE`
+ * (the person who just wrote, in their private conversation with the bot: `reply.privately()`). Each part of a reply
+ * says it (`reply.actions[0].audience`); outside a group it changes nothing.
+ */
+export declare const Audience: {
+  readonly GROUP: "groupe";
+  readonly PRIVATE: "prive";
+  readonly Group: "groupe";
+  readonly Private: "prive";
+};
+export type AudienceName = (typeof Audience)[keyof typeof Audience];
+/** The longest sentence `reply.privately({ notice })` leaves in the group. */
+export declare const MAX_NOTICE: 200;
+/** How many messages one answer replaces with `ctx.update(handle, reply)`. */
+export declare const MAX_UPDATES: 5;
+/** The longest name of a `Handle`. */
+export declare const MAX_HANDLE: 40;
+
+/**
+ * The name YOUR code gives to a message the bot posts, to replace it later: `new Handle("question-3")`, given to
+ * `reply.keep(handle)` then to `ctx.update(handle, reply)`. A lowercase letter or a digit, then lowercase letters,
+ * digits, `_` or `-`: 40 characters at most (throws `BotError`, code `invalid_handle`). Technas keeps which message it
+ * names (20 handles per conversation, 24 hours); the code never sees the id of the message.
+ */
+export declare class Handle {
+  /** The name of the handle: "question-3". */
+  readonly name: string;
+  constructor(name: string);
+  toString(): string;
+}
+
+/** One message replaced in a turn: what `ctx.update(handle, reply)` asked, read back in `turn.updates`. */
+export declare class Update {
+  /** The name the message was kept under (`reply.keep(handle)`). */
+  readonly handle: Handle;
+  /** What replaces it: ONE text, or one question with its buttons. */
+  readonly reply: Reply;
+  /** Throws `BotError` (code `invalid_update`) for a handle that is not a `Handle`, `ReplyError` for a reply that is more than one text or one question. */
+  constructor(handle: Handle, reply: Reply | string);
+  /** As Technas reads it, in `modifier`. */
+  toWire(): { poignee: string; actions: WireAction[] };
+}
 /** A group has two people at least, the bot aside. */
 export declare const MIN_GROUP_SIZE: 2;
 /** The name of a group has 80 characters at most. */
@@ -2288,10 +2332,20 @@ export declare class GroupChat {
   readonly size: number;
   /** How this message was written to the bot: an `Addressed` constant. */
   readonly addressed: AddressedBy;
-  constructor(fields?: { id?: string; name?: string; size?: number; addressed?: AddressedBy });
+  /**
+   * True when the person who wrote is an admin of the group (who created it, or whom an admin named). Technas says it;
+   * false when it says nothing. Only an admin's turn closes or opens the group (`Reply.closeGroup()`).
+   */
+  readonly senderIsAdmin: boolean;
+  /**
+   * True when the person who wrote already has a private conversation with this bot: what `reply.privately()` sends
+   * arrives there at once. False: Technas leaves a « Recevoir en privé » button in the group, for that person only.
+   */
+  readonly canReachPrivately: boolean;
+  constructor(fields?: { id?: string; name?: string; size?: number; addressed?: AddressedBy; senderIsAdmin?: boolean; canReachPrivately?: boolean });
   /** The group carried by a message event, or null. */
   static fromEvent(raw: unknown): GroupChat | null;
-  toWire(): { id: string; name: string; size: number; addressed: AddressedBy };
+  toWire(): { id: string; name: string; size: number; addressed: AddressedBy; sender_is_admin: boolean; can_reach_privately: boolean };
 }
 
 /** What a person sent to the bot. Read only. */
@@ -3064,6 +3118,24 @@ export declare class Context {
    * Works where `ctx.later` works.
    */
   cancel(...keys: string[]): void;
+  /**
+   * True when Technas can REPLACE a message the bot already posted in this conversation (`ctx.update`): on Technas
+   * Chat. False on WhatsApp, Telegram, Instagram, Messenger, on an older Technas, and wherever nobody wrote.
+   */
+  readonly canUpdate: boolean;
+  /**
+   * Replaces a message the bot posted earlier and kept with `reply.keep(handle)`: a counter, a question that freezes,
+   * a ranking that moves. `reply`: ONE text or ONE question with its buttons, or a string. 5 messages per answer; a
+   * handler that calls it may return nothing. In a handler that answers a person: `onMessage`, `onChoice`, `onMedia`,
+   * `onDue`, `onCallback`, `onLimit`.
+   *
+   *   if (ctx.canUpdate) ctx.update(QUESTION, Reply.text("Question 3 : 6 sur 8 ont répondu."));
+   *
+   * Where `ctx.canUpdate` is false no message can be replaced: in service nothing is sent and the turn goes on (the
+   * journal says `modification_impossible`); played on this machine (`bot.testMessage`, `bot.testDue`…), it throws a `BotError` (`invalid_update`)
+   * whose sentence says what to write.
+   */
+  update(handle: Handle, reply: Reply | string): void;
 }
 
 // ---- What your code returns ----------------------------------------------------------------------
@@ -3434,23 +3506,32 @@ export type MediaAction = { readonly kind: AttachmentKind; readonly url: string;
 /** A file as Technas receives it. `legende`: not for an audio nor a sticker. `nom`: for a document. */
 export type WireMedia = { type: "media"; genre: AttachmentKind; url: string; legende?: string; nom?: string };
 
-export type ReplyAction =
+/** One part of a reply. `audience`: who reads it in a group, `Audience.GROUP` unless `reply.privately()` took it. */
+export type ReplyAction = (
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "link"; readonly text: string; readonly button: string; readonly url: string }
   | MediaAction
   | { readonly kind: "handoff"; readonly text: string }
-  | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[] }
+  | { readonly kind: "choices"; readonly text: string; readonly choices: readonly Choice[]; readonly silent: boolean }
   | { readonly kind: "report"; readonly report: Report }
-  | { readonly kind: "card"; readonly card: Card };
+  | { readonly kind: "card"; readonly card: Card }
+) & { readonly audience: AudienceName };
 
+/**
+ * One action as Technas receives it. In a turn of a group only: `audience: "prive"` (`reply.privately()`),
+ * `silencieux` on a question (`{ silent: true }`), and the action that closes or opens the group.
+ */
 export type WireAction =
-  | { type: "texte"; texte: string }
-  | { type: "lien"; texte: string; bouton: string; url: string }
-  | WireMedia
-  | { type: "humain"; texte: string }
-  | { type: "choix"; texte: string; options: Array<{ id: string; titre: string; description?: string }>; libre?: true; bouton?: string }
-  | WireReport
-  | WireCard;
+  | ((
+    | { type: "texte"; texte: string }
+    | { type: "lien"; texte: string; bouton: string; url: string }
+    | WireMedia
+    | { type: "humain"; texte: string }
+    | { type: "choix"; texte: string; options: Array<{ id: string; titre: string; description?: string }>; libre?: true; bouton?: string; silencieux?: true }
+    | WireReport
+    | WireCard
+  ) & { audience?: "prive" })
+  | { type: "groupe"; ecriture: "fermee" | "ouverte" };
 
 /** Choices as `{ id: "Title" }`, or as `Choice` objects. */
 export type Choices = Choice | Readonly<Record<string, string>>;
@@ -3460,6 +3541,11 @@ export type Choices = Choice | Readonly<Record<string, string>>;
  */
 export interface ChoicesOptions {
   freeText?: boolean;
+  /**
+   * In a group of Technas Chat: a tap on a button goes to the bot and writes NOTHING in the group (an exam answered in
+   * silence). Outside a group the buttons are ordinary ones. Never with `freeText`.
+   */
+  silent?: boolean;
   /** What the button that opens the list says, 20 characters at most. Without it: « Choisir », in the language of the bot. */
   listButton?: string;
 }
@@ -3471,6 +3557,13 @@ export interface ChoicesOptions {
  */
 export declare class Reply {
   private constructor();
+  /**
+   * Closes the group this turn was written in: only the bot writes in it, until a reply opens it again. Then chain what
+   * the group reads: `Reply.closeGroup().text("L'examen commence.")`. See the instance method.
+   */
+  static closeGroup(): Reply;
+  /** Opens the group again: everybody writes. Then chain: `Reply.openGroup().text("C'est fini, bravo !")`. */
+  static openGroup(): Reply;
   /** One text, 3,500 characters at most. */
   static text(text: string): Reply;
   /** A text and a link. */
@@ -3568,6 +3661,36 @@ export declare class Reply {
   withBubbles(bubbles: BubblesMode): Reply;
   /** `Bubbles.SEPARATE`, `Bubbles.JOINED`, `Bubbles.PER_TEXT`, or null: the run's or the bot's choice. */
   readonly bubbles: BubblesMode | null;
+  /**
+   * In a group, sends this reply to the person who just wrote, in their PRIVATE conversation with the bot, and to
+   * nobody else: a certificate, a result, a mark.
+   *
+   *   return message.group === null ? certificate : certificate.privately({ notice: "Awa, je te l'ai envoyée en privé." });
+   *
+   * `notice`: the sentence left in the group (200 characters at most); without it Technas writes a short one, never a
+   * silent private message. The code never says WHO receives it: Technas knows who wrote. A person who never wrote to
+   * the bot in private gets a « Recevoir en privé » button in the group (`message.group.canReachPrivately`).
+   *
+   * Everything the reply holds WHEN `.privately()` is called goes in private; what is chained after it goes to the
+   * group: `Reply.text("Tes erreurs : …").privately().text("Le podium : …")`. Call it last to send the whole reply in
+   * private. Once per reply; a hand-off is never private. Outside a group it changes nothing: the same code answers a
+   * private conversation, WhatsApp or Telegram. Try it: `turn.reply.private` and `turn.reply.group`.
+   */
+  privately(options?: { notice?: string }): Reply;
+  /**
+   * Closes the group this turn was written in: only the bot writes in it, until a reply opens it again. Technas does
+   * it only in a turn of a group whose author is an admin (`message.group.senderIsAdmin`), and opens the group again
+   * by itself if the bot fails; anywhere else it is ignored, without an error. Technas closes the group BEFORE what
+   * the reply posts, and opens it AFTER; this counts as one of its 5 actions, and a reply may do only that. Once per reply.
+   */
+  closeGroup(): Reply;
+  /** Opens the group again: everybody writes. Same rules as `.closeGroup()`. */
+  openGroup(): Reply;
+  /**
+   * Keeps a handle on the FIRST message of this reply, to replace it later with `ctx.update(handle, reply)`. Where a
+   * message cannot be replaced (`ctx.canUpdate` is false) nothing is kept and the reply leaves as written. Once per reply.
+   */
+  keep(handle: Handle): Reply;
   /** Hands the conversation to a person of your team, with this sentence. Ends the reply. See `Reply.handoff`. */
   handoff(text: string): Reply;
   /**
@@ -3596,11 +3719,31 @@ export declare class Reply {
   readonly tracked: string | null;
   /** True when the question that ends the reply was asked with `{ freeText: true }`. */
   readonly freeText: boolean;
+  /** True when the question that ends the reply was asked with `{ silent: true }`. */
+  readonly silent: boolean;
+  /** What `.privately()` sends to the person who wrote, in private: a Reply of those parts only (empty when there is none). */
+  readonly private: Reply;
+  /** What the group reads: a Reply of the parts that are not private (empty when everything is). */
+  readonly group: Reply;
+  /** Who reads each part, in order: `Audience.GROUP` or `Audience.PRIVATE`, one per action. */
+  readonly audiences: readonly AudienceName[];
+  /** The sentence `.privately({ notice })` leaves in the group, or null: Technas writes its own. */
+  readonly notice: string | null;
+  /** True when the reply closes the group (`.closeGroup()`). */
+  readonly closesGroup: boolean;
+  /** True when the reply opens the group again (`.openGroup()`). */
+  readonly opensGroup: boolean;
+  /** The handle `.keep(handle)` put on the first message of this reply, or null. */
+  readonly kept: Handle | null;
   /** The choices offered, or an empty list. */
   readonly options: readonly Choice[];
   /** True when the reply hands the conversation to a person. */
   readonly handsOff: boolean;
-  /** The reply as Technas receives it. You never need to call it. */
+  /**
+   * The reply as Technas receives it outside a group. You never need to call it. What only a group reads (`.privately`,
+   * `.closeGroup`, `{ silent: true }`) and the handle of `.keep` are written by the turn that can carry them: read
+   * `turn.wire` after `bot.testMessage(…, { group })`.
+   */
   toWire(): { actions: WireAction[]; citer?: string; suivre?: string };
 }
 
@@ -4453,8 +4596,13 @@ export interface BotManifest {
 
 /** What `bot.testMessage` gives back. */
 export declare class MessageResult {
-  /** What the bot answered. */
+  /**
+   * What the bot answered. In a group: `reply.private` is what goes to the person who wrote, `reply.group` what the
+   * group reads. Empty (no action) when the handler only replaced a message (`ctx.update`) and returned nothing.
+   */
   readonly reply: Reply;
+  /** The messages the handler replaced with `ctx.update(handle, reply)`, in order. */
+  readonly updates: readonly Update[];
   /** The exact answer sent to Technas. */
   readonly wire: Record<string, unknown>;
   /** How many WhatsApp bubbles this answer makes, as Technas sends them. */
@@ -4479,7 +4627,7 @@ export declare class MessageResult {
    */
   readonly fallbacks: readonly string[];
   constructor(reply: Reply, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean },
-    profile?: State, wire?: Record<string, unknown> | null, channel?: ChannelName, fallbacks?: readonly string[]);
+    profile?: State, wire?: Record<string, unknown> | null, channel?: ChannelName, fallbacks?: readonly string[], updates?: readonly Update[]);
 }
 
 /** The payment a reply asks (`reply.payment`). */
@@ -4647,7 +4795,9 @@ export interface TestMessageOptions {
   replyTo?: string;
   /**
    * The group the message is written in, for a bot with `bot.groupChats()`, with `channel: Channel.TECHNAS_CHAT`:
-   * `new GroupChat({ name: "Classe B1", size: 12 })`. `state` is then the state of the group. Left out: private.
+   * `new GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true })`. `state` is then
+   * the state of the group. Left out: private. On Technas Chat `ctx.canUpdate` is true; on the other channels
+   * `ctx.update` throws here.
    */
   group?: GroupChat | null;
   /**

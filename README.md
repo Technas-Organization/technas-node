@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.74.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.75.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1734,6 +1734,65 @@ bots, and nothing changes there.
 - Try it: `await bot.testMessage("@dodokpo défi", { channel: Channel.TECHNAS_CHAT, group: new GroupChat({ name:
   "Classe B1", size: 12 }) })`. Not open on every Technas yet: where it is not, a bot that declares it is refused at
   deploy.
+
+**In a group: answer in private, close the group, silent buttons, a message that changes** (0.75.0)
+
+```js
+import { Bot, Channel, Handle, Reply } from "technas/bot";
+
+const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+bot.groupChats();
+
+/** @type {Handle} */
+const QUESTION = new Handle("question-3");
+
+bot.onMessage((message, ctx) => {
+  /** @type {import("technas/bot").GroupChat | null} */
+  const group = message.group;
+  /** @type {Reply} */
+  const certificate = Reply.image(ctx.state.certificateUrl, { caption: "Ton attestation B1." });
+  if (group === null) return certificate;                        // already private: nothing changes
+  if (message.text.includes("attestation")) return certificate.privately({ notice: `${message.name}, je te l'ai envoyée en privé.` });
+  if (!group.senderIsAdmin) return Reply.text("Demande à un admin du groupe.");
+  return Reply.closeGroup().choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);
+});
+
+bot.onChoice("a", (message, ctx) => {
+  ctx.state.answered = (ctx.state.answered ?? 0) + 1;
+  /** @type {Reply} */
+  const counter = Reply.choices(`Question 3 (${ctx.state.answered} sur 8 ont répondu)`, { a: "A", b: "B" }, { silent: true });
+  if (!ctx.canUpdate) return counter;                            // WhatsApp, Telegram: a new message
+  ctx.update(QUESTION, counter);                                 // Technas Chat: the question itself changes
+});
+```
+
+- **In private**: `reply.privately({ notice })` sends the reply to the person who just wrote, in their private
+  conversation with the bot, and to nobody else. `notice` is the sentence left in the group (200 characters at most);
+  without it Technas writes a short one, never a silent private message. The code says WHERE, never WHO: nothing names
+  a recipient. Everything the reply holds when `.privately()` is called goes in private, what is chained after it goes
+  to the group (`Reply.text("Tes erreurs : …").privately().text("Le podium : …")`); each part says who reads it
+  (`reply.actions[0].audience` is `Audience.GROUP` or `Audience.PRIVATE`). Once per reply, never a hand-off.
+  `message.group.canReachPrivately` says whether that person already has a private conversation with the bot; if not,
+  Technas leaves a « Recevoir en privé » button in the group, for that person only. Outside a group `privately()`
+  changes nothing: the same code answers WhatsApp or Telegram.
+- **Who wrote**: `message.group.senderIsAdmin` is true for an admin of the group (who created it, or whom an admin
+  named). Technas says it, the code never guesses it.
+- **Close and open the group**: `Reply.closeGroup()` (only the bot writes) and `Reply.openGroup()`, also chained
+  (`reply.closeGroup()`). Only in a turn of a group whose author is an admin; ignored anywhere else, without an error.
+  Technas closes the group before what the reply posts and opens it after; this counts as one of its 5 actions, and
+  a reply may do only that. Not for an author who is not an admin: the reply then leaves as written.
+- **Silent buttons**: `{ silent: true }` on the question. In a group a tap goes to the bot and writes nothing there;
+  outside a group the buttons are ordinary ones. Never with `{ freeText: true }`.
+- **A message that changes**: `reply.keep(new Handle("question-3"))` keeps a handle on the first message of the reply,
+  `ctx.update(handle, Reply…)` replaces it later with ONE text or ONE question (5 per answer; a handler that calls it
+  may return nothing; in `onDue` too, to freeze a question when its time is over; `turn.updates` in a try). `ctx.canUpdate` says whether this conversation can: true on Technas Chat, false on WhatsApp,
+  Telegram, Instagram and Messenger. Where it is false, `ctx.update` sends nothing in service and the turn goes on;
+  played with `bot.testMessage`, it throws with a sentence that says what to write. A handle is never a bare string,
+  and the code never sees the id of the message. Technas keeps 20 handles per conversation, for 24 hours.
+- **The limit**: a bot answers 30 turns an hour in one group, whoever writes (`Limit.GROUP_TURNS_PER_HOUR`).
+- Try it: `const turn = await bot.testMessage("@dodokpo attestation", { channel: Channel.TECHNAS_CHAT, group: new
+  GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true }) })`, then `turn.reply.private`
+  (what goes in private), `turn.reply.group` (what the group reads) and `turn.wire`.
 
 **Take a payment in a bot, whatever the channel: `technas/sales`** (0.52.0)
 

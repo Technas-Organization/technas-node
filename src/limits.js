@@ -38,6 +38,8 @@ export const Limit = Object.freeze({
   // The limits YOU put on each person who writes to your bot (`bot.limits(new PerUser(…))`)
   BOT_MESSAGES_PER_USER_DAY: "bot_messages_per_user_day",
   BOT_MESSAGES_PER_USER_MONTH: "bot_messages_per_user_month",
+  // The groups of Technas Chat: the turns a bot answers in ONE group, whoever writes (30 an hour)
+  GROUP_TURNS_PER_HOUR: "group_turns_per_hour",
 });
 
 // The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
