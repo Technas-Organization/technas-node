@@ -20,10 +20,11 @@
   server sent, which keeps playing. The `Interrupted` frame still comes, and `stream.flush()` still drops the sound
   when your server decides. `interruptible` is true when you leave it out, and the manifest is then exactly the one
   of 0.70.2; `interruptible: false` without `sendAudio: true` is refused on your machine.
-- `await replay({ interruptedAt: 2 })`: the caller cuts the assistant off at 2 s, with or without sound.
+- `await replay({ interruptedAt: 2 })`: the caller cuts the assistant off at 2 s, with or without sound;
+  `interruptedAt: [1, 2.5]` plays several moments, sorted, one frame for each.
 - A reader of 0.70.2 or before skips a frame of type 6 and goes on: nothing breaks, it only is not told of the cut.
 - Not open on every Technas yet: where it is not, no `call.interrupted` comes and no frame of type 6 is sent.
-  technas-python has `@bot.on_call_interrupted`, `bot.test_call_interrupted`, `interruptible=False` and the
+  technas-python 0.89.0 has `@bot.on_call_interrupted`, `bot.test_call_interrupted`, `interruptible=False` and the
   `Interrupted` frame too.
 
 ## 0.70.2

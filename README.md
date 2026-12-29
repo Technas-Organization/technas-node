@@ -642,7 +642,8 @@ To know before you build on it:
     sentence of the bot, or the sound your server sends. It is a moment, not a state: it is not said again to a reader that
     connects later. It comes whether the stream carries the sound of the caller or not, and never during the
     announcement. When it comes, Technas has already dropped the sound your server sent that was not played yet: stop
-    sending the rest of that sentence. In a test, `await replay({ interruptedAt: 2 })` plays it at 2 s.
+    sending the rest of that sentence. In a test, `await replay({ interruptedAt: 2 })` plays it at 2 s,
+    `interruptedAt: [1, 2.5]` several times.
   - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is listened
     to. Technas says them itself, in the language of the call, before your greeting. `announce: "…"` only changes the words
     (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it cannot be said, no sound is

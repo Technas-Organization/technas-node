@@ -1219,7 +1219,8 @@ export const handle = bot.handle;
         "When the caller cuts the assistant off, by speaking over it or with a key (its voice, a sentence of the bot, or the sound your server sends), your reader receives "
           + "an interrupted frame (frame.type is \"interrupted\", frame.atMs), whether the stream carries the sound of the caller or not, and never during the announcement. "
           + "It is a moment, not a state: it is not said again to a reader that connects later. Technas has then dropped the sound your server sent that was not played yet: "
-          + "stop sending the rest of that sentence, or it is played after the cut.",
+          + "stop sending the rest of that sentence, or it is played after the cut. In a test, replay({ interruptedAt: 2 }) plays one at 2 s, "
+          + "replay({ interruptedAt: [1, 2.5] }) several.",
         "bot.callStream({ sendAudio: true, interruptible: false }): the caller speaking does NOT drop the sound your server sent, which keeps playing; the interrupted frame "
           + "still comes, and stream.flush() still drops the sound when your server decides. Refused without sendAudio: true. The manifest then carries "
           + "flux.entrant.coupure: false; it carries nothing more when interruptible is true or left out.",

@@ -674,7 +674,7 @@ ok · local · 6 ms
     redite à un lecteur qui se connecte plus tard. Elle arrive que le flux porte ou non le son de l'appelant, et jamais
     pendant l'annonce. Quand elle arrive, Technas a déjà jeté le son que votre serveur avait envoyé et qui n'était pas
     encore joué : cessez d'envoyer la suite de cette phrase. Dans un test, `await replay({ interruptedAt: 2 })` la joue à
-    2 s.
+    2 s, `interruptedAt: [1, 2.5]` plusieurs fois.
   - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est écouté.
     Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce: "…"` ne change que les mots (10 à
     300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être dite, aucun son ne part.

@@ -234,8 +234,8 @@ export declare function replay(options?: {
   cameraOff?: [number, number] | null;
   /** [2, 3]: the caller mutes the microphone at 2 s and opens it again at 3 s; no sound is sent in between. Goes with `audio`. */
   microphoneOff?: [number, number] | null;
-  /** 2: the caller cuts the assistant off at 2 s (an `Interrupted` frame). With or without sound. */
-  interruptedAt?: number | null;
+  /** 2: the caller cuts the assistant off at 2 s (an `Interrupted` frame); [1, 2.5]: at 1 s and at 2.5 s. With or without sound. */
+  interruptedAt?: number | readonly number[] | null;
   host?: string;
   port?: number;
   /** 1: the pace of a call. 0: everything at once. */

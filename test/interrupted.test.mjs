@@ -415,6 +415,26 @@ test("replay({ interruptedAt }) plays the cut where it is asked, with or without
   assert.deepEqual([frames.some((one) => one.type === "interrupted"), serving.audioFrames], [false, 25]);
 });
 
+test("replay({ interruptedAt: [..] }) plays several cuts, sorted, one frame for each", async () => {
+  const given = [0.4, 0.1];
+  let [frames, serving] = await played({ interruptedAt: given });
+  assert.deepEqual(frames.filter((one) => one.type === "interrupted").map((one) => one.atMs), [100, 400]);
+  assert.deepEqual(given, [0.4, 0.1], "the list given is not sorted in place");
+  assert.equal(serving.audioFrames, 25);
+  const order = frames.map((one) => [one.type, one.atMs]);
+  assert.deepEqual([order[4], order[5], order[6]], [["audio", 100], ["interrupted", 100], ["audio", 120]]);
+  // One moment in a list is the number alone; the same moment twice is two cuts; the bounds are moments too.
+  [frames] = await played({ interruptedAt: [0.2] });
+  assert.deepEqual(frames.filter((one) => one.type === "interrupted").map((one) => one.atMs), [200]);
+  [frames] = await played({ interruptedAt: [0.5, 0, 0.2, 0.2] });
+  assert.deepEqual(frames.filter((one) => one.type === "interrupted").map((one) => one.atMs), [0, 200, 200, 500]);
+  // Without sound: only the cuts.
+  [frames] = await played({ audio: false, sendAudio: true, interruptedAt: [0.3, 0.1] });
+  assert.deepEqual(frames.map((one) => [one.type, one.atMs]), [["interrupted", 100], ["interrupted", 300]]);
+  const typed = read("src/stream.d.ts");
+  assert.ok(typed.includes("interruptedAt?: number | readonly number[] | null;"));
+});
+
 test("after a cut the reader may still flush, and the replay counts it", async () => {
   const serving = await replay({ seconds: 0.4, sendAudio: true, interruptedAt: 0.1 });                 // at the pace of a call: the flush has time to arrive
   try {
@@ -433,11 +453,13 @@ test("after a cut the reader may still flush, and the replay counts it", async (
 });
 
 test("replay refuses a wrong interruptedAt", async () => {
-  for (const options of [{ interruptedAt: -1 }, { interruptedAt: "2" }, { interruptedAt: [2, 3] }, { interruptedAt: NaN }, { interruptedAt: true }, { seconds: 2, interruptedAt: 2.5 }]) {
+  for (const options of [{ interruptedAt: -1 }, { interruptedAt: "2" }, { interruptedAt: NaN }, { interruptedAt: true }, { seconds: 2, interruptedAt: 2.5 },
+    { interruptedAt: [] }, { seconds: 2, interruptedAt: [1, 2.5] }, { interruptedAt: [1, -0.5] }, { interruptedAt: [1, "2"] }, { interruptedAt: [true] }, { interruptedAt: [1, NaN] },
+    { interruptedAt: [[1]] }, { interruptedAt: { at: 1 } }]) {
     // A replay that starts by mistake is closed, so that a wrong guard fails this test instead of keeping it open.
     const starting = replay(options).then(async (serving) => { await serving.close(); return serving; });
     await assert.rejects(starting, (error) => error instanceof StreamError && error.code === "invalid_request"
-      && error.message.includes("replay({ interruptedAt: 2 })") && error.message.includes("from 0 to the length of the stream"), JSON.stringify(options));
+      && error.message.includes("replay({ interruptedAt: 2 }) or replay({ interruptedAt: [1, 2.5] })") && error.message.includes("from 0 to the length of the stream"), JSON.stringify(options));
   }
 });
 
@@ -518,7 +540,7 @@ test("the guide: the handler, the try, the class, the options, the wire, the fra
     "needs neither call.stream nor the camera", "bot.onCallInterrupted too: your code is told when the caller cuts our AI off.",
     "6 the caller cut the assistant off (no payload)", "It is a moment, not a state", "never during the announcement", "stop sending the rest of that sentence",
     "frame.type === \\\"interrupted\\\"", "callStream({ audio, video, fps, announce, sendAudio, sendVideo, interruptible })", "interruptible: false",
-    "flux.entrant.coupure: false", "Refused without sendAudio: true"]) {
+    "flux.entrant.coupure: false", "Refused without sendAudio: true", "replay({ interruptedAt: [1, 2.5] })"]) {
     assert.ok(told.includes(word), word);
   }
   const handlers = GUIDE.calls.handlers.map((handler) => handler.method);
@@ -546,7 +568,7 @@ test("the types: the class, the handler, the try, the event, the frame, the opti
   }
   const frames = read("src/stream.d.ts");
   for (const word of ["readonly INTERRUPTED: 6", "export declare class Interrupted {", 'readonly type: "interrupted";', "export type Frame = Audio | Video | Camera | Microphone | Interrupted | End | Flush | Unknown;",
-    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone | Interrupted>;", "interruptedAt?: number | null;"]) {
+    "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone | Interrupted>;", "interruptedAt?: number | readonly number[] | null;"]) {
     assert.ok(frames.includes(word), word);
   }
 });
@@ -555,7 +577,7 @@ test("the docs tell the cut: the handler, its try, the frame of the stream, the 
   for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt", "CHANGELOG.md"]) {
     const text = read(name);
     for (const word of ["bot.onCallInterrupted((interrupted, ctx) => …)", "interrupted.at", "bot.testCallInterrupted({ at: 12.5 })", "--call-interrupted",
-      "frame.type === \"interrupted\"", "interruptedAt: 2", "bot.callStream({ sendAudio: true, interruptible: false })", "0.71.0"]) {
+      "frame.type === \"interrupted\"", "interruptedAt: 2", "interruptedAt: [1, 2.5]", "bot.callStream({ sendAudio: true, interruptible: false })", "0.71.0"]) {
       assert.ok(text.includes(word), `${name}: ${word}`);
     }
     assert.ok(/stop sending|cesse[rz] d'envoyer/.test(text), `${name}: stop sending the rest`);
@@ -564,7 +586,7 @@ test("the docs tell the cut: the handler, its try, the frame of the stream, the 
   assert.ok(read("CHANGELOG.md").startsWith("# Changelog\n\n## 0.71.0\n"));
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.71.0\n"));
   for (const word of ["onCallInterrupted", "CallInterrupted", "testCallInterrupted", "callInterruptedEvent", "Interrupted", "type 6", "interruptedAt", "interruptible: false",
-    "call_interrupted", "EventType.CALL_INTERRUPTED", "0.70.2 or before skips"]) assert.ok(top.includes(word), word);
+    "call_interrupted", "EventType.CALL_INTERRUPTED", "0.70.2 or before skips", "technas-python 0.89.0"]) assert.ok(top.includes(word), word);
   for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallMicrophone`, `onCallInterrupted` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 

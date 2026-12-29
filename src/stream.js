@@ -976,8 +976,8 @@ function jpegOf(source) {
 function framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff = null, interruptedAt = null) {
   const planned = [];
   const totalMs = Math.floor(seconds * 1000);
-  if (interruptedAt !== null) {
-    const cut = Math.floor(interruptedAt * 1000);
+  for (const second of interruptedAt ?? []) {
+    const cut = Math.floor(second * 1000);
     planned.push([cut, 4, encode(new Interrupted(cut))]);                           // after the sound of that instant
   }
   if (pcm !== null) {
@@ -1146,7 +1146,7 @@ export class Replay {
  * each reader (the length of the WAV file when one is given, else 10). `cameraOff: [2, 3]`: the caller turns the
  * camera off at 2 s and back on at 3 s. `microphoneOff: [2, 3]`: the caller mutes the microphone at 2 s and opens it
  * again at 3 s, and no sound is sent in between, as at Technas. `interruptedAt: 2`: the caller cuts the assistant off
- * at 2 s (an `Interrupted` frame), with or without sound. `speed: 0` sends everything at once (a test).
+ * at 2 s (an `Interrupted` frame), with or without sound; `interruptedAt: [1, 2.5]` for several moments. `speed: 0` sends everything at once (a test).
  * `port`: 0 picks a free one.
  *
  * `sendAudio: true`, `sendVideo: true`: the replay takes what the reader SENDS (`stream.sendAudio`,
@@ -1185,8 +1185,14 @@ export async function replay(options = {}) {
   if (microphoneOff !== null && (pcm === null || !Array.isArray(microphoneOff) || microphoneOff.length !== 2 || !(microphoneOff[0] >= 0) || !(microphoneOff[0] < microphoneOff[1]))) {
     throw invalid("replay({ microphoneOff: [2, 3] }): the seconds the microphone is muted and opened again, with audio.");
   }
-  if (interruptedAt !== null && (typeof interruptedAt !== "number" || !(interruptedAt >= 0) || !(interruptedAt <= seconds))) {
-    throw invalid("replay({ interruptedAt: 2 }): the second the caller cuts the assistant off, from 0 to the length of the stream (seconds).");
+  // One moment, or several: each a number of seconds within the stream. One frame for each, put in order with the rest.
+  let cuts = null;
+  if (interruptedAt !== null && interruptedAt !== undefined) {
+    cuts = Array.isArray(interruptedAt) ? interruptedAt : [interruptedAt];
+    if (!cuts.length || cuts.some((second) => typeof second !== "number" || !(second >= 0) || !(second <= seconds))) {
+      throw invalid("replay({ interruptedAt: 2 }) or replay({ interruptedAt: [1, 2.5] }): the second, or the seconds, the caller cuts the assistant off, "
+        + "each from 0 to the length of the stream (seconds).");
+    }
   }
   if (typeof speed !== "number" || !(speed >= 0)) throw invalid(`replay({ speed }): 1 plays at the pace of a call, 0 sends everything at once, received ${String(speed)}.`);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw invalid(`replay({ port }): a port of this machine, 0 to 65535 (0 picks a free one), received ${String(port)}.`);
@@ -1200,7 +1206,7 @@ export async function replay(options = {}) {
       video: sendVideo ? Object.freeze({ format: "jpeg", maxFps: SEND_MAX_FPS }) : null }) });
   // One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
   const limit = sendVideo ? HEADER_BYTES + SEND_IMAGE_MAX_BYTES : sendAudio ? HEADER_BYTES + SEND_AUDIO_MAX_BYTES : MAX_READER_BYTES;
-  const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff, interruptedAt);
+  const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff, cuts);
   const expected = Buffer.from(`Bearer ${secret}`);
   let current = null;
   let played;
