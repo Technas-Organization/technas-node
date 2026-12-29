@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les types (`src/*.d.ts`) commentent chaque fonction.
 
-Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`) et les numéros de téléphone où le bot décroche (`t.phone`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`) et les numéros de téléphone où le bot décroche (`t.phone`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. Sur la machine du développeur, `technas login <code>` le remplace (0.67.0) : la clé est rangée dans `~/.technas/credentials.json` (droits 600), lue quand `TECHNAS_SECRET` est absent, et `TECHNAS_SECRET` garde toujours la priorité. **Le code vient de la Console (Développeurs › Clés) et change toutes les 30 secondes : vous, l'agent, ne pouvez pas le lire.** S'il manque, demandez à l'utilisateur de copier la ligne `technas login …` affichée dans la Console et de la lancer lui-même ; ne lisez pas ce fichier, ne l'affichez pas, ne le commitez pas. `technas logout` révoque la clé (sauf si un bot `{ sdk: true }` tourne avec : la commande le dit ; `--revoke` force, `--keep-key` oublie seulement). Depuis le code, Node seulement : `import { Session, SecretSource, LoginError } from "technas/login"` (`Session.open(code)`, `Session.current()`, `Session.close()`, `secretSource()` rend `SecretSource.ENVIRONMENT`, `SecretSource.LOGIN` ou `SecretSource.NONE`). **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.1` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -360,7 +360,7 @@ Testez `error.code` (une `TechnasError`), jamais le message. `error.retryable` v
 
 **Commencez par `npx technas guide --json`** : toute la référence (commandes, options, classes, limites, erreurs et leur remède) en données, sans réseau. Écrivez le bot avec les objets de `technas/bot`, jamais en JSON à la main ; partez de `npx technas init <dossier> --more` (un bot complet et ses essais), jouez `npx technas run` et `npx technas check` avant tout `deploy`. Un secret ne s'écrit jamais dans le code ni en argument : donnez à l'utilisateur la commande `technas secrets set <nom> <CLE>` à lancer lui-même.
 
-**C'est un pilote** : si un appel répond `unavailable`, le compte de l'utilisateur n'y est pas encore : dites-lui de demander l'accès à Technas, n'essayez pas de contourner et ne réessayez pas en boucle.
+**Ouvert à tout compte** : rien à demander à Technas pour déployer. Si un appel répond `unavailable`, l'hébergement est momentanément arrêté chez Technas : dites-le à l'utilisateur, n'essayez pas de contourner et ne réessayez pas en boucle.
 
 Un parcours est une donnée. Quand le bot a besoin de VOTRE logique (retrouver une commande,
 calculer un devis, appeler votre propre API), écrivez un bot : Technas l'héberge et le joue à
@@ -1345,7 +1345,7 @@ Ce que le visiteur reçoit quand ce n'est pas votre fonction qui répond :
 - L'adresse publique ne demande aucune clé : qui l'a peut appeler l'appli. Ne rendez jamais un secret.
 - `technas run --web` n'écoute que sur 127.0.0.1 et répond comme Technas (pré-vol, 404, 405, 413,
   400, CORS) ; il ne joue pas les limites par visiteur.
-- Comme les bots hébergés, le web est un pilote : Technas l'ouvre compte par compte.
+- Le web est un pilote : Technas l'ouvre compte par compte (les bots hébergés, eux, sont ouverts à tout compte).
 
 Règles pour un agent : écrire une appli web avec les objets de `technas/web`, jamais en JSON ; ranger les chemins dans un objet de
 constantes (`const Path = Object.freeze({ … })`) ; ne jamais mélanger un bot et une appli web dans le même fichier d'entrée ; ne jamais
@@ -1485,7 +1485,7 @@ n'est envoyé sur l'utilisateur. Jamais avec `--json`, jamais quand stderr n'est
 
 Les erreurs sont des `TechnasError` (`import { TechnasError } from "technas/functions"`) : `invalid_function` (lisez `defects` ; levée
 avant tout appel quand le dossier lui-même est faux), `runtime_missing` (npm ou Python manque sur ce
-poste), `not_found`, `unavailable` (votre compte n'est pas encore dans le pilote), `invalid_request`, `rate_limited`.
+poste), `not_found`, `unavailable` (l'hébergement est momentanément arrêté chez Technas), `invalid_request`, `rate_limited`.
 
 Pour un agent de code, `technas mcp` sert les mêmes commandes en serveur MCP (entrée et sortie standard).
 À ajouter à sa configuration :

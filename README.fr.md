@@ -23,7 +23,7 @@ const check = await t.accounts.tokens.verify(jetonDAcces);
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, parcours);
 
-await t.functions.deploy("./suivi_commande");    // votre propre code derrière le bot, hébergé par Technas (pilote)
+await t.functions.deploy("./suivi_commande");    // votre propre code derrière le bot, hébergé par Technas
 
 const { content } = await t.llm.chat({ messages: [{ role: Role.USER, content: "Bonjour" }] });   // Model.FAST
 const dit = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                       // Voice.ALBA
@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.70.1`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -296,9 +296,8 @@ Règles pour les agents de code, avec un exemple complet : [AGENTS.md](AGENTS.md
 
 ## Héberger le code de votre bot
 
-> **Pilote.** Les fonctions hébergées s'ouvrent sur demande : demandez à Technas d'ajouter votre
-> compte. D'ici là chaque appel répond `unavailable`, ce qui veut dire que votre compte n'est pas
-> encore dans le pilote.
+> **Ouvert à tout compte.** Rien à demander à Technas : créez votre compte dans la Console et
+> déployez. Un appel qui répond `unavailable` dit que l'hébergement est momentanément arrêté.
 
 Un parcours est une donnée. Quand le bot a besoin de VOTRE logique (retrouver une commande,
 calculer un devis, appeler votre propre API), écrivez un bot : Technas l'héberge et le joue à
@@ -2126,7 +2125,7 @@ Ce que le visiteur reçoit quand ce n'est pas votre fonction qui répond :
 - L'adresse publique ne demande aucune clé : qui l'a peut appeler l'appli. Ne rendez jamais un secret.
 - `technas run --web` n'écoute que sur 127.0.0.1 et répond comme Technas (pré-vol, 404, 405, 413,
   400, CORS) ; il ne joue pas les limites par visiteur.
-- Comme les bots hébergés, le web est un pilote : Technas l'ouvre compte par compte.
+- Le web est un pilote : Technas l'ouvre compte par compte (les bots hébergés, eux, sont ouverts à tout compte).
 
 ### Où tourne votre code, et les paquets
 
@@ -2265,7 +2264,7 @@ ou `CI`.
 
 Les erreurs sont des `TechnasError` (`import { TechnasError } from "technas/functions"`) : `invalid_function` (lisez `defects` ; levée
 avant tout appel quand le dossier lui-même est faux), `runtime_missing` (npm ou Python manque sur ce
-poste), `not_found`, `unavailable` (votre compte n'est pas encore dans le pilote), `invalid_request`, `rate_limited`.
+poste), `not_found`, `unavailable` (l'hébergement est momentanément arrêté chez Technas), `invalid_request`, `rate_limited`.
 
 Pour un agent de code, `technas mcp` sert les mêmes commandes en serveur MCP (entrée et sortie standard).
 À ajouter à sa configuration :

@@ -23,7 +23,7 @@ const check = await t.accounts.tokens.verify(accessToken);
 const { lines } = await t.whatsapp.lines.list();
 await t.whatsapp.flows.put(lines[0].phoneNumberId, flow);
 
-await t.functions.deploy("./suivi_commande");    // your own code behind the bot, hosted by Technas (pilot)
+await t.functions.deploy("./suivi_commande");    // your own code behind the bot, hosted by Technas
 
 const { content } = await t.llm.chat({ messages: [{ role: Role.USER, content: "Bonjour" }] });   // Model.FAST
 const said = await t.speech.synthesize({ text: "Bonjour et bienvenue." });                      // Voice.ALBA
@@ -80,7 +80,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.70.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.70.1`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -290,8 +290,8 @@ Rules for code agents, with a complete example: [AGENTS.md](AGENTS.md) (French),
 
 ## Host your bot's code
 
-> **Pilot.** Hosted functions open on request: ask Technas to add your account. Until then every
-> call answers `unavailable`, which means your account is not in the pilot yet.
+> **Open to every account.** Nothing to ask Technas: create your account in the Console and
+> deploy. A call that answers `unavailable` means hosting is stopped for the moment.
 
 A flow is data. When the bot needs YOUR logic (look up an order, compute a quote, call your own
 API), write a bot: Technas hosts it and runs it on each message. No server to keep up, no webhook
@@ -2098,7 +2098,7 @@ To know before you build on it:
 - The public address needs no key: anyone who has it can call the app. Never answer a secret.
 - `technas run --web` listens on 127.0.0.1 only and answers as Technas would (preflight, 404, 405,
   413, 400, CORS); it does not play the limits per visitor.
-- Like hosted bots, the web is a pilot: Technas opens it account by account.
+- The web is a pilot: Technas opens it account by account (hosted bots are open to every account).
 
 ### Where your code runs, and packages
 
@@ -2233,7 +2233,7 @@ when stderr is not a terminal, for `guide`, and with `TECHNAS_NO_UPDATE_CHECK=1`
 
 Errors are `TechnasError` (`import { TechnasError } from "technas/functions"`): `invalid_function` (read `defects`; raised before any call
 when the folder itself is wrong), `runtime_missing` (npm or Python is not on this machine),
-`not_found`, `unavailable` (your account is not in the pilot yet), `invalid_request`, `rate_limited`.
+`not_found`, `unavailable` (hosting is stopped for the moment at Technas), `invalid_request`, `rate_limited`.
 
 For a coding agent, `technas mcp` serves the same commands as an MCP server on standard input and output.
 Add it to its configuration:

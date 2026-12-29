@@ -1221,8 +1221,8 @@ export interface RateCard {
 }
 
 /**
- * Hosted functions are a pilot: access opens on request. TechnasError `unavailable` means the account
- * is not in it yet.
+ * Hosted functions are open to every account. TechnasError `unavailable` means hosting is stopped for the
+ * moment at Technas.
  */
 export interface TechnasFunctions {
   readonly testMode: boolean;

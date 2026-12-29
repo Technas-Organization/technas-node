@@ -151,9 +151,9 @@ test("deploy lists the defects one per line and exits 1", async () => {
   assert.deepEqual(JSON.parse(r.err), { error: { code: "invalid_function", message: "Function refused", defects, fix: "Fix each line listed, then run: technas check." } });
 });
 
-test("unavailable says the account is not in the pilot yet", async () => {
+test("unavailable says hosting is stopped and no longer speaks of a pilot", async () => {
   const r = await run(["list"], { reply: () => ({ status: 503, body: { code: "unavailable", message: "Functions are off" } }) });
-  assert.ok(r.code === 1 && r.out === "" && r.err.startsWith("error: unavailable: Functions are off") && r.err.includes("pilot"));
+  assert.ok(r.code === 1 && r.out === "" && r.err.startsWith("error: unavailable: Functions are off") && r.err.includes("write to Technas") && !r.err.includes("pilot"));
 });
 
 // ---- list, versions, rollback, remove, logs ------------------------------------------------------
