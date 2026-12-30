@@ -1820,7 +1820,7 @@ bot.onMessage((message, ctx) => {
   /** @type {Reply} */
   const certificate = Reply.image(ctx.state.certificateUrl, { caption: "Ton attestation B1." });
   if (group === null) return certificate;                        // already private: nothing changes
-  if (message.text.includes("attestation")) return certificate.privately({ notice: `${message.name}, je te l'ai envoyée en privé.` });
+  if (message.text.includes("attestation")) return certificate.privately({ notice: `${message.name}, ton attestation t'attend en privé.` });
   if (!group.senderIsAdmin) return Reply.text("Demande à un admin du groupe.");
   return Reply.closeGroup().choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);
 });
@@ -1841,8 +1841,10 @@ bot.onChoice("a", (message, ctx) => {
   to the group (`Reply.text("Tes erreurs : …").privately().text("Le podium : …")`); each part says who reads it
   (`reply.actions[0].audience` is `Audience.GROUP` or `Audience.PRIVATE`). Once per reply, never a hand-off.
   `message.group.canReachPrivately` says whether that person already has a private conversation with the bot; if not,
-  Technas leaves a « Recevoir en privé » button in the group, for that person only. Outside a group `privately()`
-  changes nothing: the same code answers WhatsApp or Telegram.
+  Technas leaves a « Recevoir en privé » button in the group, for that person only (valid for 24 hours): the content
+  arrives only when they tap it. So write a `notice` that says the content is WAITING ("your answer is waiting for
+  you in private"), never that it has already been sent ("I sent it to you"): the sentence is then true in both
+  cases. Outside a group `privately()` changes nothing: the same code answers WhatsApp or Telegram.
 - **Who wrote**: `message.group.senderIsAdmin` is true for an admin of the group (who created it, or whom an admin
   named). Technas says it, the code never guesses it.
 - **Close and open the group**: `Reply.closeGroup()` (only the bot writes) and `Reply.openGroup()`, also chained
