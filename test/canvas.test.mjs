@@ -422,7 +422,7 @@ test("the names of the module, its types and its place in the package", () => {
   }
   const pkg = JSON.parse(read("package.json"));
   assert.deepEqual(pkg.exports["./canvas"], { types: "./src/canvas.d.mts", default: "./src/canvas.mjs" });
-  assert.deepEqual([pkg.version, VERSION], ["0.75.0", "0.75.0"]);
+  assert.deepEqual([pkg.version, VERSION], ["0.76.0", "0.76.0"]);
 });
 
 // ---- The guide and the documents ----
@@ -486,7 +486,7 @@ for (const name of ["AGENTS.md", "llms.txt", "CHANGELOG.md"]) {
     const text = read(name);
     for (const said of ["0.75.0", "technas/canvas", "new ExamQuestion({ number", "new ExamPanel(", "Shown.LISTEN", "ClockFormat.MINUTES", "ClockFormat.SECONDS", "ClockFormat.NUMBER", "`5 s`",
       "Clock.remaining(", "Bar.remaining(", "say.shown.canvas", "ExamLabels.FRENCH"]) assert.ok(text.includes(said), said);
-    const top = read("CHANGELOG.md").split("## ")[1];
+    const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.75.0\n"));
     assert.ok(top.startsWith("0.75.0\n") && !top.includes("—") && top.includes("technas-python 0.93.0"));
   });
 }

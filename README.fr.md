@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.75.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.76.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1803,6 +1803,68 @@ groupes aux bots, et rien n'y change.
 - À essayer : `await bot.testMessage("@dodokpo défi", { channel: Channel.TECHNAS_CHAT, group: new GroupChat({ name:
   "Classe B1", size: 12 }) })`. Pas encore ouvert sur tout Technas : là où il ne l'est pas, le dépôt d'un bot qui le
   déclare est refusé.
+
+**Dans un groupe : répondre en privé, fermer le groupe, boutons silencieux, un message qui change** (0.76.0)
+
+```js
+import { Bot, Channel, Handle, Reply } from "technas/bot";
+
+const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+bot.groupChats();
+
+/** @type {Handle} */
+const QUESTION = new Handle("question-3");
+
+bot.onMessage((message, ctx) => {
+  /** @type {import("technas/bot").GroupChat | null} */
+  const group = message.group;
+  /** @type {Reply} */
+  const attestation = Reply.image(ctx.state.attestationUrl, { caption: "Ton attestation B1." });
+  if (group === null) return attestation;                        // déjà en privé : rien ne change
+  if (message.text.includes("attestation")) return attestation.privately({ notice: `${message.name}, je te l'ai envoyée en privé.` });
+  if (!group.senderIsAdmin) return Reply.text("Demande à un admin du groupe.");
+  return Reply.closeGroup().choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);
+});
+
+bot.onChoice("a", (message, ctx) => {
+  ctx.state.repondu = (ctx.state.repondu ?? 0) + 1;
+  /** @type {Reply} */
+  const compteur = Reply.choices(`Question 3 (${ctx.state.repondu} sur 8 ont répondu)`, { a: "A", b: "B" }, { silent: true });
+  if (!ctx.canUpdate) return compteur;                           // WhatsApp, Telegram : un nouveau message
+  ctx.update(QUESTION, compteur);                                // Technas Chat : la question elle-même change
+});
+```
+
+- **En privé** : `reply.privately({ notice })` envoie la réponse à la personne qui vient d'écrire, dans sa
+  discussion privée avec le bot, et à personne d'autre. `notice` est la phrase laissée dans le groupe (200 signes au
+  plus) ; sans elle Technas en écrit une courte, jamais un privé muet. Le code dit OÙ, jamais QUI : rien ne désigne un
+  destinataire. Tout ce que la réponse contient au moment de `.privately()` part en privé, ce qui est chaîné après
+  part dans le groupe (`Reply.text("Tes erreurs : …").privately().text("Le podium : …")`) ; chaque partie dit qui la
+  lit (`reply.actions[0].audience` vaut `Audience.GROUP` ou `Audience.PRIVATE`). Une fois par réponse, jamais un
+  passage à l'équipe. `message.group.canReachPrivately` dit si cette personne a déjà une discussion privée avec le
+  bot ; sinon Technas laisse dans le groupe un bouton « Recevoir en privé », pour elle seule. Hors d'un groupe,
+  `privately()` ne change rien : le même code répond sur WhatsApp ou Telegram.
+- **Qui a écrit** : `message.group.senderIsAdmin` est vrai pour un admin du groupe (celui qui l'a créé, ou qu'un admin
+  a nommé). C'est Technas qui le dit, le code ne le devine jamais.
+- **Fermer et rouvrir le groupe** : `Reply.closeGroup()` (seul le bot écrit) et `Reply.openGroup()`, chaînables aussi
+  (`reply.closeGroup()`). Seulement dans un tour de groupe dont l'auteur est admin ; ignoré partout ailleurs, sans
+  erreur. Technas ferme le groupe avant ce que la réponse poste et le rouvre après ; cela compte pour une de ses 5
+  actions, et une réponse peut ne faire que cela.
+- **Boutons silencieux** : `{ silent: true }` sur la question. Dans un groupe, le toucher va au bot sans rien écrire
+  dans le groupe ; hors d'un groupe ce sont des boutons ordinaires. Jamais avec `{ freeText: true }`.
+- **Un message qui change** : `reply.keep(new Handle("question-3"))` garde une poignée sur le premier message de la
+  réponse, `ctx.update(handle, Reply…)` le remplace plus tard par UN texte ou UNE question (5 par réponse ; un
+  gestionnaire qui l'appelle peut ne rien rendre ; aussi dans `onDue`, pour figer une question quand son temps est
+  écoulé ; `turn.updates` à l'essai). `ctx.canUpdate` dit si cette conversation le permet : vrai sur
+  Technas Chat, faux sur WhatsApp, Telegram, Instagram et Messenger. Là où il est faux, `ctx.update` n'envoie rien en
+  service et le tour continue ; joué avec `bot.testMessage`, il lève une erreur dont la phrase dit quoi écrire. Une
+  poignée n'est jamais une chaîne nue, et le code ne voit jamais l'identifiant du message. Technas garde 20 poignées
+  par conversation, 24 heures.
+- **La limite** : un bot répond à 30 tours par heure dans un même groupe, quel que soit l'auteur
+  (`Limit.GROUP_TURNS_PER_HOUR`).
+- À essayer : `const turn = await bot.testMessage("@dodokpo attestation", { channel: Channel.TECHNAS_CHAT, group: new
+  GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true }) })`, puis
+  `turn.reply.private` (ce qui part en privé), `turn.reply.group` (ce que le groupe lit) et `turn.wire`.
 
 **Encaisser dans un bot, quelle que soit la messagerie : `technas/sales`** (0.52.0)
 

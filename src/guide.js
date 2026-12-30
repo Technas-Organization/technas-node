@@ -287,7 +287,7 @@ const COMMANDS = [
       option("--to", "external or production (default: one step up)", { value: "TRACK" })],
     examples: ["technas promote my_bot --from internal", "technas promote my_bot --from external --to production"] }),
   command("tracks", "the tests of a bot and its production: versions, testers, link, what the testers wrote", {
-    args: [NAME], options: [option("--add", "give the internal test to this number, with its country code (repeat it)", { value: "NUMBER", repeatable: true })],
+    args: [NAME], options: [option("--add", "give the internal test to this number, with its country code, or to this account of Technas Chat, tc- then a UUID (repeat it)", { value: "NUMBER", repeatable: true })],
     examples: ["technas tracks my_bot", "technas tracks my_bot --add 22890000000"] }),
   command("rollback", "put an earlier version back in service (default: the previous one)", {
     args: [NAME, { name: "version", help: "the version to put back, as listed by `technas versions`", required: false }],
@@ -1505,6 +1505,11 @@ export const handle = bot.handle;
         + "and message.country is null.",
       "Technas Chat: Channel.TECHNAS_CHAT in channels, same code. message.sender is the account of the person (tc- then a UUID), never a phone number; message.country is null. "
         + "No 24-hour window, no bot.onStatus, no calls. Groups there: bot.groupChats() once, then message.group (a GroupChat: id, name, size, addressed) says where a message was written; the bot receives only what names it (Addressed.MENTION), answers one of its messages (Addressed.REPLY) or taps one of its buttons (Addressed.CHOICE); null in private. (await bot.testMessage(\"menu\", { channel: Channel.TECHNAS_CHAT })).fallbacks and technas run . --message menu --channel technas_chat.",
+      "In a group of Technas Chat: reply.privately({ notice }) sends the reply to the person who just wrote, in private, and to nobody else (the code says where, never who; "
+        + "notice is the sentence left in the group; what is chained after it goes to the group; nothing changes outside a group). message.group.senderIsAdmin and "
+        + "message.group.canReachPrivately are said by Technas. Reply.closeGroup() and Reply.openGroup() work in an admin's turn. { silent: true } on .choices: a tap writes "
+        + "nothing in the group. reply.keep(new Handle(\"question-3\")) then ctx.update(handle, Reply.text(\"…\")) replaces a message where ctx.canUpdate is true (Technas Chat); "
+        + "elsewhere nothing is sent in service and bot.testMessage throws: test ctx.canUpdate. 30 turns an hour in one group (Limit.GROUP_TURNS_PER_HOUR).",
       "What the channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its own, *bold* plain text, a long text several "
         + "messages, a file Instagram does not take its address. (await bot.testMessage(\"menu\", { channel: Channel.INSTAGRAM })).fallbacks and "
         + "technas run . --message menu --channel instagram list what changes for one reply.",
@@ -2028,8 +2033,11 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         rules: "A message of Technas Chat. A function whose manifest lists technas_chat.message receives it under this type; another one under whatsapp.message, channel being "
           + "technas_chat either way. from is the account of the person (tc- then a UUID), never a phone number; country is null. No 24-hour window, no status (suivre does "
           + "nothing here), no calls. A function whose manifest also lists technas_chat.groups receives the messages written to the bot in a group, with "
-          + "group: {id: tcg- then a UUID, name, size, addressed: mention | reply | choice}; from and name are then the person who wrote, the answer goes to the group, "
-          + "state is the state of the group." },
+          + "group: {id: tcg- then a UUID, name, size, addressed: mention | reply | choice, sender_is_admin, can_reach_privately}; from and name are then the person who "
+          + "wrote, the answer goes to the group, state is the state of the group. In a turn of a group the answer may say audience: prive on an action (it goes to the "
+          + "person who wrote, in private; never an id of a person), avis_prive (the sentence left in the group, 200 characters), silencieux: true on choix, and "
+          + "{type: groupe, ecriture: fermee | ouverte} (an admin's turn). Where the event says can_update: true, poignee (a handle on the first message) and "
+          + "modifier: [{poignee, actions: [one texte or one choix]}] (5 at most; alone, with actions: [], when nothing new is posted)." },
       { event: { type: "connector.tool", outil: "etat_commande", arguments: { numero: "42" }, from: "22890000000" },
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },

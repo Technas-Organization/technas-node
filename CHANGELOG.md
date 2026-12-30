@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.76.0
+
+- In a group of Technas Chat, a bot answers IN PRIVATE to the person who just wrote: `reply.privately({ notice })`. The
+  reply goes to their private conversation with the bot and to nobody else; `notice` is the sentence left in the group
+  (200 characters at most, Technas writes a short one without it). The code says where, never who: no method names a
+  recipient. What the reply holds when `.privately()` is called goes in private, what is chained after it goes to the
+  group; each part says who reads it (`Audience.GROUP`, `Audience.PRIVATE`), and a try gives them apart:
+  `turn.reply.private` and `turn.reply.group`. Outside a group `privately()` changes nothing.
+- `message.group.senderIsAdmin` (the author is an admin of the group) and `message.group.canReachPrivately` (they
+  already have a private conversation with the bot), said by Technas, false when it says nothing.
+- `Reply.closeGroup()` and `Reply.openGroup()`, also chained: only the bot writes in the group, then everybody again.
+  In a turn of a group whose author is an admin; ignored anywhere else, without an error.
+- Silent buttons: `.choices("…", { a: "A" }, { silent: true })`. In a group a tap goes to the bot and writes nothing
+  there; ordinary buttons anywhere else.
+- A message that changes: `new Handle("question-3")`, `reply.keep(handle)` on the first message of a reply, then
+  `ctx.update(handle, Reply.text("…"))` replaces it (one text or one question, 5 per answer; the handler may return
+  nothing). `ctx.canUpdate` says whether the conversation can (Technas Chat). Where it cannot, WhatsApp for one,
+  `ctx.update` sends nothing in service and the turn goes on; played with `bot.testMessage` it throws with a sentence
+  that says what to write.
+- `Limit.GROUP_TURNS_PER_HOUR`: a bot answers 30 turns an hour in one group.
+- Try it: `new GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true })`.
+- Nothing of a group is written outside a turn of a group: a bot that also serves WhatsApp or Telegram answers there as
+  before, without an error.
+- Fixed: `t.functions.addTesters` and `technas tracks <name> --add` refused a person of Technas Chat (`tc-` then a
+  UUID) as an internal tester; they take a phone number or that account.
+- `technas run` and `technas check` read the new keys of an answer (`audience`, `avis_prive`, `silencieux`, the
+  `groupe` action, `poignee`, `modifier`) and say what is wrong in them.
+- Not open on every Technas yet. The same as technas-python.
+
 ## 0.75.0
 
 - **The canvas: the screen of a video call, drawn from your code.** New module `technas/canvas`. In place of an
