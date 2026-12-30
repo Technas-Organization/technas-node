@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.79.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.78.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -2063,7 +2063,7 @@ bot.onChannelConnected((connected, ctx) => ctx.log(`connected: ${connected.accou
 instagram --return-url https://example.com/connected`, `technas channels list accueil`, and to try the handler here
 `technas run . --channel-connected instagram` (or `bot.testChannelConnected(Channel.INSTAGRAM)`).
 
-**One bot, one account per customer** (0.79.0). Give each link the id of your customer, and one bot answers for all of
+**One bot, one account per customer** (0.80.0). Give each link the id of your customer, and one bot answers for all of
 them without ever mixing two:
 
 ```js

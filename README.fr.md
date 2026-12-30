@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.79.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.78.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -2073,7 +2073,7 @@ bot.onChannelConnected((connected, ctx) => ctx.log(`connecté : ${connected.acco
 instagram --return-url https://example.com/connected`, `technas channels list accueil`, et pour essayer ici
 `technas run . --channel-connected instagram` (ou `bot.testChannelConnected(Channel.INSTAGRAM)`).
 
-**Un seul bot, un compte par client** (0.79.0). Donnez à chaque lien l'identifiant de votre client : un seul bot répond
+**Un seul bot, un compte par client** (0.80.0). Donnez à chaque lien l'identifiant de votre client : un seul bot répond
 pour tous, sans jamais en mélanger deux :
 
 ```js

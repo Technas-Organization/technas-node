@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.79.0
+## 0.80.0
 
 - **One bot answers for many Instagram accounts and Facebook pages, one per customer of yours.**
   `t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl, reference: "pro-42" })`, or `--reference pro-42`.
@@ -13,7 +13,7 @@
   message is not counted in your envelope (the compute is). `reply.saysNothing`. Returning nothing is still an error.
 - In a test: `bot.testMessage(…, { receiver: new Receiver("17841400000000001", { reference: "pro-42" }) })` and
   `bot.testChannelConnected(…, { reference: "pro-42" })`.
-- technas-python 0.97.0 has the same names.
+- technas-python 0.98.0 has the same names.
 
 ## 0.78.0
 
@@ -395,7 +395,7 @@
   `Watched`; `technas run . --call-video face.jpg --video-at 12.5`, `technas run . --call-camera off --camera-at 12.5` (and
   `technas invoke`); `callVideoEvent(jpeg)`, `callCameraEvent(false)`; the MCP tools take `call_video` and `call_camera`.
   `technas check` says how often the code sees the camera.
-- Nothing changes for a bot without these handlers. technas-python has `@bot.on_call_video` (0.79.0) and
+- Nothing changes for a bot without these handlers. technas-python has `@bot.on_call_video` (0.78.0) and
   `@bot.on_call_camera` (0.82.0).
 ## 0.63.0
 

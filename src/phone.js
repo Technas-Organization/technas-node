@@ -18,7 +18,7 @@ import { LimitReached, TechnasError } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.79.0";
+export const VERSION = "0.78.0";
 const SECRET_RE = /^tps_(live|test)_([^.\s]+)\.([^.\s]+)$/;
 
 /** Whose number it is: `number.mode === NumberMode.SHARED`. */
