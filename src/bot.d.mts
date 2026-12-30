@@ -2452,6 +2452,37 @@ export declare class CallStream {
   toString(): string;
 }
 
+/**
+ * A person in the call of a group, on Technas Chat: `call.participants`, `turn.speaker`. Read only. Technas says who is
+ * there and who spoke: the code never does.
+ */
+export declare class Participant {
+  /** The id of the person on Technas Chat, the same in every call and every message: "tc-3f2a9c1e-…". */
+  readonly id: string;
+  /** The name the person shows, "" when Technas does not say it. */
+  readonly name: string;
+  /** True when the person agreed to show their camera to the bot in this call. */
+  readonly camera: boolean;
+  /** In `CallEnd` only: how many turns (speech or keys) were theirs in this call. 0 before the end. */
+  readonly turns: number;
+  constructor(fields?: { id?: string; name?: string; camera?: boolean; turns?: number });
+  /** The person carried by a call event, or null. */
+  static fromEvent(raw: unknown): Participant | null;
+}
+
+/** The group whose call the bot was invited to, on Technas Chat: `call.group`, for a bot with `bot.groupCalls()`. */
+export declare class CallGroup {
+  /** The id of the group, the same as `message.group.id`: "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c". */
+  readonly id: string;
+  /** The name the group gave itself, "" when it has none. */
+  readonly name: string;
+  /** How many people are in the group, the bot aside (those in the call are `call.participants`). */
+  readonly size: number;
+  constructor(fields?: { id?: string; name?: string; size?: number });
+  /** The group carried by a call event (`call_group`), or null. */
+  static fromEvent(raw: unknown): CallGroup | null;
+}
+
 /** A person calls the number of the bot. Read only. `bot.onCallStart` receives one. */
 export declare class CallStart {
   /** The live stream of this call, for a bot with `bot.callStream(...)`; null otherwise. */
@@ -2471,7 +2502,11 @@ export declare class CallStart {
   readonly channel: ChannelName;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
-  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName; stream?: CallStream | null; canShow?: boolean });
+  /** The group whose call this is, for a bot with `bot.groupCalls()`. Null in a call with one person, and on every channel but Technas Chat. */
+  readonly group: CallGroup | null;
+  /** The people in the call right now, the bot aside. Empty outside the call of a group. */
+  readonly participants: readonly Participant[];
+  constructor(fields?: { id?: string; sender?: string; country?: string | null; language?: string | null; channel?: ChannelName; stream?: CallStream | null; group?: CallGroup | null; participants?: readonly Participant[]; canShow?: boolean });
 }
 
 /**
@@ -2513,8 +2548,16 @@ export declare class CallTurn {
   readonly channel: ChannelName;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The group whose call this is, for a bot with `bot.groupCalls()`. Null in a call with one person, and on every channel but Technas Chat. */
+  readonly group: CallGroup | null;
+  /** The people in the call right now, the bot aside. Empty outside the call of a group. */
+  readonly participants: readonly Participant[];
+  /** Who just spoke or typed, said by Technas. Null outside the call of a group. */
+  readonly speaker: Participant | null;
+  /** Who comes after `speaker` among `participants`, back to the first after the last. Null when nobody else is in the call. */
+  nextParticipant(): Participant | null;
   constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null; channel?: ChannelName; canShow?: boolean });
+    language?: string | null; usage?: CallUsage | null; channel?: ChannelName; group?: CallGroup | null; participants?: readonly Participant[]; speaker?: Participant | null; canShow?: boolean });
 }
 
 /** The keys a caller pressed on the phone during a call. Read only. `bot.onCallKeys` receives one. */
@@ -2541,8 +2584,16 @@ export declare class CallKeys {
   readonly usage: CallUsage | null;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The group whose call this is, for a bot with `bot.groupCalls()`. Null in a call with one person, and on every channel but Technas Chat. */
+  readonly group: CallGroup | null;
+  /** The people in the call right now, the bot aside. Empty outside the call of a group. */
+  readonly participants: readonly Participant[];
+  /** Who just spoke or typed, said by Technas. Null outside the call of a group. */
+  readonly speaker: Participant | null;
+  /** Who comes after `speaker` among `participants`, back to the first after the last. Null when nobody else is in the call. */
+  nextParticipant(): Participant | null;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
-    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName; canShow?: boolean });
+    language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName; group?: CallGroup | null; participants?: readonly Participant[]; speaker?: Participant | null; canShow?: boolean });
   /**
    * Where the call takes place: `Channel.WHATSAPP` (also what an older Technas means when it says nothing),
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
@@ -2717,8 +2768,12 @@ export declare class CallEnd {
    * `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT`.
    */
   readonly channel: ChannelName;
+  /** The group whose call this is, for a bot with `bot.groupCalls()`. Null in a call with one person, and on every channel but Technas Chat. */
+  readonly group: CallGroup | null;
+  /** The people still in the call at its end, each with their `turns`. Empty outside the call of a group. */
+  readonly participants: readonly Participant[];
   constructor(fields?: { id?: string; reason?: string; duration?: number; turns?: number;
-    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string; usage?: CallUsage | null; channel?: ChannelName });
+    transcript?: ReadonlyArray<Line | { who: string; text: string }>; sender?: string; usage?: CallUsage | null; channel?: ChannelName; group?: CallGroup | null; participants?: readonly Participant[] });
 }
 
 /** A moment, read in a time zone. `ctx.now()` gives one. */
@@ -3764,6 +3819,8 @@ export interface SayWire {
   sans_ligne?: true;
   /** `.withoutSounds()`, in call.start. */
   sans_sons?: true;
+  /** `.listenTo(participant)`: the id of the person; `.listenToNobody()`: "". */
+  ecouter?: string;
   /** `Say.silence({ wait })`. */
   attente_s?: number;
   fin?: "raccrocher" | "humain";
@@ -3911,6 +3968,16 @@ export declare class Say {
   withoutVoiceLine(): Say;
   /** In `bot.onCallStart` only: no opening jingle and no waiting music in this whole call. */
   withoutSounds(): Say;
+  /**
+   * In the call of a group: after this sentence, listen to this person (`call.participants`, `turn.nextParticipant()`).
+   * The keys of everyone always reach `bot.onCallKeys`. `null` changes nothing. Ignored outside the call of a group.
+   * Throws `ReplyError` for anything but a `Participant`.
+   */
+  listenTo(participant: Participant | null | undefined): Say;
+  /** In the call of a group: after this sentence, listen to nobody. The keys of everyone still reach `bot.onCallKeys`. */
+  listenToNobody(): Say;
+  /** The id of the person of `.listenTo(participant)`, "" after `.listenToNobody()`, or null: nothing changes. */
+  readonly listeningTo: string | null;
   /** True for `Say.silence()`. */
   readonly silent: boolean;
   /** The seconds of `Say.silence({ wait })`, or null. */
@@ -5419,6 +5486,13 @@ export declare class Bot {
    * yet: where it is not, the deploy is refused.
    */
   groupChats(): this;
+  /**
+   * Says that an admin of a group may invite this bot to the call of the group, on Technas Chat. `call.group`,
+   * `call.participants` and `turn.speaker` then say where and who; `say.listenTo(participant)` gives the turn. Needs
+   * `bot.groupChats()` and `bot.onCallSpeech`. Off without this line. Not open on every Technas yet: where it is not,
+   * the deploy is refused.
+   */
+  groupCalls(): this;
   callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).

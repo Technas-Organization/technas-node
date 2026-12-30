@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.77.0
+
+- **A bot can be invited to the CALL of a group, on Technas Chat.** `bot.groupCalls()` once (with `bot.groupChats()` and
+  `bot.onCallSpeech`): an admin of the group may then invite the bot to the call of the group. Each call event says
+  `group` (a `CallGroup`: `id`, `name`, `size`) and `participants` (a frozen array of `Participant`: `id`, `name`,
+  `camera`); `CallTurn` and `CallKeys` say `speaker`, who just spoke or typed. Technas says it, the code never does. The
+  bot hears one person at a time: `say.listenTo(participant)` gives the turn to someone, `turn.nextParticipant()` goes
+  round the group, `say.listenToNobody()` hears nobody while the keys of everyone still reach `bot.onCallKeys`.
+  `CallEnd.participants` carries the `turns` of each person. In a call with one person and on every other channel:
+  `group` is `null`, `participants` is empty, `speaker` is `null`, and `.listenTo(…)` is ignored. Manifest:
+  `EventType.TECHNAS_CHAT_GROUP_CALLS` (`GROUP_CALLS_EVENT` of `technas/functions`). Not open on every Technas yet: where
+  it is not, the deploy is refused.
+- technas-python 0.95.0 has the same names (`bot.group_calls()`, `turn.speaker`, `turn.next_participant()`,
+  `say.listen_to(participant)`, `say.listen_to_nobody()`).
+
 ## 0.76.0
 
 - In a group of Technas Chat, a bot answers IN PRIVATE to the person who just wrote: `reply.privately({ notice })`. The

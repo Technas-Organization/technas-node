@@ -422,7 +422,7 @@ test("the names of the module, its types and its place in the package", () => {
   }
   const pkg = JSON.parse(read("package.json"));
   assert.deepEqual(pkg.exports["./canvas"], { types: "./src/canvas.d.mts", default: "./src/canvas.mjs" });
-  assert.deepEqual([pkg.version, VERSION], ["0.76.0", "0.76.0"]);
+  assert.deepEqual([pkg.version, VERSION], ["0.77.0", "0.77.0"]);
 });
 
 // ---- The guide and the documents ----
