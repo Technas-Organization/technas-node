@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.76.0";
+export const VERSION = "0.77.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -65,6 +65,11 @@ export const SHOW_EVENT = "call.show";
  * Technas then hands over the messages written to the bot in a group, with `group` in the event.
  */
 export const GROUPS_EVENT = "technas_chat.groups";
+/**
+ * The calls of a group of Technas Chat (`bot.groupCalls()`): listed in `evenements` to ask for them, never received as an
+ * event. Technas then says `call_group`, `participants` and `speaker` in the events of a call.
+ */
+export const GROUP_CALLS_EVENT = "technas_chat.group_calls";
 /** A payment in Telegram Stars, received or given back: what a bot with `bot.onPaid` or `bot.onRefunded` receives (`technas/sales`). */
 export const SALE_EVENTS = ["sale.paid", "sale.refunded"];
 export const LIMIT_EVENTS = ["envelope.threshold", "limit.reached", "limit.near"];
@@ -284,6 +289,8 @@ export const EventType = Object.freeze({
   TECHNAS_CHAT_MESSAGE: "technas_chat.message",
   /** In the manifest only: the bot also answers in the groups of Technas Chat (`bot.groupChats()`). Never received. */
   TECHNAS_CHAT_GROUPS: "technas_chat.groups",
+  /** In the manifest only: the bot may be invited to the call of a group of Technas Chat (`bot.groupCalls()`). Never received. */
+  TECHNAS_CHAT_GROUP_CALLS: "technas_chat.group_calls",
   CONNECTOR_TOOL: "connector.tool",
   CALL_START: "call.start",
   CALL_SPEECH: "call.speech",
@@ -531,11 +538,14 @@ function manifestDefects(m) {
   } else if (RUNTIMES.includes(m.runtime) && !m.entree.endsWith(EXTENSIONS[m.runtime])) {
     defects.push(`\`entree\` ends with ${EXTENSIONS[m.runtime]} for the ${m.runtime} runtime: rename ${m.entree}`);
   }
-  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && e !== SHOW_EVENT && e !== GROUPS_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
+  if ("evenements" in m && (!Array.isArray(m.evenements) || !m.evenements.length || m.evenements.some((e) => !EVENTS.includes(e) && e !== STREAM_EVENT && e !== SHOW_EVENT && e !== GROUPS_EVENT && e !== GROUP_CALLS_EVENT && !LIMIT_EVENTS.includes(e) && !SALE_EVENTS.includes(e)))) {
     defects.push(`\`evenements\` is a list among ${[...EVENTS, STREAM_EVENT, SHOW_EVENT, ...LIMIT_EVENTS, ...SALE_EVENTS].map((e) => `"${e}"`).join(", ")}`);
   } else if (m.evenements?.includes?.(GROUPS_EVENT) && !m.evenements.includes("technas_chat.message")) {
     defects.push("`evenements` lists \"technas_chat.groups\" without \"technas_chat.message\": in a group the bot answers the messages written to it. "
       + "Declare Channel.TECHNAS_CHAT and add bot.onMessage((message, ctx) => Reply.text(\"...\"))");
+  } else if (m.evenements?.includes?.(GROUP_CALLS_EVENT) && !(m.evenements.includes(GROUPS_EVENT) && m.evenements.includes("call.speech"))) {
+    defects.push("`evenements` lists \"technas_chat.group_calls\" without \"technas_chat.groups\" and \"call.speech\": the bot is first a member of the group, and its own code leads the call. "
+      + "Add bot.groupChats() and bot.onCallSpeech((turn, ctx) => new Say(\"...\"))");
   } else if (m.evenements?.includes?.(SHOW_EVENT) && !m.evenements.some((e) => e.startsWith("call.") && EVENTS.includes(e) && e !== "call.end")) {
     defects.push("`evenements` lists \"call.show\" and no event of a call: an image is shown with what a call handler returns. "
       + "Add bot.onCallSpeech((turn) => new Say(\"Voici le plan.\").show(url))");

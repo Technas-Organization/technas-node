@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.76.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.77.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1863,6 +1863,49 @@ bot.onChoice("a", (message, ctx) => {
 - Try it: `const turn = await bot.testMessage("@dodokpo attestation", { channel: Channel.TECHNAS_CHAT, group: new
   GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true }) })`, then `turn.reply.private`
   (what goes in private), `turn.reply.group` (what the group reads) and `turn.wire`.
+
+**The call of a group on Technas Chat** (0.77.0)
+
+```js
+import { Bot, Channel, Reply, Say } from "technas/bot";
+
+const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+bot.groupChats();
+bot.groupCalls();                      // once: an admin of a group may invite this bot to its call
+
+bot.onMessage((message, ctx) => Reply.text("Bonjour !"));
+
+bot.onCallStart((call, ctx) => {
+  /** @type {import("technas/bot").CallGroup | null} */
+  const group = call.group;
+  return new Say(group === null ? "Bonjour !" : `Bonjour « ${group.name} », je vous écoute un par un.`);
+});
+
+bot.onCallSpeech((turn, ctx) => {
+  /** @type {import("technas/bot").Participant | null} */
+  const speaker = turn.speaker;
+  if (speaker === null) return new Say("Je t'écoute.");          // a call with one person, as before
+  /** @type {import("technas/bot").Participant | null} */
+  const following = turn.nextParticipant();
+  if (following === null) return new Say(`Merci ${speaker.name}.`);
+  return new Say(`Merci ${speaker.name}. À toi, ${following.name}.`).listenTo(following);
+});
+```
+
+Off unless the bot writes `bot.groupCalls()`, which needs `bot.groupChats()` and `bot.onCallSpeech`: the manifest then
+lists `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, asked for, never received).
+
+- `call.group` is a `CallGroup`: `.id` (the same as `message.group.id`), `.name`, `.size`. `call.participants` are the
+  people in the call right now, the bot aside: `Participant` objects, `.id` (`tc-` then a UUID), `.name`, `.camera` (true
+  when that person agreed to show their camera to the bot).
+- `turn.speaker` (`bot.onCallSpeech`, `bot.onCallKeys`) is who just spoke or typed. Technas says it: the code never does.
+- The bot hears ONE person at a time: the admin who invited it first, then whoever `say.listenTo(participant)` names.
+  `turn.nextParticipant()` goes round the group, `null` when nobody else is there; `.listenTo(null)` changes nothing.
+  `say.listenToNobody()` hears nobody. The keys of everyone always reach `bot.onCallKeys`.
+- `ctx.state` is the state of the call: count each person under their `participant.id`. In `bot.onCallEnd`,
+  `call.participants` carries the `.turns` of each person still there.
+- In a call with one person, and on every other channel, `group` and `speaker` are `null`, `participants` is empty and
+  `.listenTo(…)` is ignored. Not open on every Technas yet: where it is not, the deploy is refused.
 
 **Take a payment in a bot, whatever the channel: `technas/sales`** (0.52.0)
 

@@ -13,7 +13,7 @@ const url = (path) => new URL(`../${path}`, import.meta.url);
 const read = (path) => readFileSync(url(path), "utf8");
 const CONTRACT = JSON.parse(read("test/constants.json"));
 /** The same in tests/test_constants_contract.py of technas-python: changing the file means changing both repositories. */
-const CONTRACT_SHA256 = "5278212f68523e948449b0512b217aa2bc7585d0e96520f82f5f62e21014f704";
+const CONTRACT_SHA256 = "e54d0586ccca70ed9555f7831e3ea935cb54c8087c92620959f4f05dab81ab74";
 /** The module of the Python SDK, then the file of this one. */
 const FILES = { bot: "bot.mjs", canvas: "canvas.mjs", credits: "credits.mjs", db: "db.mjs", files: "files.mjs", functions: "functions.js", identity: "identity.js", limits: "limits.js", linking: "linking.mjs", login: "login.js",
   listing: "listing.mjs", names: "names.js", pay: "pay.js", phone: "phone.js", referral: "bot.mjs", sales: "sales.mjs", social: "social.js", web: "web.mjs", whatsapp: "whatsapp.js" };
@@ -89,6 +89,12 @@ test("no new list of constants without its place in the contract", async () => {
     }
   }
   assert.deepEqual(unknown, []);
+});
+
+test("the events checked by the code are the constants", async () => {
+  const { EVENTS, EventType, GROUPS_EVENT, GROUP_CALLS_EVENT, LIMIT_EVENTS, SALE_EVENTS, SHOW_EVENT, STREAM_EVENT, WEB_EVENT } = await import("../src/functions.js");
+  const listed = new Set([...EVENTS, ...LIMIT_EVENTS, ...SALE_EVENTS, WEB_EVENT, STREAM_EVENT, SHOW_EVENT, GROUPS_EVENT, GROUP_CALLS_EVENT]);
+  assert.deepEqual([...listed].sort(), Object.values(EventType).sort());
 });
 
 test("the types say each constant with its value", () => {

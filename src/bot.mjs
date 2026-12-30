@@ -107,6 +107,11 @@ const CALL_STREAM = "call.stream";
 const CALL_SHOW = "call.show";
 // Never received: in the manifest, it says that the bot also answers in the groups of Technas Chat (bot.groupChats).
 const GROUP_CHATS = "technas_chat.groups";
+// Never received: in the manifest, it says that the bot may be invited to the call of a group of Technas Chat
+// (bot.groupCalls). Technas then says call.group, call.participants and turn.speaker.
+const GROUP_CALLS = "technas_chat.group_calls";
+// The id of a person on Technas Chat: `tc-<uuid>`.
+const PERSON_PREFIX = "tc-";
 // The id of a group on Technas Chat: `tcg-<uuid>`.
 const GROUP_PREFIX = "tcg-";
 /** A group has two people at least, the bot aside. */
@@ -2317,6 +2322,116 @@ export class CallStream {
 const concealedOf = new WeakMap();
 
 /**
+ * A person in the call of a group, on Technas Chat: `call.participants`, `call.speaker`. Read only.
+ *
+ *   bot.onCallSpeech((turn, ctx) => {
+ *     const speaker = turn.speaker;
+ *     if (speaker === null) return new Say("Bonjour.");              // a call with one person, as before
+ *     const following = turn.nextParticipant();
+ *     if (following === null) return new Say(`Merci ${speaker.name}.`);
+ *     return new Say(`Merci ${speaker.name}. À toi, ${following.name}.`).listenTo(following);
+ *   });
+ *
+ * Technas says who is there and who spoke: the code never does. The bot hears ONE person at a time, the one it listens
+ * to; the keys of everyone always reach `bot.onCallKeys`.
+ */
+export class Participant {
+  /** @param {{ id?: string, name?: string, camera?: boolean, turns?: number }} [fields] */
+  constructor(fields = {}) {
+    if (!isObject(fields)) throw new BotError("invalid_event", `new Participant({ id: "tc-…", name: "Awa" }): an object of fields, received ${show(fields)}.`);
+    const { id = "tc-00000000-0000-4000-8000-000000000001", name = "", camera = false, turns = 0 } = fields;
+    if (!isIdOf(PERSON_PREFIX, id)) {
+      throw new BotError("invalid_event", `new Participant({ id }): the id of a person on Technas Chat starts with "${PERSON_PREFIX}", e.g. "tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", received ${show(id)}.`);
+    }
+    if (typeof name !== "string") throw new BotError("invalid_event", `new Participant({ name }): a string, received ${show(name)}.`);
+    if (typeof camera !== "boolean") throw new BotError("invalid_event", `new Participant({ camera }): true or false, received ${show(camera)}.`);
+    if (!Number.isInteger(turns) || turns < 0) throw new BotError("invalid_event", `new Participant({ turns }): a whole number, 0 at least, received ${show(turns)}.`);
+    /** The id of the person on Technas Chat, the same in every call and every message: "tc-3f2a9c1e-…". */
+    this.id = id;
+    /** The name the person shows, "" when Technas does not say it. */
+    this.name = name;
+    /** True when the person agreed to show their camera to the bot in this call. */
+    this.camera = camera;
+    /** In `CallEnd` only: how many turns (speech or keys) were theirs in this call. 0 before the end. */
+    this.turns = turns;
+    Object.freeze(this);
+  }
+
+  /** The person carried by a call event, or null. Only what Technas wrote is read. @returns {Participant | null} */
+  static fromEvent(raw) {
+    if (!isObject(raw) || !isIdOf(PERSON_PREFIX, raw.id)) return null;
+    return new Participant({ id: raw.id, name: String(raw.name || ""), camera: raw.camera === true,
+      turns: Number.isInteger(raw.turns) && raw.turns >= 0 ? raw.turns : 0 });
+  }
+}
+
+/**
+ * The group whose call the bot was invited to, on Technas Chat: `call.group`. Null in a call with one person, and on
+ * every other channel. Read only.
+ *
+ *   bot.groupCalls();                                   // once: an admin may invite this bot to a group call
+ *
+ *   bot.onCallStart((call, ctx) => {
+ *     const group = call.group;
+ *     if (group === null) return new Say("Bonjour !");
+ *     return new Say(`Bonjour « ${group.name} », je vous écoute un par un.`);
+ *   });
+ */
+export class CallGroup {
+  /** @param {{ id?: string, name?: string, size?: number }} [fields] */
+  constructor(fields = {}) {
+    if (!isObject(fields)) throw new BotError("invalid_event", `new CallGroup({ name: "Classe B1", size: 12 }): an object of fields, received ${show(fields)}.`);
+    const { id = "tcg-00000000-0000-4000-8000-000000000001", name = "", size = MIN_GROUP_SIZE } = fields;
+    if (!isIdOf(GROUP_PREFIX, id)) {
+      throw new BotError("invalid_event", `new CallGroup({ id }): the id of a group starts with "${GROUP_PREFIX}", received ${show(id)}.`);
+    }
+    if (typeof name !== "string" || name.length > MAX_GROUP_NAME) {
+      throw new BotError("invalid_event", `new CallGroup({ name }): a string of ${MAX_GROUP_NAME} characters at most.`);
+    }
+    if (!Number.isInteger(size) || size < MIN_GROUP_SIZE) {
+      throw new BotError("invalid_event", `new CallGroup({ size }): how many people are in the group, ${MIN_GROUP_SIZE} at least, received ${show(size)}.`);
+    }
+    /** The id of the group, the same as `message.group.id`: "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c". */
+    this.id = id;
+    /** The name the group gave itself, "" when it has none. */
+    this.name = name;
+    /** How many people are in the group, the bot aside (those in the call are `call.participants`). */
+    this.size = size;
+    Object.freeze(this);
+  }
+
+  /**
+   * The group carried by a call event (`call_group`), or null (one person, another channel, an older Technas). Only
+   * what Technas wrote is read.
+   * @returns {CallGroup | null}
+   */
+  static fromEvent(raw) {
+    if (!isObject(raw) || !isIdOf(GROUP_PREFIX, raw.id)) return null;
+    return new CallGroup({ id: raw.id, name: String(raw.name || "").slice(0, MAX_GROUP_NAME),
+      size: Number.isInteger(raw.size) && raw.size >= MIN_GROUP_SIZE ? raw.size : MIN_GROUP_SIZE });
+  }
+}
+
+const isIdOf = (prefix, id) => typeof id === "string" && id.startsWith(prefix) && id.length > prefix.length;
+const participantsOf = (given) => Object.freeze((Array.isArray(given) ? given : []).filter((one) => one instanceof Participant));
+
+// The group, the people and who spoke, in a call event: nobody outside the call of a group.
+function groupCallOf(event) {
+  const group = CallGroup.fromEvent(event.call_group);
+  const participants = group === null || !Array.isArray(event.participants) ? [] : event.participants.map((raw) => Participant.fromEvent(raw)).filter(Boolean);
+  return { group, participants, speaker: participants.length ? Participant.fromEvent(event.speaker) : null };
+}
+
+// Who comes after `speaker`, back to the first after the last. Null when there is nobody else (one person, or no group).
+function nextOf(participants, speaker) {
+  if (speaker === null) return participants.length < 2 ? null : participants[0];
+  const others = participants.filter((one) => one.id !== speaker.id);
+  if (!others.length) return null;
+  const at = participants.findIndex((one) => one.id === speaker.id);
+  return at < 0 ? others[0] : participants[(at + 1) % participants.length];
+}
+
+/**
  * A person calls the number of the bot. Read only. `bot.onCallStart` receives one.
  *
  *   call.channel === Channel.PHONE        // a call on a real phone number (Channel.WHATSAPP, Channel.TECHNAS_CHAT)
@@ -2326,8 +2441,8 @@ const concealedOf = new WeakMap();
  * Technas itself says that an automatic assistant is speaking, after your greeting.
  */
 export class CallStart {
-  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string, stream?: CallStream | null }} [fields] */
-  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP, stream = null, canShow = false } = {}) {
+  /** @param {{ id?: string, sender?: string, country?: string | null, language?: string | null, channel?: string, stream?: CallStream | null, group?: CallGroup | null, participants?: Participant[] }} [fields] */
+  constructor({ id = "", sender = "", country = null, language = null, channel = Channel.WHATSAPP, stream = null, canShow = false, group = null, participants = [] } = {}) {
     /**
      * The live stream of this call, for a bot that asked for one with `bot.callStream(...)`: give `stream.url` and
      * `stream.secret` to your server, which reads it with `connect` of `technas/stream`. Null otherwise.
@@ -2348,6 +2463,10 @@ export class CallStart {
     this.channel = callChannelOf(channel);
     /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
     this.canShow = canShow === true;
+    /** The group whose call this is (a `CallGroup`), for a bot with `bot.groupCalls()` invited by an admin of the group. Null in a call with one person, and on every channel but Technas Chat. */
+    this.group = group instanceof CallGroup ? group : null;
+    /** The people in the call right now (`Participant`), the bot aside. Empty outside the call of a group. */
+    this.participants = participantsOf(participants);
     Object.freeze(this);
   }
 }
@@ -2387,9 +2506,9 @@ export class CallUsage {
 export class CallTurn {
   /**
    * @param {{ id?: string, text?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null, usage?: CallUsage | null, channel?: string }} [fields]
+   *   language?: string | null, usage?: CallUsage | null, channel?: string, group?: CallGroup | null, participants?: Participant[], speaker?: Participant | null }} [fields]
    */
-  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, channel = Channel.WHATSAPP, canShow = false } = {}) {
+  constructor({ id = "", text = "", turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, channel = Channel.WHATSAPP, canShow = false, group = null, participants = [], speaker = null } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /** What the caller just said, as text (1,000 characters at most). */
@@ -2413,7 +2532,22 @@ export class CallTurn {
     this.channel = callChannelOf(channel);
     /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
     this.canShow = canShow === true;
+    /** The group whose call this is (a `CallGroup`), for a bot with `bot.groupCalls()` invited by an admin of the group. Null in a call with one person, and on every channel but Technas Chat. */
+    this.group = group instanceof CallGroup ? group : null;
+    /** The people in the call right now (`Participant`), the bot aside. Empty outside the call of a group. */
+    this.participants = participantsOf(participants);
+    /** Who just spoke or typed (a `Participant`), said by Technas. Null outside the call of a group. */
+    this.speaker = speaker instanceof Participant ? speaker : null;
     Object.freeze(this);
+  }
+
+  /**
+   * Who comes after `speaker` among `participants`, back to the first after the last: to go round the group,
+   * `new Say("À toi.").listenTo(turn.nextParticipant())`. Null when nobody else is in the call.
+   * @returns {Participant | null}
+   */
+  nextParticipant() {
+    return nextOf(this.participants, this.speaker);
   }
 }
 
@@ -2424,9 +2558,9 @@ export class CallTurn {
 export class CallKeys {
   /**
    * @param {{ id?: string, keys?: string, end?: string, turn?: number, elapsed?: number, sender?: string, country?: string | null,
-   *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean, channel?: string }} [fields]
+   *   language?: string | null, usage?: CallUsage | null, spoken?: boolean, silent?: boolean, channel?: string, group?: CallGroup | null, participants?: Participant[], speaker?: Participant | null }} [fields]
    */
-  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false, channel = Channel.WHATSAPP, canShow = false } = {}) {
+  constructor({ id = "", keys = "", end = KeysEnd.TIMEOUT, turn = 1, elapsed = 0, sender = "", country = null, language = null, usage = null, spoken = false, silent = false, channel = Channel.WHATSAPP, canShow = false, group = null, participants = [], speaker = null } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -2459,7 +2593,22 @@ export class CallKeys {
     this.channel = callChannelOf(channel);
     /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
     this.canShow = canShow === true;
+    /** The group whose call this is (a `CallGroup`), for a bot with `bot.groupCalls()` invited by an admin of the group. Null in a call with one person, and on every channel but Technas Chat. */
+    this.group = group instanceof CallGroup ? group : null;
+    /** The people in the call right now (`Participant`), the bot aside. Empty outside the call of a group. */
+    this.participants = participantsOf(participants);
+    /** Who just spoke or typed (a `Participant`), said by Technas. Null outside the call of a group. */
+    this.speaker = speaker instanceof Participant ? speaker : null;
     Object.freeze(this);
+  }
+
+  /**
+   * Who comes after `speaker` among `participants`, back to the first after the last: to go round the group,
+   * `new Say("À toi.").listenTo(turn.nextParticipant())`. Null when nobody else is in the call.
+   * @returns {Participant | null}
+   */
+  nextParticipant() {
+    return nextOf(this.participants, this.speaker);
   }
 
   /** The digits only, without * and #: "12*3" gives "123". "" when no digit was pressed. */
@@ -2782,9 +2931,9 @@ export function interruption({ at = 0, turn = 1, elapsed, sender = "", country =
 export class CallEnd {
   /**
    * @param {{ id?: string, reason?: string, duration?: number, turns?: number, transcript?: Array<Line | { who: string, text: string }>,
-   *   sender?: string, usage?: CallUsage | null, channel?: string }} [fields]
+   *   sender?: string, usage?: CallUsage | null, channel?: string, group?: CallGroup | null, participants?: Participant[] }} [fields]
    */
-  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "", usage = null, channel = Channel.WHATSAPP } = {}) {
+  constructor({ id = "", reason = "hangup", duration = 0, turns = 0, transcript = [], sender = "", usage = null, channel = Channel.WHATSAPP, group = null, participants = [] } = {}) {
     /** The id of the call. */
     this.id = String(id ?? "");
     /**
@@ -2808,6 +2957,10 @@ export class CallEnd {
      * nothing), `Channel.PHONE` (a real phone number) or `Channel.TECHNAS_CHAT` (a call in Technas Chat).
      */
     this.channel = callChannelOf(channel);
+    /** The group whose call this is (a `CallGroup`), for a bot with `bot.groupCalls()` invited by an admin of the group. Null in a call with one person, and on every channel but Technas Chat. */
+    this.group = group instanceof CallGroup ? group : null;
+    /** The people still in the call at its end (`Participant`), each with their `turns`. Empty outside the call of a group. */
+    this.participants = participantsOf(participants);
     Object.freeze(this);
   }
 }
@@ -6394,7 +6547,7 @@ export class Say {
 
   /** @param {string} text what the voice says, 1 to 600 characters */
   constructor(text, token, more) {
-    const { ending = null, actions = [], plays = [], live = null, menu = null, silent = false, wait = null, noVoiceLine = false, noSounds = false, shown = null } = token === BUILD ? more : {};
+    const { ending = null, actions = [], plays = [], live = null, menu = null, silent = false, wait = null, noVoiceLine = false, noSounds = false, shown = null, listeningTo = null } = token === BUILD ? more : {};
     if (silent && (plays.length || ending)) {
       throw new ReplyError("Say.silence() says nothing: no file and no .hangup() nor .handoff() with it. To say something, return new Say(\"...\") instead; "
         + "to play a file, Say.play(url).");
@@ -6433,13 +6586,18 @@ export class Say {
      * call) or false after `.show(null)` (the image is taken away, the face of the assistant comes back).
      */
     this.shown = shown;
+    /**
+     * After `.listenTo(participant)`: the id of the person the bot listens to next, in the call of a group. "" after
+     * `.listenToNobody()`. null: nothing changes.
+     */
+    this.listeningTo = listeningTo;
     Object.freeze(this);
   }
 
   // A copy that changes only what it is given: every other choice of this Say stays.
   #with(changes) {
     return new Say(this.sentence, BUILD, { ending: this.ending, actions: this.#actions, plays: this.#plays, live: this.direct, menu: this.menu, silent: this.silent, wait: this.wait,
-      noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, shown: this.shown, ...changes });
+      noVoiceLine: this.noVoiceLine, noSounds: this.noSounds, shown: this.shown, listeningTo: this.listeningTo, ...changes });
   }
 
   /**
@@ -6518,6 +6676,36 @@ export class Say {
       throw new ReplyError(`Say.silence({ wait }) waits a whole number of seconds, from 1 to ${LIMITS.wait}, e.g. Say.silence({ wait: 600 }), received ${show(wait)}.`);
     }
     return new Say("", BUILD, { silent: true, wait });
+  }
+
+  /**
+   * In the call of a GROUP: after this sentence, listen to this person (`call.participants`, `turn.nextParticipant()`).
+   *
+   *     bot.onCallSpeech((turn) => new Say("Merci. À la personne suivante.").listenTo(turn.nextParticipant()));
+   *
+   * The bot hears one person at a time: the admin who invited it first, then whoever it listens to. The keys of everyone
+   * always reach `bot.onCallKeys`. `null` changes nothing (nobody else is in the call), and so does a person who has
+   * left. Outside the call of a group, and on every other channel, it is ignored.
+   *
+   * @param {Participant | null | undefined} participant
+   */
+  listenTo(participant) {
+    if (participant === null || participant === undefined) return this;
+    if (!(participant instanceof Participant)) {
+      throw new ReplyError(`say.listenTo(participant): a Participant of this call (call.participants, turn.nextParticipant()), received ${show(participant)}.`);
+    }
+    return this.#with({ listeningTo: participant.id });
+  }
+
+  /**
+   * In the call of a GROUP: after this sentence, listen to nobody. The keys of everyone still reach `bot.onCallKeys`: an
+   * exam answered on the keypad, each person for themselves.
+   *
+   *     new Say("Question 1. Tapez 1, 2 ou 3.").listenToNobody()
+   */
+  listenToNobody(...rest) {
+    if (rest.length) throw new ReplyError("say.listenToNobody() takes nothing. To listen to one person, say.listenTo(participant).");
+    return this.#with({ listeningTo: "" });
   }
 
   /**
@@ -6768,6 +6956,7 @@ export class Say {
       ...(this.silent ? { silence: true } : {}),
       ...(this.noVoiceLine ? { sans_ligne: true } : {}),
       ...(this.noSounds ? { sans_sons: true } : {}),
+      ...(this.listeningTo === null ? {} : { ecouter: this.listeningTo }),
       ...(this.wait === null ? {} : { attente_s: this.wait }),
       ...(this.menu ? { menu: this.menu.toWire() } : {}),
       ...(this.ending ? { fin: this.ending === "hangup" ? "raccrocher" : "humain" } : {}),
@@ -8331,6 +8520,8 @@ export class Bot {
   #shows = false;
   // bot.groupChats(): the bot also answers in the groups of Technas Chat.
   #groupChats = false;
+  // bot.groupCalls(): an admin of a group may invite the bot to the call of the group.
+  #groupCalls = false;
   #personas = [];
   #personaDefault = null;
   #personasLive = false;
@@ -9677,6 +9868,35 @@ export class Bot {
   }
 
   /**
+   * Say that an admin of a group may invite this bot to the CALL of the group, on Technas Chat.
+   *
+   *   const bot = new Bot("dodokpo", { channels: [Channel.WHATSAPP, Channel.TECHNAS_CHAT] });
+   *   bot.groupChats();
+   *   bot.groupCalls();
+   *
+   *   bot.onCallSpeech((turn, ctx) => {
+   *     const speaker = turn.speaker;
+   *     if (speaker === null) return new Say("Je t'écoute.");      // a call with one person, as before
+   *     return new Say(`Merci ${speaker.name}.`).listenTo(turn.nextParticipant());
+   *   });
+   *
+   * In such a call `call.group` is the group (a `CallGroup`), `call.participants` the people there, and `turn.speaker`
+   * who just spoke or typed: Technas says it, the code never does. The bot hears ONE person at a time: the admin who
+   * invited it first, then whoever `say.listenTo(participant)` names; `say.listenToNobody()` hears nobody, and the keys
+   * of everyone always reach `bot.onCallKeys`. `ctx.state` is the state of the call; count each person under their
+   * `participant.id`.
+   *
+   * On Technas Chat only: on the other channels, and in a call with one person, `group` is null and `participants` is
+   * empty. Needs `bot.groupChats()` and `bot.onCallSpeech`. Not open on every Technas yet: where it is not, the deploy
+   * is refused.
+   */
+  groupCalls(...rest) {
+    if (rest.length) throw new BotError("invalid_bot", "bot.groupCalls() takes nothing: it says that an admin of a group may invite the bot to the call of the group; call.group then says which one.");
+    this.#groupCalls = true;
+    return this;
+  }
+
+  /**
    * Says that this bot shows images in its video calls: `new Say("…").show(url)` then works, without a server.
    *
    *   bot.callShow();
@@ -9881,11 +10101,19 @@ export class Bot {
     if (this.#groupChats && !hears) {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.groupChats() and nothing that answers a message: add bot.onMessage((message, ctx) => Reply.text("...")).`);
     }
+    if (this.#groupCalls && !this.#groupChats) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.groupCalls() without bot.groupChats(): the bot is first a member of the group. Add bot.groupChats() under the bot.`);
+    }
+    if (this.#groupCalls && !hooked.includes(CALL_SPEECH)) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.groupCalls() and nothing that answers a call: add bot.onCallSpeech((turn, ctx) => new Say("...")) `
+        + "(a call led by Calls.AI is not offered in a group).");
+    }
     return {
       nom: this.name,
       evenements: [...(hears ? this.channels.map((channel) => `${channel}${MESSAGE_SUFFIX}`) : []), ...(this.#tools.size ? [TOOL] : []), ...hooked, ...(this.#stream ? [CALL_STREAM] : []),
         ...(this.#shows ? [CALL_SHOW] : []),
         ...(this.#groupChats ? [GROUP_CHATS] : []),
+        ...(this.#groupCalls ? [GROUP_CALLS] : []),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
         ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
@@ -10319,6 +10547,7 @@ export class Bot {
     const person = { sender: event.from, country: event.country, language, canShow: event.can_show === true };
     const usage = CallUsage.fromEvent(event.usage);
     const callChannel = callChannelOf(event.channel);
+    const groupCall = groupCallOf(event);
     const done = async (wire, more) => ({ wire, state: stateOf(ctx.state), profiled: await profileAfter(ctx), ...more });
 
     if (event.type === CALL_START || event.type === CALL_SPEECH || event.type === CALL_KEYS) {
@@ -10329,10 +10558,10 @@ export class Bot {
       cancelOf.get(ctx).refused = this.#cancelRefused();
       const offered = event.type === CALL_START ? CallStream.fromEvent(event.stream) : null;
       if (offered) concealedOf.set(ctx, [offered.secret, offered.id].filter(Boolean));
-      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person, channel: callChannel, stream: offered })
+      const received = event.type === CALL_START ? new CallStart({ id: event.call, ...person, channel: callChannel, stream: offered, ...groupCall })
         : event.type === CALL_KEYS ? new CallKeys({ id: event.call, keys: event.keys, end: event.end, turn: event.turn, elapsed: event.elapsed, usage, ...person,
-          spoken: event.spoken, silent: event.silent, channel: callChannel })
-          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person, channel: callChannel });
+          spoken: event.spoken, silent: event.silent, channel: callChannel, ...groupCall })
+          : new CallTurn({ id: event.call, text: event.text, turn: event.turn, elapsed: event.elapsed, usage, ...person, channel: callChannel, ...groupCall });
       const say = Say.from(await handler(received, ctx), where);
       this.#mayShow(say, where);
       if (say.menu && !this.#hooked().includes(CALL_KEYS)) {
@@ -10389,7 +10618,7 @@ export class Bot {
     }
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
-        transcript: event.transcript, sender: event.from, usage, channel: callChannel }), ctx);
+        transcript: event.transcript, sender: event.from, usage, channel: callChannel, ...groupCall }), ctx);
       if (returned === undefined || returned === null) return done({}, { reply: null });
       const reply = Reply.from(returned, where);
       return done(afterCallWire(reply), { reply });
