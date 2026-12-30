@@ -2275,13 +2275,16 @@ export type AddressedBy = (typeof Addressed)[keyof typeof Addressed];
 /**
  * Who reads one part of a reply written in a group: `Audience.GROUP` (everybody, the default) or `Audience.PRIVATE`
  * (the person who just wrote, in their private conversation with the bot: `reply.privately()`). Each part of a reply
- * says it (`reply.actions[0].audience`); outside a group it changes nothing.
+ * says it (`reply.actions[0].audience`); outside a group it changes nothing. `Audience.SENDER`: the person who just
+ * wrote, IN the group, where nobody else receives it (`reply.onlyToSender()`).
  */
 export declare const Audience: {
   readonly GROUP: "groupe";
   readonly PRIVATE: "prive";
+  readonly SENDER: "auteur";
   readonly Group: "groupe";
   readonly Private: "prive";
+  readonly Sender: "auteur";
 };
 export type AudienceName = (typeof Audience)[keyof typeof Audience];
 /** The longest sentence `reply.privately({ notice })` leaves in the group. */
@@ -2343,10 +2346,16 @@ export declare class GroupChat {
    * arrives there at once. False: Technas leaves a « Recevoir en privé » button in the group, for that person only.
    */
   readonly canReachPrivately: boolean;
-  constructor(fields?: { id?: string; name?: string; size?: number; addressed?: AddressedBy; senderIsAdmin?: boolean; canReachPrivately?: boolean });
+  /**
+   * True when `reply.onlyToSender()` shows its message in the group to the person who wrote, and to nobody else. False:
+   * not for this person (an older app, the bot blocked). null: this Technas does not do it yet. When it is not true,
+   * that message leaves in private, never to the group.
+   */
+  readonly canShowToSender: boolean | null;
+  constructor(fields?: { id?: string; name?: string; size?: number; addressed?: AddressedBy; senderIsAdmin?: boolean; canReachPrivately?: boolean; canShowToSender?: boolean | null });
   /** The group carried by a message event, or null. */
   static fromEvent(raw: unknown): GroupChat | null;
-  toWire(): { id: string; name: string; size: number; addressed: AddressedBy; sender_is_admin: boolean; can_reach_privately: boolean };
+  toWire(): { id: string; name: string; size: number; addressed: AddressedBy; sender_is_admin: boolean; can_reach_privately: boolean; can_show_to_sender?: boolean };
 }
 
 /** What a person sent to the bot. Read only. */
@@ -3734,6 +3743,23 @@ export declare class Reply {
    */
   privately(options?: { notice?: string }): Reply;
   /**
+   * In a group, shows this reply IN the group, to the person who just wrote and to NOBODY else: a mark, a correction.
+   *
+   *   const mark = Reply.text("14 sur 20. Revois le passé simple.");
+   *   return mark.onlyToSender();
+   *
+   * The message is at its place in the conversation of the group, marked « Visible par toi seul »; the other members do
+   * not receive it (Technas filters, not the app). Everything the reply holds WHEN `.onlyToSender()` is called; what is
+   * chained after it goes to the group. Its buttons are silent, it sends no notification and it cannot be kept
+   * (`.keep`): for a certificate or a receipt, prefer `.privately()`.
+   *
+   * The code never says WHO: Technas knows who wrote. Where it cannot be shown (`message.group.canShowToSender` is not
+   * true: an older app, an older Technas), it leaves in private, never to the group, exactly as
+   * `.privately({ notice })`: `notice` is the sentence the group reads in that case only. Outside a group it changes
+   * nothing. Try it: `turn.reply.toSender`.
+   */
+  onlyToSender(options?: { notice?: string }): Reply;
+  /**
    * Closes the group this turn was written in: only the bot writes in it, until a reply opens it again. Technas does
    * it only in a turn of a group whose author is an admin (`message.group.senderIsAdmin`), and opens the group again
    * by itself if the bot fails; anywhere else it is ignored, without an error. Technas closes the group BEFORE what
@@ -3779,9 +3805,11 @@ export declare class Reply {
   readonly silent: boolean;
   /** What `.privately()` sends to the person who wrote, in private: a Reply of those parts only (empty when there is none). */
   readonly private: Reply;
-  /** What the group reads: a Reply of the parts that are not private (empty when everything is). */
+  /** What `.onlyToSender()` shows in the group to the person who wrote only: a Reply of those parts (empty when there is none). */
+  readonly toSender: Reply;
+  /** What the group reads: a Reply of the parts that everyone receives (empty when there is none). */
   readonly group: Reply;
-  /** Who reads each part, in order: `Audience.GROUP` or `Audience.PRIVATE`, one per action. */
+  /** Who reads each part, in order: `Audience.GROUP`, `Audience.PRIVATE` or `Audience.SENDER`, one per action. */
   readonly audiences: readonly AudienceName[];
   /** The sentence `.privately({ notice })` leaves in the group, or null: Technas writes its own. */
   readonly notice: string | null;

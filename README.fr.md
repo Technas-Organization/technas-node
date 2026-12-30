@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.77.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.78.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1846,6 +1846,25 @@ bot.onChoice("a", (message, ctx) => {
   le contenu n'arrive qu'au moment où elle le touche. Écrivez donc une `notice` qui dit que le contenu ATTEND
   (« ta réponse t'attend en privé »), jamais qu'il est déjà parti (« je te l'ai envoyée ») : la phrase est juste
   dans les deux cas. Hors d'un groupe, `privately()` ne change rien : le même code répond sur WhatsApp ou Telegram.
+- **La personne est seule à la voir, dans le groupe** (0.78.0) : `reply.onlyToSender()` montre ce que la réponse
+  contient jusque-là à sa place dans le fil du groupe, à la personne qui vient d'écrire, avec la mention « Visible par
+  toi seul ». Les autres membres ne la reçoivent pas. Ce qui est chaîné après part au groupe. Ses boutons sont
+  silencieux, elle ne notifie personne et ne se remplace pas : pour une attestation ou un reçu, préférez
+  `.privately()`. Là où elle ne peut pas être montrée (`message.group.canShowToSender` n'est pas vrai), elle part en
+  privé, jamais au groupe ; `{ notice }` est la phrase que le groupe lit alors. À l'essai :
+  `new GroupChat({ canShowToSender: true })`, `turn.reply.toSender`.
+
+  ```ts
+  import { Bot, Channel, Message, Reply } from "technas/bot";
+
+  const bot: Bot = new Bot("quiz", { channels: [Channel.TECHNAS_CHAT] });
+  bot.groupChats();
+
+  bot.onMessage((message: Message): Reply => {
+    const mark: Reply = Reply.text("14 sur 20. Revois le passé simple.");
+    return mark.onlyToSender();
+  });
+  ```
 - **Qui a écrit** : `message.group.senderIsAdmin` est vrai pour un admin du groupe (celui qui l'a créé, ou qu'un admin
   a nommé). C'est Technas qui le dit, le code ne le devine jamais.
 - **Fermer et rouvrir le groupe** : `Reply.closeGroup()` (seul le bot écrit) et `Reply.openGroup()`, chaînables aussi

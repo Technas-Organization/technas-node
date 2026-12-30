@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.78.0
+
+- In a group of Technas Chat, a bot answers one person IN the group, and nobody else receives it:
+  `reply.onlyToSender({ notice })` shows what the reply holds so far at its place in the conversation of the group, to
+  the person who just wrote, marked « Visible par toi seul ». Technas filters, not the app. What is chained after it
+  goes to the group. The code says where, Technas knows who: nothing names a recipient. Its buttons are silent, it
+  sends no notification, and it cannot be kept to be replaced.
+- `Audience.SENDER` in `reply.audiences`, and `turn.reply.toSender` in a try.
+- `message.group.canShowToSender`: true, false (not for this person), or null (this Technas does not do it yet). Where
+  it cannot be shown, the message leaves in private as with `.privately()`, never to the group: `notice` is the
+  sentence the group reads in that case only. Outside a group nothing changes.
+- technas-python 0.96.0 has the same names (`reply.only_to_sender(notice=…)`, `Audience.SENDER`,
+  `turn.reply.to_sender`, `message.group.can_show_to_sender`).
+
 ## 0.77.0
 
 - **A bot can be invited to the CALL of a group, on Technas Chat.** `bot.groupCalls()` once (with `bot.groupChats()` and

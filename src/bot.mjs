@@ -1990,9 +1990,10 @@ export const Addressed = constants({ Mention: "mention", Reply: "reply", Choice:
 /**
  * Who reads one part of a reply written in a group: `Audience.GROUP` (everybody, the default) or `Audience.PRIVATE`
  * (the person who just wrote, in their private conversation with the bot: `reply.privately()`). Each part of a reply
- * says it (`reply.actions[0].audience`); outside a group it changes nothing.
+ * says it (`reply.actions[0].audience`); outside a group it changes nothing. `Audience.SENDER`: the person who just
+ * wrote, IN the group, where nobody else receives it (`reply.onlyToSender()`).
  */
-export const Audience = constants({ Group: "groupe", Private: "prive" });
+export const Audience = constants({ Group: "groupe", Private: "prive", Sender: "auteur" });
 
 /** The longest sentence `reply.privately({ notice })` leaves in the group. */
 export const MAX_NOTICE = 200;
@@ -2040,9 +2041,9 @@ export class Update {
     }
     const given = typeof reply === "string" ? Reply.text(reply) : reply;
     if (!(given instanceof Reply) || given.actions.length !== 1 || !["text", "choices"].includes(given.actions[0].kind)
-      || given.private.actions.length || given.closesGroup || given.opensGroup || given.kept !== null || given.quoted !== null || given.tracked !== null) {
+      || given.audiences[0] !== Audience.GROUP || given.closesGroup || given.opensGroup || given.kept !== null || given.quoted !== null || given.tracked !== null) {
       throw new ReplyError("ctx.update(handle, reply): `reply` is what the message becomes, ONE text or ONE question with its buttons and nothing else "
-        + "(no file, no link, no hand-off, no .privately(), .keep(), .quote() or .track()): "
+        + "(no file, no link, no hand-off, no .privately(), .onlyToSender(), .keep(), .quote() or .track()): "
         + `Reply.text("6 sur 8 ont répondu.") or Reply.choices("…", { a: "A" }), received ${given instanceof Reply ? "a Reply with more than that" : show(reply)}.`);
     }
     /** The name the message was kept under (`reply.keep(handle)`). */
@@ -2074,11 +2075,11 @@ export class Update {
  * are those of the person who wrote. Technas says who wrote and where: the code never does.
  */
 export class GroupChat {
-  /** @param {{ id?: string, name?: string, size?: number, addressed?: string, senderIsAdmin?: boolean, canReachPrivately?: boolean }} [fields] */
+  /** @param {{ id?: string, name?: string, size?: number, addressed?: string, senderIsAdmin?: boolean, canReachPrivately?: boolean, canShowToSender?: boolean | null }} [fields] */
   constructor(fields = {}) {
     if (!isObject(fields)) throw new BotError("invalid_event", `new GroupChat({ name: "Classe B1", size: 12 }): an object of fields, received ${show(fields)}.`);
     const { id = "tcg-00000000-0000-4000-8000-000000000001", name = "", size = MIN_GROUP_SIZE, addressed = Addressed.MENTION,
-      senderIsAdmin = false, canReachPrivately = false } = fields;
+      senderIsAdmin = false, canReachPrivately = false, canShowToSender = null } = fields;
     if (typeof id !== "string" || !id.startsWith(GROUP_PREFIX) || id.length <= GROUP_PREFIX.length) {
       throw new BotError("invalid_event", `new GroupChat({ id }): the id of a group starts with "${GROUP_PREFIX}", e.g. "tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", received ${show(id)}.`);
     }
@@ -2097,7 +2098,7 @@ export class GroupChat {
     this.name = name;
     /** How many people are in the group, the bot aside. */
     this.size = size;
-    for (const [field, given] of [["senderIsAdmin", senderIsAdmin], ["canReachPrivately", canReachPrivately]]) {
+    for (const [field, given] of [["senderIsAdmin", senderIsAdmin], ["canReachPrivately", canReachPrivately], ["canShowToSender", canShowToSender ?? false]]) {
       if (typeof given !== "boolean") throw new BotError("invalid_event", `new GroupChat({ ${field} }): true or false, received ${show(given)}.`);
     }
     /** How this message was written to the bot: `Addressed.MENTION`, `Addressed.REPLY` or `Addressed.CHOICE`. */
@@ -2112,6 +2113,12 @@ export class GroupChat {
      * arrives there at once. False: Technas leaves a « Recevoir en privé » button in the group, for that person only.
      */
     this.canReachPrivately = canReachPrivately;
+    /**
+     * True when `reply.onlyToSender()` shows its message in the group to the person who wrote, and to nobody else.
+     * False: not for this person (an older app, the bot blocked). null: this Technas does not do it yet. When it is
+     * not true, that message leaves in private, never to the group.
+     */
+    this.canShowToSender = canShowToSender;
     Object.freeze(this);
   }
 
@@ -2128,13 +2135,14 @@ export class GroupChat {
     group.addressed = typeof raw.addressed === "string" && raw.addressed ? raw.addressed : Addressed.MENTION;
     group.senderIsAdmin = raw.sender_is_admin === true;
     group.canReachPrivately = raw.can_reach_privately === true;
+    group.canShowToSender = typeof raw.can_show_to_sender === "boolean" ? raw.can_show_to_sender : null;
     return Object.freeze(group);
   }
 
   /** As Technas writes it in the event of a message. */
   toWire() {
     return { id: this.id, name: this.name, size: this.size, addressed: this.addressed, sender_is_admin: this.senderIsAdmin,
-      can_reach_privately: this.canReachPrivately };
+      can_reach_privately: this.canReachPrivately, ...(this.canShowToSender === null ? {} : { can_show_to_sender: this.canShowToSender }) };
   }
 }
 
@@ -5182,6 +5190,8 @@ const BUILD = Symbol("build");
 // The answer to a turn, as Technas reads it there: with what only a group reads, and the handle only where a message can be replaced.
 const TURN_WIRE = Symbol("turnWire");
 // What a reply holds besides its actions, for a group: the sentence left there, the group closed or opened, the handle kept.
+const KEPT_FOR_ONE = "reply.keep(handle) names the first message of the reply, and .onlyToSender() shows that one to one person: it cannot be replaced later. "
+  + "Keep the message of the group in a reply that starts with it.";
 const NO_EXTRAS = Object.freeze({ notice: null, hasPrivate: false, writing: null, handle: null });
 const GROUP_WRITING = Object.freeze({ closed: "fermee", open: "ouverte" });
 
@@ -5861,6 +5871,45 @@ export class Reply {
       Object.freeze({ ...this.#extras, notice, hasPrivate: true }));
   }
 
+  /**
+   * In a group, shows this reply IN the group, to the person who just wrote and to NOBODY else: a mark, a correction.
+   *
+   *   const mark = Reply.text("14 sur 20. Revois le passé simple.");
+   *   return mark.onlyToSender();
+   *
+   * The message is at its place in the conversation of the group, marked « Visible par toi seul »; the other members do
+   * not receive it (Technas filters, not the app). Everything the reply holds WHEN `.onlyToSender()` is called; what is
+   * chained after it goes to the group. Its buttons are silent, it sends no notification and it cannot be kept
+   * (`.keep`): for a certificate or a receipt, prefer `.privately()`.
+   *
+   * The code never says WHO: Technas knows who wrote. Where it cannot be shown (`message.group.canShowToSender` is not
+   * true: an older app, an older Technas), it leaves in private, never to the group, exactly as
+   * `.privately({ notice })`: `notice` is the sentence the group reads in that case only. Outside a group it changes
+   * nothing. Try it: `turn.reply.toSender`.
+   *
+   * @param {{ notice?: string }} [options]
+   */
+  onlyToSender(options = {}, ...rest) {
+    if (!isPlain(options) || rest.length || Object.keys(options).some((key) => key !== "notice")) {
+      throw new ReplyError("reply.onlyToSender({ notice }) takes the sentence the group reads when it can only leave in private, and nothing else: "
+        + "the person who just wrote sees it, Technas knows who. Nobody else can be named.");
+    }
+    if (!this.#actions.length) throw new ReplyError("reply.onlyToSender(): nothing to show yet. Write it first: Reply.text(\"...\").onlyToSender().");
+    if (this.#actions.some((action) => action.kind === "handoff")) {
+      throw new ReplyError("A hand-off is never for one person of a group: the team takes the conversation where the person wrote. Answer in one reply, hand over in another.");
+    }
+    if (this.#extras.handle !== null && this.audiences[0] === Audience.GROUP) throw new ReplyError(KEPT_FOR_ONE);
+    let { notice } = this.#extras;
+    if (options.notice !== undefined && options.notice !== null) {
+      if (typeof options.notice !== "string" || !options.notice.trim() || options.notice.trim().length > MAX_NOTICE) {
+        throw new ReplyError(`reply.onlyToSender({ notice }): the sentence the group reads when it can only leave in private, 1 to ${MAX_NOTICE} characters, received ${show(options.notice)}.`);
+      }
+      notice = options.notice.trim();
+    }
+    const mine = this.#actions.map((action) => ((action.audience ?? Audience.GROUP) === Audience.GROUP ? Object.freeze({ ...action, audience: Audience.SENDER }) : action));
+    return new Reply(BUILD, mine, this.#quoted, this.#tracked, this.#bubbles, Object.freeze({ ...this.#extras, notice }));
+  }
+
   #writing(method, writing, rest) {
     if (rest.length) throw new ReplyError(`reply.${method}() takes nothing: it ${writing === GROUP_WRITING.closed ? "closes" : "opens"} the group this turn was written in.`);
     if (this.#extras.writing !== null) throw new ReplyError("A reply closes the group or opens it, once: keep one of .closeGroup() and .openGroup().");
@@ -5907,6 +5956,7 @@ export class Reply {
     if (!(handle instanceof Handle) || rest.length) {
       throw new ReplyError(`reply.keep(handle) takes a Handle, e.g. .keep(new Handle("question-3")), received ${show(handle)}.`);
     }
+    if (this.audiences[0] === Audience.SENDER) throw new ReplyError(KEPT_FOR_ONE);
     if (this.#extras.handle !== null) throw new ReplyError(`A reply keeps ONE handle, on its first message, and this one already keeps "${this.#extras.handle.name}".`);
     return new Reply(BUILD, [...this.#actions], this.#quoted, this.#tracked, this.#bubbles, Object.freeze({ ...this.#extras, handle }));
   }
@@ -6195,12 +6245,17 @@ export class Reply {
     return new Reply(BUILD, this.#actions.filter((action) => action.audience === Audience.PRIVATE));
   }
 
-  /** What the group reads: a Reply of the parts that are not private (empty when everything is). */
-  get group() {
-    return new Reply(BUILD, this.#actions.filter((action) => action.audience !== Audience.PRIVATE));
+  /** What `.onlyToSender()` shows in the group to the person who wrote only: a Reply of those parts (empty when there is none). */
+  get toSender() {
+    return new Reply(BUILD, this.#actions.filter((action) => action.audience === Audience.SENDER));
   }
 
-  /** Who reads each part, in order: `Audience.GROUP` or `Audience.PRIVATE`, one per action. */
+  /** What the group reads: a Reply of the parts that everyone receives (empty when there is none). */
+  get group() {
+    return new Reply(BUILD, this.#actions.filter((action) => (action.audience ?? Audience.GROUP) === Audience.GROUP));
+  }
+
+  /** Who reads each part, in order: `Audience.GROUP`, `Audience.PRIVATE` or `Audience.SENDER`, one per action. */
   get audiences() {
     return Object.freeze(this.#actions.map((action) => action.audience ?? Audience.GROUP));
   }
@@ -6246,16 +6301,17 @@ export class Reply {
 
   /**
    * @internal The answer to one turn: `group` when it was written in a group, `admin` when its author is an admin of
-   * it, `update` when a message can be replaced there.
+   * it, `update` when a message can be replaced there, `shows` when this Technas knows `.onlyToSender()` (otherwise
+   * it leaves in private: written to the group, everyone would read it).
    */
-  [TURN_WIRE]({ group, admin, update }) {
+  [TURN_WIRE]({ group, admin, update, shows = false }) {
     const { notice, writing, handle } = this.#extras;
     if (this.#actions.length ? !this.#actions.some((action) => action.kind !== "link") : writing === null) {
       throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
     }
     // Outside a group nothing of a group is written: an audience there would be read by nobody, or refused.
     const written = this.#actions.map((action) => (group
-      ? { ...actionWire(action, true), ...(action.audience === Audience.PRIVATE ? { audience: Audience.PRIVATE } : {}) } : actionWire(action)));
+      ? { ...actionWire(action, true), ...audienceWire(action.audience, shows) } : actionWire(action)));
     // Closed BEFORE what is posted (nobody writes over the question), opened AFTER it. Only an admin's turn does it.
     const turned = group && admin && writing !== null ? [{ type: "groupe", ecriture: writing }] : [];
     const actions = writing === GROUP_WRITING.closed ? [...turned, ...written] : [...written, ...turned];
@@ -6265,6 +6321,12 @@ export class Reply {
       ...(this.#bubbles === null ? {} : { bulles: this.#bubbles }), ...(group && notice !== null ? { avis_prive: notice } : {}),
       ...(update && handle !== null ? { poignee: handle.name } : {}) };
   }
+}
+
+// Who reads one part, as Technas receives it: nothing is written for everyone.
+function audienceWire(audience, shows) {
+  if (audience === Audience.PRIVATE || (audience === Audience.SENDER && !shows)) return { audience: Audience.PRIVATE };
+  return audience === Audience.SENDER ? { audience } : {};
 }
 
 // One action of a reply, as Technas receives it. `inGroup`: the turn was written in a group (a silent button exists there only).
@@ -10208,7 +10270,8 @@ export class Bot {
     cancelOf.get(ctx).refused = this.#cancelRefused();
     accountOf.get(ctx).refused = null;       // this person has just written: the code may leave after the answer
     // What only a group reads leaves only in a turn of a group; a message is replaced only where Technas says it can be.
-    const scope = { group: message.group !== null, admin: message.group?.senderIsAdmin === true, update: event.can_update === true };
+    const scope = { group: message.group !== null, admin: message.group?.senderIsAdmin === true, update: event.can_update === true,
+      shows: typeof message.group?.canShowToSender === "boolean" };
     const updates = this.#mayUpdate(ctx, event, message.channel);
     const returned = await handler(message, ctx);
     // A tap that only moves a counter: the handler called ctx.update and returns nothing, no new message is posted.
