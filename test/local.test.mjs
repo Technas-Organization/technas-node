@@ -367,7 +367,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.equal(guide.steps.length, 13);
   for (const step of guide.steps) assert.deepEqual(Object.keys(step), ["do", "command"]);
   assert.deepEqual(guide.commands.map((c) => c.name), ["guide", "init", "run", "chat", "check", "menus record", "deploy", "list", "versions", "promote", "tracks", "rollback", "secrets set", "secrets unset",
-    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "phone", "handback", "invoke", "remove", "login", "logout", "upgrade", "mcp"]);
+    "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels disconnect", "channels list", "profile get", "profile delete", "profile export", "profile erase", "logs", "handoffs", "phone", "handback", "invoke", "remove", "login", "logout", "upgrade", "mcp"]);
   for (const command of guide.commands) {
     assert.deepEqual(Object.keys(command), ["name", "summary", "usage", "arguments", "options", "examples", "needs_secret"]);
     assert.ok(command.usage.startsWith(`technas ${command.name} [-h] [--json] [--no-color]`) && command.summary && command.examples.length >= 1, command.name);
@@ -392,7 +392,7 @@ test("guide --json: the same shape as the guide of the python command", async ()
   assert.deepEqual(run.options.filter((o) => o.repeatable).map((o) => o.flags[0]), ["--arg", "--secret", "--setting"]);
   assert.deepEqual(guide.commands.find((c) => c.name === "init").options.find((o) => o.flags[0] === "--runtime").choices, ["node", "python"]);
   assert.deepEqual(Object.keys(guide.exit_codes), ["0", "1", "2"]);
-  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallEnd",
+  assert.deepEqual(guide.classes.map((c) => c.name), ["Bot", "Setting", "Settings", "Team", "Duration", "Notify", "Timezone", "Language", "Channel", "Calls", "KeysEnd", "KeySound", "Keypad", "Persona", "Warmth", "Preload", "MediaKind", "MediaRefused", "Message", "Media", "Location", "Quoted", "Receiver", "Context", "Proofs", "Reply", "Card", "Attachment", "Choice", "Link", "ToolResult", "Say", "CallUsage", "CallStart", "CallStream", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallEnd",
     "ToolCall", "AiReply", "MessageResult", "Later", "Due", "Blocked", "DueResult", "Callback", "CallbackResult", "CallbackTurn",
     "Schedule", "TimeOfDay", "Weekday", "ScheduledRun", "Send", "ScheduleResult", "Spoken", "Watched", "AfterCall", "Hooked", "Guarded", "Param", "LocalTime"]);
   const members = (name) => guide.classes.find((c) => c.name === name).members.map((m) => m.name);

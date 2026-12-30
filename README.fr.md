@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.78.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.79.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -2073,6 +2073,31 @@ bot.onChannelConnected((connected, ctx) => ctx.log(`connecté : ${connected.acco
 instagram --return-url https://example.com/connected`, `technas channels list accueil`, et pour essayer ici
 `technas run . --channel-connected instagram` (ou `bot.testChannelConnected(Channel.INSTAGRAM)`).
 
+**Un seul bot, un compte par client** (0.79.0). Donnez à chaque lien l'identifiant de votre client : un seul bot répond
+pour tous, sans jamais en mélanger deux :
+
+```js
+const link = await t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: "https://example.com/connecte", reference: "pro-42" });
+
+bot.onMessage((message, ctx) => {
+  if (message.receiver === null || isPaused(message.receiver.reference)) return Reply.silence();   // rien ne part, exprès
+  return Reply.text(answerOf(message.receiver.reference, message.text));                            // "pro-42"
+});
+```
+
+- `reference` : de 1 à 64 caractères parmi `A-Z a-z 0-9 _ -`, un identifiant à vous, jamais un nom ni un numéro de
+  téléphone. Il revient dans `message.receiver.reference`, `connected.reference` et `ConnectedAccount.reference`, jamais
+  dans une adresse. `message.receiver.id` est le compte chez Meta. Instagram et Messenger seulement : ailleurs,
+  `message.receiver` vaut `null`.
+- La mémoire (`ctx.state`, `ctx.profile`) et le silence après une réponse de l'équipe appartiennent à un seul compte.
+- Un compte déjà connecté avec une autre référence est refusé (`TAKEN`) et rien ne change. Appelez d'abord
+  `t.functions.channels.disconnect("accueil", Channel.INSTAGRAM, account)` : `true` s'il était connecté à ce bot. Au
+  terminal : `--reference`, et `technas channels disconnect accueil instagram <compte>`. Reconnecté avec une autre
+  référence, il repart de zéro.
+- `Reply.silence()` : la personne ne reçoit rien, pas même le `fallback`, et en conversation privée le message n'est pas
+  compté dans votre enveloppe (le calcul, si). Ne rien rendre par oubli reste une erreur.
+- Pour essayer : `bot.testMessage("Bonjour", { channel: Channel.INSTAGRAM, receiver: new Receiver("17841400000000001", { reference: "pro-42" }) })`.
+
 **Un numéro WhatsApp du client** (0.78.0). `Channel.WHATSAPP` dans le même appel : le titulaire choisit son entreprise et
 son numéro dans la fenêtre de Meta, et votre bot y répond. Le numéro, le compte WhatsApp et la carte sont à lui : c'est lui
 que Meta facture, donc ces messages ne sortent ni de vos crédits ni de votre enveloppe. Le calcul et l'IA se paient comme
@@ -2509,7 +2534,7 @@ pour `invoke`, `mediaFromUrl("https://…")` : le bot hébergé télécharge le 
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
 | `technas settings set <nom> <réglage> <valeur>` | Change un réglage du bot (`ctx.settings`) sans redéployer : l'événement suivant le porte |
 | `technas settings unset <nom> <réglage>` / `technas settings list <nom>` | Retour au défaut / chaque réglage avec son type, ses choix, son défaut et sa valeur actuelle |
-| `technas channels connect <nom> <instagram\|messenger\|whatsapp> --return-url URL` / `technas channels list <nom>` | Un lien qui connecte un compte à un bot / les comptes connectés |
+| `technas channels connect <nom> <instagram\|messenger\|whatsapp> --return-url URL [--reference ID]` / `technas channels disconnect <nom> <canal> <compte>` / `technas channels list <nom>` | Un lien qui connecte un compte à un bot / le bot n'y répond plus / les comptes connectés |
 | `technas profile get <nom> <numéro>` / `technas profile delete <nom> <numéro>` | Ce qu'un bot garde d'une personne (`ctx.profile`) / l'oublier. Par numéro, jamais une liste |
 | `technas profile export <numéro>` / `technas profile erase <numéro>` | Ce que chaque bot de l'app garde d'une personne / l'oublier dans tous les bots. Pas pour des données sensibles |
 | `technas logs <nom> [-n 20] [--follow]` | Les derniers appels : issue, durée, ce que `ctx.log` a écrit. `--follow` relit toutes les 2 secondes et affiche ce qui est nouveau, jusqu'à Ctrl-C |

@@ -157,7 +157,7 @@ const refusedBot = (build, ...words) => {
 // ── The names ────────────────────────────────────────────────────────────────────────────────
 
 test("the new names", () => {
-  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.78.0", "0.78.0"]);
+  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.79.0", "0.79.0"]);
   assert.deepEqual([FrameType.FLUSH, stream.SEND_AUDIO_MIN_BYTES, stream.SEND_AUDIO_MAX_BYTES], [4, 640, 3200]);
   assert.deepEqual([stream.SEND_IMAGE_MAX_BYTES, stream.SEND_MAX_FPS, stream.SEND_AUDIO_AHEAD], [300000, 15, 1]);
 });

@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are open to every account. `unavailable` means hosting is stopped for the moment at Technas.
-import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Receiver, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.78.0";
+export const VERSION = "0.79.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -1928,8 +1928,9 @@ export function webEvent(method, path, { query, body, headers, origin } = {}) {
  * `replyTo`: the id of the message the person answers; `location`: the place the person shares.
  * `choiceTyped`: with `choice`, what the person wrote when Technas read it as that pick (`text` is then the title).
  * `channel`: `Channel.INSTAGRAM`, `Channel.MESSENGER`, `Channel.TELEGRAM` or `Channel.TECHNAS_CHAT` for a bot that declares it (`new Bot(name, { channels: [...] })`).
+ * `receiver`: on Instagram and Messenger, the account the person wrote to (a `Receiver`).
  */
-export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped, channel = "whatsapp" } = {}) {
+export function messageEvent(text, { from = "22890000000", name = "Test", choice, state, id, media, replyTo, location, choiceTyped, channel = "whatsapp", receiver } = {}) {
   if (!MESSAGE_EVENTS.includes(`${channel}.message`)) {
     throw new TechnasError("invalid_request", `channel is one of ${MESSAGE_EVENTS.map((event) => event.split(".")[0]).join(", ")}`);
   }
@@ -1945,7 +1946,10 @@ export function messageEvent(text, { from = "22890000000", name = "Test", choice
   if (location != null && !(isObject(location) && degrees(location.latitude, 90) && degrees(location.longitude, 180))) {
     throw new TechnasError("invalid_request", "location is a place: { latitude: 6.13, longitude: 1.22 } (latitude from -90 to 90, longitude from -180 to 180)");
   }
-  return { type: `${channel}.message`, text, from, name, ...(choice == null ? {} : { choice }),
+  if (receiver != null && !(receiver instanceof Receiver && (channel === "instagram" || channel === "messenger"))) {
+    throw new TechnasError("invalid_request", "receiver is a Receiver, on Instagram or Messenger: { receiver: new Receiver(\"17841400000000001\", { reference: \"pro-42\" }) }");
+  }
+  return { type: `${channel}.message`, text, from, name, ...(receiver == null ? {} : { receiver: receiver.toWire() }), ...(choice == null ? {} : { choice }),
     ...(choice == null || !choiceTyped ? {} : { choice_typed: choiceTyped }), ...(state == null ? {} : { state }),
     ...(id == null ? {} : { id }), ...(media == null ? {} : { media: media instanceof Media ? media.toWire() : media }),
     ...(replyTo == null ? {} : { reply_to: { id: replyTo } }),
@@ -2245,7 +2249,7 @@ export function statusEvent(status = "read", options = {}) {
  * the bot with a link (`bot.onChannelConnected`). `accountId`: the id Meta gives it; `accountName`: its name there. Nobody
  * wrote: the bot sends nothing back.
  */
-export function channelConnectedEvent(channel = "instagram", { accountId = "17841400000000001", accountName = "salon.awa" } = {}) {
+export function channelConnectedEvent(channel = "instagram", { accountId = "17841400000000001", accountName = "salon.awa", reference } = {}) {
   const where = linkChannel(channel);
   if (typeof accountId !== "string" || !accountId.trim() || accountId.length > 200) {
     throw new TechnasError("invalid_request", "accountId is the id Meta gives the account or the page, 1 to 200 characters");
@@ -2253,7 +2257,15 @@ export function channelConnectedEvent(channel = "instagram", { accountId = "1784
   if (typeof accountName !== "string" || accountName.length > 200) {
     throw new TechnasError("invalid_request", "accountName is the name of the account or the page, 200 characters at most");
   }
-  return { type: CHANNEL_CONNECTED_EVENT, channel: where, account: { id: accountId, name: accountName } };
+  return { type: CHANNEL_CONNECTED_EVENT, channel: where, account: { id: accountId, name: accountName, ...(reference == null ? {} : { reference: referenceOf(reference) }) } };
+}
+
+// The `reference` of a connected account, or a sentence that says what it is.
+function referenceOf(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+    throw new TechnasError("invalid_request", `reference is 1 to 64 characters among A-Z a-z 0-9 _ -, received ${JSON.stringify(String(value).slice(0, 80))}`);
+  }
+  return value;
 }
 
 // Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER, refused with a sentence otherwise, before any call.
@@ -2721,8 +2733,14 @@ export function createTechnasFunctions(options = {}) {
      * `returnUrl`: the page of yours the person lands on afterwards (`parseChannelReturn` reads what it receives). It must
      * be on the list of your app in the Technas Console (`return_url_not_allowed` otherwise). `expiresIn`: seconds, 300 to
      * 86,400. `channel_link_unavailable`: connecting with a link is not open yet for this channel.
+     *
+     * `reference` (Instagram and Messenger): whose account it is on your side, when one bot answers for many customers
+     * of yours: `{ reference: "pro-42" }`, 1 to 64 characters among A-Z a-z 0-9 _ -. It comes back in
+     * `message.receiver.reference`, in `bot.onChannelConnected` and in `list(name)`, never in an address. An account
+     * already connected with another reference is refused (`ChannelLinkResult.TAKEN`) and nothing changes: `disconnect`
+     * it first. Give an id of yours, never a name or a phone number.
      */
-    async link(name, channel, { returnUrl, expiresIn } = {}) {
+    async link(name, channel, { returnUrl, expiresIn, reference } = {}) {
       const path = pathOf(name, `/channels/${linkChannel(channel)}/link`);
       const body = { return_url: returnUrlOf(returnUrl) };
       if (expiresIn !== undefined) {
@@ -2730,6 +2748,10 @@ export function createTechnasFunctions(options = {}) {
           throw new TechnasError("invalid_request", `expiresIn is a whole number of seconds from ${MIN_LINK_SECONDS} to ${MAX_LINK_SECONDS.toLocaleString("en-US")}, received ${String(expiresIn).slice(0, 40)}`);
         }
         body.expires_in = expiresIn;
+      }
+      if (reference !== undefined && reference !== null) {
+        body.reference = referenceOf(reference);
+        if (channel === "whatsapp") throw new TechnasError("invalid_request", "reference is for Instagram and Messenger: an app has one WhatsApp number, it needs none");
       }
       const d = await askChannels("POST", path, body);
       return Object.freeze({ url: String(d?.url ?? ""), expiresIn: whole(d?.expires_in) ?? 0, channel: String(d?.channel ?? ""), function: String(d?.function ?? "") });
@@ -2739,7 +2761,29 @@ export function createTechnasFunctions(options = {}) {
       const d = await askChannels("GET", pathOf(name, "/channels"));
       return (Array.isArray(d?.accounts) ? d.accounts : []).filter(isObject).map((x) => Object.freeze({ channel: String(x.channel ?? ""), account: String(x.account ?? ""),
         name: typeof x.name === "string" && x.name ? x.name : null, function: String(x.function ?? ""), open: x.open === true,
-        connectedAt: whole(x.connected_at), quietAfterTeamReplyMin: whole(x.quiet_after_team_reply_min) }));
+        connectedAt: whole(x.connected_at), quietAfterTeamReplyMin: whole(x.quiet_after_team_reply_min),
+        reference: typeof x.reference === "string" && x.reference ? x.reference : null }));
+    },
+    /**
+     * Disconnects one account from the bot `name`: it answers nothing there any more, and Technas forgets the access its
+     * owner gave. `account`: the `account` of `list(name)`, or `message.receiver.id`.
+     *
+     *   await t.functions.channels.disconnect("accueil", Channel.INSTAGRAM, "17841400000000001");
+     *
+     * True when it was connected to THIS bot, false otherwise (nothing changes). The owner connects it again with a new
+     * link; with another `reference`, nothing the bot kept of its conversations follows.
+     */
+    async disconnect(name, channel, account) {
+      const where = linkChannel(channel);
+      if (typeof account !== "string" || !/^[0-9]{5,25}$/.test(account)) {
+        throw new TechnasError("invalid_request", `account is the id Meta gives the account, digits only, as channels.list(name) gives it, received ${JSON.stringify(String(account).slice(0, 40))}`);
+      }
+      try {
+        return (await askChannels("DELETE", pathOf(name, `/channels/${where}/${account}`)))?.disconnected === true;
+      } catch (error) {
+        if (error instanceof TechnasError && error.status === 404) return false;
+        throw error;
+      }
     },
   });
 

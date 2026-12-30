@@ -1030,7 +1030,7 @@ export declare function responseDefects(eventType: FunctionEventType | (string &
  * `channel`: `"instagram"` or `"messenger"` for a bot that declares it (default `"whatsapp"`).
  */
 export declare function messageEvent(text: string, options?: { from?: string; name?: string; choice?: string; state?: Record<string, unknown>;
-  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number }; choiceTyped?: string;
+  id?: string; media?: MediaWire; replyTo?: string; location?: { latitude: number; longitude: number }; choiceTyped?: string; receiver?: import("./bot.mjs").Receiver;
   channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" }): MessageEvent;
 /** A file of this machine as the `media` of a message, for `run`: its kind and type are read from the end of its name. */
 /**
@@ -1171,12 +1171,14 @@ export type ChannelLinkResultValue = (typeof ChannelLinkResult)[keyof typeof Cha
 /** What your return page received. An unknown value throws a TechnasError (`invalid_request`). */
 export declare function parseChannelReturn(urlOrQuery: string | URL | URLSearchParams | Record<string, unknown>): { readonly channel: "instagram" | "messenger" | "whatsapp"; readonly result: ChannelLinkResultValue };
 /** A `channel.connected` event to give to `run`. */
-export declare function channelConnectedEvent(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string }): ChannelConnectedEvent;
+export declare function channelConnectedEvent(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string; reference?: string }): ChannelConnectedEvent;
 /** A link that connects a WhatsApp number, an Instagram account or a Facebook page to a bot. It works once, until `expiresIn` (seconds) is over. */
 export interface ChannelLink { readonly url: string; readonly expiresIn: number; readonly channel: string; readonly function: string }
 /** One account connected to a bot. `open`: the bot answers its messages. `quietAfterTeamReplyMin`: how long it stays silent after your team answers there. */
 export interface ConnectedAccount { readonly channel: string; readonly account: string; readonly name: string | null; readonly function: string; readonly open: boolean;
-  readonly connectedAt: number | null; readonly quietAfterTeamReplyMin: number | null }
+  readonly connectedAt: number | null; readonly quietAfterTeamReplyMin: number | null;
+  /** Yours: the `reference` of the link that connected it (whose account it is on your side), or null. */
+  readonly reference: string | null }
 
 export declare function statusEvent(status?: "sent" | "delivered" | "read" | "failed", options?: TryOptions & { key?: string; messageId?: string; at?: number;
   error?: { code: number; title?: string } }): StatusEvent;
@@ -1273,8 +1275,11 @@ export interface TechnasFunctions {
   readonly testMode: boolean;
   /** Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link. Opened account by account (`channel_link_unavailable` before). */
   channels: {
-    link(name: string, channel: "instagram" | "messenger", options: { returnUrl: string; expiresIn?: number }): Promise<ChannelLink>;
+    /** `reference` (Instagram and Messenger): whose account it is on your side, when one bot answers for many customers: 1 to 64 characters among A-Z a-z 0-9 _ -. */
+    link(name: string, channel: "instagram" | "messenger" | "whatsapp", options: { returnUrl: string; expiresIn?: number; reference?: string }): Promise<ChannelLink>;
     list(name: string): Promise<ConnectedAccount[]>;
+    /** The bot answers nothing on this account any more. False when it was not connected to this bot. */
+    disconnect(name: string, channel: "instagram" | "messenger" | "whatsapp", account: string): Promise<boolean>;
   };
   /**
    * Throws TechnasError `invalid_function` (with `defects`), before any call when the folder is wrong. Waits up to 60 s.

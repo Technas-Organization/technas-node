@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.79.0
+
+- **One bot answers for many Instagram accounts and Facebook pages, one per customer of yours.**
+  `t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl, reference: "pro-42" })`, or `--reference pro-42`.
+  Every message then says which account received it: `message.receiver` (a `Receiver`: `id`, `reference`), `null` on the
+  other channels. The same reference is in `connected.reference` and in `channels.list(name)`. Memory and the silence
+  after a reply of the team are kept per account.
+- `t.functions.channels.disconnect(name, channel, account)`, or `technas channels disconnect`: `true` when it was
+  connected to this bot. An account connected with another reference is refused (`ChannelLinkResult.TAKEN`) until then.
+- `Reply.silence()`: say nothing, on purpose. Nothing is sent, not even the `fallback`, and in a private conversation the
+  message is not counted in your envelope (the compute is). `reply.saysNothing`. Returning nothing is still an error.
+- In a test: `bot.testMessage(…, { receiver: new Receiver("17841400000000001", { reference: "pro-42" }) })` and
+  `bot.testChannelConnected(…, { reference: "pro-42" })`.
+- technas-python 0.97.0 has the same names.
+
 ## 0.78.0
 
 - **A customer connects their own WhatsApp number with a link.** `t.functions.channels.link("accueil",

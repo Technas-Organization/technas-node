@@ -1970,6 +1970,46 @@ export class Location {
   }
 }
 
+const REFERENCE = /^[A-Za-z0-9_-]{1,64}$/;
+/** What a `reference` is, in the words of the errors. */
+const REFERENCE_RULE = "1 to 64 characters among A-Z a-z 0-9 _ -";
+
+/**
+ * The Instagram account or the Facebook page that received a message: `message.receiver`. Read only.
+ *
+ *   message.receiver.id            // the id Meta gives the account or the page, the `account` of channels.list
+ *   message.receiver.reference     // yours: the `reference` of the link that connected it, or null
+ *
+ * One bot may answer for many accounts, one per customer of yours: `reference` says whose account it is. In a test:
+ * `bot.testMessage("hi", { channel: Channel.INSTAGRAM, receiver: new Receiver("17841400000000001", { reference: "pro-42" }) })`.
+ */
+export class Receiver {
+  /** @param {string} id @param {{ reference?: string | null }} [options] */
+  constructor(id, { reference = null } = {}) {
+    if (typeof id !== "string" || !id.trim()) {
+      throw new BotError("invalid_event", "new Receiver(id): the id Meta gives the account or the page, e.g. new Receiver(\"17841400000000001\", { reference: \"pro-42\" }).");
+    }
+    if (reference !== null && (typeof reference !== "string" || !REFERENCE.test(reference))) {
+      throw new BotError("invalid_event", `new Receiver(id, { reference }): ${REFERENCE_RULE}, received ${show(reference)}.`);
+    }
+    /** The id Meta gives the account or the page. */
+    this.id = id;
+    /** The `reference` given to `t.functions.channels.link(…, { reference })`, or null. */
+    this.reference = reference;
+    Object.freeze(this);
+  }
+
+  /** The account carried by an event, or null (WhatsApp, Telegram, Technas Chat, a call). */
+  static fromEvent(raw) {
+    if (!isObject(raw) || !raw.id) return null;
+    return new Receiver(String(raw.id), { reference: typeof raw.reference === "string" && REFERENCE.test(raw.reference) ? raw.reference : null });
+  }
+
+  toWire() {
+    return { id: this.id, reference: this.reference };
+  }
+}
+
 /** The message a person answers, when they answer one in particular. Read only. `message.replyTo` holds one. */
 export class Quoted {
   /** @param {string} id */
@@ -2147,11 +2187,16 @@ export class Message {
    *   country?: string | null, language?: string | null, reason?: string | null, channel?: string, media?: Media | object | null,
    *   mediaRefused?: string | null, replyTo?: Quoted | { id: string } | string | null,
    *   location?: Location | { latitude: number, longitude: number } | null, choiceTyped?: string | null,
-   *   group?: GroupChat | null }} [fields]
+   *   group?: GroupChat | null, receiver?: Receiver | null }} [fields]
    */
   constructor({ text = "", sender = "", name = "", id = null, choice = null, country = null, language = null, reason = null,
     channel = Channel.WHATSAPP, media = null, mediaRefused = null, replyTo = null, location = null, choiceTyped = null,
-    texts = null, medias = null, group = null } = {}) {
+    texts = null, medias = null, group = null, receiver = null } = {}) {
+    /**
+     * The Instagram account or the Facebook page that received this message (a `Receiver`: `.id`, `.reference`), when
+     * one bot answers for several. Null on the other channels.
+     */
+    this.receiver = receiver instanceof Receiver ? receiver : null;
     /**
      * The group this message was written in (a `GroupChat`), for a bot with `bot.groupChats()`: the person named the
      * bot, answered one of its messages or tapped one of its buttons. Null in a private conversation, and everywhere
@@ -3038,21 +3083,23 @@ function wireMoment(value) {
  * receives. Read only. Nobody wrote: the handler returns nothing and nothing is sent to anyone.
  */
 export class ChannelConnected {
-  /** @param {{ channel?: string, accountId?: string, accountName?: string }} [fields] */
-  constructor({ channel = Channel.INSTAGRAM, accountId = "", accountName = "" } = {}) {
+  /** @param {{ channel?: string, accountId?: string, accountName?: string, reference?: string | null }} [fields] */
+  constructor({ channel = Channel.INSTAGRAM, accountId = "", accountName = "", reference = null } = {}) {
     /** `Channel.WHATSAPP`, `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
     this.channel = String(channel ?? "");
     /** The id Meta gives the account or the page. */
     this.accountId = String(accountId ?? "");
     /** Its name there ("salon.awa"), "" when Technas does not know it. */
     this.accountName = String(accountName ?? "");
+    /** The `reference` given to `t.functions.channels.link(…, { reference })`, or null. */
+    this.reference = typeof reference === "string" && REFERENCE.test(reference) ? reference : null;
     Object.freeze(this);
   }
 
   /** The account carried by a `channel.connected` event. */
   static fromEvent(event) {
     const account = isObject(event?.account) ? event.account : {};
-    return new ChannelConnected({ channel: event?.channel, accountId: account.id, accountName: account.name });
+    return new ChannelConnected({ channel: event?.channel, accountId: account.id, accountName: account.name, reference: account.reference });
   }
 }
 
@@ -5185,6 +5232,8 @@ const BUILD = Symbol("build");
 const TURN_WIRE = Symbol("turnWire");
 // What a reply holds besides its actions, for a group: the sentence left there, the group closed or opened, the handle kept.
 const NO_EXTRAS = Object.freeze({ notice: null, hasPrivate: false, writing: null, handle: null });
+// Reply.silence(): nothing is sent, and nothing can be chained after it.
+const SILENT_EXTRAS = Object.freeze({ ...NO_EXTRAS, silent: true });
 const GROUP_WRITING = Object.freeze({ closed: "fermee", open: "ouverte" });
 
 // The kinds of file a bot sends, with what each one takes besides its address.
@@ -5691,6 +5740,9 @@ export class Reply {
   constructor(token, actions, quoted = undefined, tracked = null, bubbles = null, extras = NO_EXTRAS) {
     if (token !== BUILD) throw new ReplyError("A reply starts with Reply.text(\"...\"), Reply.image(\"https://...\"), Reply.handoff(\"...\") or Reply.choices(\"...\", { ... }).");
     this.#actions = Object.freeze(actions);
+    if (extras.silent && (actions.length || quoted !== undefined || tracked !== null || bubbles !== null || extras !== SILENT_EXTRAS)) {
+      throw new ReplyError("Reply.silence() stands alone: the person receives nothing, so nothing can follow it. To say something, start with Reply.text(\"...\").");
+    }
     // undefined: .quote was not called. null: it was, with a message that has no id (nothing is quoted).
     this.#quoted = quoted;
     // The key of .track(key), or null: not tracked.
@@ -5718,6 +5770,20 @@ export class Reply {
   /** One text. @param {string} text 3,500 characters at most */
   static text(text) {
     return new Reply(BUILD, []).text(text);
+  }
+
+  /**
+   * Says nothing, on purpose: the person receives nothing, not even the `fallback` of the bot.
+   *
+   *   if (paused(message.receiver.reference)) return Reply.silence();     // someone of the salon answers this conversation
+   *
+   * The run is not an error, and in a private conversation the message is not counted in your envelope (the compute of
+   * the run is, as usual). What the handler kept in `ctx.state` is kept. A handler that returns nothing by mistake is
+   * still an error: silence is said, never guessed. Not for `bot.beforeReply`, where returning nothing lets the AI
+   * answer, nor on a call (`Say.silence()`).
+   */
+  static silence() {
+    return new Reply(BUILD, [], undefined, null, null, SILENT_EXTRAS);
   }
 
   /** @internal A payment asked: `ctx.sales.request(…).reply` builds it. Technas sends the invoice or the button. */
@@ -5808,7 +5874,7 @@ export class Reply {
   static from(value, where = "The handler") {
     if (value instanceof Reply) return value;
     if (typeof value === "string") return Reply.text(value);
-    throw new ReplyError(`${where} returned ${show(value)}: return a Reply (Reply.text("...")) or a string.`);
+    throw new ReplyError(`${where} returned ${show(value)}: return a Reply (Reply.text("...")) or a string${value === undefined || value === null ? ", or Reply.silence() to say nothing on purpose" : ""}.`);
   }
 
   #add(action) {
@@ -6232,6 +6298,11 @@ export class Reply {
     return this.#actions.find((action) => action.kind === "choices")?.choices ?? [];
   }
 
+  /** True for `Reply.silence()`. */
+  get saysNothing() {
+    return this.#extras.silent === true;
+  }
+
   /** True when the reply hands the conversation to a person. */
   get handsOff() {
     return this.#actions.some((action) => action.kind === "handoff");
@@ -6251,6 +6322,7 @@ export class Reply {
    * it, `update` when a message can be replaced there.
    */
   [TURN_WIRE]({ group, admin, update }) {
+    if (this.saysNothing) return { actions: [], silence: true };
     const { notice, writing, handle } = this.#extras;
     if (this.#actions.length ? !this.#actions.some((action) => action.kind !== "link") : writing === null) {
       throw new ReplyError("A reply needs at least one text, file, handoff or question: a link alone tells the person nothing. Add .text(\"...\").");
@@ -6301,7 +6373,7 @@ function canShowOf(given, method) {
 }
 
 function comeBack(returned, onCall, where, subject) {
-  if (returned === undefined || returned === null) return { reply: null, say: null, wire: { actions: [] } };
+  if (returned === undefined || returned === null || (returned instanceof Reply && returned.saysNothing)) return { reply: null, say: null, wire: { actions: [] } };
   if (!onCall) {
     if (returned instanceof Say) {
       throw new ReplyError(`${where} returned a Say, and nobody is on a call now (${subject}.onCall is false): what you return is written on `
@@ -7783,6 +7855,9 @@ function withLater(wire, later, callbacks = [], cancel = null, kinds = { rappels
 }
 
 function hookWire(reply, method) {
+  if (reply.saysNothing) {
+    throw new ReplyError(`bot.${method} returned Reply.silence(), which belongs to a handler of messages (bot.onMessage, bot.onChoice, bot.onMedia). Here, returning nothing lets Technas go on.`);
+  }
   if (reply.actions.some((action) => action.kind === "choices")) {
     throw new ReplyError(`The reply of bot.${method} takes texts, links, files and a handoff, not choices: ask the question as a text.`);
   }
@@ -8329,6 +8404,7 @@ export class Send {
     this.to = String(to ?? "");
     /** What is written: texts, links, files, choices. Never a hand-off (`Reply.handoff`). */
     this.reply = Reply.from(reply, "new Send(to, reply): the reply");
+    if (this.reply.saysNothing) throw new ReplyError("new Send(to, Reply.silence()) sends nothing: leave this person out.");
     Object.freeze(this);
   }
 
@@ -10182,7 +10258,7 @@ export class Bot {
     return new Message({ text: event.text, sender: event.from, name: event.name, id: event.id, choice: event.choice, country: event.country, language, reason,
       channel, media: event.media, mediaRefused: event.media_refused, replyTo: event.reply_to, location: event.location,
       choiceTyped: event.choice_typed, texts: event.texts ?? null, medias: event.medias ?? null,
-      group: GroupChat.fromEvent(event.group) });
+      group: GroupChat.fromEvent(event.group), receiver: Receiver.fromEvent(event.receiver) });
   }
 
   async #answerMessage(event, raw) {
@@ -10288,7 +10364,7 @@ export class Bot {
     if (returned instanceof Say) {
       throw new ReplyError("The onLimit handler returned a Say: the call was refused and is over, what you return is written on WhatsApp. Return a Reply, or nothing.");
     }
-    const reply = returned === undefined || returned === null ? null : Reply.from(returned, "The onLimit handler");
+    const reply = returned === undefined || returned === null || (returned instanceof Reply && returned.saysNothing) ? null : Reply.from(returned, "The onLimit handler");
     const later = laterOf.get(ctx).asked;
     const callbacks = callbackOf.get(ctx).asked;
     const cancel = cancelOf.get(ctx);
@@ -10621,7 +10697,7 @@ export class Bot {
     if (event.type === CALL_END) {
       const returned = await handler(new CallEnd({ id: event.call, reason: event.reason, duration: event.duration, turns: event.turns,
         transcript: event.transcript, sender: event.from, usage, channel: callChannel, ...groupCall }), ctx);
-      if (returned === undefined || returned === null) return done({}, { reply: null });
+      if (returned === undefined || returned === null || (returned instanceof Reply && returned.saysNothing)) return done({}, { reply: null });
       const reply = Reply.from(returned, where);
       return done(afterCallWire(reply), { reply });
     }
@@ -10747,7 +10823,15 @@ export class Bot {
       if (found) [choice, typed, text] = [found.option.id, String(text), found.option.title];
     }
     const { state = {}, name = "Test", country = null, secrets = {}, now, log = () => {}, technas,
-      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WHATSAPP, settings, profile, proofs = false, account = null, group = null } = options;
+      id = null, replyTo = null, location = null, media = null, mediaRefused = null, channel = Channel.WHATSAPP, settings, profile, proofs = false, account = null, group = null, receiver = null } = options;
+    if (receiver !== null) {
+      if (!(receiver instanceof Receiver)) {
+        throw new BotError("invalid_event", `testMessage: \`receiver\` is a Receiver, e.g. { receiver: new Receiver("17841400000000001", { reference: "pro-42" }) }, received ${show(receiver)}.`);
+      }
+      if (channel !== Channel.INSTAGRAM && channel !== Channel.MESSENGER) {
+        throw new BotError("invalid_event", "testMessage: `receiver`: only Instagram and Messenger say which account received the message, write { channel: Channel.INSTAGRAM } or { channel: Channel.MESSENGER } with it.");
+      }
+    }
     if (group !== null) {
       if (!(group instanceof GroupChat)) {
         throw new BotError("invalid_event", `testMessage: \`group\` is a GroupChat, e.g. { group: new GroupChat({ name: "Classe B1", size: 12 }) }, received ${show(group)}.`);
@@ -10788,7 +10872,7 @@ export class Bot {
     }
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
     // The person just wrote: WhatsApp's 24 hours are open (less the 15 minutes Technas keeps).
-    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), ...(group === null ? {} : { group: group.toWire() }), ...(channel === Channel.TECHNAS_CHAT ? { can_update: true } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
+    const event = { type: `${channel}${MESSAGE_SUFFIX}`, ...(account === null ? {} : { account: localAccount(account, "testMessage") }), channel, id, text, choice, ...(typed ? { choice_typed: typed } : {}), ...(group === null ? {} : { group: group.toWire() }), ...(receiver === null ? {} : { receiver: receiver.toWire() }), ...(channel === Channel.TECHNAS_CHAT ? { can_update: true } : {}), from: sender, name, country, language: this.language, timezone: this.timezone,
       now: moment, reply_window_until: moment + WINDOW_SECONDS, state, media: media ? media.toWire() : null,
       media_refused: mediaRefused, reply_to: replyTo === null ? null : { id: replyTo },
       location: location === null ? null : { latitude: location.latitude, longitude: location.longitude }, callbacks: localCallbacks(),
@@ -11091,7 +11175,8 @@ export class Bot {
    */
   async testChannelConnected(channel = Channel.INSTAGRAM, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testChannelConnected: the options are an object, e.g. { accountName: "salon.awa" }, received ${show(options)}.`);
-    const { accountId = "17841400000000001", accountName = "salon.awa", state = {}, secrets = {}, now, log = () => {}, technas, settings } = options;
+    const { accountId = "17841400000000001", accountName = "salon.awa", reference = null, state = {}, secrets = {}, now, log = () => {}, technas, settings } = options;
+    if (reference !== null && (typeof reference !== "string" || !REFERENCE.test(reference))) throw new BotError("invalid_event", `testChannelConnected: \`reference\` is ${REFERENCE_RULE}, received ${show(reference)}.`);
     if (!LINKED.includes(channel)) {
       throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER. Only a WhatsApp number, an Instagram account or a Facebook page is connected with a link.`);
     }
@@ -11107,7 +11192,7 @@ export class Bot {
       logs.push(values.map((value) => (typeof value === "string" ? value : typeof value === "object" && value !== null && !(value instanceof Error) ? JSON.stringify(value) : String(value))).join(" "));
       return log(...values);
     };
-    const event = { type: CHANNEL_CONNECTED, channel, account: { id: accountId, name: accountName }, state,
+    const event = { type: CHANNEL_CONNECTED, channel, account: { id: accountId, name: accountName, ...(reference === null ? {} : { reference }) }, state,
       now: Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000) };
     const answer = await this.#answerConnected(event, { [TRIAL]: true, version: 0, secrets, log: kept, technas, settings: this.#testSettings(settings, "testChannelConnected"),
       deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, db: this.testDb._for("channel") });

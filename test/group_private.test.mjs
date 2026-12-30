@@ -378,7 +378,7 @@ test("a person of Technas Chat joins the internal test by their account, as a ph
 // ── The version and what is written about it ─────────────────────────────────────────────────────
 
 test("the version, the changelog and the documents tell what a bot does in a group", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.78.0", "0.78.0"]);
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.79.0", "0.79.0"]);
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.76.0\n"));
   assert.ok(top, "## 0.76.0 is missing");
   const names = ["senderIsAdmin", "canReachPrivately", "privately({ notice", "Audience.GROUP", "Audience.PRIVATE", "turn.reply.private", "turn.reply.group",

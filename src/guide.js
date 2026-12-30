@@ -309,8 +309,12 @@ const COMMANDS = [
   command("channels connect", "a link the owner of an Instagram account, of a Facebook page or of a WhatsApp number opens to connect it to a bot (opened account by account)", {
     args: [NAME, { name: "channel", help: "instagram, messenger or whatsapp (a number of its owner, who pays Meta: one per app)", required: true }],
     options: [option("--return-url", "the page of yours the person lands on afterwards, https://, on the list of your app; it receives ?channel=…&result=…", { value: "URL" }),
-      option("--expires-in", "seconds the link stays valid, 300 to 86400", { value: "SECONDS" })],
+      option("--expires-in", "seconds the link stays valid, 300 to 86400", { value: "SECONDS" }),
+      option("--reference", "whose account it is on your side, when one bot answers for many customers (Instagram and Messenger): it comes back in message.receiver.reference", { value: "ID" })],
     examples: ["technas channels connect my_bot instagram --return-url https://example.com/connected"] }),
+  command("channels disconnect", "the bot answers nothing on this account any more; its owner connects it again with a new link", {
+    args: [NAME, { name: "channel", help: "instagram, messenger or whatsapp", required: true }, { name: "account", help: "the id of the account, as technas channels list gives it", required: true }],
+    examples: ["technas channels disconnect my_bot instagram 17841400000000001"] }),
   command("channels list", "the Instagram accounts, Facebook pages and WhatsApp numbers connected to a bot", { args: [NAME],
     examples: ["technas channels list my_bot", "technas channels list my_bot --json"] }),
   command("profile get", "what one bot keeps of one person (ctx.profile), by phone number: never a list of everyone", {
@@ -622,6 +626,7 @@ const CLASSES = [
       attribute("choiceTyped", "What the person WROTE when Technas read it as a pick (« changer langue » for « Changer de langue »): `choice` is that option, `text` its title. Null for a tap and any other message.", "string | null"),
       attribute("id", "The id of this message. Give the message to `.quote(…)` to answer it in particular.", "string | null"),
       attribute("channel", "Where the message comes from: a `Channel` constant.", "string"),
+      attribute("receiver", "The Instagram account or the Facebook page that received this message: `.id`, `.reference`. Null on the other channels.", "Receiver | null"),
       attribute("media", "The file the person sent, or null. Only for a bot with onMedia, or built with { media: true }.", "Media | null"),
       attribute("mediaRefused", "Why the file is not in `media`: a `MediaRefused` constant. Null when there was no file, or when it came.", "string | null"),
       attribute("replyTo", "The message the person answers, when they answer one in particular: `.id`. Null otherwise.", "Quoted | null"),
@@ -641,6 +646,9 @@ const CLASSES = [
     members: [attribute("latitude", "Degrees north of the equator.", "number"), attribute("longitude", "Degrees east of Greenwich.", "number")] },
   { name: "Quoted", summary: "The message a person answers, when they answer one in particular.", constructor: "(in message.replyTo)",
     members: [attribute("id", "The id of the message answered: the `id` of an earlier message.", "string")] },
+  { name: "Receiver", summary: "The Instagram account or the Facebook page that received a message, when one bot answers for several customers.", constructor: "new Receiver(id, { reference })",
+    members: [attribute("id", "The id Meta gives the account or the page: the `account` of `channels.list(name)`.", "string"),
+      attribute("reference", "Yours: the `reference` of the link that connected it (whose account it is on your side), or null.", "string | null"), method("toWire", "toWire()")] },
   { name: "Context", summary: "What Technas gives to each run: secrets, memory of the conversation, clock, logs.", constructor: "(given to your handlers as ctx)",
     members: [
       attribute("state", "The memory of this conversation: change it in place (ctx.state.step = \"address\"); what it holds when the handler returns is kept "
@@ -733,13 +741,15 @@ const CLASSES = [
         + "`Reply.card(CardModel.KENTE_VERTICAL, { family: CardFamily.LEVEL, name: \"Awa\", big: \"B2\", language: \"Anglais\" })`. Counts among the 3 files. Not after a call. Opened account by account."),
       method("quote", "Reply.quote(messageOrId) or reply.quote(messageOrId)", "Show the reply as the answer to one message in particular: its first message quotes that one. "
         + "Give the message itself, or an id (`message.id`, `message.replyTo.id`). Once per reply."),
+      method("silence", "Reply.silence()", "Say nothing, on purpose: nothing is sent, not even the `fallback`, and in a private conversation the message is not counted in your envelope (the compute is). "
+        + "Nothing can be chained after it. Returning nothing by mistake is still an error."),
       method("from", "Reply.from(value)", "What a handler may return: a `Reply`, or a string (the same as `Reply.text(string)`)."),
       attribute("texts", "Every sentence the person reads, in order (texts, captions, question, hand-off sentence)."), attribute("links"),
       attribute("attachments", "The files the reply sends, in order: `Attachment` objects."), attribute("quoted", "The id of the message the reply quotes, or null."),
       attribute("cards", "The share cards of the reply, in order: `Card` objects."),
       attribute("options", "The choices offered, when the reply ends with a question."),
       attribute("freeText", "True when the question was asked with `{ freeText: true }`: a text is never read as a typed pick."),
-      attribute("handsOff", "True when the reply hands the conversation over to a person."),
+      attribute("handsOff", "True when the reply hands the conversation over to a person."), attribute("saysNothing", "True for `Reply.silence()`."),
       method("toWire", "toWire()", "The answer in the format Technas reads: `{\"actions\": […]}`."),
     ] },
   { name: "Card", summary: "A share card: an image Technas draws from the words of the bot, once the code answered. Sent with `Reply.card(model, { … })`. Opened account by account.",
