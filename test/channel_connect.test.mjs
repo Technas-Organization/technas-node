@@ -26,7 +26,7 @@ test("the link: what is sent, what comes back", async () => {
 
 test("a wrong call is refused before leaving", async () => {
   const { functions, seen } = client({});
-  for (const [channel, said] of [["whatsapp", "Technas sets it up"], ["call", "no account to connect"], ["telegram", "Channel.INSTAGRAM or Channel.MESSENGER"], [undefined, "Channel.INSTAGRAM"]]) {
+  for (const [channel, said] of [["call", "no account to connect"], ["telegram", "Channel.INSTAGRAM or Channel.MESSENGER"], [undefined, "Channel.INSTAGRAM"]]) {
     await assert.rejects(() => functions.channels.link("accueil", channel, { returnUrl: RETURN }), refused(said));
   }
   for (const returnUrl of [undefined, "", "http://example.com/a", "https://example.com/a?b=1", "https://example.com/a#b", "https://u:p@example.com/", "https://u@example.com/", "https://exa mple.com", "/connected", "javascript:alert(1)"]) {
@@ -60,7 +60,7 @@ test("what the return page received", () => {
   for (const given of [`${RETURN}?${query}`, `/connected?${query}#x`, `?${query}`, query, new URL(`${RETURN}?${query}`), new URLSearchParams(query), { channel: "instagram", result: ["choose_one_page"] }]) {
     assert.deepEqual({ ...parseChannelReturn(given) }, expected);
   }
-  for (const [given, said] of [[RETURN, "channel=nothing"], ["channel=whatsapp&result=connected", "channel="], ["channel=instagram&result=ok", "result="], ["channel=instagram", "result=nothing"], [42, "takes the address"]]) {
+  for (const [given, said] of [[RETURN, "channel=nothing"], ["channel=telegram&result=connected", "channel="], ["channel=instagram&result=ok", "result="], ["channel=instagram", "result=nothing"], [42, "takes the address"]]) {
     assert.throws(() => parseChannelReturn(given), refused(said));
   }
 });
@@ -80,9 +80,9 @@ test("the bot hears it, and answers nobody", async () => {
   const talker = new Bot("accueil", { channels: [Channel.INSTAGRAM] });
   talker.onMessage(() => "ok").onChannelConnected(() => Reply.text("Bonjour"));
   await assert.rejects(() => talker.testChannelConnected(), (error) => error instanceof ReplyError && error.message.includes("nobody wrote"));
-  const alone = new Bot("accueil");
+  const alone = new Bot("accueil", { channels: [Channel.TELEGRAM] });
   alone.onMessage(() => "ok").onChannelConnected(() => {});
-  assert.throws(() => alone.manifest(), /neither Channel.INSTAGRAM nor Channel.MESSENGER/);
+  assert.throws(() => alone.manifest(), /none of Channel.WHATSAPP, Channel.INSTAGRAM and Channel.MESSENGER/);
 });
 
 test("the answer to channel.connected is the memory or nothing", () => {
@@ -120,9 +120,21 @@ test("the command line: connect, list, and what is refused before any call", asy
   assert.ok(r.out.includes("https://meta.example/x") && r.out.includes("choose_one_page"), r.out);
   r = await run(["channels", "list", "accueil"], { accounts: [{ channel: "messenger", account: "100", name: "Salon Awa", open: false }] });
   assert.ok(r.code === 0 && r.out.includes("Salon Awa (100)  not open"), r.out + r.err);
-  for (const [argv, said] of [[["channels"], "a command is missing"], [["channels", "connect", "accueil"], "instagram or messenger"], [["channels", "connect", "accueil", "instagram"], "--return-url is missing"],
-    [["channels", "connect", "accueil", "telegram", "--return-url", RETURN], "instagram or messenger"], [["invoke", "accueil", "--channel-connected", "instagram"], "played here only"]]) {
+  for (const [argv, said] of [[["channels"], "a command is missing"], [["channels", "connect", "accueil"], "instagram, messenger or whatsapp"], [["channels", "connect", "accueil", "instagram"], "--return-url is missing"],
+    [["channels", "connect", "accueil", "telegram", "--return-url", RETURN], "instagram, messenger or whatsapp"], [["invoke", "accueil", "--channel-connected", "instagram"], "played here only"]]) {
     r = await run(argv);
     assert.ok(r.code === 2 && r.err.includes(said) && !r.seen.length, `${argv.join(" ")}: ${r.err}`);
   }
+});
+
+test("a WhatsApp number of the customer is connected like the others (0.78.0)", async () => {
+  const { functions, seen } = client({ url: "https://x.example/l", expires_in: 1800, channel: "whatsapp", function: "accueil" });
+  await functions.channels.link("accueil", Channel.WHATSAPP, { returnUrl: RETURN });
+  assert.equal(seen[0].path, "/v1/functions/accueil/channels/whatsapp/link");
+  assert.deepEqual({ ...parseChannelReturn("channel=whatsapp&result=already_has_number") },
+    { channel: Channel.WHATSAPP, result: ChannelLinkResult.ALREADY_HAS_NUMBER });
+  const bot = new Bot("accueil");
+  bot.onMessage(() => "ok").onChannelConnected((connected, ctx) => { ctx.log(`${connected.channel} ${connected.accountId}`); });
+  assert.deepEqual(bot.manifest().evenements, ["whatsapp.message", "channel.connected"]);
+  assert.deepEqual((await bot.testChannelConnected(Channel.WHATSAPP, { accountId: "555000111222333" })).logs, ["whatsapp 555000111222333"]);
 });

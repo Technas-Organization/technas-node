@@ -131,7 +131,7 @@ const DUE = "task.due";
 const CALLBACK = "task.callback";
 // WhatsApp says what became of a message the bot sent with Reply.….track(key): bot.onStatus receives it.
 const STATUS = "whatsapp.status";
-// An Instagram account or a Facebook page was just connected with a link: bot.onChannelConnected receives it.
+// A WhatsApp number, an Instagram account or a Facebook page was just connected with a link: bot.onChannelConnected receives it.
 const CHANNEL_CONNECTED = "channel.connected";
 // A scheduled task is due: the handler of bot.onSchedule receives it.
 const SCHEDULE = "schedule.run";
@@ -1656,6 +1656,8 @@ const WRITTEN = Object.freeze([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESS
 const channelName = (value) => (value === Channel.TECHNAS_CHAT ? "Technas Chat" : Object.keys(Channel).find((name) => Channel[name] === value));
 // What starts the id of a person, by channel. A person of WhatsApp has none: their number. On Technas Chat a person is
 // the account they have there: "tc-" then its UUID, never "technas_chat-" and digits.
+// The channels whose account is connected with a link.
+const LINKED = Object.freeze([Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]);
 const PERSON_PREFIXES = Object.freeze({ [Channel.INSTAGRAM]: "instagram-", [Channel.MESSENGER]: "messenger-", [Channel.TELEGRAM]: "telegram-",
   [Channel.TECHNAS_CHAT]: "tc-" });
 /** The channel a person writes on, read on their id: "technas_chat" for `tc-…`, "whatsapp" for a number. Internal to the SDK. */
@@ -3040,13 +3042,13 @@ function wireMoment(value) {
 }
 
 /**
- * An Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected`
+ * A WhatsApp number, an Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected`
  * receives. Read only. Nobody wrote: the handler returns nothing and nothing is sent to anyone.
  */
 export class ChannelConnected {
   /** @param {{ channel?: string, accountId?: string, accountName?: string }} [fields] */
   constructor({ channel = Channel.INSTAGRAM, accountId = "", accountName = "" } = {}) {
-    /** `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
+    /** `Channel.WHATSAPP`, `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
     this.channel = String(channel ?? "");
     /** The id Meta gives the account or the page. */
     this.accountId = String(accountId ?? "");
@@ -9468,7 +9470,7 @@ export class Bot {
   }
 
   /**
-   * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`, or
+   * A WhatsApp number, an Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`, or
    * `technas channels connect`).
    *
    *   bot.onChannelConnected((connected, ctx) => ctx.log(`connected on ${connected.channel}: ${connected.accountName}`));
@@ -10120,8 +10122,8 @@ export class Bot {
       throw new BotError("invalid_bot", `The bot ${this.name} has bot.onStatus and no Channel.WHATSAPP: Instagram, Messenger, Telegram and Technas Chat send no status. `
         + "Add Channel.WHATSAPP to channels, or remove bot.onStatus.");
     }
-    if (this.#onChannelConnected && !this.channels.includes(Channel.INSTAGRAM) && !this.channels.includes(Channel.MESSENGER)) {
-      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onChannelConnected and neither Channel.INSTAGRAM nor Channel.MESSENGER: only an Instagram account or a `
+    if (this.#onChannelConnected && !LINKED.some((channel) => this.channels.includes(channel))) {
+      throw new BotError("invalid_bot", `The bot ${this.name} has bot.onChannelConnected and none of Channel.WHATSAPP, Channel.INSTAGRAM and Channel.MESSENGER: only a WhatsApp number, an Instagram account or a `
         + "Facebook page is connected with a link. Add one of them to new Bot(name, { channels: [...] }), or remove bot.onChannelConnected.");
     }
     if (byAi && !this.#tools.size && this.#instructions === null) {
@@ -11145,7 +11147,7 @@ export class Bot {
    *   const seen = await bot.testChannelConnected(Channel.MESSENGER, { accountId: "100000000000001", accountName: "Salon Awa" });
    *   seen.wire                                                   // {}: nothing is sent to anyone
    *
-   * @param {string} [channel] `Channel.INSTAGRAM` or `Channel.MESSENGER`, one the bot declares
+   * @param {string} [channel] `Channel.WHATSAPP`, `Channel.INSTAGRAM` or `Channel.MESSENGER`, one the bot declares
    * @param {{ accountId?: string, accountName?: string, state?: Record<string, unknown>, secrets?: Record<string, string>, now?: Date, log?: Function,
    *   technas?: object, settings?: Record<string, unknown> }} [options]
    * @returns {Promise<ChannelConnectedResult>}
@@ -11153,11 +11155,11 @@ export class Bot {
   async testChannelConnected(channel = Channel.INSTAGRAM, options = {}) {
     if (!isObject(options)) throw new BotError("invalid_event", `testChannelConnected: the options are an object, e.g. { accountName: "salon.awa" }, received ${show(options)}.`);
     const { accountId = "17841400000000001", accountName = "salon.awa", state = {}, secrets = {}, now, log = () => {}, technas, settings } = options;
-    if (channel !== Channel.INSTAGRAM && channel !== Channel.MESSENGER) {
-      throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.INSTAGRAM or Channel.MESSENGER. Only an Instagram account or a Facebook page is connected with a link.`);
+    if (!LINKED.includes(channel)) {
+      throw new BotError("invalid_event", `testChannelConnected(${show(channel)}): Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER. Only a WhatsApp number, an Instagram account or a Facebook page is connected with a link.`);
     }
     if (!this.channels.includes(channel)) {
-      const name = channel === Channel.INSTAGRAM ? "Instagram" : "Messenger";
+      const name = { [Channel.INSTAGRAM]: "Instagram", [Channel.MESSENGER]: "Messenger", [Channel.WHATSAPP]: "WhatsApp" }[channel];
       throw new BotError("invalid_event", `The bot ${this.name} does not answer on ${name}: declare it, new Bot(name, { channels: [Channel.WHATSAPP, Channel.${name.toUpperCase()}] }).`);
     }
     if (typeof accountId !== "string" || !accountId.trim()) throw new BotError("invalid_event", "testChannelConnected: `accountId` is the id Meta gives the account or the page, e.g. \"17841400000000001\".");

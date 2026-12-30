@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.78.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.79.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1845,7 +1845,7 @@ bot.onChoice("a", (message, ctx) => {
   arrives only when they tap it. So write a `notice` that says the content is WAITING ("your answer is waiting for
   you in private"), never that it has already been sent ("I sent it to you"): the sentence is then true in both
   cases. Outside a group `privately()` changes nothing: the same code answers WhatsApp or Telegram.
-- **Only the person sees it, in the group** (0.78.0): `reply.onlyToSender()` shows what the reply holds so far at its
+- **Only the person sees it, in the group** (0.79.0): `reply.onlyToSender()` shows what the reply holds so far at its
   place in the conversation of the group, to the person who just wrote, marked « Visible par toi seul ». The other
   members do not receive it. What is chained after it goes to the group. Its buttons are silent, it sends no
   notification and cannot be kept: for a certificate or a receipt, prefer `.privately()`. Where it cannot be shown
@@ -2063,7 +2063,7 @@ then tells the channel that left when a free message may still reach it. The cha
 `bot.onAccountChange` receives each conversation that joined or left an account, once, and a second time when your code fails. Nothing is
 sent. In a test: `play.unlink(Channel.TELEGRAM, { on })`, then `(await play.confirm({ on })).changes`.
 
-**Connect an account with a link** (0.42.0). The owner of the Instagram account or of the Facebook page opens a link,
+**Connect an account with a link** (0.42.0). The owner of the Instagram account, of the Facebook page or of the WhatsApp number opens a link,
 accepts on the page of Meta, and lands on your page. Technas opens this account by account
 (`channel_link_unavailable` before); until Meta has approved it, only the accounts that have a role on the app can accept.
 
@@ -2080,6 +2080,14 @@ bot.onChannelConnected((connected, ctx) => ctx.log(`connected: ${connected.accou
 `returnUrl` must be on the list of your app in the Technas Console. In the terminal: `technas channels connect accueil
 instagram --return-url https://example.com/connected`, `technas channels list accueil`, and to try the handler here
 `technas run . --channel-connected instagram` (or `bot.testChannelConnected(Channel.INSTAGRAM)`).
+
+**A WhatsApp number of the customer** (0.78.0). `Channel.WHATSAPP` in the same call: the owner chooses their business and
+their number in the window of Meta, and your bot answers there. The number, the WhatsApp account and the card are theirs:
+Meta bills them, so these messages are not counted in your credits or in your envelope. Compute and AI are, as usual. One
+number per app: for several customers, one app each. A number still used in the WhatsApp Business app on a phone, and voice
+calls on that number, do not work yet. When the owner disconnects it, the bot goes silent there and nothing leaves from
+another number. Three more results: `CHOOSE_ONE_NUMBER` (several numbers, none chosen), `ALREADY_HAS_NUMBER` (this app has
+one), `TWO_STEP_PIN` (the person turns two-step verification off in WhatsApp Manager, then opens a new link).
 
 Two cases you will meet, with what already exists (`npx technas init --more` writes both, with their tests):
 
@@ -2482,7 +2490,7 @@ for `invoke`, `mediaFromUrl("https://…")`: the hosted bot downloads the file f
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
-| `technas channels connect <name> <instagram\|messenger> --return-url URL` / `technas channels list <name>` | A link that connects an account to a bot / the accounts connected |
+| `technas channels connect <name> <instagram\|messenger\|whatsapp> --return-url URL` / `technas channels list <name>` | A link that connects an account to a bot / the accounts connected |
 | `technas profile get <name> <number>` / `technas profile delete <name> <number>` | What a bot keeps of one person (`ctx.profile`) / forget it. By number, never a list |
 | `technas profile export <number>` / `technas profile erase <number>` | What each bot of the app keeps of one person / forget them in every bot. Not for sensitive data |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` reads again every 2 seconds and prints what is new, until Ctrl-C |

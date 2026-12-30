@@ -4807,12 +4807,12 @@ export declare class CallbackTurn {
     cancel?: { keys: string[]; all: boolean });
 }
 
-/** An Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected` receives. */
+/** A WhatsApp number, an Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected` receives. */
 export declare class ChannelConnected {
   constructor(fields?: { channel?: string; accountId?: string; accountName?: string });
   static fromEvent(event: unknown): ChannelConnected;
-  /** `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
-  readonly channel: "instagram" | "messenger" | (string & {});
+  /** `Channel.WHATSAPP`, `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
+  readonly channel: "instagram" | "messenger" | "whatsapp" | (string & {});
   /** The id Meta gives the account or the page. */
   readonly accountId: string;
   /** Its name there ("salon.awa"), "" when Technas does not know it. */
@@ -5351,7 +5351,7 @@ export declare class Bot {
    */
   onStatus(handler: StatusHandler): this;
   /**
-   * An Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`).
+   * A WhatsApp number, an Instagram account or a Facebook page was just connected to this bot with a link (`t.functions.channels.link`).
    * The handler returns nothing: nobody wrote. Needs `Channel.INSTAGRAM` or `Channel.MESSENGER` in `channels`. One per bot.
    */
   /** A conversation joined or left an account (`bot.linkAccounts()`): update your database here, return nothing. */
@@ -5362,7 +5362,7 @@ export declare class Bot {
     settings?: Record<string, unknown> }): Promise<AccountChangeResult>;
   onChannelConnected(handler: (connected: ChannelConnected, ctx: Context) => void | Promise<void>): this;
   /** Plays an account that was just connected with a link, here. Nothing is connected, nothing is sent. */
-  testChannelConnected(channel?: "instagram" | "messenger", options?: { accountId?: string; accountName?: string; state?: State;
+  testChannelConnected(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string; state?: State;
     secrets?: Record<string, string>; now?: Date; log?: (...values: unknown[]) => void; technas?: object; settings?: Record<string, unknown> }): Promise<ChannelConnectedResult>;
   /**
    * How long Technas waits for the person to stop typing, then hands the bot their messages ONCE (`message.texts`,

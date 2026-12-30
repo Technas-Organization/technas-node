@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.78.0";
+export const VERSION = "0.79.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -85,12 +85,12 @@ export const LIMIT_EVENT = "limit.reached";
 export const LIMIT_NEAR_EVENT = "limit.near";
 /** Meta tells how a tracked message went (`Reply.track(key)`): what a bot with `bot.onStatus` receives. */
 export const STATUS_EVENT = "whatsapp.status";
-/** An Instagram account or a Facebook page was just connected with a link: what a bot with `bot.onChannelConnected` receives. */
+/** A WhatsApp number, an Instagram account or a Facebook page was just connected with a link: what a bot with `bot.onChannelConnected` receives. */
 export const CHANNEL_CONNECTED_EVENT = "channel.connected";
 /** A conversation joined or left an account: what a bot with `bot.onAccountChange` receives. */
 export const ACCOUNT_CHANGED_EVENT = "account.changed";
 /** The channels an account is connected to with a link (`t.functions.channels.link`). */
-export const LINK_CHANNELS = Object.freeze(["instagram", "messenger"]);
+export const LINK_CHANNELS = Object.freeze(["instagram", "messenger", "whatsapp"]);
 /** How long a connection link may stay valid, in seconds. */
 export const MIN_LINK_SECONDS = 300;
 export const MAX_LINK_SECONDS = 86_400;
@@ -104,6 +104,12 @@ export const ChannelLinkResult = constants({
   MissingPermission: "missing_permission",
   /** The person ticked several Facebook pages: they start again with a new link and tick only one. */
   ChooseOnePage: "choose_one_page",
+  /** WhatsApp: the person has several numbers and none was chosen: they open a new link and choose one. */
+  ChooseOneNumber: "choose_one_number",
+  /** WhatsApp: this app already has a number of its own. Disconnect it before you connect another one. */
+  AlreadyHasNumber: "already_has_number",
+  /** WhatsApp: the number has a two-step verification code. The person turns it off in WhatsApp Manager, then opens a new link. */
+  TwoStepPin: "two_step_pin",
   /** This account already answers for another customer: it cannot be connected here. */
   Taken: "taken",
   /** The connection failed on the way: the person opens a new link. */
@@ -2235,8 +2241,8 @@ export function statusEvent(status = "read", options = {}) {
 }
 
 /**
- * A `channel.connected` event to give to `run`: an Instagram account or a Facebook page was just connected to the bot
- * with a link (`bot.onChannelConnected`). `accountId`: the id Meta gives it; `accountName`: its name there. Nobody
+ * A `channel.connected` event to give to `run`: a WhatsApp number, an Instagram account or a Facebook page was just connected to
+ * the bot with a link (`bot.onChannelConnected`). `accountId`: the id Meta gives it; `accountName`: its name there. Nobody
  * wrote: the bot sends nothing back.
  */
 export function channelConnectedEvent(channel = "instagram", { accountId = "17841400000000001", accountName = "salon.awa" } = {}) {
@@ -2250,16 +2256,13 @@ export function channelConnectedEvent(channel = "instagram", { accountId = "1784
   return { type: CHANNEL_CONNECTED_EVENT, channel: where, account: { id: accountId, name: accountName } };
 }
 
-// Channel.INSTAGRAM or Channel.MESSENGER, refused with a sentence otherwise, before any call.
+// Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER, refused with a sentence otherwise, before any call.
 function linkChannel(channel) {
-  if (channel === "whatsapp") {
-    throw new TechnasError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up with you. channel is Channel.INSTAGRAM or Channel.MESSENGER");
-  }
   if (channel === "call") {
-    throw new TechnasError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp number. channel is Channel.INSTAGRAM or Channel.MESSENGER");
+    throw new TechnasError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp number. channel is Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER");
   }
   if (!LINK_CHANNELS.includes(channel)) {
-    throw new TechnasError("invalid_request", `channel is Channel.INSTAGRAM or Channel.MESSENGER, received ${JSON.stringify(String(channel).slice(0, 40))}`);
+    throw new TechnasError("invalid_request", `channel is Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER, received ${JSON.stringify(String(channel).slice(0, 40))}`);
   }
   return channel;
 }
@@ -2705,12 +2708,12 @@ export function createTechnasFunctions(options = {}) {
   }
   const whole = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null);
   /**
-   * Connect an Instagram account or a Facebook page to a bot with a link, and list the accounts connected. Technas opens
+   * Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link, and list the accounts connected. Technas opens
    * this account by account. Until Meta has approved it, only the accounts that have a role on the app can accept.
    */
   const channelsClient = Object.freeze({
     /**
-     * A link the owner of an Instagram account or of a Facebook page opens to connect it to the bot `name`.
+     * A link the owner of a WhatsApp number, of an Instagram account or of a Facebook page opens to connect it to the bot `name`.
      *
      *   const link = await t.functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: "https://example.com/connected" });
      *   link.url                                                  // send it to the owner of the account: they open it
@@ -2731,7 +2734,7 @@ export function createTechnasFunctions(options = {}) {
       const d = await askChannels("POST", path, body);
       return Object.freeze({ url: String(d?.url ?? ""), expiresIn: whole(d?.expires_in) ?? 0, channel: String(d?.channel ?? ""), function: String(d?.function ?? "") });
     },
-    /** The Instagram accounts and Facebook pages connected to the bot `name`. */
+    /** The WhatsApp numbers, Instagram accounts and Facebook pages connected to the bot `name`. */
     async list(name) {
       const d = await askChannels("GET", pathOf(name, "/channels"));
       return (Array.isArray(d?.accounts) ? d.accounts : []).filter(isObject).map((x) => Object.freeze({ channel: String(x.channel ?? ""), account: String(x.account ?? ""),
@@ -2741,7 +2744,7 @@ export function createTechnasFunctions(options = {}) {
   });
 
   return {
-    /** Connect an Instagram account or a Facebook page to a bot with a link; list the accounts connected. */
+    /** Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link; list the accounts connected. */
     channels: channelsClient,
 
     /** True with a tps_test_ secret. */

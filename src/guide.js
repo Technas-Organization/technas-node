@@ -177,8 +177,8 @@ const EVENT_OPTIONS = (local) => [
   option("--key", "with --due, --callback or --status: the key it was asked with (due.key, result.key, status.key)", { value: "KEY" }),
   option("--status", "Meta says how a message sent with .track(key) went (bot.onStatus): sent, delivered, read or failed, e.g. --status read --key q1. "
     + "read may never come: never wait for it", { value: "sent|delivered|read|failed" }),
-  ...(local ? [option("--channel-connected", "an Instagram account or a Facebook page was just connected with a link (bot.onChannelConnected). Nothing is connected",
-    { value: "instagram|messenger" })] : []),
+  ...(local ? [option("--channel-connected", "an Instagram account, a Facebook page or a WhatsApp number was just connected with a link (bot.onChannelConnected). Nothing is connected",
+    { value: "instagram|messenger|whatsapp" })] : []),
   option("--schedule", local ? "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning; alone, the only task of the bot. Nobody is behind it: "
     + "no --sender, no --state, no --profile" : "a scheduled task runs now (bot.onSchedule): its name, e.g. --schedule morning. The next run in production stays where it is",
   { value: "NAME" }),
@@ -306,12 +306,12 @@ const COMMANDS = [
     examples: ["technas settings unset my_bot images"] }),
   command("settings list", "each setting of the bot: type, choices, default, and the value now", { args: [NAME],
     examples: ["technas settings list my_bot", "technas settings list my_bot --json"] }),
-  command("channels connect", "a link the owner of an Instagram account or of a Facebook page opens to connect it to a bot (opened account by account)", {
-    args: [NAME, { name: "channel", help: "instagram or messenger", required: true }],
+  command("channels connect", "a link the owner of an Instagram account, of a Facebook page or of a WhatsApp number opens to connect it to a bot (opened account by account)", {
+    args: [NAME, { name: "channel", help: "instagram, messenger or whatsapp (a number of its owner, who pays Meta: one per app)", required: true }],
     options: [option("--return-url", "the page of yours the person lands on afterwards, https://, on the list of your app; it receives ?channel=…&result=…", { value: "URL" }),
       option("--expires-in", "seconds the link stays valid, 300 to 86400", { value: "SECONDS" })],
     examples: ["technas channels connect my_bot instagram --return-url https://example.com/connected"] }),
-  command("channels list", "the Instagram accounts and Facebook pages connected to a bot", { args: [NAME],
+  command("channels list", "the Instagram accounts, Facebook pages and WhatsApp numbers connected to a bot", { args: [NAME],
     examples: ["technas channels list my_bot", "technas channels list my_bot --json"] }),
   command("profile get", "what one bot keeps of one person (ctx.profile), by phone number: never a list of everyone", {
     args: [NAME, { name: "number", help: "the phone number of the person, with its country code, e.g. +22890000000", required: true }],
@@ -1506,7 +1506,7 @@ export const handle = bot.handle;
       "Technas Chat: Channel.TECHNAS_CHAT in channels, same code. message.sender is the account of the person (tc- then a UUID), never a phone number; message.country is null. "
         + "No 24-hour window, no bot.onStatus, no calls. Groups there: bot.groupChats() once, then message.group (a GroupChat: id, name, size, addressed) says where a message was written; the bot receives only what names it (Addressed.MENTION), answers one of its messages (Addressed.REPLY) or taps one of its buttons (Addressed.CHOICE); null in private. (await bot.testMessage(\"menu\", { channel: Channel.TECHNAS_CHAT })).fallbacks and technas run . --message menu --channel technas_chat.",
       "In a group of Technas Chat: reply.privately({ notice }) sends the reply to the person who just wrote, in private, and to nobody else (the code says where, never who; "
-        + "notice is the sentence left in the group; what is chained after it goes to the group; nothing changes outside a group). reply.onlyToSender() (0.78.0) shows it IN the group to that person only, nobody else receives it (it leaves in private when message.group.canShowToSender is not true). message.group.senderIsAdmin and "
+        + "notice is the sentence left in the group; what is chained after it goes to the group; nothing changes outside a group). reply.onlyToSender() (0.79.0) shows it IN the group to that person only, nobody else receives it (it leaves in private when message.group.canShowToSender is not true). message.group.senderIsAdmin and "
         + "message.group.canReachPrivately are said by Technas. Reply.closeGroup() and Reply.openGroup() work in an admin's turn. { silent: true } on .choices: a tap writes "
         + "nothing in the group. reply.keep(new Handle(\"question-3\")) then ctx.update(handle, Reply.text(\"…\")) replaces a message where ctx.canUpdate is true (Technas Chat); "
         + "elsewhere nothing is sent in service and bot.testMessage throws: test ctx.canUpdate. 30 turns an hour in one group (Limit.GROUP_TURNS_PER_HOUR).",
@@ -2134,7 +2134,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
           + "comes once, in the order Meta sends them, which is not always sent then delivered then read. read NEVER comes when the person turned read receipts off: "
           + "never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. reply_window_until (also in whatsapp.message, task.due and "
           + "task.callback): until when a free message may still go, in seconds since 1970, null once closed." },
-      { event: { type: "channel.connected", channel: "instagram | messenger", account: { id: "17841400000000001", name: "salon.awa" }, timezone: "UTC", now: 1797000000 },
+      { event: { type: "channel.connected", channel: "instagram | messenger | whatsapp", account: { id: "17841400000000001", name: "salon.awa" }, timezone: "UTC", now: 1797000000 },
         answer: {},
         rules: "Only for a function whose manifest lists channel.connected, when the owner of an account accepted a link of functions.channels.link. Nobody wrote: "
           + "there is no from, and the answer sends nothing ({} or {etat})." },
