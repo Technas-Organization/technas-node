@@ -1821,7 +1821,7 @@ bot.onMessage((message, ctx) => {
   /** @type {Reply} */
   const attestation = Reply.image(ctx.state.attestationUrl, { caption: "Ton attestation B1." });
   if (group === null) return attestation;                        // déjà en privé : rien ne change
-  if (message.text.includes("attestation")) return attestation.privately({ notice: `${message.name}, je te l'ai envoyée en privé.` });
+  if (message.text.includes("attestation")) return attestation.privately({ notice: `${message.name}, ton attestation t'attend en privé.` });
   if (!group.senderIsAdmin) return Reply.text("Demande à un admin du groupe.");
   return Reply.closeGroup().choices("Question 3 : …", { a: "A", b: "B" }, { silent: true }).keep(QUESTION);
 });
@@ -1842,8 +1842,10 @@ bot.onChoice("a", (message, ctx) => {
   part dans le groupe (`Reply.text("Tes erreurs : …").privately().text("Le podium : …")`) ; chaque partie dit qui la
   lit (`reply.actions[0].audience` vaut `Audience.GROUP` ou `Audience.PRIVATE`). Une fois par réponse, jamais un
   passage à l'équipe. `message.group.canReachPrivately` dit si cette personne a déjà une discussion privée avec le
-  bot ; sinon Technas laisse dans le groupe un bouton « Recevoir en privé », pour elle seule. Hors d'un groupe,
-  `privately()` ne change rien : le même code répond sur WhatsApp ou Telegram.
+  bot ; sinon Technas laisse dans le groupe un bouton « Recevoir en privé », pour elle seule (valable 24 heures) :
+  le contenu n'arrive qu'au moment où elle le touche. Écrivez donc une `notice` qui dit que le contenu ATTEND
+  (« ta réponse t'attend en privé »), jamais qu'il est déjà parti (« je te l'ai envoyée ») : la phrase est juste
+  dans les deux cas. Hors d'un groupe, `privately()` ne change rien : le même code répond sur WhatsApp ou Telegram.
 - **Qui a écrit** : `message.group.senderIsAdmin` est vrai pour un admin du groupe (celui qui l'a créé, ou qu'un admin
   a nommé). C'est Technas qui le dit, le code ne le devine jamais.
 - **Fermer et rouvrir le groupe** : `Reply.closeGroup()` (seul le bot écrit) et `Reply.openGroup()`, chaînables aussi
