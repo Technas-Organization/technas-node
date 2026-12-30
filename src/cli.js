@@ -165,8 +165,8 @@ const GROUPS = [
     ["profile delete <name> <number>", "forget what a bot keeps of one person"],
     ["profile export <number>", "what each bot of the app keeps of one person"],
     ["profile erase <number>", "forget one person in every bot of the app"],
-    ["channels connect <name> <instagram|messenger> --return-url URL", "a link the owner of the account opens to connect it to the bot"],
-    ["channels list <name>", "the Instagram accounts and Facebook pages connected to a bot"],
+    ["channels connect <name> <instagram|messenger|whatsapp> --return-url URL", "a link the owner of the account opens to connect it to the bot"],
+    ["channels list <name>", "the Instagram accounts, Facebook pages and WhatsApp numbers connected to a bot"],
     ["promote <name> --from internal|external", "move a tested version up: internal, external, then production"],
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
     ["remove <name>", "delete a bot, its versions and its secrets"],
@@ -554,7 +554,7 @@ async function describedOf(flags, json, command) {
   if (kind === "schedule") return scheduleOf(flags, command);
   if (kind === "channelConnected") {
     if (command === "invoke") throw new Usage("--channel-connected is played here only: technas run . --channel-connected instagram");
-    if (!LINK_CHANNELS.includes(flags.channelConnected)) throw new Usage("--channel-connected is instagram or messenger: only an Instagram account or a Facebook page is connected with a link");
+    if (!LINK_CHANNELS.includes(flags.channelConnected)) throw new Usage("--channel-connected is instagram, messenger or whatsapp: only an Instagram account, a Facebook page or a WhatsApp number is connected with a link");
     if (flags.state !== undefined || flags.from !== undefined || flags.senderName !== undefined || flags.profile !== undefined) {
       throw new Usage("--channel-connected has no --sender, --sender-name, --state or --profile: nobody wrote");
     }
@@ -1809,13 +1809,13 @@ const COMMANDS = {
     return 0;
   },
   async "channels connect"(functions, flags, [name, channel], out) {
-    if (!LINK_CHANNELS.includes(channel)) throw new Usage("the channel is instagram or messenger, e.g. technas channels connect my_bot instagram --return-url https://example.com/connected");
+    if (!LINK_CHANNELS.includes(channel)) throw new Usage("the channel is instagram, messenger or whatsapp, e.g. technas channels connect my_bot instagram --return-url https://example.com/connected");
     if (flags.returnUrl === undefined) {
       throw new Usage(`--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels connect ${name} ${channel} --return-url https://example.com/connected`);
     }
     if (flags.expiresIn !== undefined && !/^[0-9]{1,6}$/.test(flags.expiresIn)) throw new Usage("--expires-in is a whole number of seconds, 300 to 86400");
     const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }) });
-    const [where, account] = channel === "instagram" ? ["Instagram", "Instagram account"] : ["Messenger", "Facebook page"];
+    const [where, account] = { instagram: ["Instagram", "Instagram account"], messenger: ["Messenger", "Facebook page"], whatsapp: ["WhatsApp", "WhatsApp number"] }[channel];
     out.say(`Send this link to the owner of the ${account}: they open this link to connect it to ${name} on ${where}. It is valid for ${tui.span(link.expiresIn)}.\n${link.url}\n`
       + `Your return page then receives ?channel=${channel}&result=… (${Object.values(ChannelLinkResult).join(", ")}).`,
     { url: link.url, expires_in: link.expiresIn, channel: link.channel, function: link.function });
@@ -1825,7 +1825,7 @@ const COMMANDS = {
     const found = await functions.channels.list(name);
     out.say(found.length ? found.map((x) => `${x.channel.padEnd(10)} ${x.name ?? "-"} (${x.account})  ${x.open ? "open" : "not open"}`
       + `${x.quietAfterTeamReplyMin ? `, silent ${x.quietAfterTeamReplyMin} min after your team answers` : ""}`).join("\n")
-      : `${name} has no Instagram account and no Facebook page connected`,
+      : `${name} has no Instagram account, no Facebook page and no WhatsApp number connected`,
     { accounts: found.map((x) => ({ channel: x.channel, account: x.account, name: x.name, function: x.function, open: x.open, connected_at: x.connectedAt,
       quiet_after_team_reply_min: x.quietAfterTeamReplyMin })) });
     return 0;
@@ -2082,7 +2082,7 @@ async function command(argv, io) {
     const [least, most] = ARITY[command];
     if (args.length < least) {
       throw new Usage(`\`technas ${command}\` needs ${least === 3 ? "a name, a setting and a value"
-        : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("channels") ? "a name and a channel (instagram or messenger)" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
+        : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("channels") ? "a name and a channel (instagram, messenger or whatsapp)" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
           : command.startsWith("profile") ? "a phone number" : "a name"}. `
         + `Try: technas ${command} --help`);
     }

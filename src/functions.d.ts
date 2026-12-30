@@ -338,7 +338,7 @@ export interface CallbackEvent extends EventCommon {
  * Meta says what became of the LAST message of a reply sent with `.track(key)`. Your code answers `{}` or `{ etat }`:
  * nothing is sent to the person. `read` may never come (read receipts off): never wait for it.
  */
-/** An Instagram account or a Facebook page was just connected with a link. Nobody wrote. */
+/** A WhatsApp number, an Instagram account or a Facebook page was just connected with a link. Nobody wrote. */
 export interface AccountChangedEvent {
   type: "account.changed";
   change: "linked" | "unlinked" | "cancelled";
@@ -1137,7 +1137,7 @@ export declare function callbackEvent(body?: unknown, options?: TryOptions & { d
  */
 export declare const CHANNEL_CONNECTED_EVENT: "channel.connected";
 export declare const ACCOUNT_CHANGED_EVENT: "account.changed";
-export declare const LINK_CHANNELS: readonly ["instagram", "messenger"];
+export declare const LINK_CHANNELS: readonly ["instagram", "messenger", "whatsapp"];
 export declare const MIN_LINK_SECONDS: 300;
 export declare const MAX_LINK_SECONDS: 86400;
 /** How a connection with a link ended: what your return page reads in `?result=…`. */
@@ -1146,6 +1146,9 @@ export declare const ChannelLinkResult: {
   readonly REFUSED: "refused";
   readonly MISSING_PERMISSION: "missing_permission";
   readonly CHOOSE_ONE_PAGE: "choose_one_page";
+  readonly CHOOSE_ONE_NUMBER: "choose_one_number";
+  readonly ALREADY_HAS_NUMBER: "already_has_number";
+  readonly TWO_STEP_PIN: "two_step_pin";
   readonly TAKEN: "taken";
   readonly ERROR: "error";
   /** The same as `CONNECTED`, the name of before 0.59.0. */
@@ -1156,6 +1159,9 @@ export declare const ChannelLinkResult: {
   readonly MissingPermission: "missing_permission";
   /** The same as `CHOOSE_ONE_PAGE`, the name of before 0.59.0. */
   readonly ChooseOnePage: "choose_one_page";
+  readonly ChooseOneNumber: "choose_one_number";
+  readonly AlreadyHasNumber: "already_has_number";
+  readonly TwoStepPin: "two_step_pin";
   /** The same as `TAKEN`, the name of before 0.59.0. */
   readonly Taken: "taken";
   /** The same as `ERROR`, the name of before 0.59.0. */
@@ -1163,10 +1169,10 @@ export declare const ChannelLinkResult: {
 };
 export type ChannelLinkResultValue = (typeof ChannelLinkResult)[keyof typeof ChannelLinkResult];
 /** What your return page received. An unknown value throws a TechnasError (`invalid_request`). */
-export declare function parseChannelReturn(urlOrQuery: string | URL | URLSearchParams | Record<string, unknown>): { readonly channel: "instagram" | "messenger"; readonly result: ChannelLinkResultValue };
+export declare function parseChannelReturn(urlOrQuery: string | URL | URLSearchParams | Record<string, unknown>): { readonly channel: "instagram" | "messenger" | "whatsapp"; readonly result: ChannelLinkResultValue };
 /** A `channel.connected` event to give to `run`. */
-export declare function channelConnectedEvent(channel?: "instagram" | "messenger", options?: { accountId?: string; accountName?: string }): ChannelConnectedEvent;
-/** A link that connects an Instagram account or a Facebook page to a bot. It works once, until `expiresIn` (seconds) is over. */
+export declare function channelConnectedEvent(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string }): ChannelConnectedEvent;
+/** A link that connects a WhatsApp number, an Instagram account or a Facebook page to a bot. It works once, until `expiresIn` (seconds) is over. */
 export interface ChannelLink { readonly url: string; readonly expiresIn: number; readonly channel: string; readonly function: string }
 /** One account connected to a bot. `open`: the bot answers its messages. `quietAfterTeamReplyMin`: how long it stays silent after your team answers there. */
 export interface ConnectedAccount { readonly channel: string; readonly account: string; readonly name: string | null; readonly function: string; readonly open: boolean;
@@ -1265,7 +1271,7 @@ export interface RateCard {
  */
 export interface TechnasFunctions {
   readonly testMode: boolean;
-  /** Connect an Instagram account or a Facebook page to a bot with a link. Opened account by account (`channel_link_unavailable` before). */
+  /** Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link. Opened account by account (`channel_link_unavailable` before). */
   channels: {
     link(name: string, channel: "instagram" | "messenger", options: { returnUrl: string; expiresIn?: number }): Promise<ChannelLink>;
     list(name: string): Promise<ConnectedAccount[]>;
