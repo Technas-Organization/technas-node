@@ -180,7 +180,7 @@ test("the names: the event of the manifest, the class, the limits, the constants
   assert.deepEqual({ ...FrameType }, { END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4, MICROPHONE: 5, INTERRUPTED: 6 });
   assert.deepEqual([stream.HEADER_BYTES, stream.AUDIO_FORMAT, stream.AUDIO_RATE, stream.AUDIO_CHANNELS, stream.AUDIO_FRAME_MS, stream.AUDIO_FRAME_BYTES], [5, "s16le", 16000, 1, 20, 640]);
   assert.deepEqual([stream.MIN_FPS, stream.MAX_FPS, stream.DEFAULT_FPS, stream.STREAM_PATH, stream.REPLAY_SECONDS, stream.REPLACED_CLOSE], [1, 15, 5, "/fonctions/flux/", 10, 4000]);
-  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.78.0", "0.78.0"]);
+  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.80.0", "0.80.0"]);
   assert.deepEqual(JSON.parse(read("package.json")).exports["./stream"], { types: "./src/stream.d.ts", default: "./src/stream.js" });
 });
 

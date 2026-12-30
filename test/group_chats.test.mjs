@@ -91,7 +91,7 @@ test("what is not a group of Technas is no group, and a private message has none
 
 test("the group of a message is read from what Technas wrote", () => {
   const group = GroupChat.fromEvent({ id: GROUP_ID, name: "Classe B1", size: 12, addressed: "reply" });
-  assert.deepEqual({ ...group }, { id: GROUP_ID, name: "Classe B1", size: 12, addressed: Addressed.REPLY, senderIsAdmin: false, canReachPrivately: false });
+  assert.deepEqual({ ...group }, { id: GROUP_ID, name: "Classe B1", size: 12, addressed: Addressed.REPLY, senderIsAdmin: false, canReachPrivately: false, canShowToSender: null });
   assert.ok(Object.isFrozen(group) && group instanceof GroupChat);
   assert.deepEqual([Addressed.MENTION, Addressed.REPLY, Addressed.CHOICE], ["mention", "reply", "choice"]);
   assert.equal(GroupChat.fromEvent({ id: GROUP_ID, size: 3, addressed: "command" }).addressed, "command");
@@ -138,7 +138,7 @@ test("a try in a group is refused without the declaration, off Technas Chat, or 
 // ── The version and what is written about it ─────────────────────────────────────────────────────
 
 test("the version, the changelog and the documents tell the groups", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.78.0", "0.78.0"]);
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.80.0", "0.80.0"]);
   assert.ok(read("CHANGELOG.md").includes("\n## 0.73.0\n"));
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.73.0\n"));
   for (const said of ["bot.groupChats()", "technas_chat.groups", "GroupChat", "Addressed.MENTION", "Addressed.REPLY", "Addressed.CHOICE",
