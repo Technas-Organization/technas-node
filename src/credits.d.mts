@@ -62,6 +62,8 @@ export declare class Pack {
   readonly stars: number | null;
   /** The id of its button: "credits_pack_100". */
   get id(): string;
+  /** Its prices in Technas Chat. */
+  get money(): { cfa?: number; eur?: number };
   /** The price for a buyer in this country (two letters), or null: not sold there. */
   priceIn(country: string | String | null | undefined): { amount: number; currency: PackCurrency } | null;
   eurosIn(country: string | String | null | undefined): number | null;

@@ -53,6 +53,7 @@ import { Asc, Inc, Set as SetFields, Where } from "./db.mjs";
 import { Product } from "./sales.mjs";
 
 const SALES_MARK = Symbol.for("technas.sales");
+const CHAT_MARK = Symbol.for("technas.sales.technas_chat");
 
 /** Where the balance lives in `ctx.profile`. */
 export const PROFILE_KEY = "_cr";
@@ -209,6 +210,12 @@ export class Pack {
     return `${PACK_PREFIX}${this.credits}`;
   }
 
+  /** Its prices in Technas Chat, `{ cfa: 500, eur: 0.99 }`: whole francs up to 1,000,000, euros with 2 decimals up to 9,999.99. */
+  get money() {
+    return { ...(this.cfa !== null && this.cfa <= 1_000_000 ? { cfa: this.cfa } : {}),
+      ...(this.eur !== null && this.eur >= 0.01 && this.eur <= 9_999.99 && Number(this.eur.toFixed(2)) === this.eur ? { eur: this.eur } : {}) };
+  }
+
   /** `{ amount, currency }` for a buyer in `country` (two letters), or null: not sold there. */
   priceIn(country) {
     const code = codeOf(country) ?? "";
@@ -291,10 +298,12 @@ export class Credits {
       description: "Prix en crédits, « activité=prix » (pays=non : pas de plancher par pays)" })];
   }
 
-  /** @internal The packs with a price in Stars, as products of `technas/sales` (the bot adds them by itself). */
-  starProducts(language) {
+  /** @internal The packs with a price in Stars, as products of `technas/sales` (the bot adds them by itself).
+   *  `technasChat`: the bot answers there, and the packs in francs or euros are products too. */
+  starProducts(language, technasChat = false) {
     const word = WORDS[String(language ?? this.language).slice(0, 2)] ?? WORDS.en;
-    return this.packs.filter((pack) => pack.stars !== null).map((pack) => new Product(pack.id, `${pack.credits} ${word}`, { stars: pack.stars }));
+    return this.packs.filter((pack) => pack.stars !== null || (technasChat && priced(pack)))
+      .map((pack) => new Product(pack.id, `${pack.credits} ${word}`, { stars: pack.stars, ...(technasChat ? pack.money : {}) }));
   }
 
   /** @internal `ctx.credits`. */
@@ -466,6 +475,9 @@ function freeUsed(value, stamp) {
 const freeMark = (stamp, used) => (used <= 1 ? stamp : `${stamp}#${used}`);
 
 /** Is this person on Telegram? Their id says so (`telegram-…`), on every event. */
+const priced = (pack) => Object.keys(pack.money).length > 0;
+// On Technas Chat, where Technas sells the packs of this bot (its "Top up" button).
+const soldByTheChat = (ctx) => String(ctx.user?.phone ?? "").startsWith("tc-") && ctx[CHAT_MARK] === true;
 const onTelegram = (ctx) => String(ctx.user?.phone ?? "").startsWith("telegram-");
 
 // ── One balance for the channels a person linked ─────────────────────────────
@@ -1041,6 +1053,8 @@ export class CreditsView {
       return this.#ctx[SALES_MARK] ? this.#declared.packs.filter((pack) => pack.stars !== null).map((pack) => ({ pack, amount: pack.stars, currency: "XTR" })) : [];
     }
     const country = this.#ctx.user?.country;
+    // Both prices exist there: the one of the country, else the francs.
+    if (soldByTheChat(this.#ctx)) return this.#declared.packs.filter(priced).map((pack) => ({ pack, ...(pack.priceIn(country) ?? { amount: pack.cfa, currency: "XOF" }) }));
     return this.#declared.packs.flatMap((pack) => {
       const price = pack.priceIn(country);
       return price ? [{ pack, ...price }] : [];
@@ -1066,9 +1080,15 @@ export class CreditsView {
     const t = this.#texts(language);
     const sold = this.packs();
     if (!sold.length) return Reply.text(t.none);
-    const lines = sold.map(({ pack, amount, currency }) => fill(t.pack, { credits: pack.credits, price: moneyText(amount, currency) })).join("\n");
+    const lines = sold.map(({ pack, amount, currency }) => fill(t.pack, { credits: pack.credits, price: this.#priceText(pack, amount, currency) })).join("\n");
     return Reply.text(fill(t.packs, { balance: this.balanceText({ language }), lines }))
       .choices(t.pick, ...sold.map(({ pack }) => new Choice(pack.id, String(pack.credits))));
+  }
+
+  // In Technas Chat, the buyer picks mobile money or a card: both prices.
+  #priceText(pack, amount, currency) {
+    if (!soldByTheChat(this.#ctx)) return moneyText(amount, currency);
+    return Object.entries(pack.money).map(([key, value]) => moneyText(value, key === "cfa" ? "XOF" : "EUR")).join(" / ");
   }
 
   /** The pack a button named (`message.choice`), if it is sold in this country, or null. */
@@ -1089,6 +1109,8 @@ export class CreditsView {
    */
   async checkout(pack, options) {
     if (!(pack instanceof Pack)) throw new CreditsError("ctx.credits.checkout(pack, …): a Pack, e.g. ctx.credits.packOf(message.choice).");
+    // In Technas Chat, once it sells for the bot: the "Top up" button of the conversation, credited by itself too.
+    if (soldByTheChat(this.#ctx) && priced(pack)) return this.#ctx.sales.request(pack.id).reply;
     // On Telegram: the invoice in Stars of the pack, credited by itself once paid. `pay` and `customer` are not needed.
     if (onTelegram(this.#ctx) && this.packs().some((one) => one.pack.id === pack.id)) return this.#ctx.sales.request(pack.id).reply;
     if (onTelegram(this.#ctx)) {
@@ -1153,7 +1175,7 @@ export class CreditsView {
 
   /** @internal A pack paid in Stars, or given back: moves the balance once. Its sentence, or null: not a pack. */
   [SALES_MARK](sale, paid) {
-    const pack = this.#declared.packs.find((one) => one.stars !== null && one.id === sale.product);
+    const pack = this.#declared.packs.find((one) => (one.stars !== null || priced(one)) && one.id === sale.product);
     if (!pack) return null;
     const c = this.#read();
     const reference = paid ? sale.id : `r-${sale.id}`;

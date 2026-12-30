@@ -1145,7 +1145,7 @@ export declare function callStreamEvent(state?: CallStreamStateEvent["stream"]["
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */
-export declare function saleEvent(product: string, options?: TryOptions & { title?: string; stars?: number; data?: Record<string, unknown>; id?: string; refunded?: boolean }): Record<string, unknown>;
+export declare function saleEvent(product: string, options?: TryOptions & { title?: string; stars?: number; data?: Record<string, unknown>; id?: string; refunded?: boolean; amount?: string; currency?: string }): Record<string, unknown>;
 /**
  * A `task.callback` event to give to `invoke` or `run`: a return address asked with `ctx.callback({ data })` was called
  * with `body`, or `{ expired: true }` (no body). `body`: plain JSON, 16 KB at most. `attempt`: 1 to 100.

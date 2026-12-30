@@ -2015,6 +2015,13 @@ async function order(ctx, customer) {
 **Les crédits** : donnez au pack un prix en Stars, `new Pack(100, { cfa: 500, eur: 0.99, stars: 77 })`. Sur Telegram, les
 packs, la facture et le crédit sont alors faits pour vous, une fois par paiement, et un remboursement reprend le pack.
 
+**Les crédits, dans Technas Chat (chat.technas.fr).** Les mêmes packs, avec leurs prix `cfa` (mobile money) et `eur` (carte) :
+rien à ajouter quand le bot déclare `Channel.TECHNAS_CHAT`. La personne ouvre « Recharger » dans sa discussion privée avec
+le bot, choisit un pack et paie sur Technas Pay ; l'argent va sur votre compte Technas Pay. Technas crédite le pack quand le
+paiement est confirmé, une fois par paiement, et un remboursement entier le reprend. `bot.onPaid` reçoit la vente
+(`sale.amount`, `sale.currency` ; `sale.stars` vaut 0). Technas ouvre ceci compte par compte : d'ici là,
+`ctx.credits.checkout` donne un lien de paiement, comme avant. Pour essayer : `bot.testPaid("credits_pack_100", { sender: "tc-…" })`.
+
 **Hors du bot** : l'interrupteur, l'historique, le reçu (un PDF), le remboursement.
 
 ```js

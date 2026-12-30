@@ -193,3 +193,66 @@ test("the switch, the refund, the history and the receipt", async () => {
     `POST /v1/functions/shop/sales/${sale}/refund`, "GET /v1/star-sales?bot=shop&limit=1", "GET /v1/star-sales/0b5e2f7c-1a2b-4c3d-8e9f-0123456789ab/receipt.pdf?lang=fr"]);
   await assert.rejects(client({ code: "stars_not_available", message: "Not open yet" }, 409).sales.open("shop"), { code: "stars_not_available" });
 });
+
+// ── Technas Chat: the packs in francs and euros ──
+
+const ME = "tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c";
+
+function chatTutor(channels = [Channel.WHATSAPP, Channel.TECHNAS_CHAT]) {
+  const bot = new Bot("tutor", { channels, language: "en" });
+  bot.credits(new Credits({ prices: { exam: 60 }, packs: [new Pack(100, { cfa: 500, eur: 0.99 }), new Pack(50, { cfa: 250 }), new Pack(9, { eur: 0.999 })], language: "en" }));
+  bot.onMessage(async (message, ctx) => {
+    const pack = ctx.credits.packOf(message.choice);
+    return pack ? await ctx.credits.checkout(pack) : ctx.credits.packsReply();
+  });
+  return bot;
+}
+
+test("the packs of a bot of Technas Chat are products in money", () => {
+  const manifest = chatTutor().manifest();
+  assert.deepEqual(manifest.ventes, { produits: [
+    { id: "credits_pack_100", titre: "100 credits", description: "100 credits", nature: "numerique", prix: { cfa: 500, eur: "0.99" } },
+    { id: "credits_pack_50", titre: "50 credits", description: "50 credits", nature: "numerique", prix: { cfa: 250 } }] });
+  assert.ok(manifest.evenements.includes("sale.paid") && manifest.evenements.includes("sale.refunded"));
+  assert.equal(chatTutor([Channel.WHATSAPP]).manifest().ventes, undefined);
+});
+
+test("in Technas Chat the packs are listed, then paid with the button", async () => {
+  const listed = await chatTutor().testMessage("buy", { channel: Channel.TECHNAS_CHAT });
+  assert.match(listed.reply.texts[0], /500 FCFA \/ 0,99 €/);
+  const asked = await chatTutor().testMessage("", { choice: "credits_pack_50", channel: Channel.TECHNAS_CHAT });
+  assert.equal(asked.reply.payment.product, "credits_pack_50");
+  assert.equal(asked.reply.payment.url ?? null, null);
+});
+
+test("until Technas Chat sells, nothing changes there", async () => {
+  const event = { type: "technas_chat.message", from: ME, text: "buy", channel: "technas_chat" };
+  const closed = JSON.stringify(await chatTutor().handle(event, {}));
+  const open = JSON.stringify(await chatTutor().handle({ ...event, sales: { stars: "stars_off", technas_chat: "open" } }, {}));
+  assert.ok(!closed.includes("FCFA") && closed.includes("0,99"), closed);
+  assert.ok(open.includes("500 FCFA / 0,99"), open);
+});
+
+test("a pack paid in money is credited once and taken back once", async () => {
+  const bot = chatTutor();
+  const paid = await bot.testPaid("credits_pack_100", { sender: ME });
+  const again = await bot.testPaid("credits_pack_100", { sender: ME, profile: paid.profile });
+  assert.deepEqual([paid.profile._cr.s, again.profile._cr.s], [100, 100]);
+  assert.equal((await bot.testRefunded("credits_pack_100", { sender: ME, profile: again.profile })).profile._cr.s, 0);
+});
+
+test("the sale in money says its amount and no Star", async () => {
+  const seen = [];
+  const bot = chatTutor();
+  bot.onPaid((sale) => { seen.push([sale.amount, sale.currency, sale.stars, sale.sender]); return Reply.text("ok"); });
+  await bot.handle(saleEvent("credits_pack_100", { amount: "0.99", currency: "EUR", sender: ME }), {});
+  await bot.handle(saleEvent("credits_pack_100", { stars: 77 }), {});
+  assert.deepEqual(seen.map((one) => one.slice(0, 3)), [["0.99", "EUR", 0], ["77", "XTR", 77]]);
+  assert.equal(seen[0][3], ME);
+});
+
+test("a price in money refused before the deploy", () => {
+  for (const wrong of [{ cfa: 0 }, { cfa: 1_000_001 }, { cfa: 1.5 }, { eur: 0.999 }, { eur: 0 }, { cfa: 5, kind: Kind.OBJECT }]) {
+    assert.throws(() => new Product("e", "x", wrong), SalesError);
+  }
+});

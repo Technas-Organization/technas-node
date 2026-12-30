@@ -4699,6 +4699,7 @@ const CREDITS_MARK = Symbol.for("technas.credits");
 const CREDITS_TURN = Symbol("technas.credits.turn");
 // The same for technas/sales: a Product, and a Credits with packs in Stars, carry its classes under this mark.
 const SALES_MARK = Symbol.for("technas.sales");
+const CHAT_MARK = Symbol.for("technas.sales.technas_chat");
 
 export class Context {
   #bubbles = null;
@@ -5221,7 +5222,7 @@ export class Context {
    */
   get sales() {
     if (!this.#sales?.declared) throw new BotError("invalid_sale", 'ctx.sales needs bot.sell([new Product("exam", "Mock exam", { stars: 77 })], { support, terms }) first.');
-    return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars);
+    return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars, this.#sales.technasChat);
   }
 
   /**
@@ -5240,6 +5241,11 @@ export class Context {
   /** @internal True when a pack may be sold in Stars here (`technas/credits`). */
   get [SALES_MARK]() {
     return this.#sales?.declared != null && this.#sales.stars === "open";
+  }
+
+  /** @internal True when Technas Chat sells the packs of this bot (`technas/credits`). */
+  get [CHAT_MARK]() {
+    return this.#sales?.declared != null && this.#sales.technasChat === "open";
   }
 
   set profile(value) {
@@ -9163,9 +9169,10 @@ export class Bot {
     return this;
   }
 
-  // Everything on sale, or null: the products of bot.sell and the packs of credits in Stars. { declared, kit }
+  // Everything on sale, or null: the products of bot.sell and the packs of credits (in Stars, and in money for a bot of
+  // Technas Chat). { declared, kit }
   #sales() {
-    const packs = this.#credits?.starProducts?.(this.language) ?? [];
+    const packs = this.#credits?.starProducts?.(this.language, this.channels.includes(Channel.TECHNAS_CHAT)) ?? [];
     const kit = this.#sold?.kit ?? packs[0]?.[SALES_MARK] ?? null;
     if (!kit) return null;
     return { kit, packs, declared: new kit.Sales([...(this.#sold?.products ?? []), ...packs], this.#sold?.support ?? null, this.#sold?.terms ?? null) };
@@ -9174,11 +9181,12 @@ export class Bot {
   // What ctx.sales reads. A local trial costs nothing: the switch of Technas is not needed (`handle` marks a real event).
   #salesOf(event, raw) {
     const sales = this.#sales();
-    return sales && { ...sales, stars: event?.sales?.stars ?? (raw?.callLabel === undefined ? "open" : "stars_off") };
+    const local = raw?.callLabel === undefined;
+    return sales && { ...sales, stars: event?.sales?.stars ?? (local ? "open" : "stars_off"), technasChat: event?.sales?.technas_chat ?? (local ? "open" : "") };
   }
 
   /**
-   * A payment in Telegram Stars is received: deliver here. Answers like `bot.onMessage`, or returns nothing.
+   * A payment is received, in Telegram Stars or in money in Technas Chat: deliver here. Answers like `bot.onMessage`, or returns nothing.
    *
    *   bot.onPaid((sale, ctx) => {
    *     ctx.profile.exams = (ctx.profile.exams ?? 0) + 1;
@@ -9227,7 +9235,8 @@ export class Bot {
   }
 
   /**
-   * Play a payment in Telegram Stars, here, without money: what `bot.onPaid` answers.
+   * Play a payment in Telegram Stars, here, without money: what `bot.onPaid` answers. With `sender: "tc-…"` (a
+   * `message.sender` of Technas Chat): a payment in money, in Technas Chat.
    *
    *   const asked = await bot.testMessage("buy", { channel: Channel.TELEGRAM });
    *   const paid = await bot.testPaid(asked.reply.payment, { state: asked.state });     // or bot.testPaid("exam", { data })
@@ -9252,11 +9261,15 @@ export class Bot {
     const wanted = product?.kind === "payment" ? product.product : product;
     const data = options.data ?? (product?.kind === "payment" ? product.data : null) ?? {};
     const found = this.#sales()?.declared.find(wanted) ?? null;
-    if (!found || found.stars === null) throw new BotError("invalid_sale", `${method}(${show(wanted)}): a product of bot.sell with a price in Stars (or the id of a pack).`);
+    const inChat = String(sender).startsWith("tc-");
+    if (!found || !(inChat ? found.inMoney : found.stars !== null)) {
+      throw new BotError("invalid_sale", `${method}(${show(wanted)}): a product of bot.sell with a price in ${inChat ? "cfa or eur" : "Stars"} (or the id of a pack).`);
+    }
+    const price = !inChat ? { amount: found.stars, currency: "XTR", method: "telegram_stars", charge_id: "test" }
+      : { ...(found.cfa === null ? { amount: found.eur.toFixed(2), currency: "EUR" } : { amount: String(found.cfa), currency: "XOF" }), method: "technas_pay", charge_id: "" };
     const moment = Math.floor((now instanceof Date ? now.getTime() : Date.now()) / 1000);
-    const answer = await this.#answerSale({ type, channel: Channel.TELEGRAM, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
-      state, profile: testProfile(profile, method), payment: { id, charge_id: "test", product: found.id, title: found.name, amount: found.stars, currency: "XTR",
-        method: "telegram_stars", data, test: true, paid_at: moment, refunded_at: type === SALE_REFUNDED ? moment : null } },
+    const answer = await this.#answerSale({ type, channel: inChat ? Channel.TECHNAS_CHAT : Channel.TELEGRAM, from: sender, name, language: this.language, timezone: this.timezone, now: moment,
+      state, profile: testProfile(profile, method), payment: { id, product: found.id, title: found.name, ...price, data, test: true, paid_at: moment, refunded_at: type === SALE_REFUNDED ? moment : null } },
     { [TRIAL]: true, version: 0, secrets, log, technas, settings: this.#testSettings(settings, method), deadline: Date.now() + this.timeout * 1000, identity: this.testIdentity, files: this.testFiles, db: this.testDb._for(sender) });
     return new DueResult(answer.reply, true, answer.state, [], [], null, undefined, answer.profiled.profile);
   }
@@ -10463,7 +10476,7 @@ export class Bot {
         ...(this.#groupCalls ? [GROUP_CALLS] : []),
         ...(this.#onDue || this.#referral ? [DUE] : []), ...(this.#onCallback ? [CALLBACK] : []), ...(this.#schedules.size ? [SCHEDULE] : []),
         ...(this.#onStatus ? [STATUS] : []), ...(this.#onChannelConnected ? [CHANNEL_CONNECTED] : []), ...(this.#onAccountChange ? [ACCOUNT_CHANGED] : []), ...(this.#onEnvelope ? [ENVELOPE] : []), ...(this.#onLimit ? [LIMIT] : []), ...(this.#onLimitNear ? [LIMIT_NEAR] : []),
-        ...(sales?.declared.inStars ? [SALE_PAID, SALE_REFUNDED] : [])],
+        ...(sales?.declared.inStars || sales?.declared.inMoney ? [SALE_PAID, SALE_REFUNDED] : [])],
       ...(sales ? { ventes: sales.declared.toWire() } : {}),
       ...(this.#messageLimits.length ? { limites: this.#messageLimits.map((limit) => limit.toWire()) } : {}),
       ...(this.#callLimits ? { limites_d_appel: this.#callLimits } : {}),
