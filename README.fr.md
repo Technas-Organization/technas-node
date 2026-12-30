@@ -1910,6 +1910,13 @@ liste alors `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, de
   `bot.onCallKeys`.
 - `ctx.state` est l'état de l'appel : comptez chaque personne sous son `participant.id`. Dans `bot.onCallEnd`,
   `call.participants` porte les `.turns` de chaque personne encore présente.
+- Chacun paie ses propres tours. Dans `bot.onCallSpeech` et `bot.onCallKeys`, `ctx.credits` et les limites sont ceux
+  de `turn.speaker`, pas de l'admin qui a invité le bot : `ctx.credits.charge(…)` dépense les usages offerts et le
+  solde de la personne qui parle. Ce que le tour écrit (`say.text(…)`, `.link(…)`) part chez la personne qui parle,
+  dans sa discussion privée avec le bot, jamais dans le groupe ; si elle n'a pas encore de discussion privée avec le
+  bot, elle reçoit dans le groupe un bouton « Recevoir en privé », pour elle seule (valable 24 heures).
+  `bot.onCallStart` et `bot.onCallEnd` n'ont pas de `speaker` : là, crédits et écrits sont ceux de l'admin qui a
+  invité le bot.
 - Dans un appel avec une seule personne, et sur tout autre canal, `group` et `speaker` valent `null`, `participants` est
   vide et `.listenTo(…)` est ignoré. Pas encore ouvert sur tout Technas : là où il ne l'est pas, le dépôt est refusé.
 

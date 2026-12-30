@@ -1904,6 +1904,12 @@ lists `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, asked fo
   `say.listenToNobody()` hears nobody. The keys of everyone always reach `bot.onCallKeys`.
 - `ctx.state` is the state of the call: count each person under their `participant.id`. In `bot.onCallEnd`,
   `call.participants` carries the `.turns` of each person still there.
+- Each person pays for their own turns. In `bot.onCallSpeech` and `bot.onCallKeys`, `ctx.credits` and the limits are
+  those of `turn.speaker`, not of the admin who invited the bot: `ctx.credits.charge(…)` spends the speaker's free uses
+  and balance. What the turn writes (`say.text(…)`, `.link(…)`) goes to the speaker, in their private chat with the
+  bot, never to the group; a speaker who has no private chat with the bot yet gets a « Recevoir en privé » button in the
+  group, for them only (valid for 24 hours). `bot.onCallStart` and `bot.onCallEnd` have no speaker: there, credits and
+  writings are those of the admin who invited the bot.
 - In a call with one person, and on every other channel, `group` and `speaker` are `null`, `participants` is empty and
   `.listenTo(…)` is ignored. Not open on every Technas yet: where it is not, the deploy is refused.
 
