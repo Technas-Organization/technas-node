@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.78.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.79.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1845,6 +1845,24 @@ bot.onChoice("a", (message, ctx) => {
   arrives only when they tap it. So write a `notice` that says the content is WAITING ("your answer is waiting for
   you in private"), never that it has already been sent ("I sent it to you"): the sentence is then true in both
   cases. Outside a group `privately()` changes nothing: the same code answers WhatsApp or Telegram.
+- **Only the person sees it, in the group** (0.79.0): `reply.onlyToSender()` shows what the reply holds so far at its
+  place in the conversation of the group, to the person who just wrote, marked « Visible par toi seul ». The other
+  members do not receive it. What is chained after it goes to the group. Its buttons are silent, it sends no
+  notification and cannot be kept: for a certificate or a receipt, prefer `.privately()`. Where it cannot be shown
+  (`message.group.canShowToSender` is not true), it leaves in private, never to the group; `{ notice }` is the sentence
+  the group reads in that case. In a try: `new GroupChat({ canShowToSender: true })`, `turn.reply.toSender`.
+
+  ```ts
+  import { Bot, Channel, Message, Reply } from "technas/bot";
+
+  const bot: Bot = new Bot("quiz", { channels: [Channel.TECHNAS_CHAT] });
+  bot.groupChats();
+
+  bot.onMessage((message: Message): Reply => {
+    const mark: Reply = Reply.text("14 sur 20. Revois le passé simple.");
+    return mark.onlyToSender();
+  });
+  ```
 - **Who wrote**: `message.group.senderIsAdmin` is true for an admin of the group (who created it, or whom an admin
   named). Technas says it, the code never guesses it.
 - **Close and open the group**: `Reply.closeGroup()` (only the bot writes) and `Reply.openGroup()`, also chained

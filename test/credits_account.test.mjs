@@ -484,7 +484,7 @@ test("la version et le journal le disent", () => {
   const racine = new URL("../", import.meta.url);
   const lire = (nom) => readFileSync(new URL(nom, racine), "utf8");
   const haut = lire("CHANGELOG.md").split("## 0.74.0\n")[1].split("\n## ")[0];
-  assert.equal(JSON.parse(lire("package.json")).version, "0.78.0");
+  assert.equal(JSON.parse(lire("package.json")).version, "0.79.0");
   for (const dit of ["bot.linkAccounts()", "ctx.credits.shared", "sharedFrom", "accountChanged", "shared: false", "AccountBalance", "credits_accounts",
     "24 hours", "sync()", "flush()", "0.92.0"]) assert.ok(haut.includes(dit), dit);
   assert.ok(lire("AGENTS.md").includes("Un seul solde pour les messageries reliées"));
