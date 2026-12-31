@@ -482,7 +482,7 @@ const CLASSES = [
         + `(\`video\`, false; JPEG, \`fps\` a second, ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax}, ${LIMITS.callStreamFps} when you set nothing). At least one of the two. `
         + "onCallStart then receives `call.stream` (`url`, `secret`): give them to your server, which reads the stream with `connect(url, secret)` of technas/stream. "
         + "The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the language of the call; no byte leaves before its end. "
-        + `\`announce\` (${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters) is ADDED after that sentence and never replaces it: the announcement is mandatory, an empty \`announce\` is refused. `
+        + "The announcement is mandatory. `announce` is obsolete: accepted with a warning, never said; your bot can speak in its greeting. "
         + "One client per call: the first keeps the place. "
         + "`sendAudio`, `sendVideo` (false): your server may also send on the same connection, sound played as the voice of the assistant and images shown as its video "
         + "(a video call on Technas Chat); `call.stream.send` says what is granted for each call. `audio` is true when you leave it out, with `sendAudio` too: a bot whose "
@@ -1080,9 +1080,6 @@ const LIMIT_LIST = [
       + `${LIMITS.callVideoEvery} when you set nothing.` },
   { name: "call_stream_fps", value: [LIMITS.callStreamFpsMin, LIMITS.callStreamFpsMax], unit: "images a second",
     text: `bot.callStream({ fps }): ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax} images a second in the live stream of a video call, ${LIMITS.callStreamFps} when you set nothing.` },
-  { name: "call_stream_announce", value: [LIMITS.callStreamAnnounceMin, LIMITS.callStreamAnnounceMax], unit: "characters",
-    text: `bot.callStream({ announce }): ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters, a sentence of yours ADDED after the one Technas always says when your server connects. `
-      + "It never replaces it: the announcement of Technas is mandatory." },
   { name: "call_stream_send_audio", value: [640, 3200], unit: "bytes",
     text: "stream.sendAudio(pcm): one frame of sound Technas takes is 20 to 100 ms of 16-bit PCM, mono, 16,000 Hz (640 to 3,200 bytes); a longer buffer is cut for you, a shorter one is refused." },
   { name: "call_stream_send_image", value: 300000, unit: "bytes", text: "stream.sendVideo(jpeg): one JPEG of 300,000 bytes at most, 15 a second at most." },
@@ -1393,8 +1390,8 @@ export const handle = bot.handle;
           + "Called once. Needs onCallStart, and onCallSpeech or calls: Calls.AI.",
         "The caller is always told, by Technas: when your server really connects, a short sound, then a sentence of Technas, in the language of the call, says that the call is "
           + "sent live to an outside service used by your bot. No byte leaves before the end of that sentence, nothing is said for a stream nobody reads, and another sound says when your "
-          + `server leaves. announce (${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters) is ADDED after that sentence and never replaces it: the announcement is not optional, `
-          + "an empty announce is refused. If it cannot be said, nothing is streamed. In Technas Chat, a red band with a button that stops the stream stays on the screen of everyone in the call.",
+          + "server leaves. announce is obsolete: accepted with a warning, never said (your bot can speak in its greeting), and the announcement is not optional: "
+          + "if it cannot be said, nothing is streamed. In Technas Chat, a red band with a button that stops the stream stays on the screen of everyone in the call.",
         "bot.onCallStart receives call.stream (null for a bot without bot.callStream): url, secret, audio, video, fps. video is true only in a video call on Technas Chat whose "
           + "caller agreed that the bot sees the camera.",
         "Your code gives url and secret to YOUR server, in the body of a request. The secret opens the stream: it goes in the header Authorization: Bearer of the WebSocket, "
@@ -2111,7 +2108,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message. "
           + "channel, in the four call events: where the call takes place (left out by an older Technas: whatsapp). On phone, from is the number of the caller in digits, or "
           + "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be written during a phone call. "
-          + "For a bot whose manifest lists call.stream (with flux: { audio, video, images_par_s: 1 to 15, annonce: 10 to 300 characters, optional }), the event also carries "
+          + "For a bot whose manifest lists call.stream (with flux: { audio, video, images_par_s: 1 to 15 }), the event also carries "
           + "stream: { id, url: \"wss://bot.technas.fr/fonctions/flux/<id>\", secret, audio, video, images_par_s }: the live stream of the call, read by a WebSocket that sends "
           + "the secret in its Authorization header. call.stream is never sent as an event. When flux carries entrant: { audio, video } (what the server of the bot may send "
           + "into the call), stream also carries send: { audio, video }, what is granted for this call. entrant may carry coupure: false (bot.callStream({ interruptible: false })): "

@@ -168,8 +168,8 @@ test("the manifest carries entrant only when the server sends", () => {
   assert.deepEqual(fluxOf({ audio: true, video: true }), { audio: true, video: true, images_par_s: 5 });            // as before 0.69.0
   assert.ok(!("entrant" in fluxOf({ sendAudio: false, sendVideo: false })));
   assert.deepEqual(fluxOf({ sendAudio: true }), { audio: true, video: false, images_par_s: 5, entrant: { audio: true, video: false } });
-  assert.deepEqual(fluxOf({ video: true, fps: 10, sendVideo: true, announce: "Cet appel est écouté par notre assistant." }),
-    { audio: true, video: true, images_par_s: 10, annonce: "Cet appel est écouté par notre assistant.", entrant: { audio: false, video: true } });
+  assert.deepEqual(fluxOf({ video: true, fps: 10, sendVideo: true }),
+    { audio: true, video: true, images_par_s: 10, entrant: { audio: false, video: true } });
   assert.deepEqual(fluxOf({ sendAudio: true, sendVideo: true }).entrant, { audio: true, video: true });
   assert.equal(listens().callStream({ sendAudio: true }).manifest().evenements.at(-1), "call.stream");
 });
@@ -686,7 +686,7 @@ test("the guide tells what a server sends, and its example runs", async () => {
 
 test("the types: what is sent, the offer, the format, the replay", () => {
   const types = read("src/bot.d.mts");
-  for (const word of ["callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;",
+  for (const word of ["callStream(options?: { audio?: boolean; video?: boolean; fps?: number; /** @deprecated Accepted with a warning, never said: your bot can speak in its greeting. */ announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;",
     "readonly send: { readonly audio: boolean; readonly video: boolean };", "sendAudio?: boolean; sendVideo?: boolean });"]) {
     assert.ok(types.includes(word), word);
   }

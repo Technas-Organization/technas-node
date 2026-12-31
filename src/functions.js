@@ -599,8 +599,8 @@ function manifestDefects(m) {
     if ("annonce" in m.flux) {
       const length = typeof m.flux.annonce === "string" ? [...m.flux.annonce.trim().replace(/\s+/g, " ")].length : -1;
       if (length < LIMITS.callStreamAnnounceMin || length > LIMITS.callStreamAnnounceMax) {
-        defects.push(`\`flux.annonce\` has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters: a sentence of yours, added after the one Technas always says when your server connects. `
-          + "Leave it out for the words of Technas alone");
+        defects.push(`\`flux.annonce\` has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters. It is obsolete and no longer said: Technas announces the stream itself. `
+          + "Leave it out");
       }
     }
     if (!streamListed) defects.push("`flux` goes with \"call.stream\" in `evenements`: write bot.callStream(...) and let the manifest be built from the code");

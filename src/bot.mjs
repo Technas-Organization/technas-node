@@ -262,7 +262,7 @@ export const LIMITS = Object.freeze({
   callStreamFpsMin: 1,
   callStreamFpsMax: 15,
   callStreamFps: 5,
-  /** Characters of the announcement said before a call is streamed (`bot.callStream({ announce })`): least and most. */
+  /** Characters of `bot.callStream({ announce })`, obsolete: accepted at any length, and no longer said. */
   callStreamAnnounceMin: 10,
   callStreamAnnounceMax: 300,
   /** Seconds `ctx.later({ after })` waits: least and most (24 hours). Whole seconds. */
@@ -2322,6 +2322,8 @@ export const LOCAL_STREAM_URL = "wss://example.com/technas/streams/";
 const linkOf = new WeakMap();
 // The runs whose handler called stream.close(): their answer ends the stream.
 const streamClosed = new WeakSet();
+// What bot.callStream({ announce }) answers since Technas alone announces a stream.
+const ANNOUNCE_OBSOLETE = "bot.callStream({ announce }) is obsolete and is no longer said: Technas announces the stream itself; your bot can speak in its greeting. Leave it out.";
 
 /**
  * The live stream of the call an event belongs to: `turn.stream`, `change.stream`… in a bot that declared
@@ -10136,9 +10138,9 @@ export class Bot {
    * `stream.flush()` still drops the sound when YOU decide.
    *
    * The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the language of
-   * the call says that the call is sent live to an outside service. No byte leaves before its end. `announce` (10 to 300
-   * characters) is ADDED after that sentence and never replaces it: the announcement is mandatory, an empty `announce` is
-   * refused. `bot.onCallStream` tells your code who connects, leaves, is refused, or stops it.
+   * the call says that the call is sent live to an outside service. No byte leaves before its end. The announcement is
+   * mandatory. `announce` is obsolete: still accepted, with a warning, and never said; your bot can speak in its
+   * greeting. `bot.onCallStream` tells your code who connects, leaves, is refused, or stops it.
    *
    * Your server reads the stream with `connect(url, secret)` of `technas/stream`. Called once. Needs `onCallStart`,
    * and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is refused.
@@ -10169,23 +10171,13 @@ export class Bot {
       throw new BotError("invalid_bot", `bot.callStream({ fps }): fps is the images a second, a whole number from ${LIMITS.callStreamFpsMin} to ${LIMITS.callStreamFpsMax} `
         + `(${LIMITS.callStreamFps} when you set nothing), received ${show(fps)}.`);
     }
-    let words = null;
     if (announce !== undefined && announce !== null) {
-      if (typeof announce !== "string") throw new BotError("invalid_bot", `bot.callStream({ announce }): a text, received ${show(announce)}.`);
-      words = announce.trim().replace(/\s+/g, " ");                 // as Technas keeps it: spaces folded, then measured
-      if (!words) {
-        throw new BotError("invalid_bot", "bot.callStream({ announce }) is empty. The announcement is mandatory: Technas always tells the caller that the call is listened to, "
-          + "and announce is a sentence of yours added after its own. Write it, or leave announce out.");
-      }
-      const length = [...words].length;
-      if (length < LIMITS.callStreamAnnounceMin || length > LIMITS.callStreamAnnounceMax) {
-        throw new BotError("invalid_bot", `bot.callStream({ announce }): the announcement has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters, `
-          + `this one has ${length}.`);
-      }
+      if (typeof announce !== "string") throw new BotError("invalid_bot", `bot.callStream({ announce }): a text, received ${show(announce)}. ${ANNOUNCE_OBSOLETE}`);
+      globalThis.process?.emitWarning?.(ANNOUNCE_OBSOLETE, "DeprecationWarning");      // accepted, never sent nor said
     }
     // entrant: absent when the server sends nothing, so that nothing changes for a bot that only listens.
     // coupure: written only when false, so that the manifest of a bot that sets nothing stays the one it was.
-    this.#stream = { audio, video, images_par_s: fps, ...(words === null ? {} : { annonce: words }),
+    this.#stream = { audio, video, images_par_s: fps,
       ...(sendAudio || sendVideo ? { entrant: { audio: sendAudio, video: sendVideo, ...(interruptible ? {} : { coupure: false }) } } : {}) };
     return this;
   }

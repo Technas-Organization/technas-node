@@ -128,9 +128,9 @@ export declare const LIMITS: Readonly<{
   callStreamFpsMax: number;
   /** Images a second of the live stream of a call when the bot sets nothing: 5. */
   callStreamFps: number;
-  /** Characters of the announcement said before a call is streamed (`bot.callStream({ announce })`): 10 at least. */
+  /** @deprecated `bot.callStream({ announce })` is accepted at any length, and no longer said. */
   callStreamAnnounceMin: number;
-  /** Characters of the announcement: 300 at most. */
+  /** @deprecated `bot.callStream({ announce })` is accepted at any length, and no longer said. */
   callStreamAnnounceMax: number;
   /** Seconds `ctx.later({ after })` waits: 5 at least. */
   laterMin: number;
@@ -5653,8 +5653,8 @@ export declare class Bot {
    * camera (`video`, false; `fps` a second, 1 to 15, 5 when you set nothing). At least one of the two. `bot.onCallStart`
    * then receives `call.stream` (`url`, `secret`), which your code gives to your server (`technas/stream`).
    * The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the language of the
-   * call; no byte leaves before its end. `announce` (10 to 300 characters) is ADDED after that sentence and never replaces
-   * it; the announcement is mandatory, an empty `announce` is refused. Called once. Needs `onCallStart`.
+   * call; no byte leaves before its end. The announcement is mandatory. `announce` is obsolete: accepted
+   * with a warning, never said; your bot can speak in its greeting. Called once. Needs `onCallStart`.
    *
    * `sendAudio`, `sendVideo` (false): your server may also SEND on the same connection, sound played as the voice of
    * the assistant (`stream.sendAudio`, `stream.flush`) and images shown as its video (`stream.sendVideo`, in a video
@@ -5688,7 +5688,7 @@ export declare class Bot {
    * the deploy is refused.
    */
   groupCalls(): this;
-  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
+  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; /** @deprecated Accepted with a warning, never said: your bot can speak in its greeting. */ announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
    * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.
