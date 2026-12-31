@@ -1939,8 +1939,9 @@ Off unless the bot writes `bot.groupCalls()`, which needs `bot.groupChats()` and
 lists `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, asked for, never received).
 
 - `call.group` is a `CallGroup`: `.id` (the same as `message.group.id`), `.name`, `.size`. `call.participants` are the
-  people in the call right now, the bot aside: `Participant` objects, `.id` (`tc-` then a UUID), `.name`, `.camera` (true
-  when that person agreed to show their camera to the bot).
+  people in the call right now, the bot aside: `Participant` objects, `.id` (`tc-` then a UUID), `.name`, `.camera`
+  (always `false`: no camera leaves a group call, not even the one of the admin who invited the bot;
+  `bot.onCallVideo` receives nothing, and `bot.callStream` gives the sound of that admin only, never of the others).
 - `turn.speaker` (`bot.onCallSpeech`, `bot.onCallKeys`) is who just spoke or typed. Technas says it: the code never does.
 - The bot hears ONE person at a time: the admin who invited it first, then whoever `say.listenTo(participant)` names.
   `turn.nextParticipant()` goes round the group, `null` when nobody else is there; `.listenTo(null)` changes nothing.

@@ -1948,8 +1948,9 @@ bot.onCallSpeech((turn, ctx) => {
 liste alors `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, demandé, jamais reçu).
 
 - `call.group` est un `CallGroup` : `.id` (le même que `message.group.id`), `.name`, `.size`. `call.participants` sont les
-  personnes présentes dans l'appel, sans le bot : des `Participant`, `.id` (`tc-` puis un UUID), `.name`, `.camera` (vrai
-  quand cette personne a accepté de montrer sa caméra au bot).
+  personnes présentes dans l'appel, sans le bot : des `Participant`, `.id` (`tc-` puis un UUID), `.name`, `.camera`
+  (toujours `false` : aucune caméra ne sort d'un appel de groupe, pas même celle de l'admin qui a invité le bot ;
+  `bot.onCallVideo` ne reçoit rien, et `bot.callStream` ne donne que le son de cet admin, jamais celui des autres).
 - `turn.speaker` (`bot.onCallSpeech`, `bot.onCallKeys`) est la personne qui vient de parler ou de taper. C'est Technas qui
   le dit : jamais le code.
 - Le bot entend UNE personne à la fois : d'abord l'admin qui l'a invité, puis celle que nomme

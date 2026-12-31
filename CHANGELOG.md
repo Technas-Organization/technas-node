@@ -23,6 +23,7 @@
   stream itself, when your server connects; your bot can speak in its greeting. Leave it out.
 - `replay(…)` behaves the same way on your machine: one client, the resume token, and `await played.stop()` (or
   `played.stop({ byBot: true })`).
+- Said in the docs: no camera leaves a group call, and its stream carries the sound of the admin who invited the bot only.
 - technas-python 0.101.0 has the same (`@bot.on_call_stream`, `change.stream.close()`, `connect(url, secret, resume=…)`).
 
 ## 0.82.0
