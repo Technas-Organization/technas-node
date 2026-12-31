@@ -233,6 +233,24 @@ test("until Technas Chat sells, nothing changes there", async () => {
   assert.ok(open.includes("500 FCFA / 0,99"), open);
 });
 
+test("the bot knows that a sale in Technas Chat is a test", async () => {
+  const seen = [];
+  const bot = new Bot("tutor", { channels: [Channel.TECHNAS_CHAT] });
+  bot.sell([new Product("exam", "Exam", { cfa: 500 })], CONTACT);
+  bot.onPaid(() => Reply.text("ok"));
+  bot.onMessage((message, ctx) => {
+    seen.push(ctx.sales.test);
+    return Reply.text("ok");
+  });
+  const event = { type: "technas_chat.message", from: ME, text: "buy", channel: "technas_chat" };
+  for (const sales of [{ technas_chat: "open", technas_chat_test: true }, { technas_chat: "open" }, { technas_chat: "open", technas_chat_test: "yes" }]) {
+    await bot.handle({ ...event, sales: { stars: "stars_off", ...sales } }, {});
+  }
+  assert.deepEqual(seen, [true, false, false]);
+  await bot.testMessage("buy", { channel: Channel.TECHNAS_CHAT });
+  assert.equal(seen.at(-1), true);
+});
+
 test("a pack paid in money is credited once and taken back once", async () => {
   const bot = chatTutor();
   const paid = await bot.testPaid("credits_pack_100", { sender: ME });

@@ -197,8 +197,10 @@ export class SalesView {
   #chat;
 
   /** @internal Given by the context: read `ctx.sales`. */
-  constructor(ctx, declared, stars, technasChat = "") {
+  constructor(ctx, declared, stars, technasChat = "", test = false) {
     this.#chat = technasChat;
+    /** `true`: what this person buys in Technas Chat is a test, no money moves. Only your testers see it. */
+    this.test = test;
     this.#ctx = ctx;
     this.#declared = declared;
     this.#stars = stars;

@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.83.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.84.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -2009,7 +2009,10 @@ picks a pack and pays on Technas Pay; the money goes to your Technas Pay account
 is confirmed, once per payment, and a full refund takes it back. `bot.onPaid` receives the sale (`sale.amount`,
 `sale.currency`; `sale.stars` is 0). Technas opens this account by account: until then `ctx.credits.checkout` gives a payment link,
 as before. Cards are not open to outside developers there yet: give every pack a `cfa` price, a pack with only `eur` is not
-shown. The buyer stays anonymous to you: the Console shows a buyer reference, with no name or e-mail. Try it: `bot.testPaid("credits_pack_100", { sender: "tc-…" })`.
+shown. The buyer stays anonymous to you: the Console shows a buyer reference, with no name or e-mail. On the web only for now:
+the mobile app shows no payment. **Real payments are not open yet.** Until then your testers alone see the button, no money moves, and
+`ctx.sales.test` is true: a bot in trial receives the sale with `sale.test`, a bot open to everyone receives nothing, so a test
+never gives real credits. Try it: `bot.testPaid("credits_pack_100", { sender: "tc-…" })`.
 
 **Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
 

@@ -66,6 +66,8 @@ export type Request =
 export declare class SalesView {
   private constructor();
   get channel(): "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat";
+  /** `true`: what this person buys in Technas Chat is a test, no money moves. Only your testers see it. */
+  readonly test: boolean;
   /** How `product` is paid on this channel, or null: do not show its price here. */
   method(product: string | Product): Method | null;
   /** The products this person can pay for on this channel. */

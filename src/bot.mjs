@@ -5222,7 +5222,7 @@ export class Context {
    */
   get sales() {
     if (!this.#sales?.declared) throw new BotError("invalid_sale", 'ctx.sales needs bot.sell([new Product("exam", "Mock exam", { stars: 77 })], { support, terms }) first.');
-    return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars, this.#sales.technasChat);
+    return new this.#sales.kit.SalesView(this, this.#sales.declared, this.#sales.stars, this.#sales.technasChat, this.#sales.test);
   }
 
   /**
@@ -9182,7 +9182,8 @@ export class Bot {
   #salesOf(event, raw) {
     const sales = this.#sales();
     const local = raw?.callLabel === undefined;
-    return sales && { ...sales, stars: event?.sales?.stars ?? (local ? "open" : "stars_off"), technasChat: event?.sales?.technas_chat ?? (local ? "open" : "") };
+    return sales && { ...sales, stars: event?.sales?.stars ?? (local ? "open" : "stars_off"), technasChat: event?.sales?.technas_chat ?? (local ? "open" : ""),
+      test: event?.sales?.technas_chat_test === true || Boolean(local) };
   }
 
   /**
