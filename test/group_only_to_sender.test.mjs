@@ -1,4 +1,4 @@
-// 0.79.0: in a group of Technas Chat, a message shown to the person who wrote and to nobody else (`reply.onlyToSender`,
+// 0.80.0: in a group of Technas Chat, a message shown to the person who wrote and to nobody else (`reply.onlyToSender`,
 // `Audience.SENDER`, `message.group.canShowToSender`). Where Technas cannot show it, it leaves in private: never to the
 // group. No test here reaches a network.
 import assert from "node:assert/strict";

@@ -185,7 +185,7 @@ test("the types say the call of a group", () => {
 // ── The version and what is written about it ─────────────────────────────────────────────────────
 
 test("the version, the changelog and the documents tell the call of a group", () => {
-  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.79.0", "0.79.0"]);
+  assert.deepEqual([VERSION, JSON.parse(read("package.json")).version], ["0.80.0", "0.80.0"]);
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.77.0\n"));
   const names = ["bot.groupCalls()", "CallGroup", "Participant", "speaker", "nextParticipant()", "listenTo(", "listenToNobody()"];
   for (const said of [...names, "EventType.TECHNAS_CHAT_GROUP_CALLS", "technas-python 0.95.0"]) assert.ok(top.includes(said), said);

@@ -166,6 +166,7 @@ const GROUPS = [
     ["profile export <number>", "what each bot of the app keeps of one person"],
     ["profile erase <number>", "forget one person in every bot of the app"],
     ["channels connect <name> <instagram|messenger|whatsapp> --return-url URL", "a link the owner of the account opens to connect it to the bot"],
+    ["channels disconnect <name> <channel> <account>", "the bot answers nothing on this account any more"],
     ["channels list <name>", "the Instagram accounts, Facebook pages and WhatsApp numbers connected to a bot"],
     ["promote <name> --from internal|external", "move a tested version up: internal, external, then production"],
     ["rollback <name> [version]", "put an earlier version back in service (default: the previous one)"],
@@ -221,13 +222,13 @@ class Usage extends Error {}
 // How many arguments each command takes: [least, most].
 const ARITY = { login: [0, 1], logout: [0, 0], upgrade: [0, 0], mcp: [0, 0], guide: [0, 0], init: [0, 1], run: [0, 1], chat: [0, 1], check: [0, 1], "menus record": [0, 1], deploy: [0, 1], list: [0, 0], versions: [1, 1], tracks: [1, 1], promote: [1, 1], rollback: [1, 2],
   logs: [1, 1], invoke: [1, 2], remove: [1, 1], handoffs: [0, 0], handback: [0, 1], phone: [0, 0], "secrets set": [2, 2], "secrets unset": [2, 2], "secrets list": [1, 1],
-  "channels connect": [2, 2], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
+  "channels connect": [2, 2], "channels disconnect": [3, 3], "channels list": [1, 1], "settings set": [3, 3], "settings unset": [2, 2], "settings list": [1, 1],
   "profile get": [2, 2], "profile delete": [2, 2], "profile export": [1, 1], "profile erase": [1, 1] };
 // Commands that work on this machine, without a secret.
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
 const VALUED = { "--device": "device", "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--call-microphone": "callMicrophone", "--microphone-at": "microphoneAt", "--interrupted-at": "interruptedAt", "--reason": "reason",
-  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--schedule": "schedule",
+  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--reference": "reference", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -1814,20 +1815,27 @@ const COMMANDS = {
       throw new Usage(`--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels connect ${name} ${channel} --return-url https://example.com/connected`);
     }
     if (flags.expiresIn !== undefined && !/^[0-9]{1,6}$/.test(flags.expiresIn)) throw new Usage("--expires-in is a whole number of seconds, 300 to 86400");
-    const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }) });
+    const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }), ...(flags.reference === undefined ? {} : { reference: flags.reference }) });
     const [where, account] = { instagram: ["Instagram", "Instagram account"], messenger: ["Messenger", "Facebook page"], whatsapp: ["WhatsApp", "WhatsApp number"] }[channel];
     out.say(`Send this link to the owner of the ${account}: they open this link to connect it to ${name} on ${where}. It is valid for ${tui.span(link.expiresIn)}.\n${link.url}\n`
       + `Your return page then receives ?channel=${channel}&result=… (${Object.values(ChannelLinkResult).join(", ")}).`,
     { url: link.url, expires_in: link.expiresIn, channel: link.channel, function: link.function });
     return 0;
   },
+  async "channels disconnect"(functions, flags, [name, channel, account], out) {
+    if (!LINK_CHANNELS.includes(channel)) throw new Usage("the channel is instagram, messenger or whatsapp, e.g. technas channels disconnect my_bot instagram 17841400000000001");
+    const disconnected = await functions.channels.disconnect(name, channel, account);
+    const where = { instagram: "Instagram", messenger: "Messenger", whatsapp: "WhatsApp" }[channel];
+    out.say(disconnected ? `${name}: ${account} is disconnected from ${where}` : `${account} is not connected to ${name} on ${where}`, { disconnected });
+    return 0;
+  },
   async "channels list"(functions, flags, [name], out) {
     const found = await functions.channels.list(name);
     out.say(found.length ? found.map((x) => `${x.channel.padEnd(10)} ${x.name ?? "-"} (${x.account})  ${x.open ? "open" : "not open"}`
-      + `${x.quietAfterTeamReplyMin ? `, silent ${x.quietAfterTeamReplyMin} min after your team answers` : ""}`).join("\n")
+      + `${x.quietAfterTeamReplyMin ? `, silent ${x.quietAfterTeamReplyMin} min after your team answers` : ""}${x.reference ? `  reference ${x.reference}` : ""}`).join("\n")
       : `${name} has no Instagram account, no Facebook page and no WhatsApp number connected`,
     { accounts: found.map((x) => ({ channel: x.channel, account: x.account, name: x.name, function: x.function, open: x.open, connected_at: x.connectedAt,
-      quiet_after_team_reply_min: x.quietAfterTeamReplyMin })) });
+      quiet_after_team_reply_min: x.quietAfterTeamReplyMin, reference: x.reference })) });
     return 0;
   },
   async "settings list"(functions, flags, [name], out) {
@@ -2081,7 +2089,7 @@ async function command(argv, io) {
     if (!(command in ARITY)) throw new Usage("unknown command. Try: technas --help");
     const [least, most] = ARITY[command];
     if (args.length < least) {
-      throw new Usage(`\`technas ${command}\` needs ${least === 3 ? "a name, a setting and a value"
+      throw new Usage(`\`technas ${command}\` needs ${least === 3 ? (command.startsWith("channels") ? "a name, a channel (instagram, messenger or whatsapp) and the id of the account" : "a name, a setting and a value")
         : least === 2 ? (command.startsWith("settings") ? "a name and a setting" : command.startsWith("channels") ? "a name and a channel (instagram, messenger or whatsapp)" : command.startsWith("profile") ? "a name and a phone number" : "a name and a key")
           : command.startsWith("profile") ? "a phone number" : "a name"}. `
         + `Try: technas ${command} --help`);

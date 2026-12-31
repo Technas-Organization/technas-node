@@ -2251,6 +2251,18 @@ export declare class Location {
   constructor(fields?: { latitude?: number; longitude?: number });
 }
 
+/** The Instagram account or the Facebook page that received a message: `message.receiver`. */
+export declare class Receiver {
+  /** @param id The id Meta gives the account or the page. */
+  constructor(id: string, options?: { reference?: string | null });
+  static fromEvent(raw: unknown): Receiver | null;
+  /** The id Meta gives the account or the page: the `account` of `t.functions.channels.list`. */
+  readonly id: string;
+  /** Yours: the `reference` of the link that connected it (whose account it is on your side), or null. */
+  readonly reference: string | null;
+  toWire(): { id: string; reference: string | null };
+}
+
 /** The message a person answers, when they answer one in particular. */
 export declare class Quoted {
   /** The id of the message answered: the `id` of an earlier message. */
@@ -2362,6 +2374,8 @@ export declare class GroupChat {
 export declare class Message {
   /** The group this message was written in, for a bot with `bot.groupChats()`. Null in a private conversation. */
   readonly group: GroupChat | null;
+  /** The Instagram account or the Facebook page that received this message, when one bot answers for several. Null on the other channels. */
+  readonly receiver: Receiver | null;
   /** The id of this message, or null. Give the message to `.quote(…)` to answer it in particular. */
   readonly id: string | null;
   /** What the person wrote. With a choice: the title of the button. With a file: its caption, or "". */
@@ -3629,6 +3643,12 @@ export declare class Reply {
   static closeGroup(): Reply;
   /** Opens the group again: everybody writes. Then chain: `Reply.openGroup().text("C'est fini, bravo !")`. */
   static openGroup(): Reply;
+  /**
+   * Says nothing, on purpose: nothing is sent, not even the `fallback`, and in a private conversation the message is
+   * not counted in your envelope (the compute of the run is). A handler that returns nothing by mistake is still an
+   * error. Nothing can be chained after it. Not for `bot.beforeReply`, nor on a call (`Say.silence()`).
+   */
+  static silence(): Reply;
   /** One text, 3,500 characters at most. */
   static text(text: string): Reply;
   /** A text and a link. */
@@ -3821,6 +3841,8 @@ export declare class Reply {
   readonly kept: Handle | null;
   /** The choices offered, or an empty list. */
   readonly options: readonly Choice[];
+  /** True for `Reply.silence()`. */
+  readonly saysNothing: boolean;
   /** True when the reply hands the conversation to a person. */
   readonly handsOff: boolean;
   /**
@@ -3828,7 +3850,7 @@ export declare class Reply {
    * `.closeGroup`, `{ silent: true }`) and the handle of `.keep` are written by the turn that can carry them: read
    * `turn.wire` after `bot.testMessage(…, { group })`.
    */
-  toWire(): { actions: WireAction[]; citer?: string; suivre?: string };
+  toWire(): { actions: WireAction[]; citer?: string; suivre?: string; silence?: true };
 }
 
 // ---- Voice calls ---------------------------------------------------------------------------------
@@ -4809,7 +4831,7 @@ export declare class CallbackTurn {
 
 /** A WhatsApp number, an Instagram account or a Facebook page was just connected to the bot with a link: what `bot.onChannelConnected` receives. */
 export declare class ChannelConnected {
-  constructor(fields?: { channel?: string; accountId?: string; accountName?: string });
+  constructor(fields?: { channel?: string; accountId?: string; accountName?: string; reference?: string | null });
   static fromEvent(event: unknown): ChannelConnected;
   /** `Channel.WHATSAPP`, `Channel.INSTAGRAM` or `Channel.MESSENGER`. */
   readonly channel: "instagram" | "messenger" | "whatsapp" | (string & {});
@@ -4817,6 +4839,8 @@ export declare class ChannelConnected {
   readonly accountId: string;
   /** Its name there ("salon.awa"), "" when Technas does not know it. */
   readonly accountName: string;
+  /** The `reference` given to `t.functions.channels.link(…, { reference })`, or null. */
+  readonly reference: string | null;
 }
 
 /** What `bot.testChannelConnected` gives back: one account just connected, played as Technas would play it. */
@@ -4868,6 +4892,8 @@ export declare class StatusResult {
 }
 
 export interface TestMessageOptions {
+  /** On `Channel.INSTAGRAM` or `Channel.MESSENGER`: the account the person wrote to, when one bot answers for several. */
+  receiver?: Receiver | null;
   /** What `ctx.track` gives. Default `Track.PRODUCTION`. */
   track?: TrackName;
   /** The memory of the conversation before this message. Default `{}`. */
@@ -5362,7 +5388,7 @@ export declare class Bot {
     settings?: Record<string, unknown> }): Promise<AccountChangeResult>;
   onChannelConnected(handler: (connected: ChannelConnected, ctx: Context) => void | Promise<void>): this;
   /** Plays an account that was just connected with a link, here. Nothing is connected, nothing is sent. */
-  testChannelConnected(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string; state?: State;
+  testChannelConnected(channel?: "instagram" | "messenger" | "whatsapp", options?: { accountId?: string; accountName?: string; reference?: string | null; state?: State;
     secrets?: Record<string, string>; now?: Date; log?: (...values: unknown[]) => void; technas?: object; settings?: Record<string, unknown> }): Promise<ChannelConnectedResult>;
   /**
    * How long Technas waits for the person to stop typing, then hands the bot their messages ONCE (`message.texts`,
