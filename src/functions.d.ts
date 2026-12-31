@@ -1,7 +1,7 @@
 import type { LimitReached, TechnasError } from "./whatsapp.js";
 import type { Allowed, AutoTopUp, Blocked, CountryCode, CountryMessage, LimitMessage, MaxPricePerMessage, Threshold } from "./limits.js";
 
-import type { TrackName } from "./bot.mjs";
+import type { Duration, TrackName } from "./bot.mjs";
 
 export { LimitReached, TechnasError };
 export declare const DEFAULT_BASE_URL: string;
@@ -1276,8 +1276,12 @@ export interface TechnasFunctions {
   /** Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link. Opened account by account (`channel_link_unavailable` before). */
   channels: {
     /** `reference` (Instagram and Messenger): whose account it is on your side, when one bot answers for many customers: 1 to 64 characters among A-Z a-z 0-9 _ -. */
-    link(name: string, channel: "instagram" | "messenger" | "whatsapp", options: { returnUrl: string; expiresIn?: number; reference?: string }): Promise<ChannelLink>;
+    link(name: string, channel: "instagram" | "messenger" | "whatsapp", options: { returnUrl: string; expiresIn?: number; reference?: string;
+      /** The silence of the bot for a person after the owner answered them (Instagram and Messenger): 0 to 24 hours. */
+      quietAfterTeamReply?: Duration }): Promise<ChannelLink>;
     list(name: string): Promise<ConnectedAccount[]>;
+    /** The silence of the bot for a person after the owner of this connected account answered them: `Duration.ZERO` to 24 hours. */
+    setQuietAfterTeamReply(name: string, channel: "instagram" | "messenger", account: string, quiet: Duration): Promise<ConnectedAccount>;
     /** The bot answers nothing on this account any more. False when it was not connected to this bot. */
     disconnect(name: string, channel: "instagram" | "messenger" | "whatsapp", account: string): Promise<boolean>;
   };
