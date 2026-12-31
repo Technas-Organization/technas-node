@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.81.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.82.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -1882,7 +1882,9 @@ bot.onChoice("a", (message, ctx) => {
   poignée n'est jamais une chaîne nue, et le code ne voit jamais l'identifiant du message. Technas garde 20 poignées
   par conversation, 24 heures.
 - **La limite** : un bot répond à 30 tours par heure dans un même groupe, quel que soit l'auteur
-  (`Limit.GROUP_TURNS_PER_HOUR`).
+  (`Limit.GROUP_TURNS_PER_HOUR`). Les boutons silencieux ont les leurs : 60 par heure et par personne
+  (`Limit.GROUP_TAPS_PER_PERSON_HOUR`), 20 000 par jour pour ton compte (`Limit.GROUP_TAPS_PER_DAY`), moins si le code de
+  ton bot est long. Ils ne comptent pas dans tes messages.
 - À essayer : `const turn = await bot.testMessage("@dodokpo attestation", { channel: Channel.TECHNAS_CHAT, group: new
   GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true }) })`, puis
   `turn.reply.private` (ce qui part en privé), `turn.reply.group` (ce que le groupe lit) et `turn.wire`.

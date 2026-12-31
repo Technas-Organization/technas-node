@@ -26,6 +26,10 @@ export declare const Limit: {
   readonly BOT_MESSAGES_PER_USER_MONTH: "bot_messages_per_user_month";
   /** The turns a bot answers in ONE group of Technas Chat, whoever writes: 30 an hour. */
   readonly GROUP_TURNS_PER_HOUR: "group_turns_per_hour";
+  /** The silent buttons ONE person taps in a group of Technas Chat: 60 an hour. */
+  readonly GROUP_TAPS_PER_PERSON_HOUR: "group_taps_per_person_hour";
+  /** All the silent buttons tapped in the groups of your account: 20,000 a day, fewer if the code of your bot is slow. */
+  readonly GROUP_TAPS_PER_DAY: "group_taps_per_day";
 };
 export type LimitCode = (typeof Limit)[keyof typeof Limit];
 export { LIMIT_CAPS, LIMIT_MESSAGE_LANGUAGES, LimitHit, LimitMessage, LimitNear, LimitScope, Limits, MAX_CALL_ALERTS, MAX_CALL_DURATION_MIN, MaxCallDuration, MessageDeLimite, PerBot, PerUser, Period, Periode, Portee, Usage } from "./bot.mjs";

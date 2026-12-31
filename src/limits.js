@@ -40,6 +40,9 @@ export const Limit = Object.freeze({
   BOT_MESSAGES_PER_USER_MONTH: "bot_messages_per_user_month",
   // The groups of Technas Chat: the turns a bot answers in ONE group, whoever writes (30 an hour)
   GROUP_TURNS_PER_HOUR: "group_turns_per_hour",
+  // The silent buttons of a group: what ONE person taps (60 an hour), and all the taps of your account (20,000 a day)
+  GROUP_TAPS_PER_PERSON_HOUR: "group_taps_per_person_hour",
+  GROUP_TAPS_PER_DAY: "group_taps_per_day",
 });
 
 // The limits of a bot live in bot.mjs, which travels alone with a hosted bot: one definition, here re-exported.
