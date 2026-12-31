@@ -32,13 +32,17 @@ export type RefusalReason = (typeof RefusalReason)[keyof typeof RefusalReason];
 
 /** One thing the bot sells. `kind`: Kind.DIGITAL by default. `stars`: its price in Telegram Stars, for a digital product only. */
 export declare class Product {
-  constructor(id: string, name: string, options?: { description?: string; kind?: Kind; stars?: number | null; photo?: string | null });
+  constructor(id: string, name: string, options?: { description?: string; kind?: Kind; stars?: number | null; photo?: string | null; cfa?: number | null; eur?: number | null });
   readonly id: string;
   readonly name: string;
   readonly description: string;
   readonly kind: Kind;
   readonly stars: number | null;
   readonly photo: string | null;
+  /** Its price in Technas Chat: mobile money (`cfa`), card (`eur`). The packs of `bot.credits` fill them by themselves. */
+  readonly cfa: number | null;
+  readonly eur: number | null;
+  readonly inMoney: boolean;
 }
 
 export interface RequestOptions {
@@ -61,7 +65,9 @@ export type Request =
 /** `ctx.sales`: what the person of this turn may buy, here. */
 export declare class SalesView {
   private constructor();
-  get channel(): "whatsapp" | "instagram" | "messenger" | "telegram";
+  get channel(): "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat";
+  /** `true`: what this person buys in Technas Chat is a test, no money moves. Only your testers see it. */
+  readonly test: boolean;
   /** How `product` is paid on this channel, or null: do not show its price here. */
   method(product: string | Product): Method | null;
   /** The products this person can pay for on this channel. */
@@ -70,14 +76,16 @@ export declare class SalesView {
   request(product: string | Product, options?: RequestOptions): Request;
 }
 
-/** A payment in Telegram Stars, received (`bot.onPaid`) or given back (`bot.onRefunded`). `id` names it for ever. */
+/** A payment received (`bot.onPaid`) or given back (`bot.onRefunded`): in Telegram Stars, or in money in Technas Chat. `id` names it for ever. */
 export declare class Sale {
   private constructor();
   readonly id: string;
   readonly product: string;
   readonly title: string;
-  /** The price paid, in Stars. Never euros. */
+  /** The price paid, in Stars. Never euros: 0 for a payment in money. */
   readonly stars: number;
+  /** The price paid, as written, in `currency` ("XTR", "XOF", "XAF", "EUR"): "77", "500", "0.99". */
+  readonly amount: string;
   readonly currency: string;
   readonly data: Record<string, unknown>;
   readonly paidAt: Date | null;
@@ -89,4 +97,4 @@ export declare class Sale {
 }
 
 /** The table of the means: `{ method }` or `{ reason }`. */
-export declare function choose(product: Product | null, channel: string, stars: string, page?: string | null): { method: Method | null; reason: RefusalReason | null };
+export declare function choose(product: Product | null, channel: string, stars: string, page?: string | null, technasChat?: string): { method: Method | null; reason: RefusalReason | null };

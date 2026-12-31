@@ -34,7 +34,7 @@ import { BotError, Reply, channelOfPerson } from "./bot.mjs";
 
 /** The currency of Telegram Stars. */
 export const STARS = "XTR";
-const LIMITS = Object.freeze({ products: 50, name: 32, description: 255, stars: 100_000, data: 1024, text: 1000, button: 20 });
+const LIMITS = Object.freeze({ products: 50, name: 32, description: 255, stars: 100_000, cfa: 1_000_000, eur: 9_999.99, data: 1024, text: 1000, button: 20 });
 const ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const CONTACT_RE = /^(?:[^@\s]+@[^@\s]+\.[^@\s]+|https:\/\/\S+)$/;
 const PAGE_RE = /^https:\/\/pay-api\.technas\.fr\/checkout\/\S+$/;
@@ -93,9 +93,9 @@ export const RefusalReason = Object.freeze({
 
 /** One thing the bot sells. `id`: lower-case letters, digits and _. `name`: 32 characters at most, what the invoice shows. */
 export class Product {
-  /** @param {string} id @param {string} name @param {{ description?: string, kind?: string, stars?: number | null, photo?: string | null }} [options] */
+  /** @param {string} id @param {string} name @param {{ description?: string, kind?: string, stars?: number | null, photo?: string | null, cfa?: number | null, eur?: number | null }} [options] */
   constructor(id, name, options) {
-    const { description = null, kind = Kind.DIGITAL, stars = null, photo = null } = optionsOf(options, ["description", "kind", "stars", "photo"], "new Product(id, name, options)");
+    const { description = null, kind = Kind.DIGITAL, stars = null, photo = null, cfa = null, eur = null } = optionsOf(options, ["description", "kind", "stars", "photo", "cfa", "eur"], "new Product(id, name, options)");
     if (typeof id !== "string" || !ID_RE.test(id)) throw new SalesError(`new Product(${JSON.stringify(id)}, …): an id in lower-case letters, digits and _, e.g. "exam".`);
     if (!words(name, LIMITS.name)) throw new SalesError(`The name of the product "${id}" has 1 to ${LIMITS.name} characters.`);
     const said = description || name;
@@ -107,6 +107,9 @@ export class Product {
       }
       if (!Number.isInteger(stars) || stars < 1 || stars > LIMITS.stars) throw new SalesError(`new Product("${id}", …, { stars }): a whole number of Stars from 1 to 100,000.`);
     }
+    if ((cfa !== null || eur !== null) && kind !== Kind.DIGITAL) throw new SalesError(`The product "${id}" is not digital: remove \`cfa\` and \`eur\`, its Technas Pay page has its price.`);
+    if (cfa !== null && (!Number.isInteger(cfa) || cfa < 1 || cfa > LIMITS.cfa)) throw new SalesError(`new Product("${id}", …, { cfa }): a whole number of CFA francs from 1 to 1,000,000.`);
+    if (eur !== null && !(typeof eur === "number" && eur >= 0.01 && eur <= LIMITS.eur && Number(eur.toFixed(2)) === eur)) throw new SalesError(`new Product("${id}", …, { eur }): a price in euros with 2 decimals at most, e.g. eur: 0.99.`);
     if (photo !== null && (typeof photo !== "string" || !photo.startsWith("https://"))) throw new SalesError(`The photo of the product "${id}" is an https:// address.`);
     this.id = id;
     this.name = name.trim();
@@ -114,13 +117,20 @@ export class Product {
     this.kind = kind;
     this.stars = stars;
     this.photo = photo;
+    this.cfa = cfa;
+    this.eur = eur;
     Object.freeze(this);
   }
+
+  /** Has it a price in Technas Chat (`cfa`, `eur`)? */
+  get inMoney() { return this.cfa !== null || this.eur !== null; }
 
   /** As Technas receives it. You never need to call it. */
   toWire() {
     return { id: this.id, titre: this.name, description: this.description, nature: WIRE_KINDS[this.kind],
-      ...(this.stars === null ? {} : { etoiles: this.stars }), ...(this.photo ? { photo: this.photo } : {}) };
+      ...(this.stars === null ? {} : { etoiles: this.stars }),
+      ...(this.inMoney ? { prix: { ...(this.cfa === null ? {} : { cfa: this.cfa }), ...(this.eur === null ? {} : { eur: this.eur.toFixed(2) }) } } : {}),
+      ...(this.photo ? { photo: this.photo } : {}) };
   }
 }
 
@@ -144,6 +154,8 @@ export class Sales {
 
   get inStars() { return this.products.some((one) => one.stars !== null); }
 
+  get inMoney() { return this.products.some((one) => one.inMoney); }
+
   find(product) {
     const id = product instanceof Product ? product.id : product;
     return this.products.find((one) => one.id === id) ?? null;
@@ -156,14 +168,15 @@ export class Sales {
 
 /**
  * `{ method }` or `{ reason }`. `stars`: "open", or the reason Technas gives. The same table as Technas, which decides
- * again when the reply leaves.
+ * again when the reply leaves. `technasChat`: "open" when Technas Chat sells for this bot.
  */
-export function choose(product, channel, stars, page = null) {
+export function choose(product, channel, stars, page = null, technasChat = "") {
   const no = (reason) => ({ method: null, reason });
   if (!product) return no(RefusalReason.UNKNOWN_PRODUCT);
   if (product.kind !== Kind.DIGITAL) {
     return typeof page === "string" && PAGE_RE.test(page) ? { method: Method.TECHNAS_PAY, reason: null } : no(RefusalReason.NO_PAYMENT_PAGE);
   }
+  if (channel === "technas_chat" && technasChat === "open" && product.inMoney) return { method: Method.TECHNAS_PAY, reason: null };
   if (channel !== "telegram") return no(RefusalReason.DIGITAL_NOT_ALLOWED);
   if (product.stars === null) return no(RefusalReason.NO_STAR_PRICE);
   if (stars === "open") return { method: Method.TELEGRAM_STARS, reason: null };
@@ -181,9 +194,13 @@ export class SalesView {
   #ctx;
   #declared;
   #stars;
+  #chat;
 
   /** @internal Given by the context: read `ctx.sales`. */
-  constructor(ctx, declared, stars) {
+  constructor(ctx, declared, stars, technasChat = "", test = false) {
+    this.#chat = technasChat;
+    /** `true`: what this person buys in Technas Chat is a test, no money moves. Only your testers see it. */
+    this.test = test;
     this.#ctx = ctx;
     this.#declared = declared;
     this.#stars = stars;
@@ -201,7 +218,7 @@ export class SalesView {
   method(product) {
     const found = this.#declared.find(product);
     if (found && found.kind !== Kind.DIGITAL) return Method.TECHNAS_PAY;
-    return choose(found, this.channel, this.#stars).method;
+    return choose(found, this.channel, this.#stars, null, this.#chat).method;
   }
 
   /** The products this person can pay for on this channel. */
@@ -224,7 +241,7 @@ export class SalesView {
     const { payment = null, data = null, text = null, button = null, language = null } = optionsOf(options, ["payment", "data", "text", "button", "language"], "ctx.sales.request(product, options)");
     const page = typeof payment === "string" ? payment : payment?.checkoutUrl ?? null;
     const found = this.#declared.find(product);
-    const { method, reason } = choose(found, this.channel, this.#stars, page);
+    const { method, reason } = choose(found, this.channel, this.#stars, page, this.#chat);
     if (method === null) {
       const spoken = String(language ?? this.#ctx.language ?? "fr").slice(0, 2);
       return Object.freeze({ ok: false, method: null, reason, reply: Reply.text((NO[spoken] ?? NO.fr).replace("{channel}", CHANNEL_NAMES[this.channel])) });
@@ -241,14 +258,14 @@ export class SalesView {
       if (value !== null && !words(value, most)) throw new SalesError(`${what} has 1 to ${most} characters.`);
     }
     return Object.freeze({ ok: true, method, reason: null,
-      reply: Reply.payment({ product: found.id, data: data === null ? null : JSON.parse(JSON.stringify(data)), text, button, url: method === Method.TECHNAS_PAY ? page : null }) });
+      reply: Reply.payment({ product: found.id, data: data === null ? null : JSON.parse(JSON.stringify(data)), text, button, url: found.kind === Kind.DIGITAL ? null : page }) });
   }
 }
 
 const when = (value) => (typeof value === "number" && value > 0 ? new Date(value * 1000) : null);
 
 /**
- * A payment in Telegram Stars, received (`bot.onPaid`) or given back (`bot.onRefunded`).
+ * A payment received (`bot.onPaid`) or given back (`bot.onRefunded`): in Telegram Stars, or in money in Technas Chat.
  *
  * `id` names this payment for ever: Technas calls `bot.onPaid` once, and again only if your code failed. Keep `id` with
  * what you deliver, and the same payment never delivers twice.
@@ -260,9 +277,12 @@ export class Sale {
     this.id = String(p.id ?? "");
     this.product = String(p.product ?? "");
     this.title = String(p.title ?? "");
-    /** The price paid, in Stars. Never euros. */
-    this.stars = Number(p.amount) || 0;
+    /** "XTR" (Stars), or in Technas Chat "XOF", "XAF" or "EUR". */
     this.currency = String(p.currency ?? STARS);
+    /** The price paid, in Stars. Never euros: 0 for a payment in money. */
+    this.stars = this.currency === STARS ? Number(p.amount) || 0 : 0;
+    /** The price paid, as written, in `currency`: "77", "500", "0.99". */
+    this.amount = String(p.amount ?? "");
     /** What `ctx.sales.request(…, { data })` gave. */
     this.data = isObject(p.data) ? { ...p.data } : {};
     this.paidAt = when(p.paid_at);

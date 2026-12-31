@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.83.0";
+export const VERSION = "0.84.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -2161,9 +2161,11 @@ export function callStreamEvent(state = "connected", options = {}) {
  */
 export function saleEvent(product, options = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const { title = "Test", stars = 1, data = {}, id = "0".repeat(32), refunded = false } = options;
-  return tried(refunded ? "sale.refunded" : "sale.paid", { channel: "telegram", payment: { id, charge_id: "test", product, title, amount: stars, currency: "XTR",
-    method: "telegram_stars", data, test: true, paid_at: now, refunded_at: refunded ? now : null } }, { ...options, sender: options.sender ?? "telegram-7000000001" });
+  // `amount: "500"` (and `currency`): paid in money in Technas Chat, by a `sender` such as "tc-…".
+  const { title = "Test", stars = 1, data = {}, id = "0".repeat(32), refunded = false, amount = null, currency = "XOF" } = options;
+  const money = amount !== null;
+  return tried(refunded ? "sale.refunded" : "sale.paid", { channel: money ? "technas_chat" : "telegram", payment: { id, charge_id: money ? "" : "test", product, title,
+    amount: money ? amount : stars, currency: money ? currency : "XTR", method: money ? "technas_pay" : "telegram_stars", data, test: true, paid_at: now, refunded_at: refunded ? now : null } }, { ...options, from: options.from ?? options.sender ?? "telegram-7000000001" });
 }
 
 /**
