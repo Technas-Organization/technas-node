@@ -56,7 +56,7 @@ const follow = (microphone, ctx) => {
 
 test("the names: the event after call.camera, the class, the constant", () => {
   assert.equal(EventType.CALL_MICROPHONE, "call.microphone");
-  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end"]);
+  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.keys"), EVENTS.indexOf("call.end") + 1), ["call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.stream_state", "call.end"]);
 });
 
 test("CallMicrophone: on only when the event says true; at; read only", () => {
@@ -404,7 +404,7 @@ test("the guide: the handler, the try, the class, the options, the wire, the fra
     assert.ok(told.includes(word), word);
   }
   const handlers = GUIDE.calls.handlers.map((handler) => handler.method);
-  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallInterrupted", "onCallEnd"]);
+  assert.deepEqual(handlers.slice(handlers.indexOf("onCallKeys"), handlers.indexOf("onCallEnd") + 1), ["onCallKeys", "onCallVideo", "onCallCamera", "onCallMicrophone", "onCallInterrupted", "onCallStream", "onCallEnd"]);
   assert.deepEqual(GUIDE.calls.handlers.find((handler) => handler.method === "onCallMicrophone").try, "technas run . --call-microphone off --microphone-at 12.5");
   const text = guideText();
   for (const word of ["onCallMicrophone", "--call-microphone"]) assert.ok(text.includes(word), word);
@@ -441,7 +441,7 @@ test("the docs tell the microphone: the handler, its try, the frame of the strea
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.70.0\n"));
   for (const word of ["onCallMicrophone", "CallMicrophone", "testCallMicrophone", "callMicrophoneEvent", "Microphone", "type 5", "microphoneOff", "audio call"]) assert.ok(top.includes(word), word);
   assert.ok(!top.includes("—"));
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallCamera`, `onCallMicrophone`, `onCallInterrupted` (or|ou) `onCallEnd`/.test(read(name)), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallCamera`, `onCallMicrophone`, `onCallInterrupted`, `onCallStream` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 
 test("a bot written with t and tools still has no microphone unless it asks for it", () => {

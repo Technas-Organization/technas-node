@@ -157,6 +157,8 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     .onCallCamera((camera, ctx) => { ctx.profile.camera = camera.on; })
     .onCallMicrophone((microphone, ctx) => { ctx.profile.micro = microphone.on; })
     .onCallInterrupted((interrupted, ctx) => { ctx.profile.coupe = interrupted.at; })
+    .callStream()
+    .onCallStream((change, ctx) => { ctx.profile.flux = change.state; })
     .onCallEnd((call, ctx) => { ctx.profile.fin = true; })
     .beforeReply((message, ctx) => { ctx.profile.avant = true; })
     .onToolCall((call, ctx) => { ctx.profile.outil = true; })
@@ -185,6 +187,7 @@ test("every bot.test… takes { profile } and its result has .profile, the profi
     testCallCamera: [await bot.testCallCamera(false, { profile }), { camera: false }],
     testCallMicrophone: [await bot.testCallMicrophone(false, { profile }), { micro: false }],
     testCallInterrupted: [await bot.testCallInterrupted({ at: 3, profile }), { coupe: 3 }],
+    testCallStream: [await bot.testCallStream("stopped", { profile }), { flux: "stopped" }],
     testCallEnd: [await bot.testCallEnd({ profile }), { fin: true }],
     testBeforeReply: [await bot.testBeforeReply("horaires", { profile }), { avant: true }],
     testToolCall: [await bot.testToolCall("rembourser", {}, { profile }), { outil: true }],

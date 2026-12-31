@@ -410,8 +410,8 @@ test("the types: the declaration, the method, the class, canShow on each event a
     "showSecondsMin: number;", "showSecondsMax: number;", "showUrlLength: number;"]) {
     assert.ok(types.includes(word), word);
   }
-  assert.equal(types.split("  readonly canShow: boolean;\n").length - 1, 9);
-  assert.equal(types.split("; canShow?: boolean });").length - 1, 9);
+  assert.equal(types.split("  readonly canShow: boolean;\n").length - 1, 10);
+  assert.equal(types.split("; canShow?: boolean });").length - 1, 10);
   assert.equal(types.split("\n  canShow?: boolean;\n").length - 1, 4);
   const functions = read("src/functions.d.ts");
   for (const word of ["export declare const SHOW_EVENT: \"call.show\";", "readonly CALL_SHOW: \"call.show\";", "canShow?: boolean;", "can_show?: boolean;",

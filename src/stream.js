@@ -32,6 +32,11 @@
 // sent that was not played yet: stop sending the rest of that sentence. `bot.callStream({ sendAudio: true,
 // interruptible: false })` keeps your sound playing instead; the frame still comes, and `stream.flush()` still works.
 //
+// One client per call: the first one keeps the place, and another that shows the secret is refused (`StreamTaken`).
+// After a cut, `connect(url, secret)` again from the same process goes on: the resume token is kept here for you. In
+// another process, `connect(url, secret, { resume: stream.resumeToken })`. When a person of the call, or the bot, stops
+// the stream, the loop ends with no error: `stream.stopped` is true and `stream.stoppedBy` is "person" or "bot".
+//
 // To write a reader without a call: `const played = await replay({ audio: "hello.wav", video: true, seconds: 5 })`
 // serves the same stream on this machine (`played.url`, `played.secret`, `await played.close()`), and
 // `technas run . --call-stream` plays `bot.onCallStart` with it.
@@ -60,8 +65,12 @@ export const MAX_FPS = 15;
 export const DEFAULT_FPS = 5;
 /** Where Technas serves a stream: `wss://bot.technas.fr/fonctions/flux/<id>`. */
 export const STREAM_PATH = "/fonctions/flux/";
-/** The close code a reader receives when another connection to the same stream takes its place. */
+/** The close code of an old connection when the same reader came back on a new one. */
 export const REPLACED_CLOSE = 4000;
+/** The close code of a stream a person of the call stopped. */
+export const STOPPED_CLOSE = 4003;
+/** The close code of a stream the bot ended (`call.stream.close()`). */
+export const CLOSED_BY_BOT_CLOSE = 4004;
 /** How long `replay` plays when nothing says it, in seconds. */
 export const REPLAY_SECONDS = 10;
 /**
@@ -96,7 +105,7 @@ const inspect = Symbol.for("nodejs.util.inspect.custom");
 
 /**
  * What went wrong with a stream. `code`: `invalid_request` (a wrong address, secret or option, before any network),
- * `refused` (see `StreamRefused`), `unavailable` (the stream could not be reached or opened), `closed` (the
+ * `refused` (see `StreamRefused`), `taken` (see `StreamTaken`), `stopped` (see `StreamStopped`), `unavailable` (the stream could not be reached or opened), `closed` (the
  * connection ended before the end of the call; `closeCode` says how), `invalid_frame` (bytes that are not a frame,
  * or a sound or an image Technas would not take), `not_granted` (`sendAudio`, `sendVideo` or `flush` on a stream that
  * does not take it for this call). The message never holds the secret.
@@ -113,12 +122,45 @@ export class StreamError extends Error {
 
 /** Technas refused the stream: it is unknown or already over, or the secret is wrong. Trying again changes nothing. */
 export class StreamRefused extends StreamError {
-  constructor(closeCode = null) {
-    super("refused", "Technas refused this stream: it is unknown or already over, or the secret is not the one of call.stream. "
-      + "A stream lives as long as its call; give your server the url and the secret that bot.onCallStart received for THIS call.", closeCode);
+  constructor(closeCode = null, code = "refused", message = "Technas refused this stream: it is unknown or already over, or the secret is not the one of call.stream. "
+    + "A stream lives as long as its call; give your server the url and the secret that bot.onCallStart received for THIS call.") {
+    super(code, message, closeCode);
     this.name = "StreamRefused";
   }
 }
+
+/**
+ * Another client reads this stream, or already read it: the secret of `call.stream` opens it once. `code` is `taken`.
+ * The same reader comes back with its resume token, which this module keeps for you in the process that was reading;
+ * in another process, give it: `connect(url, secret, { resume: token })` (`stream.resumeToken`).
+ */
+export class StreamTaken extends StreamRefused {
+  constructor() {
+    super(null, "taken", "This stream has a reader already, and it keeps the place: the secret of call.stream opens a stream once. "
+      + "If the reader is yours, come back from the process that was reading, or with connect(url, secret, { resume: stream.resumeToken }). "
+      + "If it is not, the secret leaked: end the stream from the bot, change.stream.close() in bot.onCallStream.");
+    this.name = "StreamTaken";
+  }
+}
+
+/**
+ * This stream was stopped, by a person of the call or by your bot, and stays so until the call ends. `code` is
+ * `stopped`. The call goes on without your server: do not try again.
+ */
+export class StreamStopped extends StreamRefused {
+  constructor(closeCode = null) {
+    super(closeCode, "stopped", "This stream was stopped, by a person of the call or by your bot: it stays closed until the call ends. Do not connect again.");
+    this.name = "StreamStopped";
+  }
+}
+
+// What each stream read by this process gave to come back after a cut: its address and secret -> its resume token.
+/** @internal */
+export const _RESUME = new Map();
+/** @internal */
+export const _RESUME_MAX = 1000;
+/** @internal */
+export const _resumeKey = (url, secret) => `${url}\n${secret}`;                  // neither holds a line break
 
 const sized = (bytes) => `<${bytes.length} byte${bytes.length === 1 ? "" : "s"}>`;
 
@@ -361,8 +403,9 @@ const NOTHING_SENT = Object.freeze({ audio: null, video: null });
  * What the first message of a stream says, the only one that is text: `{ version, audio, video, send }`, with
  * `audio: { format: "s16le", rate: 16000, channels: 1, frameMs: 20 }` or null, `video: { format: "jpeg", fps }`
  * or null, and `send: { audio, video }`, what your server may send: `audio` like the one above or null,
- * `video: { format: "jpeg", maxFps: 15 }` or null (both null when the message says nothing of it). Throws a
- * `StreamError` (`invalid_frame`) when the text is not the format.
+ * `video: { format: "jpeg", maxFps: 15 }` or null (both null when the message says nothing of it). `resume`, what lets
+ * the same reader come back after a cut (`stream.resumeToken`), is a secret: it is there to read, and never listed nor
+ * printed; null when the message has none. Throws a `StreamError` (`invalid_frame`) when the text is not the format.
  */
 export function parseFormat(text) {
   let raw;
@@ -371,7 +414,7 @@ export function parseFormat(text) {
     throw new StreamError("invalid_frame", "A stream opens with one text message, its format: {\"v\": 1, \"audio\": {…}, \"video\": {…} or null}. This one is something else.");
   }
   const send = isObject(raw.send) ? raw.send : {};                 // absent, or null: nothing may be sent
-  return Object.freeze({
+  const format = {
     version: raw.v,
     audio: trackOf(raw.audio),
     video: isObject(raw.video) ? Object.freeze({ format: String(raw.video.format || "jpeg"), fps: whole(raw.video, "fps", DEFAULT_FPS) }) : null,
@@ -379,7 +422,9 @@ export function parseFormat(text) {
       audio: trackOf(send.audio),
       video: isObject(send.video) ? Object.freeze({ format: String(send.video.format || "jpeg"), maxFps: whole(send.video, "max_fps", SEND_MAX_FPS) }) : null,
     }),
-  });
+  };
+  Object.defineProperty(format, "resume", { value: typeof raw.resume === "string" && raw.resume ? raw.resume : null, enumerable: false });
+  return Object.freeze(format);
 }
 
 /** A format as Technas sends it: the text `parseFormat` reads. `send` is there only when your server may send something. */
@@ -593,6 +638,7 @@ export class Stream {
   #url;
   #parts;
   #secret;
+  #resume = null;
   #openTimeout;
   #peer = null;
   #format = null;
@@ -603,13 +649,27 @@ export class Stream {
   #audioUntil = 0;
   // How many times flush() was called: a sendAudio in progress stops when it changes.
   #flushes = 0;
-  /** True once the end frame came: the call is over. False when the reader left, or was replaced, before. */
+  /** True once the end frame came: the call is over. False when the reader left, or was cut or stopped, before. */
   ended = false;
+  /**
+   * True once the stream was stopped, by a person of the call or by your bot: the loop ends, the call goes on without
+   * your server, and connecting again throws `StreamStopped`.
+   */
+  stopped = false;
+  /** Who stopped it: `"person"`, `"bot"`, or null. */
+  stoppedBy = null;
   /** The close code of the WebSocket once it is over (1000: a clean end; 1006: it broke), else null. */
   closeCode = null;
 
-  constructor(url, secret, { openTimeout = 10000 } = {}) {
+  constructor(url, secret, { openTimeout = 10000, resume = null } = {}) {
     this.#parts = checked(url, secret);
+    if (resume !== null && resume !== undefined) {
+      if (typeof resume !== "string" || !resume || /\s/.test(resume)) {
+        throw new StreamError("invalid_request", "connect(url, secret, { resume }): resume is the resume token of the stream that was cut, as stream.resumeToken gave it.");
+      }
+      checked(url, resume);
+      this.#resume = resume;
+    }
     if (typeof openTimeout !== "number" || !(openTimeout > 0)) {
       throw new StreamError("invalid_request", `connect(url, secret, { openTimeout }): milliseconds to wait for the stream to open, more than 0, received ${String(openTimeout)}.`);
     }
@@ -629,6 +689,15 @@ export class Stream {
       throw new StreamError("invalid_request", "stream.format is known once the stream is open: `await stream.open()` first, or read it inside the loop.");
     }
     return this.#format;
+  }
+
+  /**
+   * What opens this stream again after a cut, for a reader in ANOTHER process: `connect(url, secret, { resume: token })`.
+   * In the same process there is nothing to do. A secret, for the time of the call: never log it. Null before the
+   * stream is open, and with an older Technas.
+   */
+  get resumeToken() {
+    return this.#format === null ? this.#resume : this.#format.resume;
   }
 
   toJSON() {
@@ -671,6 +740,7 @@ export class Stream {
     if (first === null) {
       this.#done = true;
       this.closeCode = peer.closeCode;
+      if (this.#stoppedWith(peer.closeCode)) throw new StreamStopped(peer.closeCode);
       if (peer.closeCode === 1008) throw new StreamRefused(1008);
       throw new StreamError("closed", `The stream closed before it said its format (code ${peer.closeCode}).`, peer.closeCode);
     }
@@ -680,8 +750,22 @@ export class Stream {
     } catch (error) {
       throw fail(error);
     }
+    if (this.#format.resume !== null) {
+      const key = _resumeKey(this.#url, this.#secret);
+      _RESUME.delete(key);
+      while (_RESUME.size >= _RESUME_MAX) _RESUME.delete(_RESUME.keys().next().value);      // the oldest goes: its call is over
+      _RESUME.set(key, this.#format.resume);
+    }
     this.#openedAt = performance.now();
     return this;
+  }
+
+  // True when this close code says the stream was stopped: noted.
+  #stoppedWith(code) {
+    if (code !== STOPPED_CLOSE && code !== CLOSED_BY_BOT_CLOSE) return false;
+    this.stopped = true;
+    this.stoppedBy = code === STOPPED_CLOSE ? "person" : "bot";
+    return true;
   }
 
   // The open connection, when this stream takes `what` ("audio", "video") from your server; else a StreamError.
@@ -723,7 +807,7 @@ export class Stream {
    * `stream.flush()` stops it: what was not sent yet is not sent.
    *
    * What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call is
-   * there, nor while another connection replaces this one); what is sent while the assistant says something else
+   * there, nor while this reader comes back after a cut); what is sent while the assistant says something else
    * waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in.
    *
    * Throws a `StreamError`: `not_granted` (this stream takes no sound from you), `invalid_frame` (half a sample, or
@@ -802,6 +886,8 @@ export class Stream {
   #upgrade() {
     const parts = this.#parts;
     const key = randomBytes(16).toString("base64");
+    // The secret opens the stream once: this reader coming back shows what the stream gave it the first time.
+    const shown = this.#resume ?? _RESUME.get(_resumeKey(this.#url, this.#secret)) ?? this.#secret;
     return new Promise((resolve, reject) => {
       let settled = false;
       const settle = (act, value) => {
@@ -814,7 +900,7 @@ export class Stream {
       const request = (parts.protocol === "wss:" ? https : http).request({
         hostname: parts.hostname.replace(/^\[|\]$/g, ""), port: parts.port || (parts.protocol === "wss:" ? 443 : 80), path: parts.pathname, method: "GET",
         headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": key,
-          Authorization: `Bearer ${this.#secret}`, "User-Agent": `technas-node/${VERSION}` },
+          Authorization: `Bearer ${shown}`, "User-Agent": `technas-node/${VERSION}` },
       });
       const timer = setTimeout(() => {
         request.destroy();
@@ -831,7 +917,12 @@ export class Stream {
         response.resume();
         request.destroy();
         const status = response.statusCode ?? 0;
-        settle(reject, [401, 403, 404].includes(status) ? new StreamRefused() : new StreamError("unavailable", `Technas did not open the stream (HTTP ${status}).`));
+        if (status === 409) return settle(reject, new StreamTaken());
+        if (status === 410) {
+          this.stopped = true;                        // by whom is not said here
+          return settle(reject, new StreamStopped());
+        }
+        return settle(reject, [401, 403, 404].includes(status) ? new StreamRefused() : new StreamError("unavailable", `Technas did not open the stream (HTTP ${status}).`));
       });
       request.on("error", (error) => settle(reject, new StreamError("unavailable", `The stream could not be reached (${error.code || error.name}).`)));
       request.end();
@@ -861,8 +952,10 @@ export class Stream {
           this.ended = true;                          // a close 1000 with no end frame is the end of the call too
           return { done: true, value: undefined };
         }
-        throw new StreamError("closed", `The stream closed before the end of the call (code ${peer.closeCode}). One reader at a time: `
-          + "a second connection to the same stream replaces the first.", peer.closeCode);
+        if (this.#stoppedWith(peer.closeCode)) return { done: true, value: undefined };       // not an error: a person, or the bot, chose it
+        throw new StreamError("closed", `The stream closed before the end of the call (code ${peer.closeCode}). `
+          + (peer.closeCode === REPLACED_CLOSE ? "This reader connected again, and its new connection goes on."
+            : "Connect again from this process to go on: connect(url, secret)."), peer.closeCode);
       }
       if (message.text) continue;                     // a newer Technas may say more: not for this version
       let frame;
@@ -915,7 +1008,16 @@ export function _cut(pcm) {
  * `Authorization: Bearer`; an address that holds it is refused, as is one that is not `wss://` (`ws://` on this
  * machine only). Throws a `StreamError` (`invalid_request`) at once for a wrong address or secret; the loop throws
  * `StreamRefused` (unknown or finished stream, wrong secret) or a `StreamError` (`unavailable`, `closed`,
- * `invalid_frame`). One reader at a time: a new connection replaces the old one.
+ * `invalid_frame`).
+ *
+ * One client per call. When it connects, Technas tells the caller that the call is sent out (a short sound, then a
+ * sentence), and the first frame leaves after that sentence. The FIRST client keeps the place: another one that shows
+ * the secret is refused (`StreamTaken`), even after the first left. After a cut, call `connect(url, secret)` again from
+ * the same process: this module shows the resume token it received, and the caller is not told twice. From another
+ * process, give `{ resume: stream.resumeToken }`.
+ *
+ * A person of the call can stop the stream: the loop ends, `stream.stopped` is true (`stream.stoppedBy` says
+ * `"person"` or `"bot"`), and connecting again throws `StreamStopped`.
  */
 export function connect(url, secret, options = {}) {
   return new Stream(url, secret, isObject(options) ? options : {});
@@ -1024,7 +1126,11 @@ export class Replay {
   #secret;
   #server;
   #done;
-  /** Readers accepted so far, and refused (wrong address or secret). */
+  /** True once `stop()` was called: nobody reads this stream any more. */
+  stopped = false;
+  /** @internal The connection of the reader, when it is there. */
+  _current = null;
+  /** Readers accepted so far, and refused (wrong address or secret, place taken, stream stopped). */
   connections = 0;
   refused = 0;
   /** Readers connected now: 0 or 1. */
@@ -1118,6 +1224,12 @@ export class Replay {
     return this.toString();
   }
 
+  /** A person of the call stops the stream (`{ byBot: true }`: your bot does): the reader leaves, nobody returns. */
+  async stop({ byBot = false } = {}) {
+    this.stopped = true;
+    this._current?.close(byBot ? CLOSED_BY_BOT_CLOSE : STOPPED_CLOSE, "stopped");
+  }
+
   /** @internal */
   _finish() {
     this.#done();
@@ -1156,8 +1268,9 @@ export class Replay {
  * `sendAudio: true` is a stream your server only talks on: it stays open for `seconds`.
  *
  * As at Technas: the address is `…/fonctions/flux/<id>`, the secret goes in `Authorization: Bearer`, a wrong one is
- * answered 404, one reader at a time (a new one replaces the old), one text message then frames, the end frame then
- * a close 1000; a message too big closes the connection (1009): more than 1 KB for a reader that may send nothing
+ * answered 404; the first reader keeps the place, another that shows the secret is answered 409, and the same one comes
+ * back with its resume token; after `played.stop()` (a person stops it) the reader is closed with 4003 and the address
+ * answers 410. One text message then frames, the end frame then a close 1000; a message too big closes the connection (1009): more than 1 KB for a reader that may send nothing
  * and for any text, 5 + 3,200 bytes when only the sound is taken, 5 + 300,000 with the images. It listens on this
  * machine only.
  */
@@ -1196,7 +1309,7 @@ export async function replay(options = {}) {
   }
   if (typeof speed !== "number" || !(speed >= 0)) throw invalid(`replay({ speed }): 1 plays at the pace of a call, 0 sends everything at once, received ${String(speed)}.`);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw invalid(`replay({ port }): a port of this machine, 0 to 65535 (0 picks a free one), received ${String(port)}.`);
-  const [id, secret] = [token(), token()];
+  const [id, secret, resume] = [token(), token(), token()];
   const path = STREAM_PATH + id;
   const format = Object.freeze({ version: 1,
     audio: pcm === null ? null : Object.freeze({ format: AUDIO_FORMAT, rate: AUDIO_RATE, channels: AUDIO_CHANNELS, frameMs: AUDIO_FRAME_MS }),
@@ -1207,10 +1320,13 @@ export async function replay(options = {}) {
   // One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
   const limit = sendVideo ? HEADER_BYTES + SEND_IMAGE_MAX_BYTES : sendAudio ? HEADER_BYTES + SEND_AUDIO_MAX_BYTES : MAX_READER_BYTES;
   const frames = framesOf(pcm, jpeg, fps, seconds, cameraOff, microphoneOff, cuts);
-  const expected = Buffer.from(`Bearer ${secret}`);
-  let current = null;
+  const shows = (given, credential) => {
+    const expected = Buffer.from(`Bearer ${credential}`);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  };
+  let taken = false;
   let played;
-  const notFound = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot Found\n";
+  const answer = (status, reason) => `HTTP/1.1 ${status} ${reason}\r\nContent-Type: text/plain\r\nContent-Length: ${reason.length + 1}\r\nConnection: close\r\n\r\n${reason}\n`;
   const server = http.createServer((request, response) => {
     response.writeHead(404, { "Content-Type": "text/plain", Connection: "close" });
     response.end("Not Found\n");
@@ -1257,14 +1373,14 @@ export async function replay(options = {}) {
   }
 
   async function play(peer) {
-    if (current) current.close(REPLACED_CLOSE, "replaced");            // one reader at a time: the new one replaces the old
-    current = peer;
+    played._current?.close(REPLACED_CLOSE, "replaced");                // the same reader came back: its old connection ends
+    played._current = peer;
     played.connections += 1;
     played.reading += 1;
     listen(peer).catch(() => {});
     const started = Date.now();
     try {
-      if (!await peer.send(JSON.stringify(formatToWire(format)))) return;
+      if (!await peer.send(JSON.stringify({ ...formatToWire(format), resume }))) return;
       for (const [atMs, frame] of frames) {
         if (speed > 0) {
           const wait = started + atMs / speed - Date.now();
@@ -1284,19 +1400,26 @@ export async function replay(options = {}) {
       peer.close(1000);
     } finally {
       played.reading -= 1;
-      if (current === peer) current = null;
+      if (played._current === peer) played._current = null;
     }
   }
 
   server.on("upgrade", (request, socket) => {
     const given = Buffer.from(String(request.headers.authorization ?? ""));
-    const right = given.length === expected.length && timingSafeEqual(given, expected);
+    const right = shows(given, secret);
+    const back = shows(given, resume);
     const key = request.headers["sec-websocket-key"];
-    if (request.url !== path || !right || typeof key !== "string" || String(request.headers.upgrade ?? "").toLowerCase() !== "websocket") {
+    if (request.url !== path || !(right || back) || typeof key !== "string" || String(request.headers.upgrade ?? "").toLowerCase() !== "websocket") {
       played.refused += 1;
-      socket.end(notFound);                                   // the same for a wrong address and a wrong secret
+      socket.end(answer(404, "Not Found"));                   // the same for a wrong address and a wrong secret
       return;
     }
+    if (played.stopped || (right && taken)) {
+      played.refused += 1;
+      socket.end(played.stopped ? answer(410, "Gone") : answer(409, "Conflict"));         // the first reader keeps the place
+      return;
+    }
+    taken = true;
     server.streamSockets.add(socket);
     socket.once("close", () => server.streamSockets.delete(socket));
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptOf(key)}\r\n\r\n`);

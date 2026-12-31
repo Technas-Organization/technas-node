@@ -22,8 +22,12 @@ export declare const MAX_FPS: 15;
 export declare const DEFAULT_FPS: 5;
 /** Where Technas serves a stream: `wss://bot.technas.fr/fonctions/flux/<id>`. */
 export declare const STREAM_PATH: "/fonctions/flux/";
-/** The close code a reader receives when another connection to the same stream takes its place. */
+/** The close code of an old connection when the same reader came back on a new one. */
 export declare const REPLACED_CLOSE: 4000;
+/** The close code of a stream a person of the call stopped. */
+export declare const STOPPED_CLOSE: 4003;
+/** The close code of a stream the bot ended (`call.stream.close()`). */
+export declare const CLOSED_BY_BOT_CLOSE: 4004;
 /** How long `replay` plays when nothing says it, in seconds. */
 export declare const REPLAY_SECONDS: 10;
 /** A small grey JPEG (64 × 48): what `replay({ video: true })` sends. */
@@ -41,9 +45,9 @@ export declare const SEND_AUDIO_AHEAD: 1;
 
 /**
  * `not_granted`: `sendAudio`, `sendVideo` or `flush` on a stream that does not take it for this call. `invalid_frame`:
- * bytes that are not a frame, or a sound or an image Technas would not take.
+ * bytes that are not a frame, or a sound or an image Technas would not take. `taken`: see `StreamTaken`. `stopped`: see `StreamStopped`.
  */
-export type StreamErrorCode = "invalid_request" | "refused" | "unavailable" | "closed" | "invalid_frame" | "not_granted";
+export type StreamErrorCode = "invalid_request" | "refused" | "taken" | "stopped" | "unavailable" | "closed" | "invalid_frame" | "not_granted";
 
 /** What went wrong with a stream. The message never holds the secret. */
 export declare class StreamError extends Error {
@@ -54,6 +58,18 @@ export declare class StreamError extends Error {
 }
 /** Technas refused the stream: it is unknown or already over, or the secret is wrong. Trying again changes nothing. */
 export declare class StreamRefused extends StreamError {
+  constructor(closeCode?: number | null, code?: StreamErrorCode, message?: string);
+}
+/**
+ * Another client reads this stream, or already read it: the secret of `call.stream` opens it once. `code` is `"taken"`.
+ * The same reader comes back with `connect(url, secret)` from the process that was reading, or with
+ * `connect(url, secret, { resume: token })` from another one (`stream.resumeToken`).
+ */
+export declare class StreamTaken extends StreamRefused {
+  constructor();
+}
+/** A person of the call, or your bot, stopped this stream: it stays so until the call ends. `code` is `"stopped"`. Do not try again. */
+export declare class StreamStopped extends StreamRefused {
   constructor(closeCode?: number | null);
 }
 
@@ -141,6 +157,8 @@ export interface StreamFormat {
     readonly audio: { readonly format: string; readonly rate: number; readonly channels: number; readonly frameMs: number } | null;
     readonly video: { readonly format: string; readonly maxFps: number } | null;
   };
+  /** What lets the same reader come back after a cut (`stream.resumeToken`), else null. A secret, never listed nor printed: never log it. */
+  readonly resume?: string | null;
 }
 export declare function parseFormat(text: string | Uint8Array): StreamFormat;
 export declare function formatToWire(format: StreamFormat): { v: number; audio: { format: string; rate: number; channels: number; frame_ms: number } | null; video: { format: string; fps: number } | null;
@@ -148,12 +166,21 @@ export declare function formatToWire(format: StreamFormat): { v: number; audio: 
 
 /** A stream being read: what `connect(url, secret)` gives. */
 export declare class Stream implements AsyncIterable<Audio | Video | Camera | Microphone | Interrupted> {
-  constructor(url: string, secret: string, options?: { openTimeout?: number });
+  constructor(url: string, secret: string, options?: { openTimeout?: number; resume?: string | null });
   readonly url: string;
   /** What the frames carry. Known once the stream is open. */
   readonly format: StreamFormat;
   /** True once the end frame came: the call is over. */
   readonly ended: boolean;
+  /** True once a person of the call, or your bot, stopped the stream: the loop ends, connecting again throws `StreamStopped`. */
+  readonly stopped: boolean;
+  /** Who stopped it, or null. */
+  readonly stoppedBy: "person" | "bot" | null;
+  /**
+   * What opens this stream again after a cut, from ANOTHER process: `connect(url, secret, { resume: token })`. In the
+   * same process there is nothing to do. A secret, for the time of the call: never log it. Null before the stream is open.
+   */
+  readonly resumeToken: string | null;
   /** The close code of the WebSocket once it is over, else null. */
   readonly closeCode: number | null;
   /** Opens the connection and reads the format. The loop does it for you. */
@@ -185,8 +212,12 @@ export declare class Stream implements AsyncIterable<Audio | Video | Camera | Mi
 /**
  * Reads the stream of a call: `url` and `secret` are those of `call.stream` (`bot.onCallStart`). The secret goes in
  * the header `Authorization: Bearer`, never in the address. `openTimeout`: milliseconds, 10000 when you set nothing.
+ *
+ * One client per call: the first keeps the place, another one that shows the secret is refused (`StreamTaken`), even after
+ * the first left. After a cut, connect again from the same process: the resume token is kept for you. From another
+ * process, give `resume` (`stream.resumeToken`). A stream that was stopped throws `StreamStopped`.
  */
-export declare function connect(url: string, secret: string, options?: { openTimeout?: number }): Stream;
+export declare function connect(url: string, secret: string, options?: { openTimeout?: number; resume?: string | null }): Stream;
 
 /** A stream served on this machine by `replay(...)`. */
 export declare class Replay {
@@ -219,6 +250,10 @@ export declare class Replay {
   readonly finished: Promise<void>;
   /** The `stream` of a `call.start` event that offers this replay. It holds the secret. */
   toEvent(): { id: string; url: string; secret: string; audio: boolean; video: boolean; images_par_s: number; send?: { audio: boolean; video: boolean } };
+  /** True once `stop()` was called. */
+  readonly stopped: boolean;
+  /** A person of the call stops the stream (`{ byBot: true }`: your bot does): the reader leaves, nobody returns. */
+  stop(options?: { byBot?: boolean }): Promise<void>;
   close(): Promise<void>;
 }
 

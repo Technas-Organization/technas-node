@@ -361,6 +361,12 @@ export function asked(event, paint = PLAIN) {
   if (event.type === "call.camera") return says(CALLER, `camera ${isObject(event.camera) && event.camera.on === true ? "on" : "off"} at ${Number(event.at) || 0} s`, paint);
   if (event.type === "call.microphone") return says(CALLER, `microphone ${isObject(event.microphone) && event.microphone.on === true ? "on" : "off"} at ${Number(event.at) || 0} s`, paint);
   if (event.type === "call.interrupted") return says(CALLER, `cuts the assistant off at ${Number(event.at) || 0} s`, paint);
+  // Your server on the live stream of the call: connected, gone, another client refused, stopped by a person.
+  if (event.type === "call.stream_state") {
+    const change = isObject(event.stream) ? event.stream : {};
+    return [state(paint.bold("Live stream"), String(change.state ?? "?"), change.resumed === true ? "resumed" : "", change.reason ? String(change.reason) : "",
+      Number.isInteger(change.duration) ? `${change.duration} s` : "")];
+  }
   if (event.type === "call.end") {
     return [state(paint.bold("Call ended"), event.reason ?? "hangup", `${event.duration ?? 0} s`, `${event.turns ?? 0} turns`)];
   }
@@ -459,8 +465,9 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     if ("etat" in response) lines.push(memory(response.etat, paint));
     return lines;
   };
-  // new Say(…).show(url): the image shown in the video of the call. Never the whole address: a signed link is a key.
+  // stream.close(), then new Say(…).show(url): the image shown in the video of the call. Never the whole address: a signed link is a key.
   const shown = () => {
+    if (response.flux === "fermer") lines.push(under + paint.yellow("ends the live stream"));
     const image = response.montrer;
     if (image === false) lines.push(under + paint.yellow("takes the image away"));
     else if (isObject(image) && isObject(image.canevas)) {
@@ -489,9 +496,9 @@ export function answered(response, paint = PLAIN, event = null, handoff = null) 
     else if (response.fin === "humain") lines.push(under + paint.yellow(HANDED_OVER), ...next());
     return kept();
   }
-  if (type === "call.video" || type === "call.camera" || type === "call.microphone" || type === "call.interrupted") {
+  if (type === "call.video" || type === "call.camera" || type === "call.microphone" || type === "call.interrupted" || type === "call.stream_state") {
     if (!("dire" in response)) {
-      if (Object.keys(response).some((key) => key !== "etat" && key !== "profil" && key !== "montrer")) return raw();
+      if (Object.keys(response).some((key) => key !== "etat" && key !== "profil" && key !== "montrer" && key !== "flux")) return raw();
       lines.push(under + paint.dim("nothing said: the call goes on"));
       shown();
       return kept();

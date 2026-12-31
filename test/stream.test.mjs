@@ -489,7 +489,7 @@ test("replay plays silence for the length asked, only what is asked, at the pace
   });
 });
 
-test("replay refuses a wrong secret or address as Technas does, and one reader replaces the other", async () => {
+test("replay refuses a wrong secret or address as Technas does, and the same reader coming back ends its old connection", async () => {
   await withReplay({ seconds: 0.1, speed: 0 }, async (played) => {
     for (const [url, secret] of [[played.url, `wrong${played.secret.slice(5)}`], [`${played.url}x`, played.secret], [played.url.replace("/fonctions/flux/", "/"), played.secret]]) {
       await refused(() => readAll(url, secret), StreamRefused);
@@ -506,8 +506,8 @@ test("replay refuses a wrong secret or address as Technas does, and one reader r
     while (!early.length) await new Promise((resolve) => { setTimeout(resolve, 5); });
     const [whole, second] = await readAll(played.url, played.secret);
     const told = await firstLoop;
-    // As Technas closes the reader another one replaces: 4000, never a refusal.
-    assert.ok(told instanceof StreamError && !(told instanceof StreamRefused) && told.message.includes("replaces the first"), String(told));
+    // The same process comes back with its resume token: its old connection closes with 4000, never a refusal.
+    assert.ok(told instanceof StreamError && !(told instanceof StreamRefused) && told.message.includes("This reader connected again"), String(told));
     assert.deepEqual([told.code, told.closeCode, stream.REPLACED_CLOSE], ["closed", 4000, 4000]);
     assert.deepEqual([whole.length, second.ended, first.ended, first.closeCode], [20, true, false, 4000]);
     assert.ok(early.length < 20, `${early.length}`);
@@ -583,7 +583,7 @@ test("what the hub would refuse is refused at the declaration", async () => {
     const error = await refused(() => listens().callStream(asked), BotError, said);
     assert.equal(error.code, "invalid_bot", said);
   }
-  const empty = await refused(() => listens().callStream({ announce: "" }), BotError, "is empty", "only its words are yours", "leave announce out");
+  const empty = await refused(() => listens().callStream({ announce: "" }), BotError, "is empty", "added after its own", "leave announce out");
   assert.equal(empty.code, "invalid_bot");
 });
 
@@ -838,7 +838,7 @@ test("check says that your server reads the stream, and the help knows the optio
     assert.ok(r.out.includes(option), option);
   }
   r = await technas(["invoke", "--help"]);
-  assert.ok(!r.out.includes("--call-stream") && !r.out.includes("--stream-audio"), "invoke serves no stream");
+  assert.ok(!/--call-stream(?!-state)/.test(r.out) && !r.out.includes("--stream-audio"), "invoke serves no stream");
   r = await technas(["--help"]);
   assert.ok(r.out.includes("--call-stream") && r.out.includes("[--stream-audio hello.wav]"), r.out);
 });
@@ -870,7 +870,7 @@ test("the guide tells the stream, and its two examples run", async () => {
   assert.deepEqual(Object.keys(told), ["summary", "status", "example", "reader", "sender", "manifest", "rules", "frame"]);
   const rules = told.rules.join(" ");
   for (const said of ["bot.callStream({ audio: true, video: false, fps: 5, announce, sendAudio: false, sendVideo: false, interruptible: true })", "1 to 15", "10 to 300 characters", "The caller is always told", "the announcement is not optional",
-    "call.stream (null for a bot without", "Authorization: Bearer", "never in an address", "for await (const frame of connect(url, secret))", "No dependency", "One reader at a time",
+    "call.stream (null for a bot without", "Authorization: Bearer", "never in an address", "for await (const frame of connect(url, secret))", "No dependency", "One client per call",
     "technas run my_bot --call-stream", "16,000 Hz", "never log them", "StreamRefused",
     "On a real call: call.stream can be null", "its first instant is above 0", "says the current state", "Nothing is kept for a reader that connects late"]) {
     assert.ok(rules.includes(said), said);
@@ -937,7 +937,7 @@ test("the types: the class, the declaration, the offer, the reader", () => {
   }
   const reader = read("src/stream.d.ts");
   for (const name of Object.keys(stream).filter((name) => !name.startsWith("_"))) assert.ok(new RegExp(`export declare (const|class|function) ${name}\\b`).test(reader), `${name} is typed`);
-  for (const word of ["export declare function connect(url: string, secret: string, options?: { openTimeout?: number }): Stream;", "export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;",
+  for (const word of ["export declare function connect(url: string, secret: string, options?: { openTimeout?: number; resume?: string | null }): Stream;", "export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;",
     "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone | Interrupted>;", "readonly atMs: number;"]) {
     assert.ok(reader.includes(word), word);
   }
