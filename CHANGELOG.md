@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.81.0
+
+- **The bot stays silent when the owner of the account answers themselves.** `t.functions.channels.link("accueil",
+  Channel.INSTAGRAM, { returnUrl, quietAfterTeamReply: Duration.minutes(60) })`, or `--quiet-after-team-reply 60`: the
+  account is connected with it. 0 to 24 hours, counted to the minute; `ConnectedAccount.quietAfterTeamReplyMin` reads it.
+  Left out, nothing changes: 0 for a new account, its own for an account connected again.
+- `t.functions.channels.setQuietAfterTeamReply(name, channel, account, Duration.minutes(60))` for an account already
+  connected to this bot: returns the `ConnectedAccount`. Instagram and Messenger.
+- technas-python 0.99.0 has the same (`quiet_after_team_reply=timedelta(minutes=60)`, `set_quiet_after_team_reply`).
+
 ## 0.80.0
 
 - **One bot answers for many Instagram accounts and Facebook pages, one per customer of yours.**

@@ -310,7 +310,8 @@ const COMMANDS = [
     args: [NAME, { name: "channel", help: "instagram, messenger or whatsapp (a number of its owner, who pays Meta: one per app)", required: true }],
     options: [option("--return-url", "the page of yours the person lands on afterwards, https://, on the list of your app; it receives ?channel=…&result=…", { value: "URL" }),
       option("--expires-in", "seconds the link stays valid, 300 to 86400", { value: "SECONDS" }),
-      option("--reference", "whose account it is on your side, when one bot answers for many customers (Instagram and Messenger): it comes back in message.receiver.reference", { value: "ID" })],
+      option("--reference", "whose account it is on your side, when one bot answers for many customers (Instagram and Messenger): it comes back in message.receiver.reference", { value: "ID" }),
+      option("--quiet-after-team-reply", "how long the bot stays silent for a person after the owner answered them, 0 to 1440 minutes (Instagram and Messenger)", { value: "MINUTES" })],
     examples: ["technas channels connect my_bot instagram --return-url https://example.com/connected"] }),
   command("channels disconnect", "the bot answers nothing on this account any more; its owner connects it again with a new link", {
     args: [NAME, { name: "channel", help: "instagram, messenger or whatsapp", required: true }, { name: "account", help: "the id of the account, as technas channels list gives it", required: true }],

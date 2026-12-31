@@ -1,7 +1,7 @@
 // 0.42.0: connect an Instagram account or a Facebook page to a bot with a link.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Bot, BotError, Channel, ChannelConnected, Receiver, Reply, ReplyError, Send } from "../src/bot.mjs";
+import { Bot, BotError, Channel, ChannelConnected, Duration, Receiver, Reply, ReplyError, Send } from "../src/bot.mjs";
 import { ChannelLinkResult, TechnasError, channelConnectedEvent, createTechnasFunctions, messageEvent, parseChannelReturn, responseDefects } from "../src/functions.js";
 
 const RETURN = "https://example.com/connected";
@@ -79,6 +79,25 @@ test("an account is disconnected by its id, and only from this bot", async () =>
   assert.equal(await missing.functions.channels.disconnect("accueil", Channel.INSTAGRAM, "17841400000000001"), false);
   const down = client({ error: "unavailable", detail: "down" }, 503);
   await assert.rejects(down.functions.channels.disconnect("accueil", Channel.INSTAGRAM, "17841400000000001"));
+});
+
+test("the silence after a reply of the owner: with the link, and on a connected account", async () => {
+  const { functions, seen } = client({ channel: "instagram", account: "17841400000000001", name: "salon.awa", function: "accueil", open: true, connected_at: 1766500000, quiet_after_team_reply_min: 60, reference: "pro-42" });
+  for (const quietAfterTeamReply of [Duration.ZERO, Duration.hours(1), Duration.hours(24)]) {
+    await functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: RETURN, quietAfterTeamReply });
+    assert.deepEqual(seen.at(-1).body, { return_url: RETURN, quiet_after_team_reply_min: quietAfterTeamReply.minutes });
+  }
+  const account = await functions.channels.setQuietAfterTeamReply("accueil", Channel.INSTAGRAM, "17841400000000001", Duration.minutes(60));
+  assert.deepEqual([account.quietAfterTeamReplyMin, account.reference], [60, "pro-42"]);
+  assert.deepEqual(seen.at(-1), { method: "PUT", path: "/v1/functions/accueil/channels/instagram/17841400000000001", body: { quiet_after_team_reply_min: 60 } });
+  const before = seen.length;
+  for (const wrong of [60, "60", true, Duration.hours(25), Duration.seconds(90)]) {
+    await assert.rejects(functions.channels.link("accueil", Channel.INSTAGRAM, { returnUrl: RETURN, quietAfterTeamReply: wrong }), refused("a Duration from 0 to 24 hours"));
+    await assert.rejects(functions.channels.setQuietAfterTeamReply("accueil", Channel.INSTAGRAM, "17841400000000001", wrong), refused("a Duration from 0 to 24 hours"));
+  }
+  await assert.rejects(functions.channels.link("accueil", Channel.WHATSAPP, { returnUrl: RETURN, quietAfterTeamReply: Duration.minutes(60) }), refused("Instagram and Messenger"));
+  await assert.rejects(functions.channels.setQuietAfterTeamReply("accueil", Channel.INSTAGRAM, "salon.awa", Duration.minutes(60)), refused("digits only"));
+  assert.equal(seen.length, before);
 });
 
 test("one bot, two accounts: each message says whose it is", async () => {
@@ -185,6 +204,8 @@ test("the command line: connect, list, and what is refused before any call", asy
   assert.ok(r.code === 0 && r.out.includes("Salon Awa (100)  not open"), r.out + r.err);
   r = await run(["channels", "connect", "accueil", "instagram", "--return-url", RETURN, "--reference", "pro-42"], { url: "https://meta.example/x", expires_in: 1800, channel: "instagram", function: "accueil" });
   assert.deepEqual([r.code, r.seen[0][2]], [0, { return_url: RETURN, reference: "pro-42" }], r.err);
+  r = await run(["channels", "connect", "accueil", "instagram", "--return-url", RETURN, "--quiet-after-team-reply", "60"], { url: "https://meta.example/x", expires_in: 1800, channel: "instagram", function: "accueil" });
+  assert.deepEqual([r.code, r.seen[0][2]], [0, { return_url: RETURN, quiet_after_team_reply_min: 60 }], r.err);
   r = await run(["channels", "list", "accueil"], { accounts: [{ channel: "instagram", account: "100", name: "awa", open: true, reference: "pro-42" }] });
   assert.ok(r.out.includes("reference pro-42"), r.out);
   r = await run(["channels", "disconnect", "accueil", "instagram", "17841400000000001"], { disconnected: true });

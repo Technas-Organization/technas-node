@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are open to every account. `unavailable` means hosting is stopped for the moment at Technas.
-import { CallStream, Channel, Country, CountryMessage, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Receiver, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, Duration, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Receiver, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.80.0";
+export const VERSION = "0.81.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -2719,6 +2719,23 @@ export function createTechnasFunctions(options = {}) {
     }
   }
   const whole = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null);
+  const accountOf = (x) => Object.freeze({ channel: String(x?.channel ?? ""), account: String(x?.account ?? ""),
+    name: typeof x?.name === "string" && x.name ? x.name : null, function: String(x?.function ?? ""), open: x?.open === true,
+    connectedAt: whole(x?.connected_at), quietAfterTeamReplyMin: whole(x?.quiet_after_team_reply_min),
+    reference: typeof x?.reference === "string" && x.reference ? x.reference : null });
+  const accountId = (account) => {
+    if (typeof account !== "string" || !/^[0-9]{5,25}$/.test(account)) {
+      throw new TechnasError("invalid_request", `account is the id Meta gives the account, digits only, as channels.list(name) gives it, received ${JSON.stringify(String(account).slice(0, 40))}`);
+    }
+    return account;
+  };
+  const quietMinutes = (quiet, channel) => {
+    if (!(quiet instanceof Duration) || quiet.seconds > 24 * 3600 || quiet.seconds % 60) {
+      throw new TechnasError("invalid_request", `quietAfterTeamReply is a Duration from 0 to 24 hours, counted to the minute: Duration.minutes(60), received ${String(quiet).slice(0, 40)}`);
+    }
+    if (linkChannel(channel) === "whatsapp") throw new TechnasError("invalid_request", "quietAfterTeamReply is for Instagram and Messenger");
+    return quiet.minutes;
+  };
   /**
    * Connect a WhatsApp number, an Instagram account or a Facebook page to a bot with a link, and list the accounts connected. Technas opens
    * this account by account. Until Meta has approved it, only the accounts that have a role on the app can accept.
@@ -2739,8 +2756,12 @@ export function createTechnasFunctions(options = {}) {
      * `message.receiver.reference`, in `bot.onChannelConnected` and in `list(name)`, never in an address. An account
      * already connected with another reference is refused (`ChannelLinkResult.TAKEN`) and nothing changes: `disconnect`
      * it first. Give an id of yours, never a name or a phone number.
+     *
+     * `quietAfterTeamReply` (Instagram and Messenger): when the owner answers a person themselves, in the inbox of
+     * Instagram or Facebook, the bot stays silent for THIS person that long: `Duration.minutes(60)`, 0 to 24 hours.
+     * Left out: a new account has 0 (the bot is never silent), an account connected again keeps its own.
      */
-    async link(name, channel, { returnUrl, expiresIn, reference } = {}) {
+    async link(name, channel, { returnUrl, expiresIn, reference, quietAfterTeamReply } = {}) {
       const path = pathOf(name, `/channels/${linkChannel(channel)}/link`);
       const body = { return_url: returnUrlOf(returnUrl) };
       if (expiresIn !== undefined) {
@@ -2753,16 +2774,25 @@ export function createTechnasFunctions(options = {}) {
         body.reference = referenceOf(reference);
         if (channel === "whatsapp") throw new TechnasError("invalid_request", "reference is for Instagram and Messenger: an app has one WhatsApp number, it needs none");
       }
+      if (quietAfterTeamReply !== undefined && quietAfterTeamReply !== null) body.quiet_after_team_reply_min = quietMinutes(quietAfterTeamReply, channel);
       const d = await askChannels("POST", path, body);
       return Object.freeze({ url: String(d?.url ?? ""), expiresIn: whole(d?.expires_in) ?? 0, channel: String(d?.channel ?? ""), function: String(d?.function ?? "") });
     },
     /** The WhatsApp numbers, Instagram accounts and Facebook pages connected to the bot `name`. */
     async list(name) {
       const d = await askChannels("GET", pathOf(name, "/channels"));
-      return (Array.isArray(d?.accounts) ? d.accounts : []).filter(isObject).map((x) => Object.freeze({ channel: String(x.channel ?? ""), account: String(x.account ?? ""),
-        name: typeof x.name === "string" && x.name ? x.name : null, function: String(x.function ?? ""), open: x.open === true,
-        connectedAt: whole(x.connected_at), quietAfterTeamReplyMin: whole(x.quiet_after_team_reply_min),
-        reference: typeof x.reference === "string" && x.reference ? x.reference : null }));
+      return (Array.isArray(d?.accounts) ? d.accounts : []).filter(isObject).map(accountOf);
+    },
+    /**
+     * How long the bot `name` stays silent for a person after the owner of this connected account answered them:
+     * `Duration.ZERO` to 24 hours. Instagram and Messenger. Returns the account as it is now; TechnasError `not_found`:
+     * it is not connected to this bot.
+     *
+     *   await t.functions.channels.setQuietAfterTeamReply("accueil", Channel.INSTAGRAM, "17841400000000001", Duration.minutes(60));
+     */
+    async setQuietAfterTeamReply(name, channel, account, quiet) {
+      const path = pathOf(name, `/channels/${linkChannel(channel)}/${accountId(account)}`);
+      return accountOf(await askChannels("PUT", path, { quiet_after_team_reply_min: quietMinutes(quiet, channel) }));
     },
     /**
      * Disconnects one account from the bot `name`: it answers nothing there any more, and Technas forgets the access its
@@ -2775,11 +2805,9 @@ export function createTechnasFunctions(options = {}) {
      */
     async disconnect(name, channel, account) {
       const where = linkChannel(channel);
-      if (typeof account !== "string" || !/^[0-9]{5,25}$/.test(account)) {
-        throw new TechnasError("invalid_request", `account is the id Meta gives the account, digits only, as channels.list(name) gives it, received ${JSON.stringify(String(account).slice(0, 40))}`);
-      }
+      const id = accountId(account);
       try {
-        return (await askChannels("DELETE", pathOf(name, `/channels/${where}/${account}`)))?.disconnected === true;
+        return (await askChannels("DELETE", pathOf(name, `/channels/${where}/${id}`)))?.disconnected === true;
       } catch (error) {
         if (error instanceof TechnasError && error.status === 404) return false;
         throw error;

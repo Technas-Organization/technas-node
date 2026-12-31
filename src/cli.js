@@ -36,7 +36,7 @@
 // What is drawn on a terminal (colours, steps, conversations, questions) lives in tui.js, with its rules.
 // Exit code: 0 when it worked, 1 on an error, 2 on a wrong command line. Neither your Technas secret
 // nor the value of a function secret is ever printed.
-import { Track, localStream } from "./bot.mjs";
+import { Duration, Track, localStream } from "./bot.mjs";
 import { CALLBACK_EVENT, DUE_EVENT, HandoffBy, LOCAL_DIRECTORY, MANIFEST, RUNTIMES, VERSION, WEB_EVENT, WEB_PORT, TechnasError, afterReplyEvent, beforeReplyEvent, callCameraEvent, callEndEvent, callInterruptedEvent, callMicrophoneEvent, callKeysEvent, callVideoEvent, callSpeechEvent, callStartEvent, check,
   ChannelLinkResult, LINK_CHANNELS, callbackEvent, channelConnectedEvent, createTechnasFunctions, dueEvent, scheduleEvent, statusEvent, mediaFromFile, mediaFromUrl, messageEvent, qrText, readManifest, run, serve, toolCallEvent, toolEvent, trackName, unknownEvent, webEvent } from "./functions.js";
 import { GUIDE, commandHelp, guideText, remedy } from "./guide.js";
@@ -228,7 +228,7 @@ const ARITY = { login: [0, 1], logout: [0, 0], upgrade: [0, 0], mcp: [0, 0], gui
 const LOCAL = new Set(["guide", "init", "run", "chat", "check", "menus record", "upgrade"]);
 const VALUED = { "--device": "device", "--runtime": "runtime", "--name": "name", "--message": "message", "-n": "n", "--tool": "tool", "--choice": "choice",
   "--state": "state", "--profile": "profile", "--sender": "from", "--from": "from", "--sender-name": "senderName", "--call-speech": "callSpeech", "--call-keys": "callKeys", "--keys-end": "keysEnd", "--stream-audio": "streamAudio", "--stream-video": "streamVideo", "--stream-seconds": "streamSeconds", "--stream-port": "streamPort", "--call-video": "callVideo", "--video-at": "videoAt", "--call-camera": "callCamera", "--camera-at": "cameraAt", "--call-microphone": "callMicrophone", "--microphone-at": "microphoneAt", "--interrupted-at": "interruptedAt", "--reason": "reason",
-  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--reference": "reference", "--schedule": "schedule",
+  "--due": "due", "--attempt": "attempt", "--key": "key", "--callback": "callback", "--channel": "channel", "--status": "status", "--channel-connected": "channelConnected", "--return-url": "returnUrl", "--expires-in": "expiresIn", "--reference": "reference", "--quiet-after-team-reply": "quietAfterTeamReply", "--schedule": "schedule",
   "--before-reply": "beforeReply", "--tool-call": "toolCall", "--after-reply": "afterReply", "--unknown": "unknown",
   "--media": "media", "--reply-to": "replyTo", "--location": "location",
   "--voice": "voice", "--base-url": "baseUrl", "--out": "out", "--max-credits": "maxCredits", "--note": "note", "--track": "track", "--to": "to", "--port": "port", "--get": "get", "--post": "post", "--put": "put", "--patch": "patch", "--delete": "delete", "--data": "data", "--origin": "origin" };
@@ -1815,7 +1815,9 @@ const COMMANDS = {
       throw new Usage(`--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels connect ${name} ${channel} --return-url https://example.com/connected`);
     }
     if (flags.expiresIn !== undefined && !/^[0-9]{1,6}$/.test(flags.expiresIn)) throw new Usage("--expires-in is a whole number of seconds, 300 to 86400");
-    const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }), ...(flags.reference === undefined ? {} : { reference: flags.reference }) });
+    if (flags.quietAfterTeamReply !== undefined && !/^[0-9]{1,4}$/.test(flags.quietAfterTeamReply)) throw new Usage("--quiet-after-team-reply is a whole number of minutes, 0 to 1440");
+    const link = await functions.channels.link(name, channel, { returnUrl: flags.returnUrl, ...(flags.expiresIn === undefined ? {} : { expiresIn: Number(flags.expiresIn) }), ...(flags.reference === undefined ? {} : { reference: flags.reference }),
+      ...(flags.quietAfterTeamReply === undefined ? {} : { quietAfterTeamReply: Duration.minutes(Number(flags.quietAfterTeamReply)) }) });
     const [where, account] = { instagram: ["Instagram", "Instagram account"], messenger: ["Messenger", "Facebook page"], whatsapp: ["WhatsApp", "WhatsApp number"] }[channel];
     out.say(`Send this link to the owner of the ${account}: they open this link to connect it to ${name} on ${where}. It is valid for ${tui.span(link.expiresIn)}.\n${link.url}\n`
       + `Your return page then receives ?channel=${channel}&result=… (${Object.values(ChannelLinkResult).join(", ")}).`,
