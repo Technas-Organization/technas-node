@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.81.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.82.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -1878,6 +1878,8 @@ bot.onChoice("a", (message, ctx) => {
   played with `bot.testMessage`, it throws with a sentence that says what to write. A handle is never a bare string,
   and the code never sees the id of the message. Technas keeps 20 handles per conversation, for 24 hours.
 - **The limit**: a bot answers 30 turns an hour in one group, whoever writes (`Limit.GROUP_TURNS_PER_HOUR`).
+  Silent buttons have limits of their own: 60 per hour and per person (`Limit.GROUP_TAPS_PER_PERSON_HOUR`), 20,000 per day
+  for your account (`Limit.GROUP_TAPS_PER_DAY`), fewer if the code of your bot is slow. They do not count as messages.
 - Try it: `const turn = await bot.testMessage("@dodokpo attestation", { channel: Channel.TECHNAS_CHAT, group: new
   GroupChat({ name: "Classe B1", size: 12, senderIsAdmin: true, canReachPrivately: true }) })`, then `turn.reply.private`
   (what goes in private), `turn.reply.group` (what the group reads) and `turn.wire`.
