@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Node.js 18.19+ (ou Bun, Deno), **côté serveur seulement**. Jamais dans un navigateur, une app mobile ou un fichier `"use client"` : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. Sur la machine du développeur, `technas login <code>` le remplace (0.67.0) : la clé est rangée dans `~/.technas/credentials.json` (droits 600), lue quand `TECHNAS_SECRET` est absent, et `TECHNAS_SECRET` garde toujours la priorité. **Le code vient de la Console (Développeurs › Clés) et change toutes les 30 secondes : vous, l'agent, ne pouvez pas le lire.** S'il manque, demandez à l'utilisateur de copier la ligne `technas login …` affichée dans la Console et de la lancer lui-même ; ne lisez pas ce fichier, ne l'affichez pas, ne le commitez pas. `technas logout` révoque la clé (sauf si un bot `{ sdk: true }` tourne avec : la commande le dit ; `--revoke` force, `--keep-key` oublie seulement). Depuis le code, Node seulement : `import { Session, SecretSource, LoginError } from "technas/login"` (`Session.open(code)`, `Session.current()`, `Session.close()`, `secretSource()` rend `SecretSource.ENVIRONMENT`, `SecretSource.LOGIN` ou `SecretSource.NONE`). **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git. (`TECHNAS_PAY_SECRET`, l'ancien nom, est encore lu.)
-3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.82.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
+3. Installez : `npm install technas` (depuis npm ; une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.83.0` ; `technas/images` et `ImageProvider` avec la 0.31.0 ; le clavier pendant un appel (`bot.onCallKeys`) avec la 0.13.0 ; les fichiers reçus et envoyés, la citation, la position et le canal arrivent avec la 0.8.0 ; les appels vocaux et les points de reprise sur notre IA avec la 0.7.0 ; le rendu de terminal, `technas chat` et les constantes `Timezone`, `Language` avec la 0.6.1 ; les bots écrits avec des objets, `technas/bot`, avec la 0.6.0 ; les fonctions hébergées et la commande `technas` avec la 0.5.0 ; les connecteurs WhatsApp et le bot de salon arrivent avec la 0.4.0 ; les constantes `Model` et `Voice` avec la 0.3.0 ; `technas/whatsapp`, `technas/llm` et `technas/speech` avec la 0.2.0).
 
 ```js
 // lib/technas.js
@@ -688,13 +688,13 @@ ok · local · 6 ms
     accepté avec un avertissement, jamais dit ; votre bot peut parler dans son accueil. Dans Technas Chat, une bande rouge reste à l'écran de tous ceux qui sont
     dans l'appel, avec un bouton qui arrête la transmission sans mettre fin à l'appel. En bref, l'annonce est obligatoire : si elle ne
     peut pas être dite, rien n'est transmis.
-  - **Un seul client par appel.** Le premier qui présente le secret garde la place ; tout autre est refusé
+  - **Un seul client par appel** (0.83.0). Le premier qui présente le secret garde la place ; tout autre est refusé
     (`StreamTaken`), même après le départ du premier. Après une coupure, rappelez `connect(url, secret)` depuis le même
     processus : le paquet présente le jeton de reprise qu'il a reçu (`stream.resumeToken` ; `connect(url, secret,
     { resume: token })` depuis un autre processus), et la personne n'est pas prévenue deux fois. Quand une personne arrête
     la transmission, la boucle finit, `stream.stopped` vaut `true` (`stream.stoppedBy` : `"person"` ou `"bot"`), et se
     reconnecter lève `StreamStopped`.
-  - **Votre bot le sait aussi.** `bot.onCallStream` reçoit un `CallStreamChange` : `change.state`
+  - **Votre bot le sait aussi** (0.83.0). `bot.onCallStream` reçoit un `CallStreamChange` : `change.state`
     (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
     `change.duration`, `change.resumed`. Ce qu'il rend se dit après la phrase de Technas, sans la remplacer ni la retarder.
     `change.stream.close()`, comme `call.stream.close()` et `turn.stream.close()`, met fin à la transmission :

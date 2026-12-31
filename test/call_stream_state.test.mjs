@@ -1,7 +1,7 @@
 // Who receives the live stream of a call: one client, its resume after a cut, the stop by a person or by the bot, and
 // `bot.onCallStream` (`call.stream_state`). The reader talks to `replay`, on this machine: no call is placed.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -303,4 +303,17 @@ test("run --call-stream-state plays it, check names it, and the MCP tools take i
     assert.deepEqual(tool.argv({ ...args, call_stream_state: "stopped" }), [...argv, "--call-stream-state", "stopped"]);
     assert.deepEqual(tool.describe().inputSchema.properties.call_stream_state.enum, ["connected", "disconnected", "refused", "stopped"]);
   }
+});
+
+test("the docs and the changelog tell the one client, its resume, the stop, and to update the server", () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"]) {
+    for (const word of ["bot.onCallStream(", "CallStreamChange", "stream.close()", "StreamTaken", "StreamStopped", "stream.resumeToken", "stream.stoppedBy", "--call-stream-state stopped", "(0.83.0)"]) {
+      assert.ok(read(name).includes(word), `${name}: ${word}`);
+    }
+  }
+  const entry = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.83.0\n"));
+  for (const word of ["bot.onCallStream", "CallStreamState", "CallStreamEnd", "close()", "StreamTaken", "resume", "StreamStopped", "can no longer come back with the original secret",
+    "announce", "technas-python 0.101.0"]) assert.ok(entry.replace(/\s+/g, " ").includes(word), word);
+  assert.ok(!entry.includes("\u2014"));
 });

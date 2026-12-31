@@ -82,7 +82,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew (la même commande, en Python)
 ```
 
-Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.82.0`.
+Une étiquette précise, sans npm : `npm install github:Technas-Organization/technas-node#v0.83.0`.
 
 Votre secret vient de la [console](https://console.technas.fr) (**Développeurs › Clés**) :
 `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du bac à sable), `tps_live_…`
@@ -712,13 +712,13 @@ ok · local · 6 ms
     accepté avec un avertissement, jamais dit ; votre bot peut parler dans son accueil. Dans Technas Chat, une bande rouge reste à l'écran de tous ceux qui sont
     dans l'appel, avec un bouton qui arrête la transmission sans mettre fin à l'appel. En bref, l'annonce est obligatoire : si elle ne
     peut pas être dite, rien n'est transmis.
-  - **Un seul client par appel.** Le premier qui présente le secret garde la place ; tout autre est refusé
+  - **Un seul client par appel** (0.83.0). Le premier qui présente le secret garde la place ; tout autre est refusé
     (`StreamTaken`), même après le départ du premier. Après une coupure, rappelez `connect(url, secret)` depuis le même
     processus : le paquet présente le jeton de reprise qu'il a reçu (`stream.resumeToken` ; `connect(url, secret,
     { resume: token })` depuis un autre processus), et la personne n'est pas prévenue deux fois. Quand une personne arrête
     la transmission, la boucle finit, `stream.stopped` vaut `true` (`stream.stoppedBy` : `"person"` ou `"bot"`), et se
     reconnecter lève `StreamStopped`.
-  - **Votre bot le sait aussi.** `bot.onCallStream` reçoit un `CallStreamChange` : `change.state`
+  - **Votre bot le sait aussi** (0.83.0). `bot.onCallStream` reçoit un `CallStreamChange` : `change.state`
     (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
     `change.duration`, `change.resumed`. Ce qu'il rend se dit après la phrase de Technas, sans la remplacer ni la retarder.
     `change.stream.close()`, comme `call.stream.close()` et `turn.stream.close()`, met fin à la transmission :

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.83.0
+
+- **Your bot knows who receives the live stream of a call.** `bot.onCallStream((change, ctx) => …)` receives a
+  `CallStreamChange`: `change.state` (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason`
+  (`CallStreamEnd.CLOSED`, `LOST`, `TOO_LARGE`, `STOPPED`, `CLOSED_BY_BOT`), `change.duration`, `change.resumed`. What it
+  returns is said after the sentence of Technas. Try it with `await bot.testCallStream(CallStreamState.STOPPED, { duration: 12 })`,
+  `technas run . --call-stream-state stopped`, `call_stream_state` in the MCP tools, or `callStreamEvent(…)`.
+- **Your bot can end the stream without ending the call**: `call.stream.close()`, `turn.stream.close()` or
+  `change.stream.close()`, in any handler of the call but `onCallEnd`. In a try, `closesStream` says it.
+- **One client per call.** The first one that shows the secret keeps the place. Any other is refused with `StreamTaken`
+  (`technas/stream`), even after the first left.
+- **Coming back after a cut.** Technas gives your reader a resume token. Call `connect(url, secret)` again from the same
+  process and the package shows it for you; from another process, `connect(url, secret, { resume: stream.resumeToken })`.
+  The caller is not told twice. The token is a secret, like the first one: nothing prints it.
+- **Update your server.** The secret now opens the stream once. A server on an older version of this package that loses its
+  connection can no longer come back with the original secret: it is refused for the rest of the call. Install 0.83.0
+  where your server runs.
+- **When a person of the call, or your bot, stops the stream**, the loop ends without an error: `stream.stopped` is `true`
+  and `stream.stoppedBy` is `"person"` or `"bot"`. Connecting again throws `StreamStopped`: do not retry.
+- `bot.callStream({ announce })` is obsolete: accepted with a warning, no longer sent nor said. Technas announces the
+  stream itself, when your server connects; your bot can speak in its greeting. Leave it out.
+- `replay(…)` behaves the same way on your machine: one client, the resume token, and `await played.stop()` (or
+  `played.stop({ byBot: true })`).
+- technas-python 0.101.0 has the same (`@bot.on_call_stream`, `change.stream.close()`, `connect(url, secret, resume=…)`).
+
 ## 0.82.0
 
 - `Limit.GROUP_TAPS_PER_PERSON_HOUR` (`group_taps_per_person_hour`, 60) and `Limit.GROUP_TAPS_PER_DAY`

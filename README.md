@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.82.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.83.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -727,12 +727,12 @@ To know before you build on it:
     and another sound says when your server leaves. `announce: "…"` is obsolete: accepted with
     a warning, never said; your bot can speak in its greeting. In Technas Chat, a red band stays on the screen of everyone in the call, with a button that stops
     the stream without ending the call. In short, the announcement is mandatory: if it cannot be said, nothing is streamed.
-  - **One client per call.** The first one that shows the secret keeps the place; any other is refused (`StreamTaken`),
+  - **One client per call** (0.83.0). The first one that shows the secret keeps the place; any other is refused (`StreamTaken`),
     even after the first left. After a cut, call `connect(url, secret)` again from the same process: the package shows the
     resume token it received (`stream.resumeToken`; `connect(url, secret, { resume: token })` from another process), and the
     caller is not told twice. When a person stops the stream, the loop ends, `stream.stopped` is `true`
     (`stream.stoppedBy`: `"person"` or `"bot"`), and connecting again throws `StreamStopped`.
-  - **Your bot is told too.** `bot.onCallStream` receives a `CallStreamChange`: `change.state`
+  - **Your bot is told too** (0.83.0). `bot.onCallStream` receives a `CallStreamChange`: `change.state`
     (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
     `change.duration`, `change.resumed`. What it returns is said after the sentence of Technas, and neither replaces nor
     delays it. `change.stream.close()`, like `call.stream.close()` and `turn.stream.close()`, ends the stream:
