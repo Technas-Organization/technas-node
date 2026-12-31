@@ -423,6 +423,16 @@ export interface CallInterruptedEvent extends EventCommon {
   elapsed?: number;
 }
 
+/** What becomes of the live stream of a call. Your code answers as for `call.interrupted`. */
+export interface CallStreamStateEvent extends EventCommon {
+  type: "call.stream_state";
+  call?: string;
+  /** `reason` and `duration` (seconds) go with `disconnected` and `stopped`, `resumed` with `connected`. */
+  stream: { state: "connected" | "disconnected" | "refused" | "stopped"; reason?: "closed" | "lost" | "too_large" | "stopped" | "closed_by_bot"; duration?: number; resumed?: boolean };
+  turn?: number;
+  elapsed?: number;
+}
+
 /** The call is over. Your code answers with `CallEndReply` (an empty object is fine). */
 export interface CallEndEvent extends EventCommon {
   type: "call.end";
@@ -494,7 +504,7 @@ export interface ScheduleEvent {
   now?: number;
 }
 
-export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallMicrophoneEvent | CallInterruptedEvent | CallEndEvent
+export type FunctionEvent = WebRequestEvent | MessageEvent | ToolEvent | CallStartEvent | CallSpeechEvent | CallKeysEvent | CallVideoEvent | CallCameraEvent | CallMicrophoneEvent | CallInterruptedEvent | CallStreamStateEvent | CallEndEvent
   | BeforeReplyEvent | ToolCallEvent | AfterReplyEvent | UnknownEvent | DueEvent | CallbackEvent | StatusEvent | ScheduleEvent | ChannelConnectedEvent | AccountChangedEvent;
 
 type MemoryKey = {
@@ -508,8 +518,10 @@ type QuoteKey = {
 };
 
 /** `dire`: what the voice says, 1 to 600 characters. `fin`: hang up, or end the call and tell the team. `actions`: 3 texts, links or media at most. */
-export type CallSpeechReply = MemoryKey & ShowKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
-export type CallStartReply = MemoryKey & ShowKey & { dire: string };
+export type CallSpeechReply = MemoryKey & ShowKey & CloseStreamKey & { dire: string; fin?: "raccrocher" | "humain"; actions?: CallAction[] };
+export type CallStartReply = MemoryKey & ShowKey & CloseStreamKey & { dire: string };
+/** `flux: "fermer"` ends the live stream of the call (`stream.close()`). On every answer of a call but the one of `call.end`. */
+export type CloseStreamKey = { flux?: "fermer" };
 /**
  * `montrer`: for a bot whose manifest lists "call.show", the image shown in the video of the call (`secondes`: 1 to 600,
  * left out: until the next one), the canvas Technas draws there (`canevas`, built by `technas/canvas`; never with `url`),
@@ -849,6 +861,8 @@ export declare const EventType: {
   readonly CALL_MICROPHONE: "call.microphone";
   /** The caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). */
   readonly CALL_INTERRUPTED: "call.interrupted";
+  /** Your server connected to the live stream, left it, another client was refused, or a person stopped it (`bot.onCallStream`). */
+  readonly CALL_STREAM_STATE: "call.stream_state";
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   readonly CALL_STREAM: "call.stream";
   /** In a manifest only: the bot shows images in the video of its calls (`bot.callShow()`). Never received. */
@@ -1122,6 +1136,12 @@ export declare function callCameraEvent(on: boolean, options?: TryOptions & { at
 export declare function callMicrophoneEvent(on: boolean, options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallMicrophoneEvent;
 /** A `call.interrupted` event: the caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). `at`: seconds since the call started. */
 export declare function callInterruptedEvent(options?: TryOptions & { at?: number; turn?: number; elapsed?: number }): CallInterruptedEvent;
+/**
+ * A `call.stream_state` event: what becomes of the live stream of a call (`bot.onCallStream`). `state`: `"connected"` when you
+ * set nothing. `reason` and `duration` (seconds) go with `"disconnected"` and `"stopped"`, `resumed` with `"connected"`.
+ */
+export declare function callStreamEvent(state?: CallStreamStateEvent["stream"]["state"], options?: TryOptions & { reason?: CallStreamStateEvent["stream"]["reason"] | null;
+  duration?: number | null; resumed?: boolean; turn?: number; elapsed?: number }): CallStreamStateEvent;
 /** A `task.due` event to give to `invoke` or `run`: a reminder asked with `ctx.later({ data })` is due. `attempt`: 1 to 100. */
 export declare function dueEvent(data?: unknown, options?: TryOptions & { attempt?: number; key?: string; name?: string; channel?: "whatsapp" | "instagram" | "messenger" | "telegram" | "technas_chat" | "call" }): DueEvent;
 /** A `sale.paid` (or `sale.refunded`) event to give to `run`. No money moves. */

@@ -56,7 +56,7 @@ const follow = (interrupted, ctx) => {
 
 test("the names: the event after call.microphone, the class, the constant", () => {
   assert.equal(EventType.CALL_INTERRUPTED, "call.interrupted");
-  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.camera"), EVENTS.indexOf("call.end") + 1), ["call.camera", "call.microphone", "call.interrupted", "call.end"]);
+  assert.deepEqual(EVENTS.slice(EVENTS.indexOf("call.camera"), EVENTS.indexOf("call.end") + 1), ["call.camera", "call.microphone", "call.interrupted", "call.stream_state", "call.end"]);
 });
 
 test("CallInterrupted: when, in which call and turn; read only; no state to read", () => {
@@ -544,7 +544,7 @@ test("the guide: the handler, the try, the class, the options, the wire, the fra
     assert.ok(told.includes(word), word);
   }
   const handlers = GUIDE.calls.handlers.map((handler) => handler.method);
-  assert.deepEqual(handlers.slice(handlers.indexOf("onCallCamera"), handlers.indexOf("onCallEnd") + 1), ["onCallCamera", "onCallMicrophone", "onCallInterrupted", "onCallEnd"]);
+  assert.deepEqual(handlers.slice(handlers.indexOf("onCallCamera"), handlers.indexOf("onCallEnd") + 1), ["onCallCamera", "onCallMicrophone", "onCallInterrupted", "onCallStream", "onCallEnd"]);
   assert.deepEqual(GUIDE.calls.handlers.find((handler) => handler.method === "onCallInterrupted").try, "technas run . --call-interrupted --interrupted-at 12.5");
   for (const name of ["run", "invoke"]) {
     const options = GUIDE.commands.find((command) => command.name === name).options;
@@ -587,7 +587,7 @@ test("the docs tell the cut: the handler, its try, the frame of the stream, the 
   const top = read("CHANGELOG.md").split("\n## ").find((part) => part.startsWith("0.71.0\n"));
   for (const word of ["onCallInterrupted", "CallInterrupted", "testCallInterrupted", "callInterruptedEvent", "Interrupted", "type 6", "interruptedAt", "interruptible: false",
     "call_interrupted", "EventType.CALL_INTERRUPTED", "0.70.2 or before skips", "technas-python 0.89.0"]) assert.ok(top.includes(word), word);
-  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallMicrophone`, `onCallInterrupted` (or|ou) `onCallEnd`/.test(read(name)), name);
+  for (const name of ["README.md", "README.fr.md", "AGENTS.md"]) assert.ok(/onCallMicrophone`, `onCallInterrupted`, `onCallStream` (or|ou) `onCallEnd`/.test(read(name)), name);
 });
 
 test("a bot written with t and tools is told of no cut unless it asks for it", () => {

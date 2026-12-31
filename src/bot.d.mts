@@ -9,7 +9,8 @@
 // One message answered in particular: reply.quote(message). A place: message.location. The channel: message.channel.
 // Voice calls: bot.onCallStart, bot.onCallSpeech, bot.onCallKeys (the keys pressed), bot.onCallVideo (the camera of a
 // video call), bot.onCallCamera (the camera turned off or back on), bot.onCallMicrophone (the microphone muted or
-// opened again, in any call), bot.onCallInterrupted (the caller cut the assistant off), bot.onCallEnd, with Say.
+// opened again, in any call), bot.onCallInterrupted (the caller cut the assistant off), bot.onCallStream (what becomes
+// of the live stream of the call), bot.onCallEnd, with Say.
 // Come back later: ctx.later({ after, data }) then bot.onDue((due, ctx) => …).
 // A server that calls back: ctx.callback({ expires, data }) then bot.onCallback((result, ctx) => …).
 // A key names what waits: ctx.later({ after, key }), ctx.callback({ key }), then ctx.cancel(key) or ctx.cancel().
@@ -127,9 +128,9 @@ export declare const LIMITS: Readonly<{
   callStreamFpsMax: number;
   /** Images a second of the live stream of a call when the bot sets nothing: 5. */
   callStreamFps: number;
-  /** Characters of the announcement said before a call is streamed (`bot.callStream({ announce })`): 10 at least. */
+  /** @deprecated `bot.callStream({ announce })` is accepted at any length, and no longer said. */
   callStreamAnnounceMin: number;
-  /** Characters of the announcement: 300 at most. */
+  /** @deprecated `bot.callStream({ announce })` is accepted at any length, and no longer said. */
   callStreamAnnounceMax: number;
   /** Seconds `ctx.later({ after })` waits: 5 at least. */
   laterMin: number;
@@ -470,6 +471,51 @@ export declare const KeysEnd: {
 };
 /** A `KeysEnd` constant. */
 export type KeysEndName = (typeof KeysEnd)[keyof typeof KeysEnd];
+
+/**
+ * What just happened to the live stream of a call: `change.state === CallStreamState.CONNECTED`. `CONNECTED`: your server
+ * connected. `DISCONNECTED`: it left, or was lost. `REFUSED`: ANOTHER client showed the secret while the place was taken
+ * (if it is not yours, the secret leaked: `change.stream.close()`). `STOPPED`: a person of the call stopped the stream.
+ */
+export declare const CallStreamState: {
+  readonly CONNECTED: "connected";
+  readonly DISCONNECTED: "disconnected";
+  readonly REFUSED: "refused";
+  readonly STOPPED: "stopped";
+  /** The same as `CONNECTED`. */
+  readonly Connected: "connected";
+  /** The same as `DISCONNECTED`. */
+  readonly Disconnected: "disconnected";
+  /** The same as `REFUSED`. */
+  readonly Refused: "refused";
+  /** The same as `STOPPED`. */
+  readonly Stopped: "stopped";
+};
+export type CallStreamStateName = "connected" | "disconnected" | "refused" | "stopped";
+
+/**
+ * Why the live stream of a call is no longer read: `change.reason === CallStreamEnd.LOST`. `CLOSED`: your server closed the
+ * connection. `LOST`: the connection broke. `TOO_LARGE`: your server sent a message too big. `STOPPED`: a person of the
+ * call stopped it. `CLOSED_BY_BOT`: your bot ended it (`call.stream.close()`).
+ */
+export declare const CallStreamEnd: {
+  readonly CLOSED: "closed";
+  readonly LOST: "lost";
+  readonly TOO_LARGE: "too_large";
+  readonly STOPPED: "stopped";
+  readonly CLOSED_BY_BOT: "closed_by_bot";
+  /** The same as `CLOSED`. */
+  readonly Closed: "closed";
+  /** The same as `LOST`. */
+  readonly Lost: "lost";
+  /** The same as `TOO_LARGE`. */
+  readonly TooLarge: "too_large";
+  /** The same as `STOPPED`. */
+  readonly Stopped: "stopped";
+  /** The same as `CLOSED_BY_BOT`. */
+  readonly ClosedByBot: "closed_by_bot";
+};
+export type CallStreamEndName = "closed" | "lost" | "too_large" | "stopped" | "closed_by_bot";
 
 /** The short sound the caller hears as soon as a key is pressed. `Click` is the default, `None` is no sound. */
 export declare const KeySound: {
@@ -2442,6 +2488,21 @@ export declare class Line {
 }
 
 /**
+ * The live stream of the call an event belongs to: `turn.stream`, `change.stream`… in a bot that declared
+ * `bot.callStream(...)`. It holds neither the address nor the secret: those come once, in `bot.onCallStart`.
+ */
+export declare class CallStreamLink {
+  /** Given by Technas: your code never builds one. */
+  private constructor();
+  /**
+   * Ends the stream, once this handler returns: your server is disconnected (`stream.stoppedBy` is `"bot"`), the caller
+   * hears that the call is no longer sent out, and nobody can read it again in this call.
+   */
+  close(): void;
+  toString(): string;
+}
+
+/**
  * The live stream of a call, offered when the call is answered: `call.stream` in `bot.onCallStart`, for a bot that
  * declared `bot.callStream(...)`. Your code gives `url` and `secret` to your server, which reads the stream with
  * `connect(url, secret)` of `technas/stream`. console.log, String, JSON.stringify and `ctx.log` write the secret `***`.
@@ -2466,6 +2527,11 @@ export declare class CallStream {
    */
   readonly send: { readonly audio: boolean; readonly video: boolean };
   constructor(fields?: { url?: string; secret?: string; audio?: boolean; video?: boolean; fps?: number; id?: string; sendAudio?: boolean; sendVideo?: boolean });
+  /**
+   * No stream for this call: nobody will be able to read it, and the caller is not told of one. The call goes on. Works in
+   * `bot.onCallStart`; during the call, the same gesture is `turn.stream.close()`.
+   */
+  close(): void;
   /** The offer of a `call.start` event, or null when it holds no stream. */
   static fromEvent(raw: unknown): CallStream | null;
   /** As Technas writes it in `call.start`, WITH the secret: for `callStartEvent({ stream })`, never for a journal. */
@@ -2579,6 +2645,8 @@ export declare class CallTurn {
   readonly speaker: Participant | null;
   /** Who comes after `speaker` among `participants`, back to the first after the last. Null when nobody else is in the call. */
   nextParticipant(): Participant | null;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { id?: string; text?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
     language?: string | null; usage?: CallUsage | null; channel?: ChannelName; group?: CallGroup | null; participants?: readonly Participant[]; speaker?: Participant | null; canShow?: boolean });
 }
@@ -2615,6 +2683,8 @@ export declare class CallKeys {
   readonly speaker: Participant | null;
   /** Who comes after `speaker` among `participants`, back to the first after the last. Null when nobody else is in the call. */
   nextParticipant(): Participant | null;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { id?: string; keys?: string; end?: KeysEndName; turn?: number; elapsed?: number; sender?: string; country?: string | null;
     language?: string | null; usage?: CallUsage | null; spoken?: boolean; silent?: boolean; channel?: ChannelName; group?: CallGroup | null; participants?: readonly Participant[]; speaker?: Participant | null; canShow?: boolean });
   /**
@@ -2660,6 +2730,8 @@ export declare class CallVideo {
   readonly usage: CallUsage | null;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { data?: Uint8Array; mime?: string; width?: number; height?: number; at?: number; id?: string; turn?: number; elapsed?: number;
     sender?: string; country?: string | null; language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.video` event says. You never need to call it. */
@@ -2693,6 +2765,8 @@ export declare class CallCamera {
   readonly usage: CallUsage | null;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { on?: boolean; at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
     language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.camera` event says. You never need to call it. */
@@ -2723,6 +2797,8 @@ export declare class CallMicrophone {
   readonly usage: CallUsage | null;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { on?: boolean; at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
     language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.microphone` event says. You never need to call it. */
@@ -2751,10 +2827,48 @@ export declare class CallInterrupted {
   readonly usage: CallUsage | null;
   /** true when this call can show an image (`new Say("…").show(url)`): a video call on Technas Chat, for a bot with `bot.callShow()`. false anywhere else: `.show(…)` is then ignored, without an error. */
   readonly canShow: boolean;
+  /** The live stream of this call, to end it with `stream.close()`; null for a bot without `bot.callStream(...)`. */
+  readonly stream: CallStreamLink | null;
   constructor(fields?: { at?: number; id?: string; turn?: number; elapsed?: number; sender?: string; country?: string | null;
     language?: string | null; usage?: CallUsage | null; canShow?: boolean });
   /** What a `call.interrupted` event says. You never need to call it. */
   static fromEvent(event: Record<string, unknown>): CallInterrupted;
+}
+
+/** What becomes of the live stream of a call. Read only. `bot.onCallStream` receives one. */
+export declare class CallStreamChange {
+  /** What happened: a `CallStreamState` constant. A word this version does not know arrives as it is. */
+  readonly state: CallStreamStateName | (string & {});
+  /** Why it is no longer read, a `CallStreamEnd` constant; null for `CONNECTED` and `REFUSED`. */
+  readonly reason: CallStreamEndName | (string & {}) | null;
+  /** How long your server read, in seconds; null for `CONNECTED` and `REFUSED`. */
+  readonly duration: number | null;
+  /** true when your server came back after a cut. The caller, already told, does not hear it again. */
+  readonly resumed: boolean;
+  /** The id of the call: the same as in CallStart and CallEnd. */
+  readonly id: string;
+  /** The turn of the call it happened in. */
+  readonly turn: number;
+  /** Seconds since the call started, whole. */
+  readonly elapsed: number;
+  /** The caller: a number, digits only, or the id of the person on Technas Chat ("tc-…"). */
+  readonly sender: string;
+  /** The country of the number, two letters, or null. */
+  readonly country: string | null;
+  /** The language of the bot, or null. */
+  readonly language: string | null;
+  /** What the voice of the call has used so far, or null when Technas does not say it. */
+  readonly usage: CallUsage | null;
+  /** true when this call can show an image (`new Say("…").show(url)`). */
+  readonly canShow: boolean;
+  /** The live stream of this call, to end it with `stream.close()`. Always there in `bot.onCallStream`; null on an object you build. */
+  readonly stream: CallStreamLink;
+  constructor(fields?: { state?: string; reason?: string | null; duration?: number | null; resumed?: boolean; id?: string; turn?: number; elapsed?: number;
+    sender?: string; country?: string | null; language?: string | null; usage?: CallUsage | null; canShow?: boolean });
+  /** What a `call.stream_state` event says. You never need to call it. */
+  static fromEvent(event: Record<string, unknown>): CallStreamChange;
+  /** The `stream` of a `call.stream_state` event, as Technas sends it. */
+  toEvent(): { state: string; resumed?: boolean; reason?: string; duration?: number };
 }
 
 /** The image a try plays, checked. Shared with `callVideoEvent`: you never need to call it. */
@@ -2769,6 +2883,9 @@ export declare function microphoneChange(on: boolean, options: { at?: number; tu
 /** The moment the caller cuts the assistant off, as a try plays it, checked. Shared with `callInterruptedEvent`: you never need to call it. */
 export declare function interruption(options: { at?: number; turn?: number; elapsed?: number; sender?: string; country?: string | null; call?: string;
   language?: string | null } | undefined, refuse: (said: string) => Error): CallInterrupted;
+/** The change of the live stream a try plays, checked. Shared with `callStreamEvent`: you never need to call it. */
+export declare function streamChange(state: CallStreamStateName, options: { reason?: CallStreamEndName | null; duration?: number | null; resumed?: boolean; turn?: number; elapsed?: number;
+  sender?: string; country?: string | null; call?: string; language?: string | null } | undefined, refuse: (said: string) => Error): CallStreamChange;
 
 /** A call is over. Read only. `bot.onCallEnd` receives one. */
 export declare class CallEnd {
@@ -4559,6 +4676,8 @@ export type CallCameraHandler = (camera: CallCamera, ctx: Context) => MaybePromi
 export type CallMicrophoneHandler = (microphone: CallMicrophone, ctx: Context) => MaybePromise<Say | string | void | null>;
 /** What `onCallInterrupted` returns: the same as `onCallMicrophone`. */
 export type CallInterruptedHandler = (interrupted: CallInterrupted, ctx: Context) => MaybePromise<Say | string | void | null>;
+/** What `onCallStream` returns: the same as `onCallInterrupted`. */
+export type CallStreamHandler = (change: CallStreamChange, ctx: Context) => MaybePromise<Say | string | void | null>;
 /** What `onDue` returns: a Reply or a string, as for a message, or nothing to send nothing. */
 /** A referral declared or used the wrong way: the message says how to write it. */
 export declare class ReferralError extends Error {}
@@ -4985,10 +5104,12 @@ export declare class Spoken {
   readonly cancelled: readonly string[];
   /** True when the handler cancelled everything with `ctx.cancel()`. */
   readonly cancelledAll: boolean;
-  constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean });
+  /** True when the handler ended the live stream of the call (`stream.close()`). */
+  readonly closesStream: boolean;
+  constructor(say: Say, state: State, later?: readonly Later[], callbacks?: readonly Callback[], cancel?: { keys: string[]; all: boolean }, profile?: State, closesStream?: boolean);
 }
 
-/** What `bot.testCallVideo`, `bot.testCallCamera`, `bot.testCallMicrophone` and `bot.testCallInterrupted` give back. */
+/** What `bot.testCallVideo`, `bot.testCallCamera`, `bot.testCallMicrophone`, `bot.testCallInterrupted` and `bot.testCallStream` give back. */
 export declare class Watched {
   /** What the voice says, or null when the bot only looked (the usual case). `.say.hangsUp` ends the call. */
   readonly say: Say | null;
@@ -4998,6 +5119,8 @@ export declare class Watched {
   readonly wire: Record<string, unknown>;
   /** What the bot keeps of the person after the handler (`ctx.profile`): give it to the next test as `{ profile }`. */
   readonly profile: State;
+  /** True when the handler ended the live stream of the call (`stream.close()`). */
+  readonly closesStream: boolean;
   constructor(say: Say | null, state: State, wire?: Record<string, unknown>, profile?: State);
 }
 
@@ -5100,6 +5223,15 @@ export type TestCallMicrophoneOptions = TestCallCameraOptions;
 
 /** The options of `bot.testCallInterrupted`: the same as for the camera. */
 export type TestCallInterruptedOptions = TestCallCameraOptions;
+/** The options of `bot.testCallStream`. `state` is the memory of the conversation, as in every try. */
+export type TestCallStreamOptions = Omit<TestCallCameraOptions, "at"> & {
+  /** With `DISCONNECTED` and `STOPPED` only: why, a `CallStreamEnd` constant. */
+  reason?: CallStreamEndName | null;
+  /** With `DISCONNECTED` and `STOPPED` only: how many seconds your server read. 0 when you set nothing. */
+  duration?: number | null;
+  /** With `CONNECTED` only: your server came back after a cut. */
+  resumed?: boolean;
+};
 
 export interface TestCallVideoOptions extends TestCallCameraOptions {
   /** The width of the image in pixels. Default: read in the file. */
@@ -5508,12 +5640,21 @@ export declare class Bot {
    */
   onCallInterrupted(handler: CallInterruptedHandler): this;
   /**
+   * Your server connected to the live stream of the call, left it, another client was refused, or a person stopped it:
+   * `change.state` (`CallStreamState`), `change.reason` (`CallStreamEnd`), `change.duration`, `change.resumed`;
+   * `change.stream.close()` ends the stream. Technas has already told the caller, with its own sentence: what you return
+   * comes after, it neither replaces it nor delays it. Return nothing, a Say (the voice says it) or
+   * `new Say("…").hangup()`. Needs `callStream`.
+   */
+  onCallStream(handler: CallStreamHandler): this;
+  /**
    * Asks for the live stream of each call, read by YOUR server while the call is on: the sound of the caller
    * (`audio`, true when you set nothing) and, in a video call on Technas Chat whose caller agreed, the images of the
    * camera (`video`, false; `fps` a second, 1 to 15, 5 when you set nothing). At least one of the two. `bot.onCallStart`
    * then receives `call.stream` (`url`, `secret`), which your code gives to your server (`technas/stream`).
-   * The caller is always told that the call is listened to: Technas says it first. `announce` only changes the words
-   * (10 to 300 characters); the announcement is mandatory, an empty one is refused. Called once. Needs `onCallStart`.
+   * The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the language of the
+   * call; no byte leaves before its end. The announcement is mandatory. `announce` is obsolete: accepted
+   * with a warning, never said; your bot can speak in its greeting. Called once. Needs `onCallStart`.
    *
    * `sendAudio`, `sendVideo` (false): your server may also SEND on the same connection, sound played as the voice of
    * the assistant (`stream.sendAudio`, `stream.flush`) and images shown as its video (`stream.sendVideo`, in a video
@@ -5547,7 +5688,7 @@ export declare class Bot {
    * the deploy is refused.
    */
   groupCalls(): this;
-  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
+  callStream(options?: { audio?: boolean; video?: boolean; fps?: number; /** @deprecated Accepted with a warning, never said: your bot can speak in its greeting. */ announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;
   /**
    * Declares the menu of this bot, with its sub-menus, once, for writing and for calls (`technas/menus`).
    * `written` (true): any message opens it without `onMessage`, else only the `words` (["menu"]). `calls` (false): true, or a `CallSettings`.
@@ -5587,8 +5728,8 @@ export declare class Bot {
   /**
    * What `technas deploy` sends with the code. Built from this object: you write none of it by hand.
    *
-   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted` or `onCallEnd` without `onCallSpeech`
-   *   (and without `calls: Calls.AI`)
+   * @throws BotError `invalid_bot` when the bot does nothing, or has `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted`, `onCallStream` or `onCallEnd` without `onCallSpeech`
+   *   (and without `calls: Calls.AI`), or `onCallStream` without `callStream`
    */
   manifest(): BotManifest;
   /**
@@ -5632,6 +5773,8 @@ export declare class Bot {
   testCallMicrophone(on: boolean, options?: TestCallMicrophoneOptions): Promise<Watched>;
   /** Plays the caller cutting the assistant off: `await bot.testCallInterrupted({ at: 12.5 })`. `.say` is null when the bot says nothing. */
   testCallInterrupted(options?: TestCallInterruptedOptions): Promise<Watched>;
+  /** Plays a change of the live stream: `await bot.testCallStream(CallStreamState.STOPPED, { duration: 12 })`. `.say` is null when the bot says nothing, `.closesStream` true when it ended the stream. */
+  testCallStream(state?: CallStreamStateName, options?: TestCallStreamOptions): Promise<Watched>;
   /** Plays a reminder asked with `ctx.later`, without waiting: `bot.testDue({ job: "a1" }, { attempt: 2, key: "report", retry: 1, canReply: false })`. */
   testDue(data?: unknown, options?: TestDueOptions): Promise<DueResult>;
   /** Plays a return address called by your server, without a server: `bot.testCallback({ ok: true }, { data: { job: "a1" } })`, or `bot.testCallback(null, { expired: true })`. */

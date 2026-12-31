@@ -139,7 +139,7 @@ function folder(files, name = `bot_${++count}`) {
 const SOURCE = `import { writeFileSync } from "node:fs";
 import { Bot, Say } from "technas/bot";
 const bot = new Bot("ecoute", { timeout: 5 });
-bot.callStream({ audio: true, video: true, fps: 5, announce: "  Cet appel est écouté par notre assistant.  " });
+bot.callStream({ audio: true, video: true, fps: 5 });
 bot.onCallStart((call, ctx) => {
   ctx.log("stream", call.stream, call.stream.secret, call.stream.url);
   console.log("printed", call.stream.secret);
@@ -180,7 +180,7 @@ test("the names: the event of the manifest, the class, the limits, the constants
   assert.deepEqual({ ...FrameType }, { END: 0, AUDIO: 1, VIDEO: 2, CAMERA: 3, FLUSH: 4, MICROPHONE: 5, INTERRUPTED: 6 });
   assert.deepEqual([stream.HEADER_BYTES, stream.AUDIO_FORMAT, stream.AUDIO_RATE, stream.AUDIO_CHANNELS, stream.AUDIO_FRAME_MS, stream.AUDIO_FRAME_BYTES], [5, "s16le", 16000, 1, 20, 640]);
   assert.deepEqual([stream.MIN_FPS, stream.MAX_FPS, stream.DEFAULT_FPS, stream.STREAM_PATH, stream.REPLAY_SECONDS, stream.REPLACED_CLOSE], [1, 15, 5, "/fonctions/flux/", 10, 4000]);
-  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.82.0", "0.82.0"]);
+  assert.deepEqual([stream.VERSION, JSON.parse(read("package.json")).version], ["0.83.0", "0.83.0"]);
   assert.deepEqual(JSON.parse(read("package.json")).exports["./stream"], { types: "./src/stream.d.ts", default: "./src/stream.js" });
 });
 
@@ -489,7 +489,7 @@ test("replay plays silence for the length asked, only what is asked, at the pace
   });
 });
 
-test("replay refuses a wrong secret or address as Technas does, and one reader replaces the other", async () => {
+test("replay refuses a wrong secret or address as Technas does, and the same reader coming back ends its old connection", async () => {
   await withReplay({ seconds: 0.1, speed: 0 }, async (played) => {
     for (const [url, secret] of [[played.url, `wrong${played.secret.slice(5)}`], [`${played.url}x`, played.secret], [played.url.replace("/fonctions/flux/", "/"), played.secret]]) {
       await refused(() => readAll(url, secret), StreamRefused);
@@ -506,8 +506,8 @@ test("replay refuses a wrong secret or address as Technas does, and one reader r
     while (!early.length) await new Promise((resolve) => { setTimeout(resolve, 5); });
     const [whole, second] = await readAll(played.url, played.secret);
     const told = await firstLoop;
-    // As Technas closes the reader another one replaces: 4000, never a refusal.
-    assert.ok(told instanceof StreamError && !(told instanceof StreamRefused) && told.message.includes("replaces the first"), String(told));
+    // The same process comes back with its resume token: its old connection closes with 4000, never a refusal.
+    assert.ok(told instanceof StreamError && !(told instanceof StreamRefused) && told.message.includes("This reader connected again"), String(told));
     assert.deepEqual([told.code, told.closeCode, stream.REPLACED_CLOSE], ["closed", 4000, 4000]);
     assert.deepEqual([whole.length, second.ended, first.ended, first.closeCode], [20, true, false, 4000]);
     assert.ok(early.length < 20, `${early.length}`);
@@ -562,12 +562,11 @@ test("the declaration writes the event and the stream in the manifest", () => {
   assert.equal(plain.callStream(), plain, "chained like the other declarations");
   assert.deepEqual(plain.manifest().evenements, ["call.start", "call.speech", "call.stream"]);
   assert.deepEqual(plain.manifest().flux, { audio: true, video: false, images_par_s: 5 });
-  const full = listens().callStream({ audio: false, video: true, fps: 15, announce: "  Cet appel est écouté par notre assistant.\n" });
-  assert.deepEqual(full.manifest().flux, { audio: false, video: true, images_par_s: 15, annonce: "Cet appel est écouté par notre assistant." });
-  assert.equal(listens().callStream({ announce: " Cet appel   est\nécouté. " }).manifest().flux.annonce, "Cet appel est écouté.", "spaces folded, as Technas keeps them");
+  const full = listens().callStream({ audio: false, video: true, fps: 15 });
+  assert.deepEqual(full.manifest().flux, { audio: false, video: true, images_par_s: 15 });
   const ai = new Bot("ecoute", { calls: Calls.AI, timeout: 5 }).instructions("Tu réponds au téléphone.").onCallStart(() => "Bonjour, je vous écoute.").callStream({ video: true, fps: 1 });
   assert.deepEqual([ai.manifest().flux, ai.manifest().evenements], [{ audio: true, video: true, images_par_s: 1 }, ["call.start", "call.stream"]]);
-  for (const asked of [{ fps: 1 }, { fps: 15 }, { announce: "x".repeat(10) }, { announce: ` ${"x".repeat(300)} ` }, { audio: false, video: true }, { announce: null }, undefined]) {
+  for (const asked of [{ fps: 1 }, { fps: 15 }, { audio: false, video: true }, { announce: null }, undefined]) {
     assert.ok(listens().callStream(asked).manifest().evenements.includes("call.stream"), JSON.stringify(asked));
   }
 });
@@ -577,14 +576,34 @@ test("what the hub would refuse is refused at the declaration", async () => {
     [{ audio: 1 }, "bot.callStream({ audio }): true or false, received 1"], [{ video: "oui" }, "bot.callStream({ video }): true or false"], [{ audio: null }, "bot.callStream({ audio }): true or false"],
     [{ fps: 0 }, "a whole number from 1 to 15 (5 when you set nothing), received 0"], [{ fps: 16 }, "from 1 to 15"], [{ fps: -5 }, "from 1 to 15"], [{ fps: 2.5 }, "received 2.5"],
     [{ fps: true }, "from 1 to 15"], [{ fps: "5" }, "from 1 to 15"], [{ fps: null }, "from 1 to 15"],
-    [{ announce: "" }, "The announcement is mandatory"], [{ announce: "   \n " }, "The announcement is mandatory"], [{ announce: "Trop cour" }, "10 to 300 characters, this one has 9"],
-    [{ announce: "  123456789  " }, "this one has 9"], [{ announce: "a   \n\t     b" }, "this one has 3"], [{ announce: "x".repeat(301) }, "this one has 301"], [{ announce: 12 }, "a text, received 12"],
+    [{ announce: 12 }, "a text, received 12"],
     [{ every: 5 }, "the options are audio, video, fps, announce, sendAudio, sendVideo and interruptible"], ["audio", "takes its options"], [[true], "takes its options"]]) {
     const error = await refused(() => listens().callStream(asked), BotError, said);
     assert.equal(error.code, "invalid_bot", said);
   }
-  const empty = await refused(() => listens().callStream({ announce: "" }), BotError, "is empty", "only its words are yours", "leave announce out");
-  assert.equal(empty.code, "invalid_bot");
+});
+
+test("announce is obsolete: accepted with one warning, never in the manifest", async () => {
+  const warned = [];
+  const listen = (warning) => { if (warning.message.includes("bot.callStream")) warned.push(warning); };
+  process.on("warning", listen);
+  try {
+    for (const announce of ["", "Trop", "Mais non, rien n'est transmis.", "x".repeat(900)]) {
+      warned.length = 0;
+      const bot = listens().callStream({ announce });
+      await new Promise((resolve) => { setImmediate(resolve); });
+      assert.deepEqual(warned.map((one) => [one.name, one.message]), [["DeprecationWarning",
+        "bot.callStream({ announce }) is obsolete and is no longer said: Technas announces the stream itself; your bot can speak in its greeting. Leave it out."]]);
+      assert.deepEqual(bot.manifest().flux, { audio: true, video: false, images_par_s: 5 });
+    }
+    warned.length = 0;
+    listens().callStream();
+    listens().callStream({ announce: null });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual(warned, [], "nothing to say to a bot that leaves it out");
+  } finally {
+    process.off("warning", listen);
+  }
 });
 
 test("the stream is declared once and needs who receives it", async () => {
@@ -838,7 +857,7 @@ test("check says that your server reads the stream, and the help knows the optio
     assert.ok(r.out.includes(option), option);
   }
   r = await technas(["invoke", "--help"]);
-  assert.ok(!r.out.includes("--call-stream") && !r.out.includes("--stream-audio"), "invoke serves no stream");
+  assert.ok(!/--call-stream(?!-state)/.test(r.out) && !r.out.includes("--stream-audio"), "invoke serves no stream");
   r = await technas(["--help"]);
   assert.ok(r.out.includes("--call-stream") && r.out.includes("[--stream-audio hello.wav]"), r.out);
 });
@@ -869,19 +888,19 @@ test("the guide tells the stream, and its two examples run", async () => {
   const told = GUIDE.calls.stream;
   assert.deepEqual(Object.keys(told), ["summary", "status", "example", "reader", "sender", "manifest", "rules", "frame"]);
   const rules = told.rules.join(" ");
-  for (const said of ["bot.callStream({ audio: true, video: false, fps: 5, announce, sendAudio: false, sendVideo: false, interruptible: true })", "1 to 15", "10 to 300 characters", "The caller is always told", "the announcement is not optional",
-    "call.stream (null for a bot without", "Authorization: Bearer", "never in an address", "for await (const frame of connect(url, secret))", "No dependency", "One reader at a time",
+  for (const said of ["bot.callStream({ audio: true, video: false, fps: 5, announce, sendAudio: false, sendVideo: false, interruptible: true })", "1 to 15", "announce is obsolete", "The caller is always told", "the announcement is not optional",
+    "call.stream (null for a bot without", "Authorization: Bearer", "never in an address", "for await (const frame of connect(url, secret))", "No dependency", "One client per call",
     "technas run my_bot --call-stream", "16,000 Hz", "never log them", "StreamRefused",
     "On a real call: call.stream can be null", "its first instant is above 0", "says the current state", "Nothing is kept for a reader that connects late"]) {
     assert.ok(rules.includes(said), said);
   }
   assert.ok(told.frame.includes("4 bytes, unsigned, big-endian") && told.status.includes("Not open on every Technas yet"));
   const all = JSON.stringify(GUIDE);
-  for (const word of ["callStream({ audio, video, fps, announce, sendAudio, sendVideo, interruptible })", "\"name\":\"CallStream\"", "\"name\":\"call_stream_fps\"", "\"name\":\"call_stream_announce\"", "--call-stream", "--stream-audio",
+  for (const word of ["callStream({ audio, video, fps, announce, sendAudio, sendVideo, interruptible })", "\"name\":\"CallStream\"", "\"name\":\"call_stream_fps\"", "--call-stream", "--stream-audio",
     "--stream-video", "--stream-seconds", "--stream-port", "technas run my_bot --call-stream --stream-audio hello.wav", "call.stream is never sent as an event"]) {
     assert.ok(all.includes(word), word);
   }
-  assert.deepEqual([GUIDE.limits.find((limit) => limit.name === "call_stream_fps").value, GUIDE.limits.find((limit) => limit.name === "call_stream_announce").value], [[1, 15], [10, 300]]);
+  assert.deepEqual([GUIDE.limits.find((limit) => limit.name === "call_stream_fps").value, GUIDE.limits.some((limit) => limit.name === "call_stream_announce")], [[1, 15], false]);
   assert.ok(GUIDE.classes.find((one) => one.name === "CallStart").members.some((member) => member.name === "stream"));
   assert.ok(!all.includes("Bearer <"), "the guide of the callbacks forbids that spelling");
   const text = guideText();
@@ -926,7 +945,7 @@ test("the guide tells the stream, and its two examples run", async () => {
 test("the types: the class, the declaration, the offer, the reader", () => {
   const types = read("src/bot.d.mts");
   for (const word of ["export declare class CallStream {", "readonly secret: string;", "readonly stream: CallStream | null;",
-    "callStream(options?: { audio?: boolean; video?: boolean; fps?: number; announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;", "testCallStart(options?: TestCallOptions & { stream?: CallStream }): Promise<Spoken>;",
+    "callStream(options?: { audio?: boolean; video?: boolean; fps?: number; /** @deprecated Accepted with a warning, never said: your bot can speak in its greeting. */ announce?: string; sendAudio?: boolean; sendVideo?: boolean; interruptible?: boolean }): this;", "testCallStart(options?: TestCallOptions & { stream?: CallStream }): Promise<Spoken>;",
     "callStreamFpsMin: number;", "callStreamFpsMax: number;", "callStreamFps: number;", "callStreamAnnounceMin: number;", "callStreamAnnounceMax: number;",
     'export declare const LOCAL_STREAM_URL: "wss://example.com/technas/streams/";']) {
     assert.ok(types.includes(word), word);
@@ -937,7 +956,7 @@ test("the types: the class, the declaration, the offer, the reader", () => {
   }
   const reader = read("src/stream.d.ts");
   for (const name of Object.keys(stream).filter((name) => !name.startsWith("_"))) assert.ok(new RegExp(`export declare (const|class|function) ${name}\\b`).test(reader), `${name} is typed`);
-  for (const word of ["export declare function connect(url: string, secret: string, options?: { openTimeout?: number }): Stream;", "export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;",
+  for (const word of ["export declare function connect(url: string, secret: string, options?: { openTimeout?: number; resume?: string | null }): Stream;", "export declare function decode(frame: Uint8Array | ArrayBuffer): Frame;",
     "[Symbol.asyncIterator](): AsyncIterableIterator<Audio | Video | Camera | Microphone | Interrupted>;", "readonly atMs: number;"]) {
     assert.ok(reader.includes(word), word);
   }

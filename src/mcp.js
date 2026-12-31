@@ -44,6 +44,8 @@ const PLAY = {
   call_interrupted: yes("A call: the caller cuts the assistant off, by speaking over it or with a key (bot.onCallInterrupted). Nobody speaks"),
   can_show: yes("With a turn of a call: the call can show an image (canShow), as a video call on Technas Chat for a bot with bot.callShow(); the answer says what the bot shows"),
   interrupted_at: { type: "number", minimum: 0, description: "With call_interrupted: seconds since the call started when the caller cut in" },
+  call_stream_state: text("A call: your server connected to the live stream, left it, another client was refused, or a person stopped it (bot.onCallStream). No call is placed",
+    { enum: ["connected", "disconnected", "refused", "stopped"] }),
   call_stream: yes("technas_run only: a call starts and its live stream is served on this machine, as Technas sends it, for the reader of the person's server "
     + "(bot.callStream). The bot receives call.stream; the secret is never printed. It waits for the reader, up to two minutes"),
   stream_audio: text("With call_stream: the sound replayed, the path of a WAV file of this machine (16-bit PCM, mono, 16,000 Hz); silence without it"),
@@ -73,7 +75,7 @@ const PLAY = {
   data: { description: "With post, put or patch: the body of the request, a JSON object or a list. With callback: what ctx.callback({ data }) gave" },
   origin: text("With a request of a web app: the site whose page asks, as a browser sends it, e.g. https://example.com"),
 };
-const TEXTS = ["message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "call_microphone", "stream_audio", "stream_video", "reason", "channel", "key",
+const TEXTS = ["message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "call_microphone", "call_stream_state", "stream_audio", "stream_video", "reason", "channel", "key",
   "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"];
 
 const secretRefusal = (name, key) => "No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
@@ -206,7 +208,7 @@ export const TOOLS = Object.freeze([
   new Tool("technas_run",
     "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or `tool` with `arguments`; for a file a person "
       + "sends, `media` (a path here), with `reply_to` and `location` when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with "
-      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), each with `can_show` for a call that can show an image, `call_stream` (the live stream of a call served here, with `stream_audio`, `stream_video`, `stream_seconds`) or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
+      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), `call_stream_state`, each with `can_show` for a call that can show an image, `call_stream` (the live stream of a call served here, with `stream_audio`, `stream_video`, `stream_seconds`) or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
       + "asked with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) with `data`, or `expired`. No call "
       + "is placed and no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` is given. Secrets are not taken "
       + "here: a bot that reads one is run by the person, with `technas run <folder> --secret KEY=test-value`. For a web app (technas/web): one request, with "
@@ -234,7 +236,7 @@ export const TOOLS = Object.freeze([
   new Tool("technas_invoke",
     "Run the version in service once, as a person's message would, and read its answer. Sends nothing to anyone. Give `message` and/or `choice`, or `tool` "
       + "with `arguments`; for a file a person sends, `media` (an https:// address); for a voice call, `call_start`, `call_speech`, `call_keys` (with "
-      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), each with `can_show` for a call that can show an image, or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
+      + "`keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), `call_stream_state`, each with `can_show` for a call that can show an image, or `call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder "
       + "asked with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) with `data`, or `expired`. No call "
       + "is placed and no model is called. For a web app (technas/web): one request, with `get`, or `post`, `put` or `patch` with `data`, or `delete`.",
     { name: NAME, ...PLAY }, (a) => ["invoke", word(a, "name"), ...play(a)], ofBot),

@@ -16,7 +16,7 @@
 // The same from a terminal: the `technas` command. `technas guide` explains it all, offline.
 //
 // Hosted functions are open to every account. `unavailable` means hosting is stopped for the moment at Technas.
-import { CallStream, Channel, Country, CountryMessage, Duration, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Receiver, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, localCallbacks, localStream, testPerson } from "./bot.mjs";
+import { CallStream, Channel, Country, CountryMessage, Duration, KeysEnd, LIMITS, Media, MediaKind, MediaRefused, Receiver, Schedule, ScheduleError, Track, checkSchedule, constants, cameraChange, cameraFrame, microphoneChange, interruption, streamChange, localCallbacks, localStream, testPerson } from "./bot.mjs";
 import { readFileSync } from "node:fs";
 
 import { LIMITS as WEB_LIMITS, routeOf } from "./web.mjs";
@@ -31,7 +31,7 @@ import { LimitReached, TechnasError, errorOf } from "./whatsapp.js";
 export { LimitReached, TechnasError };
 
 export const DEFAULT_BASE_URL = "https://pay-api.technas.fr";
-export const VERSION = "0.82.0";
+export const VERSION = "0.83.0";
 /** The manifest file, at the root of the folder you deploy. */
 export const MANIFEST = "technas.json";
 /** The limits of the archive, checked before any call. */
@@ -47,7 +47,7 @@ export const LOCAL_DIRECTORY = ".technas";
 export const RUNTIMES = ["python", "node"];
 /** A written message, one event per channel: what a bot with `bot.onMessage` receives (`new Bot(name, { channels: [...] })`). */
 export const MESSAGE_EVENTS = ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "technas_chat.message"];
-export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end",
+export const EVENTS = [...MESSAGE_EVENTS, "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.stream_state", "call.end",
   "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due", "task.callback", "whatsapp.status", "channel.connected", "account.changed", "schedule.run", "web.request"];
 /** What Technas tells a bot about its limits: the envelope of the account, a limit reached, a limit of calls nearly reached. */
 /**
@@ -309,6 +309,8 @@ export const EventType = Object.freeze({
   CALL_MICROPHONE: "call.microphone",
   /** The caller cut the assistant off, by speaking over it or with a key (`bot.onCallInterrupted`). */
   CALL_INTERRUPTED: "call.interrupted",
+  /** Your server connected to the live stream, left it, another client was refused, or a person stopped it (`bot.onCallStream`). */
+  CALL_STREAM_STATE: "call.stream_state",
   /** In a manifest only: the bot asks for the live stream of its calls (`bot.callStream`). Never received. */
   CALL_STREAM: "call.stream",
   /** In the manifest only: the bot shows images in the video of its calls (`bot.callShow()`). Never received. */
@@ -556,7 +558,7 @@ function manifestDefects(m) {
     defects.push("`evenements` lists \"call.show\" and no event of a call: an image is shown with what a call handler returns. "
       + "Add bot.onCallSpeech((turn) => new Say(\"Voici le plan.\").show(url))");
   } else if (Array.isArray(m.evenements) && !m.evenements.includes("call.speech") && !(isObject(m.appels) && m.appels.mode === "ia")) {
-    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end"].find((e) => m.evenements.includes(e));
+    const alone = ["call.start", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.stream_state", "call.end"].find((e) => m.evenements.includes(e));
     if (alone) defects.push(`\`evenements\`: "${alone}" needs "call.speech", the event that answers the caller. Without it nobody would speak`);
   }
   // camera: how often the bot receives an image of the camera (bot.onCallVideo({ every }, …)).
@@ -571,7 +573,10 @@ function manifestDefects(m) {
   }
   // flux: the live stream of each call, read by the server of the bot's owner (bot.callStream(...)).
   const streamListed = Array.isArray(m.evenements) && m.evenements.includes(STREAM_EVENT);
-  if (!("flux" in m)) {
+  if (Array.isArray(m.evenements) && m.evenements.includes("call.stream_state") && !streamListed) {
+    defects.push("`evenements` lists \"call.stream_state\" without \"call.stream\": there is no live stream to follow. "
+      + "Add bot.callStream({ audio: true }), or remove bot.onCallStream");
+  } else if (!("flux" in m)) {
     if (streamListed) defects.push("`evenements` lists \"call.stream\" without `flux`: say what the stream carries, bot.callStream({ audio: true, video: true, fps: 5 })");
   } else if (!isObject(m.flux) || Object.keys(m.flux).some((key) => !["audio", "video", "images_par_s", "annonce", "entrant"].includes(key))
     || typeof (m.flux.audio ?? false) !== "boolean" || typeof (m.flux.video ?? false) !== "boolean") {
@@ -594,8 +599,8 @@ function manifestDefects(m) {
     if ("annonce" in m.flux) {
       const length = typeof m.flux.annonce === "string" ? [...m.flux.annonce.trim().replace(/\s+/g, " ")].length : -1;
       if (length < LIMITS.callStreamAnnounceMin || length > LIMITS.callStreamAnnounceMax) {
-        defects.push(`\`flux.annonce\` has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters: the caller is always told that the call is listened to, `
-          + "only the words are yours. Leave it out for the words of Technas");
+        defects.push(`\`flux.annonce\` has ${LIMITS.callStreamAnnounceMin} to ${LIMITS.callStreamAnnounceMax} characters. It is obsolete and no longer said: Technas announces the stream itself. `
+          + "Leave it out");
       }
     }
     if (!streamListed) defects.push("`flux` goes with \"call.stream\" in `evenements`: write bot.callStream(...) and let the manifest be built from the code");
@@ -1646,6 +1651,10 @@ export function responseDefects(eventType, response, offered = null) {
     const defect = showDefect(response.montrer);
     if (defect) return [defect];
   }
+  if (eventType.startsWith("call.") && "flux" in response && (eventType === "call.end" || response.flux !== "fermer")) {
+    return [eventType === "call.end" ? "`flux` does not go in the answer of call.end: the call is over, and its live stream with it"
+      : "`flux` is \"fermer\", which ends the live stream of the call (stream.close()), or left out"];
+  }
   const during = { least: 0, most: MAX_CALL_ACTIONS, kinds: ["texte", "lien", "media"] };
   if (eventType === "call.start" || eventType === "call.speech" || eventType === "call.keys") {
     const start = eventType === "call.start";
@@ -1676,9 +1685,9 @@ export function responseDefects(eventType, response, offered = null) {
     return "actions" in response ? one(actionDefect(response.actions, during)) : [];
   }
   // An image of the camera, the camera turned off or back on, the microphone muted or opened again, the assistant cut
-  // off: nothing to say most of the time, else a sentence, then maybe the end.
-  if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone" || eventType === "call.interrupted") {
-    const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil", "montrer"].includes(key));
+  // off, a change of the live stream: nothing to say most of the time, else a sentence, then maybe the end.
+  if (eventType === "call.video" || eventType === "call.camera" || eventType === "call.microphone" || eventType === "call.interrupted" || eventType === "call.stream_state") {
+    const extra = Object.keys(response).find((key) => !["dire", "fin", "etat", "profil", "montrer", "flux"].includes(key));
     if (extra) return [`${eventType} answers {} or { dire, fin, montrer }: \`${extra}\` does not go there`];
     if (!("dire" in response)) return "fin" in response ? ["`fin` goes with `dire`: the voice says a sentence, then hangs up"] : [];
     if (typeof response.dire !== "string" || !response.dire.trim() || response.dire.length > MAX_SAY) return [`\`dire\` is what the voice says, 1 to ${MAX_SAY} characters`];
@@ -2008,6 +2017,7 @@ const EVENT_DEFAULTS = {
   "call.camera": { call: "essai", camera: { on: false }, at: 0, turn: 1, elapsed: 0 },
   "call.microphone": { call: "essai", microphone: { on: false }, at: 0, turn: 1, elapsed: 0 },
   "call.interrupted": { call: "essai", at: 0, turn: 1, elapsed: 0 },
+  "call.stream_state": { call: "essai", stream: { state: "connected", resumed: false }, turn: 1, elapsed: 0 },
   "call.end": { call: "essai", reason: "hangup", duration: 0, turns: 0, transcript: [] },
   "ai.before_reply": { text: "" },
   "ai.tool_call": { tool: "", arguments: {}, text: "" },
@@ -2132,6 +2142,17 @@ export function callInterruptedEvent(options = {}) {
   if (!isObject(options)) throw refused(`the options of callInterruptedEvent are an object, e.g. callInterruptedEvent({ at: 12.5 }), received ${typeof options}.`);
   const moment = interruption({ at: options.at, turn: options.turn, elapsed: options.elapsed }, refused);
   return tried("call.interrupted", { at: moment.at, turn: moment.turn, elapsed: moment.elapsed }, options);
+}
+
+/**
+ * A `call.stream_state` event to give to `invoke` or `run`: what becomes of the live stream of a call (`bot.onCallStream`).
+ * `state`: `connected`, `disconnected`, `refused` or `stopped` (`CallStreamState`). `reason` and `duration` (seconds) go with
+ * `disconnected` and `stopped`, `resumed` with `connected`. The memory of the conversation is `state` in the options.
+ */
+export function callStreamEvent(state = "connected", options = {}) {
+  if (!isObject(options)) throw refused(`the options of callStreamEvent are an object, e.g. callStreamEvent("stopped", { duration: 12 }), received ${typeof options}.`);
+  const change = streamChange(state, { reason: options.reason, duration: options.duration, resumed: options.resumed, turn: options.turn, elapsed: options.elapsed }, refused);
+  return tried("call.stream_state", { stream: change.toEvent(), turn: change.turn, elapsed: change.elapsed }, options);
 }
 
 /**

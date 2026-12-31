@@ -81,7 +81,7 @@ npm install -g technas
 brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew (the Python build of the same command)
 ```
 
-A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.82.0`.
+A given tag, without npm: `npm install github:Technas-Organization/technas-node#v0.83.0`.
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers › Keys**):
 `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production. Put it
@@ -562,7 +562,7 @@ To know before you build on it:
   `{ maxSeconds: 120, goodbye: "Your time is up." }` (0.57.0): after that time, counted from the start of the live part
   (15 to 3600), the voice says the sentence and hangs up by itself, without asking your code.
   If the account cannot pay for the voice, the request is ignored and `onCallSpeech` is called as before.
-- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
+- `onCallStart`, `onCallKeys`, `onCallVideo`, `onCallCamera`, `onCallMicrophone`, `onCallInterrupted`, `onCallStream` or `onCallEnd` without `onCallSpeech` is refused: nobody would answer the caller
   (with `calls: Calls.AI`, `onCallKeys` goes alone). One bot per account answers the calls. Its `timeout` is 6 seconds at most.
 - **The camera, in a video call** (0.64.0). `bot.onCallVideo({ every: 5 }, (image, ctx) => …)` (`import { CallVideo } from "technas/bot"`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `bot.onCallVideo(handler)` alone: 5):
@@ -721,10 +721,33 @@ To know before you build on it:
     announcement. When it comes, Technas has already dropped the sound your server sent that was not played yet: stop
     sending the rest of that sentence. In a test, `await replay({ interruptedAt: 2 })` plays it at 2 s,
     `interruptedAt: [1, 2.5]` several times.
-  - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is listened
-    to. Technas says them itself, in the language of the call, before your greeting. `announce: "…"` only changes the words
-    (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it cannot be said, no sound is
-    streamed.
+  - **The caller is always told, by Technas.** When your server really connects, the caller hears a short sound, then a
+    sentence of Technas, in the language of the call: the sound (or the image) of this call is sent live to an outside
+    service used by your bot. No byte leaves before the end of that sentence, nothing is said for a stream nobody reads,
+    and another sound says when your server leaves. `announce: "…"` is obsolete: accepted with
+    a warning, never said; your bot can speak in its greeting. In Technas Chat, a red band stays on the screen of everyone in the call, with a button that stops
+    the stream without ending the call. In short, the announcement is mandatory: if it cannot be said, nothing is streamed.
+  - **One client per call** (0.83.0). The first one that shows the secret keeps the place; any other is refused (`StreamTaken`),
+    even after the first left. After a cut, call `connect(url, secret)` again from the same process: the package shows the
+    resume token it received (`stream.resumeToken`; `connect(url, secret, { resume: token })` from another process), and the
+    caller is not told twice. When a person stops the stream, the loop ends, `stream.stopped` is `true`
+    (`stream.stoppedBy`: `"person"` or `"bot"`), and connecting again throws `StreamStopped`.
+  - **Your bot is told too** (0.83.0). `bot.onCallStream` receives a `CallStreamChange`: `change.state`
+    (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
+    `change.duration`, `change.resumed`. What it returns is said after the sentence of Technas, and neither replaces nor
+    delays it. `change.stream.close()`, like `call.stream.close()` and `turn.stream.close()`, ends the stream:
+
+    ```js
+    import { CallStreamState, Say } from "technas/bot";
+
+    bot.onCallStream((change, ctx) => {
+      if (change.state === CallStreamState.REFUSED) change.stream.close();     // someone else has the secret
+      if (change.state === CallStreamState.STOPPED) return new Say("D'accord, je continue sans transmettre l'appel.");
+      return null;
+    });
+    ```
+
+    Try it: `await bot.testCallStream(CallStreamState.STOPPED, { duration: 12 })`, or `technas run . --call-stream-state stopped`.
   - At least one of `audio` and `video`; `fps` is the images a second, 1 to 15. `call.stream.video` is `true` only in a
     video call on Technas Chat whose caller agreed that the bot sees the camera; otherwise no image is sent. Needs
     `onCallStart`, and `onCallSpeech` or `calls: Calls.AI`. Not open on every Technas yet: where it is not, the deploy is
@@ -738,7 +761,7 @@ To know before you build on it:
     or a wrong secret. On a real call: `call.stream` can be `null` even for a bot that declares a stream; the sound
     starts after the announcement (its first instant is above 0); a `Camera` frame says the current state, said again
     to each new reader; nothing is kept for a reader that connects late; a refused connection means no stream for this
-    call, never retry it in a loop. One reader at a time: a new connection replaces the old one. A reader too slow
+    call, never retry it in a loop. One client per call, the first one. A reader too slow
     loses frames, the images first. `decode(bytes)` reads one frame with no network (5 bytes: the type, then the
     milliseconds since the call started, big-endian; then the payload), `encode(frame)` writes one.
   - The sound and the images show a person: never log them, keep them no longer than you need.
@@ -792,7 +815,7 @@ To know before you build on it:
       `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
       20 ms, not a JPEG, an image too big), `closed`.
     - What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
-      is there, nor while a new connection replaces yours); sound sent while the assistant says something else
+      is there, nor while your own connection comes back); sound sent while the assistant says something else
       waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in
       (unless `interruptible: false`). Of all this Technas tells your server one thing only: the cut, with the
       `interrupted` frame.
@@ -1916,8 +1939,9 @@ Off unless the bot writes `bot.groupCalls()`, which needs `bot.groupChats()` and
 lists `EventType.TECHNAS_CHAT_GROUP_CALLS` (`technas_chat.group_calls`, asked for, never received).
 
 - `call.group` is a `CallGroup`: `.id` (the same as `message.group.id`), `.name`, `.size`. `call.participants` are the
-  people in the call right now, the bot aside: `Participant` objects, `.id` (`tc-` then a UUID), `.name`, `.camera` (true
-  when that person agreed to show their camera to the bot).
+  people in the call right now, the bot aside: `Participant` objects, `.id` (`tc-` then a UUID), `.name`, `.camera`
+  (always `false`: no camera leaves a group call, not even the one of the admin who invited the bot;
+  `bot.onCallVideo` receives nothing, and `bot.callStream` gives the sound of that admin only, never of the others).
 - `turn.speaker` (`bot.onCallSpeech`, `bot.onCallKeys`) is who just spoke or typed. Technas says it: the code never does.
 - The bot hears ONE person at a time: the admin who invited it first, then whoever `say.listenTo(participant)` names.
   `turn.nextParticipant()` goes round the group, `null` when nobody else is there; `.listenTo(null)` changes nothing.
