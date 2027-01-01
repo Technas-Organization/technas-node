@@ -7048,7 +7048,7 @@ export class Say {
   /**
    * In `bot.onCallStart` only: this whole call has NO opening jingle and NO waiting music.
    *
-   *     bot.onCallStart(() => new Say("Bonjour, ici la boutique. Pour commander, faites le 1.").withoutSounds());
+   *     bot.onCallStart(() => new Say("Bonjour, vous êtes bien à la boutique. Pour commander, faites le 1.").withoutSounds());
    *
    * Without it a short jingle plays when the call is picked up, then your greeting, and a soft music covers a turn of your
    * code that lasts. With it the call starts with your greeting, about 1.5 seconds sooner, and a slow turn is silent: say a
@@ -10961,7 +10961,7 @@ export class Bot {
         const length = say.sentence.trim().length;
         if (!(say.plays.length && !length) && (length < LIMITS.greetingMin || say.sentence.length > LIMITS.greetingLength)) {
           throw new ReplyError(`The greeting of a call has ${LIMITS.greetingMin} to ${LIMITS.greetingLength} characters, this one has ${say.sentence.length}: `
-            + "say who answers and that you listen, e.g. \"Bonjour, ici la boutique. Je vous écoute.\"");
+            + "say who answers and that you listen, e.g. \"Bonjour, vous êtes bien à la boutique. Je vous écoute.\"");
         }
       }
       const later = laterOf.get(ctx).asked;

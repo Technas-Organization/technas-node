@@ -1258,7 +1258,7 @@ export const handle = bot.handle;      // Technas calls handle(event, ctx): keep
 
 const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
 
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Je vous écoute."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, vous êtes bien à la boutique. Je vous écoute."));
 
 bot.onCallSpeech((turn, ctx) => {
   const said = turn.text.toLowerCase();
@@ -2105,7 +2105,7 @@ export const handle = app.handle;          // Technas calls handle(event, ctx): 
         answer: { contenu: { numero: "42", etat: "…" }, liens: [{ texte: "…", bouton: "Ouvrir", url: "https://…" }] },
         rules: "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most." },
       { event: { type: "call.start", call: "k3J9xQ2mZa", channel: "whatsapp | phone | technas_chat", from: "22890000000", country: "TG", language: "fr", timezone: "Africa/Lome", now: 1797000000, state: {} },
-        answer: { dire: "Bonjour, ici la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message. "
+        answer: { dire: "Bonjour, vous êtes bien à la boutique. Je vous écoute." }, rules: "dire: 3 to 400 characters, required. sans_ligne: true, the call without the voice model; sans_sons: true, no jingle and no waiting music. etat as for a message. "
           + "channel, in the four call events: where the call takes place (left out by an older Technas: whatsapp). On phone, from is the number of the caller in digits, or "
           + "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be written during a phone call. "
           + "For a bot whose manifest lists call.stream (with flux: { audio, video, images_par_s: 1 to 15 }), the event also carries "

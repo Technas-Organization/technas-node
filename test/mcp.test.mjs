@@ -57,7 +57,7 @@ bot.onMessage((message) => {
   return Reply.text("écrit : " + message.text);
 });
 bot.onMedia((message) => Reply.text("Reçu : " + message.media.name));
-bot.onCallStart(() => new Say("Bonjour, ici la boutique."));
+bot.onCallStart(() => new Say("Bonjour, vous êtes bien à la boutique."));
 bot.onCallSpeech(() => new Say("Au revoir.").hangup());
 bot.onCallEnd((call) => Reply.text("Merci pour votre appel : " + call.reason));
 bot.beforeReply(() => Reply.text("Ouvert de 8 h à 18 h"));
@@ -201,7 +201,7 @@ test("run takes a call, a step around the AI, a file, a quote and a place", asyn
     assert.ok(!failed, text);
     return JSON.parse(text).response;
   };
-  assert.equal((await run({ call_start: true })).dire, "Bonjour, ici la boutique.");
+  assert.equal((await run({ call_start: true })).dire, "Bonjour, vous êtes bien à la boutique.");
   assert.equal((await run({ call_speech: "au revoir", state: {} })).fin, "raccrocher");
   assert.equal((await run({ call_end: true, reason: "bot" })).actions[0].texte, "Merci pour votre appel : bot");
   assert.equal((await run({ before_reply: "horaires" })).actions[0].texte, "Ouvert de 8 h à 18 h");

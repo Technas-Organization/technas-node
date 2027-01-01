@@ -487,7 +487,7 @@ bot.tool(Tool.DeliveryFees, {
 
 // The call starts: this function gives the first sentence the voice says, and nothing else (3 to 400
 // characters). Without it, the voice says the greeting of Technas.
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, vous êtes bien à la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse."));
 
 // The caller said something: this function gives what the voice answers. turn.text is what was said.
 // It must give back a Say (or simply a text) every time: a call is never left silent.
