@@ -110,7 +110,7 @@ function Key1() {
 
 test("the manifest: call.keys among the events, in the order of the wire; with Calls.CODE it needs onCallSpeech, with Calls.AI it goes alone", () => {
   assert.deepEqual(codeBot().manifest().evenements, ["call.speech", "call.keys"]);
-  const full = codeBot().onCallStart(() => "Bonjour, ici la boutique.").onCallEnd(() => undefined);
+  const full = codeBot().onCallStart(() => "Bonjour, vous êtes bien à la boutique.").onCallEnd(() => undefined);
   assert.deepEqual(full.manifest().evenements, ["call.start", "call.speech", "call.keys", "call.end"]);
   refused(() => new Bot("accueil", { timeout: 5 }).onCallKeys(menu).manifest(), BotError,
     "The bot accueil has bot.onCallKeys but no bot.onCallSpeech: nobody would answer what the caller says. "

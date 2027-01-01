@@ -12,7 +12,7 @@ import { check, readManifest, responseDefects } from "../src/functions.js";
 
 const AUDIO = "https://example.com/a.mp3";
 
-function sample(greeting = new Say("Bonjour, ici Dodokpo."), turn = new Say("Oui.")) {
+function sample(greeting = new Say("Bonjour, c'est Dodokpo."), turn = new Say("Oui.")) {
   const bot = new Bot("quiz_bot");
   bot.onCallStart(() => greeting);
   bot.onCallSpeech(() => turn);
@@ -71,11 +71,11 @@ export const handle = bot.handle;
 });
 
 test("withoutSounds goes on the wire at the start of the call, and nothing without it", async () => {
-  const wire = { dire: "Bonjour, ici Dodokpo.", sans_sons: true };
-  assert.deepEqual(await sample(new Say("Bonjour, ici Dodokpo.").withoutSounds()).handle({ type: "call.start", call: "c1", from: "22890000000" }, {}), wire);
+  const wire = { dire: "Bonjour, c'est Dodokpo.", sans_sons: true };
+  assert.deepEqual(await sample(new Say("Bonjour, c'est Dodokpo.").withoutSounds()).handle({ type: "call.start", call: "c1", from: "22890000000" }, {}), wire);
   assert.deepEqual(responseDefects("call.start", wire), []);
   assert.equal(responseDefects("call.keys", wire).length, 1);
-  assert.deepEqual((await sample().testCallStart()).say.toWire(), { dire: "Bonjour, ici Dodokpo." });
+  assert.deepEqual((await sample().testCallStart()).say.toWire(), { dire: "Bonjour, c'est Dodokpo." });
 });
 
 test("during the call it is refused", async () => {

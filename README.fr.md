@@ -470,7 +470,7 @@ import { Bot, Reply, Say } from "technas/bot";
 
 const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
 
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Je vous écoute."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, vous êtes bien à la boutique. Je vous écoute."));
 
 bot.onCallSpeech((turn, ctx) => {
   const said = turn.text.toLowerCase();
@@ -541,7 +541,7 @@ ok · local · 6 ms
   transcription. Là, `Say.silence({ wait: 600 }).text("Écris ta réponse ici.")` attend jusqu'à 600 secondes (900 au plus) une
   réponse écrite sur WhatsApp avant de mettre fin à l'appel.
 - **Pas de jingle si vous le dites** (0.44.0) : un appel commence par un court jingle (2,5 secondes au moins), et une musique douce
-  couvre un tour de votre code qui dure. `new Say("Bonjour, ici la boutique.").withoutSounds()`, rendu par `onCallStart`
+  couvre un tour de votre code qui dure. `new Say("Bonjour, vous êtes bien à la boutique.").withoutSounds()`, rendu par `onCallStart`
   seulement, retire les deux pour cet appel : il commence environ 1,5 seconde plus tôt. Un tour lent est alors silencieux :
   dites vous-même une phrase d'attente.
 - **Ce que la voix a dépensé** (0.44.0) : `turn.usage` et `call.usage` (`CallUsage`, ou null) : `.total` jetons depuis le début,

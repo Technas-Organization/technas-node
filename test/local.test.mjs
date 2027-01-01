@@ -722,7 +722,7 @@ test("init --more: a complete bot that passes check, plays a conversation in two
   assert.deepEqual([lost.ok, lost.response.actions.at(-1).type, lost.logs.includes("technas secrets set boutique CLE_API")], [true, "humain", true]);
 
   // Un appel, de l'accueil au message d'après ; la mémoire est celle des messages écrits.
-  assert.equal((await play("--call-start", "--state", "{}")).response.dire, "Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
+  assert.equal((await play("--call-start", "--state", "{}")).response.dire, "Bonjour, vous êtes bien à la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
   const spoken = await play("--call-speech", "Où est la commande 42 ?", "--state", "{}");
   assert.deepEqual([spoken.response.dire.startsWith("La commande 42"), spoken.response.actions.map((a) => a.type), spoken.response.etat], [true, ["texte", "lien"], { order: "42" }]);
   assert.equal((await play("--call-speech", "Un conseiller, s'il vous plaît")).response.fin, "humain");
@@ -1030,7 +1030,7 @@ test("the package ships what the command reads: the bot entry, its types, the mo
 const VOICE = `import { Bot, Reply, Say } from "technas/bot";
 const bot = new Bot("accueil", { fallback: "Un instant.", timeout: 2 });
 bot.instructions("Vouvoie toujours.");
-bot.onCallStart((call, ctx) => { ctx.log("call", call.id, "from", call.sender); return new Say("Bonjour, ici la boutique. Je vous écoute."); });
+bot.onCallStart((call, ctx) => { ctx.log("call", call.id, "from", call.sender); return new Say("Bonjour, vous êtes bien à la boutique. Je vous écoute."); });
 bot.onCallSpeech((turn, ctx) => {
   ctx.state.turns = (ctx.state.turns ?? 0) + 1;
   if (turn.text === "boum") throw new RangeError("le code est tombé");
@@ -1054,7 +1054,7 @@ test("run: a voice call from the greeting to the message after it, on this machi
     return { code: r.code, ...JSON.parse(r.out) };
   };
   let r = await play("--call-start");
-  assert.deepEqual([r.code, r.response, r.state, r.logs], [0, { dire: "Bonjour, ici la boutique. Je vous écoute." }, {}, "call essai from 22890000000\n"]);
+  assert.deepEqual([r.code, r.response, r.state, r.logs], [0, { dire: "Bonjour, vous êtes bien à la boutique. Je vous écoute." }, {}, "call essai from 22890000000\n"]);
   r = await play("--call-speech", "Où est ma commande ?");
   assert.deepEqual(r.response, { dire: "Tour 1 : Où est ma commande ?", actions: [{ type: "texte", texte: "Le suivi :" },
     { type: "lien", texte: "Suivre", bouton: "Ouvrir", url: "https://exemple.com/c/42" }], etat: { turns: 1 } });
@@ -1088,7 +1088,7 @@ test("run shows a call and the steps around the AI as a conversation: who speaks
   };
   const state = ["--state", "{}"];
   const under = "      ";
-  assert.deepEqual(await shown("--call-start", ...state), ["Bot (voice) › Bonjour, ici la boutique. Je vous écoute.", "ok · local", "logs:", "  call essai from 22890000000"]);
+  assert.deepEqual(await shown("--call-start", ...state), ["Bot (voice) › Bonjour, vous êtes bien à la boutique. Je vous écoute.", "ok · local", "logs:", "  call essai from 22890000000"]);
   assert.deepEqual(await shown("--call-speech", "Où est ma commande ?", ...state), ["Caller › Où est ma commande ?", "Bot (voice) › Tour 1 : Où est ma commande ?",
     "Bot › Le suivi :", "Bot › Suivre", `${under}[Ouvrir] https://exemple.com/c/42`, "memory · turns=1", "ok · local"]);
   assert.deepEqual(await shown("--call-speech", "au revoir", ...state), ["Caller › au revoir", "Bot (voice) › Merci, à bientôt.", `${under}hangs up`, "memory · turns=1", "ok · local"]);
@@ -1146,7 +1146,7 @@ test("run: the four steps around the AI; --message is the question, --arg reads 
 
   // Les mêmes événements depuis le code, sans les écrire.
   assert.deepEqual((await run(root, callSpeechEvent("Bonjour", { turn: 4, state: {} }))).response.dire, "Tour 4 : Bonjour");
-  assert.deepEqual((await run(root, callStartEvent({ state: {} }), { remember: false })).response, { dire: "Bonjour, ici la boutique. Je vous écoute." });
+  assert.deepEqual((await run(root, callStartEvent({ state: {} }), { remember: false })).response, { dire: "Bonjour, vous êtes bien à la boutique. Je vous écoute." });
   const ended = await run(root, callEndEvent({ reason: "bot", duration: 95, transcript: [{ who: "caller", text: "Bonjour" }], state: { turns: 3 } }), { remember: false });
   assert.deepEqual([ended.response.actions[0].texte, ended.state], ["Merci (bot, 95 s, 1 lignes, 3 tours).", { turns: 3 }]);
   assert.deepEqual((await run(root, beforeReplyEvent("horaires"), { remember: false })).response.actions.length, 1);

@@ -63,14 +63,14 @@ test("a bot without `calls`, or with Calls.CODE, is what it was: the manifest is
   assert.equal(JSON.stringify(build({ calls: null }).manifest()), before);
   assert.deepEqual([build({}).calls, build({ calls: Calls.CODE }).calls, byAi().calls], [null, "code", "ia"]);
   // Code mode keeps its own rule: a greeting needs the handler that answers.
-  refused(() => new Bot("accueil", { calls: Calls.CODE }).onCallStart(() => "Bonjour, ici la boutique.").manifest(), BotError, "has bot.onCallStart but no bot.onCallSpeech");
+  refused(() => new Bot("accueil", { calls: Calls.CODE }).onCallStart(() => "Bonjour, vous êtes bien à la boutique.").manifest(), BotError, "has bot.onCallStart but no bot.onCallSpeech");
   refused(() => new Bot("accueil", { calls: "ai" }), BotError, "`calls` is a Calls constant: Calls.AI (our AI answers the phone with the tools and the instructions of this bot) "
     + "or Calls.CODE (your code answers each turn, with bot.onCallSpeech), received \"ai\".");
   refused(() => new Bot("accueil", { calls: true }), BotError, "`calls` is a Calls constant");
 });
 
 test("Calls.AI: the manifest says `appels: { mode: \"ia\" }`, without call.speech; the greeting and the end stay possible", async () => {
-  const bot = byAi().tool("etat_commande", TOOL, state).onMessage(() => "Bonjour").onCallStart(() => new Say("Bonjour, ici la boutique.")).onCallEnd(() => "Merci pour votre appel.");
+  const bot = byAi().tool("etat_commande", TOOL, state).onMessage(() => "Bonjour").onCallStart(() => new Say("Bonjour, vous êtes bien à la boutique.")).onCallEnd(() => "Merci pour votre appel.");
   bot.instructions("Vouvoie toujours.");
   const manifest = bot.manifest();
   assert.deepEqual(manifest.appels, { mode: "ia" });
@@ -89,7 +89,7 @@ test("Calls.AI: the manifest says `appels: { mode: \"ia\" }`, without call.speec
   const guarded = byAi().tool("etat_commande", TOOL, state).onToolCall((call) => (call.text === "" ? call.deny("Pas au téléphone.") : call.allow()));
   assert.deepEqual(await guarded.handle({ type: "ai.tool_call", tool: "etat_commande", arguments: { numero: "42" }, text: "", from: "228" }, {}),
     { decision: "refuser", raison: "Pas au téléphone." });
-  assert.deepEqual((await bot.testCallStart()).say.sentence, "Bonjour, ici la boutique.");
+  assert.deepEqual((await bot.testCallStart()).say.sentence, "Bonjour, vous êtes bien à la boutique.");
 });
 
 test("Calls.AI: what Technas would refuse is refused where it is written, with what to do", async () => {

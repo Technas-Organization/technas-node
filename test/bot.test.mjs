@@ -594,7 +594,7 @@ const PERSON = { from: "22890000000", country: "TG", language: "fr", timezone: "
 function shopBot(options = {}) {
   const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un.", ...options });
   bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.");
-  bot.onCallStart(() => new Say("Bonjour, ici la boutique. Je vous écoute."));
+  bot.onCallStart(() => new Say("Bonjour, vous êtes bien à la boutique. Je vous écoute."));
   bot.onCallSpeech((turn, ctx) => {
     ctx.state.turns = (ctx.state.turns ?? 0) + 1;
     if (turn.text.toLowerCase().includes("conseiller")) return new Say("Je préviens l'équipe, on vous rappelle.").handoff();
@@ -660,7 +660,7 @@ test("Say: every limit is checked where it is built, and the message says what t
 
 test("handle call.start: the greeting, 3 to 400 characters, and nothing else", async () => {
   const bot = shopBot();
-  assert.deepEqual(await bot.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, ici la boutique. Je vous écoute." });
+  assert.deepEqual(await bot.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, vous êtes bien à la boutique. Je vous écoute." });
   let seen;
   const reader = new Bot("lecture").onCallStart((call, ctx) => { seen = [call, ctx.timezone, ctx.now().isoDate]; return "Bonjour, je vous écoute."; }).onCallSpeech(() => "Oui.");
   assert.deepEqual(await reader.handle({ type: "call.start", call: "k3J9xQ2mZa", ...PERSON, state: {} }, {}), { dire: "Bonjour, je vous écoute." });
@@ -888,7 +888,7 @@ test("the local tries: what was decided (.say, .reply, .decision, .passed) and .
   const bot = shopBot();
   const start = await bot.testCallStart({ sender: "33612345678" });
   assert.ok(start instanceof Spoken && Object.isFrozen(start));
-  assert.deepEqual([start.say.sentence, start.state], ["Bonjour, ici la boutique. Je vous écoute.", {}]);
+  assert.deepEqual([start.say.sentence, start.state], ["Bonjour, vous êtes bien à la boutique. Je vous écoute.", {}]);
 
   let turn = await bot.testCallSpeech("Où est ma commande ?", { turn: 2, elapsed: 12 });
   assert.ok(turn instanceof Spoken && turn.say instanceof Say);

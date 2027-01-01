@@ -462,7 +462,7 @@ import { Bot, Reply, Say } from "technas/bot";
 
 const bot = new Bot("accueil", { fallback: "Un instant, je vous passe quelqu'un." });
 
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Je vous écoute."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, vous êtes bien à la boutique. Je vous écoute."));
 
 bot.onCallSpeech((turn, ctx) => {
   const said = turn.text.toLowerCase();
@@ -552,7 +552,7 @@ To know before you build on it:
   `onCallSpeech` by transcription. There, `Say.silence({ wait: 600 }).text("Write your answer here.")` waits up to 600 seconds
   (900 at most) for an answer written on WhatsApp instead of hanging up.
 - **No jingle if you say so** (0.44.0): a call starts with a short jingle (2.5 seconds at least), and a soft music covers a
-  turn of your code that lasts. `new Say("Bonjour, ici la boutique.").withoutSounds()`, returned by `onCallStart` only, removes
+  turn of your code that lasts. `new Say("Bonjour, vous êtes bien à la boutique.").withoutSounds()`, returned by `onCallStart` only, removes
   both for this call: it starts about 1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
 - **What the voice used** (0.44.0): `turn.usage` and `call.usage` (`CallUsage`, or null): `.total` tokens so far, `.tokens` by
   kind, `.model`. The difference between two turns is what the part between them cost.
